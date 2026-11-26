@@ -16658,7 +16658,7 @@ private func hermesLedgerSessionInsert(
         + "billing_provider, billing_base_url, billing_mode, api_call_count, tool_call_count, input_tokens, "
         + "output_tokens, cache_read_tokens, cache_write_tokens, estimated_cost_usd, last_activity_description, "
         + "parent_session_id, reasoning_tokens, archived, cost_status, cost_source"
-    let values = [
+    let identity: [String] = [
         hermesLedgerSQLText(id),
         hermesLedgerSQLText(profileName),
         hermesLedgerSQLText(titleProse),
@@ -16671,6 +16671,8 @@ private func hermesLedgerSessionInsert(
         hermesLedgerSQLText(billingProvider),
         hermesLedgerSQLText(billingBaseURL),
         hermesLedgerSQLText(billingMode),
+    ]
+    let usage: [String] = [
         String(apiCallCount),
         String(toolCallCount),
         String(inputTokens),
@@ -16678,13 +16680,16 @@ private func hermesLedgerSessionInsert(
         String(cacheReadTokens),
         String(cacheWriteTokens),
         hermesLedgerSQLNumber(estimatedCostUSD),
+    ]
+    let metadata: [String] = [
         hermesLedgerSQLText(activityDescription),
         hermesLedgerSQLText(parentSessionID),
-        reasoningTokens.map(String.init) ?? "NULL",
+        reasoningTokens.map { String($0) } ?? "NULL",
         archived ? "1" : "0",
         hermesLedgerSQLText(costStatus),
         hermesLedgerSQLText(costSource),
-    ].joined(separator: ", ")
+    ]
+    let values = (identity + usage + metadata).joined(separator: ", ")
     return "INSERT INTO sessions (\(columns)) VALUES (\(values));"
 }
 
@@ -31896,7 +31901,6 @@ private func testDeepSeekBalanceParserIsStrictAndCurrencyScoped() {
     }
 }
 
-@main
 private struct RecentSessionEventStoreSelfTest {
     private static func runReleaseChecks() {
         plan13Run(testReleaseIdentityVersionBuildMinimumOSAndDocsAgree)
@@ -34000,3 +34004,5 @@ private func testVisualizerDataMigrationAndHistoryBackup() {
                "restore first snapshots the live state, so a restore is never destructive either")
     } catch { expect(false, "backup and restore round trip: \(error)") }
 }
+
+await RecentSessionEventStoreSelfTest.main()

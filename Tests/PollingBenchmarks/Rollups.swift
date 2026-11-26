@@ -60,9 +60,15 @@ func runRollupBenchmark(path: String, now: Date, sources: [String]) throws -> [S
     }
     let companion = URL(fileURLWithPath: path).deletingPathExtension().appendingPathExtension("c2.db")
     func fileBytes() -> Int {
-        [path, companion.path].flatMap { [$0, $0 + "-wal", $0 + "-shm", $0 + "-journal"] }.reduce(0) { total, file in
-            total + (((try? FileManager.default.attributesOfItem(atPath: file))?[.size] as? NSNumber)?.intValue ?? 0)
+        var total = 0
+        for base in [path, companion.path] {
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let attributes = try? FileManager.default.attributesOfItem(atPath: base + suffix)
+                let size = attributes?[.size] as? NSNumber
+                total += size?.intValue ?? 0
+            }
         }
+        return total
     }
     func hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
     func measure(_ body: () throws -> Void) rethrows -> [String: Double] {

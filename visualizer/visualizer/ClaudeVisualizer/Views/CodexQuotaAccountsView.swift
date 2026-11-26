@@ -28,14 +28,17 @@ struct CodexQuotaAccountsView: View {
         return VStack(spacing: 6) {
             ForEach(values.filter { visible($0, now: now) }) { value in
                 let current = value.isCurrent && value.validUntil > now
-                SharedQuotaLimitRow(label: Self.rowLabel(value, multipleAccounts: multipleAccounts),
-                                    percentage: value.percentage, resetsAt: current ? value.resetsAt : nil,
-                                    historical: !current)
+                let label = Self.rowLabel(value, multipleAccounts: multipleAccounts)
+                let prefix = current ? "" : "Last known "
+                let resetDescription = current
+                    ? SharedQuotaLimitRow.formatResetTime(value.resetsAt, isStale: false, now: now)
+                    : "Current unknown"
+                let spokenLabel = "\(label) · \(prefix)\(value.percentage)% · \(resetDescription)"
+                SharedQuotaLimitRow(label: label, percentage: value.percentage,
+                                    resetsAt: current ? value.resetsAt : nil, historical: !current)
                     .help(Self.readingHelp(value, peerLabel: peerLabel, localAccounts: localAccounts, now: now))
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel(Self.rowLabel(value, multipleAccounts: multipleAccounts) + " · "
-                        + (current ? "" : "Last known ") + "\(value.percentage)% · "
-                        + (current ? SharedQuotaLimitRow.formatResetTime(value.resetsAt, isStale: false, now: now) : "Current unknown"))
+                    .accessibilityLabel(spokenLabel)
                 if !current {
                     Text(Self.historyStatus(value, now: now)).font(.caption2).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)

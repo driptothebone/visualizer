@@ -144,21 +144,21 @@ public struct UsageLedgerPricingRow: Equatable, Sendable {
     /// Rate-table line: identity, ordering and rates. Excludes provenance text
     /// and the stamped registry version.
     var rateTableLine: String {
-        [
-            provider,
-            entryID,
-            String(entryOrdinal),
-            String(matcherOrdinal),
+        let identity: [String] = [provider, entryID, String(entryOrdinal), String(matcherOrdinal)]
+        let rates: [String] = [
             String(inputRate.microUSDPerMillionTokens),
             String(outputRate.microUSDPerMillionTokens),
             cacheReadRate.map { String($0.microUSDPerMillionTokens) } ?? "-",
             cacheWriteRate.map { String($0.microUSDPerMillionTokens) } ?? "-",
             reasoningRate.map { String($0.microUSDPerMillionTokens) } ?? "-",
-            longContextThresholdTokens.map(String.init) ?? "-",
-            longContextInputMultiplierMicroUnits.map(String.init) ?? "-",
-            longContextOutputMultiplierMicroUnits.map(String.init) ?? "-",
-            contextWindowLimitTokens.map(String.init) ?? "-",
-        ].joined(separator: "|")
+        ]
+        let context: [String] = [
+            longContextThresholdTokens.map { String($0) } ?? "-",
+            longContextInputMultiplierMicroUnits.map { String($0) } ?? "-",
+            longContextOutputMultiplierMicroUnits.map { String($0) } ?? "-",
+            contextWindowLimitTokens.map { String($0) } ?? "-",
+        ]
+        return (identity + rates + context).joined(separator: "|")
     }
 
     /// Full row line: everything persisted for the row, including provenance.
