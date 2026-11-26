@@ -1,0 +1,21 @@
+{
+  "command" : "blob-world",
+  "ok" : true,
+  "result" : {
+    "blobs" : {
+      "available" : 1,
+      "idle" : 0,
+      "total" : 2,
+      "working" : 1
+    },
+    "enabled" : true,
+    "failure" : null,
+    "hideIdle" : true,
+    "hideNames" : false,
+    "otherMacBlobs" : true,
+    "port" : 7777,
+    "running" : true,
+    "url" : "http://127.0.0.1:7777/"
+  },
+  "schema" : "visualizer-cli/1"
+}

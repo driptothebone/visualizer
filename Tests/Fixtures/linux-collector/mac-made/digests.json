@@ -1,0 +1,21 @@
+{
+  "core" : {
+    "accountPseudonym" : "pa2-b91d56825f384df9decb65f246b0a949a48e641ee2644cff13950f160a8d4ec8",
+    "dashboardCorrelator" : "e4154dc21a7eaaee4de4e09b1a5de2e8",
+    "factContentDigest" : "3e8239a785ce332eccc643cd67209df569be111779d86952ed7a92a98f7684c3",
+    "machineID" : "mac-8d76905aba2a9c911b2f8d17f5783741",
+    "peerUsagePseudonym" : "pu2-788ea3785d68eab01d02044e82e41159e939c255c8197130d6f481e5b80a4495"
+  },
+  "hmacSHA256" : {
+    "access-key-shaped" : "ea1d7ff80da85ac61004ba720ce549fc81627c95629cbe811554f7fe808e19fd",
+    "rfc4231-1" : "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+    "rfc4231-2" : "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+    "rfc4231-6" : "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+  },
+  "madeBy" : "scripts\/make-linux-collector-mac-fixtures.sh",
+  "sha256" : {
+    "abc" : "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    "empty" : "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "long" : "70bf9a29d5b8c3be981fcfffb0fd1f06d6206a3a07e303b5db847a71731443f3"
+  }
+}

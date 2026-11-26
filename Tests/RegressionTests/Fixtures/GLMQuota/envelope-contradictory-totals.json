@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "version": 1,
+  "source_version": "visualizer-glm-probe/1",
+  "code": 200,
+  "level": "pro",
+  "limits": [
+    {
+      "type": "CREDIT_LIMIT",
+      "unit": 3,
+      "number": 5,
+      "usage": 1000,
+      "currentValue": 425,
+      "remaining": 300,
+      "percentage": 42.5,
+      "nextResetTime": 1750010800000
+    },
+    {
+      "type": "CREDIT_LIMIT",
+      "unit": 6,
+      "number": 1,
+      "usage": 2000,
+      "currentValue": 1420,
+      "remaining": 580,
+      "percentage": 71,
+      "nextResetTime": 1750432000000
+    }
+  ],
+  "overflow": false,
+  "correlator": "672e9659f7fee4b6e3dd"
+}

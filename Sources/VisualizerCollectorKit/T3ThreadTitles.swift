@@ -1,0 +1,36 @@
+import ClaudeVisualizerCore
+import Foundation
+
+struct T3NamedCollector: SessionCollector {
+    let base: any SessionCollector
+    let titles: T3ThreadTitles
+
+    var provider: String { base.provider }
+
+    func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
+        naming(try base.collect(processes: processes, now: now))
+    }
+
+    private func naming(_ reading: CollectorReading) -> CollectorReading {
+        let keys = Set(reading.sessions.compactMap { session -> T3ThreadTitles.SessionKey? in
+            guard session.role == "session" else { return nil }
+            return T3ThreadTitles.SessionKey(provider: session.provider, sessionID: session.id)
+        })
+        let snapshot = keys.isEmpty ? nil : titles.snapshot(for: keys)
+        var output = reading
+        for index in output.sessions.indices {
+            let session = output.sessions[index]
+            guard session.role == "session" else { continue }
+            if let title = snapshot?.title(provider: session.provider, sessionID: session.id),
+               T3DashboardTitles.allowsTitle(title) {
+                output.sessions[index].displayName = title
+                output.sessions[index].displayNameSource = "t3"
+            } else if (session.provider == "opencode" && session.displayNameSource == "t3")
+                || snapshot?.hidesProviderTitle(provider: session.provider, sessionID: session.id) == true {
+                output.sessions[index].displayName = "Session"
+                output.sessions[index].displayNameSource = nil
+            }
+        }
+        return output
+    }
+}

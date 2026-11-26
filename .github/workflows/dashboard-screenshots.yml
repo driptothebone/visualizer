@@ -1,0 +1,51 @@
+# Web dashboard screenshot comparison (issue #43, owner approved 2026-10-03).
+# MANUAL ONLY: it runs when someone starts it from the Actions tab — never on a
+# push, pull request or schedule. It renders the dashboard page from the
+# committed synthetic fixtures (no real usage data, no secrets, nothing
+# listening on a port) in both themes at desktop and phone width and compares
+# the captures with Tests/Fixtures/dashboard-screenshots/. On a mismatch it
+# uploads the baseline, new capture and diff images, and fails.
+# Local equivalent: bash scripts/dashboard_screenshots.sh
+name: Dashboard screenshots
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: >-
+          Runner. The baselines were made on Apple silicon (arm64), so the arm64
+          runner is the like-for-like comparison; Intel/AMD may differ slightly.
+        type: choice
+        default: ubuntu-24.04-arm
+        options:
+          - ubuntu-24.04-arm
+          - ubuntu-24.04
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    # Same pinned image as scripts/dashboard_screenshots.sh (keep them in step):
+    # the browser build and fonts match a local run exactly.
+    container:
+      image: mcr.microsoft.com/playwright:v1.61.1-noble@sha256:5b8f294aff9041b7191c34a4bab3ac270157a28774d4b0660e9743297b697e48
+      options: --ipc=host --init
+    env:
+      DASHBOARD_SHOTS_IN_CONTAINER: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Compare with the committed baselines
+        run: bash scripts/dashboard_screenshots.sh
+      - name: Upload the differences
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dashboard-screenshot-diffs
+          path: .build/dashboard-screenshots/
+          if-no-files-found: ignore
+          retention-days: 14

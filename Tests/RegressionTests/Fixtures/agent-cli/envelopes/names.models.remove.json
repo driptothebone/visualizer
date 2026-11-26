@@ -1,0 +1,11 @@
+{
+  "command" : "names models remove",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "host" : "lab-node.local",
+    "model" : null,
+    "modelID" : "default"
+  },
+  "schema" : "visualizer-cli/1"
+}

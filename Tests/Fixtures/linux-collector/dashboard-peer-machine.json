@@ -1,0 +1,112 @@
+{
+  "name" : "linux-fixture",
+  "source" : "first",
+  "state" : {
+    "balances" : {
+
+    },
+    "capacity" : {
+
+    },
+    "counts" : {
+      "active" : 1,
+      "available" : 1,
+      "dead" : 0,
+      "total" : 2
+    },
+    "generatedAt" : "2026-11-12T08:00:00Z",
+    "machineName" : "linux-fixture",
+    "platform" : "linux",
+    "providerCounts" : {
+      "hermes" : {
+        "active" : 1,
+        "available" : 0,
+        "dead" : 0,
+        "total" : 1
+      },
+      "opencode" : {
+        "active" : 0,
+        "available" : 1,
+        "dead" : 0,
+        "total" : 1
+      }
+    },
+    "quotaHistory" : [
+
+    ],
+    "rateLimits" : {
+
+    },
+    "schemaVersion" : 2,
+    "sessions" : [
+      {
+        "activeTools" : [
+
+        ],
+        "backendProvider" : "fixture-backend-beta",
+        "children" : [
+
+        ],
+        "contextLimit" : 200000,
+        "contextUsed" : 50000,
+        "costs" : {
+
+        },
+        "displayName" : "Hermes session",
+        "goalActive" : false,
+        "id" : "dashboard-fixture-1",
+        "model" : "fixture-model-alpha",
+        "operationalState" : "working",
+        "provider" : "hermes",
+        "remote" : false,
+        "role" : "session",
+        "route" : "Fixture Route",
+        "status" : "working",
+        "timestamps" : {
+          "lastActiveAt" : "2026-11-12T07:59:00Z",
+          "startedAt" : "2026-11-12T07:30:00Z"
+        },
+        "tokens" : {
+          "total" : 1200
+        },
+        "toolCounts" : {
+
+        }
+      },
+      {
+        "activeTools" : [
+
+        ],
+        "children" : [
+
+        ],
+        "costs" : {
+
+        },
+        "displayName" : "OpenCode session",
+        "goalActive" : false,
+        "id" : "dashboard-fixture-2",
+        "model" : "fixture-model-gamma",
+        "operationalState" : "unknown",
+        "provider" : "opencode",
+        "remote" : false,
+        "role" : "session",
+        "status" : "available",
+        "timestamps" : {
+
+        },
+        "tokens" : {
+
+        },
+        "toolCounts" : {
+
+        }
+      }
+    ],
+    "updatedAt" : "2026-11-12T08:00:00Z",
+    "weekly" : {
+
+    }
+  },
+  "status" : "live"
+}

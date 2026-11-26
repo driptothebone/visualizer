@@ -1,0 +1,22 @@
+{
+  "command" : "projects list",
+  "ok" : true,
+  "result" : {
+    "assignments" : {
+      "beta" : "gamma"
+    },
+    "changed" : false,
+    "groups" : {
+
+    },
+    "profiles" : [
+      "beta",
+      "alpha"
+    ],
+    "projects" : [
+      "gamma",
+      "visualizer"
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

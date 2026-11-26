@@ -1,0 +1,22 @@
+{
+  "command" : "projects group add",
+  "ok" : true,
+  "result" : {
+    "assignments" : {
+
+    },
+    "changed" : true,
+    "groups" : {
+      "suite" : [
+        "visualizer"
+      ]
+    },
+    "profiles" : [
+
+    ],
+    "projects" : [
+
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

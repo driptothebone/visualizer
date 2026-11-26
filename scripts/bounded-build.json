@@ -1,0 +1,32 @@
+{
+  "name": "visualizer-local-release",
+  "output": ".bounded-output/visualizer.app",
+  "command": [
+    "bash",
+    "scripts/build-only.sh"
+  ],
+  "verify": [
+    [
+      "codesign",
+      "--verify",
+      "--deep",
+      "--strict",
+      "{artifact}"
+    ]
+  ],
+  "toolchain": [
+    [
+      "xcodebuild",
+      "-version"
+    ],
+    [
+      "xcrun",
+      "--show-sdk-version"
+    ],
+    [
+      "swift",
+      "--version"
+    ]
+  ],
+  "reserve_gib": 4
+}

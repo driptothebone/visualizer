@@ -1,0 +1,9 @@
+{
+  "command" : "history clear",
+  "ok" : true,
+  "result" : {
+    "backup" : "2026-09-21T18-13-20Z",
+    "cleared" : true
+  },
+  "schema" : "visualizer-cli/1"
+}

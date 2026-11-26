@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+	  Phase 1 shipping entitlements for the menu-bar app: deliberately EMPTY.
+
+	  The shipping app is not sandboxed, is ad-hoc signed, and runs with the
+	  hardened runtime. It needs no sandbox, no App Group and no provisioning
+	  capability to do anything it does: it reads the user's own
+	  ~/.claude, ~/.codex and ~/.hermes state, writes its own private state
+	  under ~/.claude/visualizer and ~/Library/Application Support, and binds
+	  loopback sockets inside its own process.
+
+	  The parked widget target (visualizerWidget/visualizerWidget.entitlements)
+	  keeps `group.com.driptothebone.visualizer` for its own future, separately
+	  approved, signed release. The app target must never inherit it: Plan 13
+	  removed the App Group from this file, and
+	  `scripts/verify-release.sh` plus the Plan 13 regression suite fail a
+	  candidate whose signed entitlements contain any App Group
+	  (application-groups) entry, the app-sandbox key, or `get-task-allow`.
+	  The full key is deliberately not spelled out here: codesign embeds this
+	  file, comments included, in the signature, and the release privacy scan
+	  refuses that literal anywhere in the packaged bytes.
+
+	  Add a key here only with a written reason and the release verification
+	  updated in the same change.
+	-->
+</dict>
+</plist>

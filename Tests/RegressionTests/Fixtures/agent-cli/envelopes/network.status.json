@@ -1,0 +1,89 @@
+{
+  "command" : "network status",
+  "ok" : true,
+  "result" : {
+    "listeners" : [
+      {
+        "acceptedKeys" : 0,
+        "enabled" : true,
+        "failure" : null,
+        "loopbackAddresses" : [
+          "127.0.0.1"
+        ],
+        "name" : "dashboard",
+        "networks" : [
+          {
+            "addresses" : [
+
+            ],
+            "closedReason" : null,
+            "network" : "lan",
+            "open" : false,
+            "wanted" : false
+          },
+          {
+            "addresses" : [
+
+            ],
+            "closedReason" : "no_key",
+            "network" : "tailscale",
+            "open" : false,
+            "wanted" : true
+          }
+        ],
+        "port" : 8077,
+        "running" : true
+      },
+      {
+        "acceptedKeys" : 1,
+        "enabled" : true,
+        "failure" : null,
+        "loopbackAddresses" : [
+          "127.0.0.1"
+        ],
+        "name" : "otherMac",
+        "networks" : [
+          {
+            "addresses" : [
+
+            ],
+            "closedReason" : null,
+            "network" : "lan",
+            "open" : false,
+            "wanted" : false
+          },
+          {
+            "addresses" : [
+              "100.101.102.103"
+            ],
+            "closedReason" : null,
+            "network" : "tailscale",
+            "open" : true,
+            "wanted" : true
+          }
+        ],
+        "port" : 8078,
+        "running" : true
+      },
+      {
+        "acceptedKeys" : null,
+        "enabled" : false,
+        "failure" : null,
+        "loopbackAddresses" : [
+
+        ],
+        "name" : "blobWorld",
+        "networks" : [
+
+        ],
+        "port" : 7777,
+        "running" : false
+      }
+    ],
+    "requireKeyOnThisMac" : false,
+    "warnings" : [
+
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

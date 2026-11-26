@@ -1,0 +1,38 @@
+{
+  "command" : "keys create",
+  "ok" : true,
+  "result" : {
+    "dashboard" : {
+      "closedReasons" : [
+        "Local network: switched off."
+      ],
+      "enabled" : true,
+      "nextSteps" : [
+        "Open the address on the phone and enter the secret once."
+      ],
+      "urls" : [
+        {
+          "network" : "tailscale",
+          "url" : "http://100.101.102.103:8077/login"
+        }
+      ]
+    },
+    "key" : {
+      "createdAt" : "2026-09-21T14:13:20Z",
+      "expiresAt" : null,
+      "lastListener" : "dashboard",
+      "lastNetwork" : "tailscale",
+      "lastUsedAt" : "2026-09-21T14:14:20Z",
+      "name" : "phone",
+      "origin" : "generated",
+      "revokedAt" : null,
+      "scopes" : [
+        "dashboard"
+      ],
+      "state" : "active"
+    },
+    "peer" : null,
+    "secret" : "vz-k7mq2x-9tdr4h-a3wn8e-p5vc6j"
+  },
+  "schema" : "visualizer-cli/1"
+}

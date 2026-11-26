@@ -1,0 +1,25 @@
+{
+  "command" : "limits",
+  "ok" : true,
+  "result" : {
+    "limits" : [
+      {
+        "freshness" : "fresh",
+        "observedAt" : "2026-09-21T14:13:20Z",
+        "provider" : "claude",
+        "resetsAt" : "2026-09-21T15:13:20Z",
+        "usedPercent" : 42,
+        "window" : "five_hour"
+      },
+      {
+        "freshness" : "unavailable",
+        "observedAt" : null,
+        "provider" : "codex",
+        "resetsAt" : null,
+        "usedPercent" : null,
+        "window" : "weekly"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

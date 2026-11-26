@@ -1,0 +1,10 @@
+{
+  "command" : "budgets remove",
+  "ok" : true,
+  "result" : {
+    "budget" : null,
+    "changed" : true,
+    "route" : "openrouter"
+  },
+  "schema" : "visualizer-cli/1"
+}

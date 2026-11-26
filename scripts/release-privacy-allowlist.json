@@ -1,0 +1,232 @@
+{
+  "version": 1,
+  "reviewer": "release-review",
+  "reviewedAt": "2026-09-21",
+  "comment": "Reviewed false positives for `scripts/scan_release_privacy.py` run over the packaged Visualizer candidate bundle. Every entry is a rule firing on content that is REQUIRED to be there: the read-only query privacy vocabulary, third-party license/notice text that must be retained verbatim, published SHA-256 redistribution digests, and the verbatim upstream Phaser bundle. No entry suppresses a path, a credential, an account identifier or any value that came from a user, a machine or a session.",
+  "entries": [
+    {
+      "path": "Contents/Resources/BlobWorldWeb/vendor/PressStart2P-OFL.txt",
+      "rule": "personal_identifier_shape",
+      "matchSha256": "bb3b85c1bf8b3932",
+      "reason": "SIL Open Font License 1.1 header for Press Start 2P: the upstream project's contact address, part of the license text that must travel unmodified with the font.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/vendor/README.md",
+      "rule": "personal_identifier_shape",
+      "matchSha256": "ccef2d65217ee5c2",
+      "reason": "Upstream provenance note for the vendored assets: the copyright holder's contact address as it appears in the upstream Phaser project. Required to be retained with the redistribution; it is not a user's address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/vendor/README.md",
+      "rule": "raw_identifier",
+      "matchSha256": "cb401ed1f48bfc03",
+      "reason": "Published SHA-256 digest of a vendored third-party file, recorded so a reviewer can verify the redistribution byte-for-byte. A published hash, not an identifier of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/vendor/README.md",
+      "rule": "raw_identifier",
+      "matchSha256": "5014105038b61639",
+      "reason": "Published SHA-256 digest of a vendored third-party file, recorded so a reviewer can verify the redistribution byte-for-byte. A published hash, not an identifier of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/vendor/phaser-3.80.1.min.js",
+      "rule": "forbidden_value",
+      "matchSha256": "71205e4480342d97",
+      "reason": "Phaser 3.80.1 is redistributed verbatim under its MIT license (digest and notice in THIRD-PARTY-NOTICES.md). Its own minified source contains the `file://` scheme string. Not first-party content and not a path to anything on this machine.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "raw_identifier",
+      "matchSha256": "cb401ed1f48bfc03",
+      "reason": "Published SHA-256 digests of the vendored Phaser and Press Start 2P files plus their upstream source URLs, recorded for redistribution verification. Published hashes, not identifiers of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "personal_identifier_shape",
+      "matchSha256": "ccef2d65217ee5c2",
+      "reason": "Copyright/contact line reproduced verbatim from the upstream MIT and SIL OFL license texts, which require the notice to be retained. Not a user's address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "raw_identifier",
+      "matchSha256": "0edd6d1ade661cdf",
+      "reason": "Published SHA-256 digests of the vendored Phaser and Press Start 2P files plus their upstream source URLs, recorded for redistribution verification. Published hashes, not identifiers of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "raw_identifier",
+      "matchSha256": "5014105038b61639",
+      "reason": "Published SHA-256 digests of the vendored Phaser and Press Start 2P files plus their upstream source URLs, recorded for redistribution verification. Published hashes, not identifiers of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "personal_identifier_shape",
+      "matchSha256": "bb3b85c1bf8b3932",
+      "reason": "Copyright/contact line reproduced verbatim from the upstream MIT and SIL OFL license texts, which require the notice to be retained. Not a user's address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "raw_identifier",
+      "matchSha256": "dcc2d931b403a4df",
+      "reason": "Published SHA-256 digests of the vendored Phaser and Press Start 2P files plus their upstream source URLs, recorded for redistribution verification. Published hashes, not identifiers of a user, machine or session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-21"
+    },
+    {
+      "path": "Contents/MacOS/visualizer",
+      "rule": "personal_email",
+      "matchSha256": "202e379f8c00644d",
+      "reason": "Retina icon rendition file names (the 2x iconset names) compiled into the app executable since the shared theme kit icon; not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/MacOS/visualizer",
+      "rule": "personal_email",
+      "matchSha256": "141a1d0e90568ffe",
+      "reason": "Retina icon rendition file names (the 2x iconset names) compiled into the app executable since the shared theme kit icon; not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/MacOS/visualizer",
+      "rule": "personal_email",
+      "matchSha256": "067c072fe2d9f192",
+      "reason": "Retina icon rendition file names (the 2x iconset names) compiled into the app executable since the shared theme kit icon; not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/MacOS/visualizer",
+      "rule": "personal_email",
+      "matchSha256": "0b16b1a94710d7e5",
+      "reason": "Retina icon rendition file names (the 2x iconset names) compiled into the app executable since the shared theme kit icon; not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/MacOS/visualizer",
+      "rule": "personal_email",
+      "matchSha256": "44f007119c3614d6",
+      "reason": "Retina icon rendition file names (the 2x iconset names) compiled into the app executable since the shared theme kit icon; not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/THIRD-PARTY-NOTICES.md",
+      "rule": "raw_identifier",
+      "matchSha256": "7f3cdf9ae9308103",
+      "reason": "Published SHA-256 of the shared kit render of the Visualizer icon 1024 px master, recorded for provenance.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/scenes/BlobScene.js",
+      "rule": "credential_shape",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "The credential-prefix rule matches inside the Blob World simulation identifier template for background jobs (`?simulate=100` stress view); synthetic id, not a credential.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-29"
+    },
+    {
+      "path": "Contents/Resources/BlobWorldWeb/scenes/BlobScene.js",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "The credential-prefix rule matches inside the Blob World simulation identifier template for background jobs (`?simulate=100` stress view); synthetic id, not a credential.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-29"
+    },
+    {
+      "path": "Contents/Resources/index.html",
+      "rule": "credential_shape",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "The credential-prefix rule matches inside the word for the to-do list identifier in dashboard comments and class names; not a credential.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-29"
+    },
+    {
+      "path": "Contents/Resources/index.html",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "The credential-prefix rule matches inside the word for the to-do list identifier in dashboard comments and class names; not a credential.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-09-29"
+    },
+    {
+      "path": "Contents/Resources/ClaudeVisualizer_TicToolsTheme.bundle/Contents/Resources/PressStart2P-OFL.txt",
+      "rule": "personal_identifier_shape",
+      "matchSha256": "bb3b85c1bf8b3932",
+      "reason": "SIL Open Font License 1.1 header for Press Start 2P shipped by the vendored suite theme kit: upstream contact address, part of the license text.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "rule": "personal_email",
+      "matchSha256": "202e379f8c00644d",
+      "reason": "Compiled asset catalog rendition names for the app icon (retina density-suffixed icon file names), not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "rule": "personal_email",
+      "matchSha256": "141a1d0e90568ffe",
+      "reason": "Compiled asset catalog rendition names for the app icon (retina density-suffixed icon file names), not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "rule": "personal_email",
+      "matchSha256": "067c072fe2d9f192",
+      "reason": "Compiled asset catalog rendition names for the app icon (retina density-suffixed icon file names), not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "rule": "personal_email",
+      "matchSha256": "0b16b1a94710d7e5",
+      "reason": "Compiled asset catalog rendition names for the app icon (retina density-suffixed icon file names), not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/Assets.car",
+      "rule": "personal_email",
+      "matchSha256": "44f007119c3614d6",
+      "reason": "Compiled asset catalog rendition names for the app icon (retina density-suffixed icon file names), not an email address.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-04"
+    },
+    {
+      "path": "Contents/Resources/ClaudeVisualizer_ClaudeVisualizerCore.bundle/Contents/Info.plist",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "SwiftPM resource-bundle identifier visualizer.ClaudeVisualizerCore.resources (the Core module's en/fr localization tables since 1.3.48); the module name contains '.Claude', not a profile folder path.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-10-09"
+    }
+  ]
+}

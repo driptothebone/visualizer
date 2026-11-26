@@ -1,0 +1,22 @@
+{
+  "command" : "names models",
+  "ok" : true,
+  "result" : {
+    "models" : [
+      {
+        "host" : "lab-node.local",
+        "model" : "default",
+        "name" : "Lab model",
+        "priceSource" : "user",
+        "prices" : [
+          "0.5",
+          "1.5",
+          "",
+          ""
+        ],
+        "tokens" : 1200
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

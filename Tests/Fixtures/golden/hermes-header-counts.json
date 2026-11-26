@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "sessions": [
+    {
+      "id": "fixture-root-0",
+      "provider": "hermes",
+      "displayName": "Fixture 0",
+      "status": "working",
+      "operationalState": "working",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-1111111111111111111111111111111111111111111111111111111111111111",
+        "profileLabel": "Fixture 0",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-1",
+      "provider": "hermes",
+      "displayName": "Fixture 1",
+      "status": "working",
+      "operationalState": "working",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-2222222222222222222222222222222222222222222222222222222222222222",
+        "profileLabel": "Fixture 1",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-2",
+      "provider": "hermes",
+      "displayName": "Fixture 2",
+      "status": "working",
+      "operationalState": "working",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-3333333333333333333333333333333333333333333333333333333333333333",
+        "profileLabel": "Fixture 2",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-3",
+      "provider": "hermes",
+      "displayName": "Fixture 3",
+      "status": "working",
+      "operationalState": "working",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-4444444444444444444444444444444444444444444444444444444444444444",
+        "profileLabel": "Fixture 3",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-4",
+      "provider": "hermes",
+      "displayName": "Fixture 4",
+      "status": "available",
+      "operationalState": "free",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-5555555555555555555555555555555555555555555555555555555555555555",
+        "profileLabel": "Fixture 4",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-5",
+      "provider": "hermes",
+      "displayName": "Fixture 5",
+      "status": "available",
+      "operationalState": "free",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-6666666666666666666666666666666666666666666666666666666666666666",
+        "profileLabel": "Fixture 5",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-6",
+      "provider": "hermes",
+      "displayName": "Fixture 6",
+      "status": "available",
+      "operationalState": "free",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-7777777777777777777777777777777777777777777777777777777777777777",
+        "profileLabel": "Fixture 6",
+        "kind": "conversation",
+        "ordinal": 1
+      }
+    },
+    {
+      "id": "fixture-root-7",
+      "provider": "hermes",
+      "displayName": "Fixture 7",
+      "status": "available",
+      "operationalState": "agentsWorking",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-8888888888888888888888888888888888888888888888888888888888888888",
+        "profileLabel": "Fixture 7",
+        "kind": "conversation",
+        "ordinal": 1
+      },
+      "children": [
+        {
+          "id": "fixture-child",
+          "displayName": "Fixture helper",
+          "provider": "hermes",
+          "status": "working",
+          "operationalState": "working"
+        }
+      ]
+    },
+    {
+      "id": "fixture-root-8",
+      "provider": "hermes",
+      "displayName": "Fixture 0",
+      "status": "available",
+      "operationalState": "free",
+      "contextFraction": 0.25,
+      "contextUsed": 1000,
+      "contextLimit": 4000,
+      "hermesConversation": {
+        "profileID": "hermes-profile-1111111111111111111111111111111111111111111111111111111111111111",
+        "profileLabel": "Fixture 0",
+        "kind": "conversation",
+        "ordinal": 2
+      }
+    }
+  ]
+}

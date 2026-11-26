@@ -1,0 +1,36 @@
+.build/
+.swiftpm/
+# Linux only: the collector build resolves swift-crypto (pinned exactly in
+# Package.swift). A Mac resolves nothing and would delete a committed copy.
+/Package.resolved
+.DS_Store
+.agents/
+
+# Project-managed release output (also ignore .release-output/ in an enclosing checkout)
+.release-output/
+
+# Bounded release output and one incremental cache
+.bounded-output/
+.bounded-cache/
+
+# Release bytes are output artifacts: they belong outside the worktree, and a
+# stray DMG in the tree would be picked up as release material.
+*.dmg
+
+# Xcode
+**/xcuserdata/
+*.xcuserstate
+visualizer/build/
+DerivedData/
+# The plan's native non-installing compile check writes its derived data inside
+# the repo ($PWD/.xcode-compile-check), so the mandated gate can be run without
+# leaving the worktree dirty.
+.xcode-compile-check/
+
+# Local worktrees / nested checkouts — never part of the tree
+worktrees/
+.bounded-accesslog-test-*/
+
+# Python bytecode caches
+__pycache__/
+*.pyc

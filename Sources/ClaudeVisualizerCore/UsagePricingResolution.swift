@@ -1,0 +1,206 @@
+import Foundation
+import SQLite3
+
+/// Read-time enrichment of immutable source facts. Stored amounts always win;
+/// missing amounts use the current catalogue without rewriting source history,
+/// cursor revisions, imports, or their content digests.
+public enum UsagePricingResolution {
+    public enum Gap: String, CaseIterable, Sendable {
+        case modelMissing, routeMissing, aliasAmbiguous, noAPIEquivalent, rateMissing, tokensMissing, requestTierMissing
+
+        public var explanation: String {
+            switch self {
+            case .modelMissing: return "Model not recorded by the source"
+            case .routeMissing: return "Billing route not recorded by the source"
+            case .aliasAmbiguous: return "Historical model alias cannot be resolved for this day"
+            case .noAPIEquivalent: return "Local model has no API equivalent"
+            case .rateMissing: return "No verified price for this model on this route"
+            case .tokensMissing: return "No billable token breakdown recorded"
+            case .requestTierMissing: return "Per-request prompt size not recorded; pricing tier cannot be determined"
+            }
+        }
+        public var metric: String { "pricingGap_" + rawValue }
+    }
+
+    /// Only an explicitly imported owner mapping can resolve historical aliases.
+    /// Missing route evidence never proves a vendor bill.
+    public static func model(_ raw: String, provider: String, billing: BillingClass, day: String?, ownerMapping: OwnerHistoryMapping = .current) -> String {
+        ownerMapping.model(raw.trimmingCharacters(in: .whitespacesAndNewlines), provider: provider, billing: billing, day: day)
+    }
+
+    public static func estimate(provider: String, billing: BillingClass, model: String,
+                                counts: UsageLedgerCounts) -> UsageLedgerMoneyAmount? {
+        // A route is evidence, a vendor prefix is not. Gateway prices never
+        // borrow the underlying vendor's price; Hermes' reported amount wins.
+        guard billing != .unknown else { return nil }
+        var route = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
+        route = UsageBillingRoute(billingClass: billing, providerID: route.providerID, pricingLane: route.pricingLane)
+        guard let lane = UsageRouteMoney.pricingLane(route: route, model: model),
+              let row = PricingProvenance.currentEntry(provider: lane, model: model),
+              row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+              counts.inputTokens != nil, counts.outputTokens != nil else { return nil }
+        return UsageRouteMoney.estimate(route: route, model: model, counts: counts)
+    }
+
+    public static func gap(provider: String, billing: BillingClass, model: String,
+                           counts: UsageLedgerCounts) -> Gap {
+        if ["", "unknown", "unspecified"].contains(model.lowercased()) { return .modelMissing }
+        if billing == .unknown || provider == "unknown" { return .routeMissing }
+        if OwnerHistoryMapping.current.isAmbiguousAlias(model) { return .aliasAmbiguous }
+        if model.lowercased().contains("bonsai") && billing == .localSelfHosted { return .noAPIEquivalent }
+        if counts.inputTokens == nil || counts.outputTokens == nil ||
+            [counts.inputTokens, counts.outputTokens, counts.cacheReadTokens, counts.cacheWriteTokens]
+                .allSatisfy({ ($0 ?? 0) == 0 }) { return .tokensMissing }
+        let classified = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
+        let route = UsageBillingRoute(billingClass: billing, providerID: classified.providerID, pricingLane: classified.pricingLane)
+        if route.pricingLane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return .rateMissing }
+        if let lane = UsageRouteMoney.pricingLane(route: route, model: model),
+           let row = PricingProvenance.currentEntry(provider: lane, model: model),
+           row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+           UsageRouteMoney.requestTierMissing(row: row, counts: counts) { return .requestTierMissing }
+        return .rateMissing
+    }
+
+    public static let contextTierEstimateMetric = "pricingEstimate_contextTierUnknown"
+    public static let contextTierEstimateExplanation = "Published-base-rate API-equivalent estimate; per-request context tier unknown (not a bill)"
+
+    public struct APIEquivalent: Equatable, Sendable {
+        public let amount: UsageLedgerMoneyAmount
+        public let contextTierUnknown: Bool
+    }
+
+    /// Nominal comparison only. Exact known single-request tiers and the route
+    /// authority remain unchanged; this never relaxes the ingestion/spend helper.
+    public static func apiEquivalent(provider: String, billing: BillingClass, model: String,
+                                     counts: UsageLedgerCounts) -> APIEquivalent? {
+        if let amount = estimate(provider: provider, billing: billing, model: model, counts: counts) {
+            return APIEquivalent(amount: amount, contextTierUnknown: false)
+        }
+        guard gap(provider: provider, billing: billing, model: model, counts: counts) == .requestTierMissing else { return nil }
+        let classified = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
+        let route = UsageBillingRoute(billingClass: billing, providerID: classified.providerID, pricingLane: classified.pricingLane)
+        guard let amount = UsageRouteMoney.publishedBaseEstimate(route: route, model: model, counts: counts) else { return nil }
+        return APIEquivalent(amount: amount, contextTierUnknown: true)
+    }
+
+    // Self-hosted route/peer metadata only prices localSelfHosted facts, so
+    // only those pay for the hashed key callback and the metadata lookup.
+    // Subscription/API/unknown facts get the empty host / empty peer value
+    // directly. Nothing is cached: prices stay live preferences.
+    static let hostSQL = "CASE WHEN f.billing_class = 'localSelfHosted' THEN coalesce((SELECT m.value FROM ledger_metadata m WHERE m.key = vis_self_hosted_key(f.installation_id, coalesce(f.profile_id,''), coalesce(f.child_session_id,''), f.model)), '') ELSE '' END"
+    static let peerSQL = "CASE WHEN f.billing_class = 'localSelfHosted' THEN coalesce((SELECT m.value FROM ledger_metadata m WHERE m.key = vis_self_hosted_peer_key(f.installation_id, f.measurement_source, f.source_event_id)), '{}') ELSE '{}' END"
+    static let localProvenanceSQL = "coalesce(json_extract(\(peerSQL),'$.provenance'),vis_self_hosted_provenance(\(hostSQL), f.model))"
+    static let modelSQL = "coalesce(json_extract(\(peerSQL),'$.name'),vis_pricing_model(f.model, f.provider, f.billing_class, f.day_key, \(hostSQL)))"
+    static let selfHostedSQL = "coalesce(json_extract(\(peerSQL),'$.micros'),vis_self_hosted_price(\(hostSQL), f.model, f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens))"
+    static let userPriceSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'your price' THEN 1 ELSE 0 END"
+    /// A self-hosted fact (own configuration or imported peer provenance) whose
+    /// rates are blank. The resolver's numeric zero is a sentinel, never known $0.
+    static let noPriceLocalSQL = "(f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL)"
+    static let noPriceTokensSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND (\(gapSQL)) IS NOT NULL THEN coalesce(f.total_tokens,coalesce(f.input_tokens,0)+coalesce(f.output_tokens,0)+coalesce(f.cache_read_tokens,0)+coalesce(f.cache_write_tokens,0)) ELSE 0 END"
+    static let argumentsSQL = "f.provider, f.billing_class, \(modelSQL), f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens, f.api_call_count"
+    static let estimateSQL = "COALESCE(\(selfHostedSQL), vis_pricing_amount(\(argumentsSQL)))"
+    static let hasMoneySQL = "EXISTS (SELECT 1 FROM usage_money pm WHERE pm.fact_id = f.fact_id)"
+    static let gapSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL THEN 'noAPIEquivalent' WHEN \(hasMoneySQL) OR \(estimateSQL) IS NOT NULL THEN NULL ELSE vis_pricing_gap(\(argumentsSQL)) END"
+    static let equivalentSQL = "COALESCE(\(selfHostedSQL), vis_pricing_equivalent(\(argumentsSQL)))"
+    // A source amount, including zero or unknown-semantics money, prevents a
+    // second synthetic amount for the same fact. Known money is chosen once.
+    static let apiPriceSQL = "COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.estimatedAPI)), \(moneySQL(.subscriptionAPIEquivalent)), CASE WHEN NOT \(hasMoneySQL) THEN \(equivalentSQL) END, 0)"
+    static let contextTierEstimateSQL = "CASE WHEN NOT \(hasMoneySQL) AND \(equivalentSQL) IS NOT NULL AND \(gapSQL) = 'requestTierMissing' THEN 1 ELSE 0 END"
+    /// Pay-per-use spend of one fact: its actual API amount, else its
+    /// estimated API amount, for `meteredAPI` facts only; and the estimated
+    /// share of it. Usage history sums both per group.
+    static let payPerUseSQL = "CASE WHEN f.billing_class = '\(BillingClass.meteredAPI.rawValue)' THEN COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
+    static let payPerUseEstimatedSQL = "CASE WHEN f.billing_class = '\(BillingClass.meteredAPI.rawValue)' AND \(moneySQL(.actualAPI)) IS NULL "
+        + "THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
+
+    /// The fact's stored amount of one money kind (NULL when it has none).
+    static func storedMoneySQL(_ kind: MoneyKind) -> String {
+        "(SELECT m.amount_micro_usd FROM usage_money m WHERE m.fact_id = f.fact_id AND m.kind = '\(kind.rawValue)')"
+    }
+
+    static func moneySQL(_ kind: MoneyKind) -> String {
+        let source = storedMoneySQL(kind)
+        let stored = kind == .subscriptionAPIEquivalent ? "CASE WHEN f.billing_class = 'localSelfHosted' THEN COALESCE(\(selfHostedSQL), \(source)) ELSE \(source) END" : source
+        let eligible: String
+        switch kind {
+        case .estimatedAPI: eligible = "f.billing_class = 'meteredAPI'"
+        case .subscriptionAPIEquivalent: eligible = "f.billing_class IN ('subscriptionIncluded', 'localSelfHosted')"
+        default: return stored
+        }
+        return "COALESCE(\(stored), CASE WHEN NOT \(hasMoneySQL) AND \(eligible) THEN \(estimateSQL) END)"
+    }
+
+    /// Connection-local deterministic functions; no writes, files or network.
+    static func register(on database: OpaquePointer, defaults: UserDefaults = .standard) throws {
+        // Preferences are read on each query: a save does not require re-ingestion.
+        let flags = SQLITE_UTF8
+        let keyResult = sqlite3_create_function_v2(database, "vis_self_hosted_key", 4, flags, nil, { context, _, args in
+            guard let args else { return }
+            let key = SelfHostedModels.routeKey(installation: UsagePricingResolution.string(args[0]), profile: UsagePricingResolution.string(args[1]), session: UsagePricingResolution.string(args[2]), model: UsagePricingResolution.string(args[3]))
+            key.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }, nil, nil, nil)
+        let peerKeyResult = sqlite3_create_function_v2(database, "vis_self_hosted_peer_key", 3, flags, nil, { context, _, args in
+            guard let args else { return }
+            let key = SelfHostedModels.peerKey(installation: UsagePricingResolution.string(args[0]), source: UsagePricingResolution.string(args[1]), event: UsagePricingResolution.string(args[2]))
+            key.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }, nil, nil, nil)
+        let localResult = sqlite3_create_function_v2(database, "vis_self_hosted_price", 7, flags, Unmanaged.passRetained(defaults).toOpaque(), { context, _, args in
+            guard let args, let config = SelfHostedModels.configuration(host: UsagePricingResolution.string(args[0]), model: UsagePricingResolution.string(args[1]), defaults: Unmanaged<UserDefaults>.fromOpaque(sqlite3_user_data(context)).takeUnretainedValue()) else { sqlite3_result_null(context); return }
+            func number(_ i: Int) -> Int64? { sqlite3_value_type(args[i]) == SQLITE_NULL ? nil : sqlite3_value_int64(args[i]) }
+            let counts = UsageLedgerCounts(totalTokens: number(2), inputTokens: number(3), cacheReadTokens: number(5), cacheWriteTokens: number(6), outputTokens: number(4))
+            sqlite3_result_int64(context, SelfHostedModels.resolve(detectedModel: UsagePricingResolution.string(args[1]), configuration: config, counts: counts).micros)
+        }, nil, nil, { pointer in if let pointer { Unmanaged<UserDefaults>.fromOpaque(pointer).release() } })
+        let provenanceResult = sqlite3_create_function_v2(database, "vis_self_hosted_provenance", 2, flags, Unmanaged.passRetained(defaults).toOpaque(), { context, _, args in
+            guard let args else { return }
+            let config = SelfHostedModels.configuration(host: UsagePricingResolution.string(args[0]), model: UsagePricingResolution.string(args[1]), defaults: Unmanaged<UserDefaults>.fromOpaque(sqlite3_user_data(context)).takeUnretainedValue())
+            let value = SelfHostedModels.resolve(detectedModel: UsagePricingResolution.string(args[1]), configuration: config, counts: .init()).provenance
+            value.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }, nil, nil, { pointer in if let pointer { Unmanaged<UserDefaults>.fromOpaque(pointer).release() } })
+        let modelResult = sqlite3_create_function_v2(database, "vis_pricing_model", 5, flags, Unmanaged.passRetained(defaults).toOpaque(), { context, _, args in
+            guard let args else { return }
+            let host = UsagePricingResolution.string(args[4])
+            let raw = UsagePricingResolution.string(args[0])
+            let configuration = UsagePricingResolution.string(args[2]) == BillingClass.localSelfHosted.rawValue ? SelfHostedModels.configuration(host: host, model: raw, defaults: Unmanaged<UserDefaults>.fromOpaque(sqlite3_user_data(context)).takeUnretainedValue()) : nil
+            let result = configuration?.name ?? UsagePricingResolution.model(raw, provider: UsagePricingResolution.string(args[1]),
+                               billing: BillingClass(rawValue: UsagePricingResolution.string(args[2])) ?? .unknown,
+                               day: sqlite3_value_type(args[3]) == SQLITE_NULL ? nil : UsagePricingResolution.string(args[3]))
+            result.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }, nil, nil, { pointer in if let pointer { Unmanaged<UserDefaults>.fromOpaque(pointer).release() } })
+        let amountResult = sqlite3_create_function_v2(database, "vis_pricing_amount", 9, flags, nil, { context, _, args in
+            guard let args else { return }
+            let counts = UsagePricingResolution.counts(args)
+            if let amount = UsagePricingResolution.estimate(provider: UsagePricingResolution.string(args[0]), billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
+                                     model: UsagePricingResolution.string(args[2]), counts: counts) {
+                sqlite3_result_int64(context, amount.amount.value)
+            } else { sqlite3_result_null(context) }
+        }, nil, nil, nil)
+        let equivalentResult = sqlite3_create_function_v2(database, "vis_pricing_equivalent", 9, flags, nil, { context, _, args in
+            guard let args else { return }
+            if let projection = UsagePricingResolution.apiEquivalent(provider: UsagePricingResolution.string(args[0]),
+                billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
+                model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args)) {
+                sqlite3_result_int64(context, projection.amount.amount.value)
+            } else { sqlite3_result_null(context) }
+        }, nil, nil, nil)
+        let gapResult = sqlite3_create_function_v2(database, "vis_pricing_gap", 9, flags, nil, { context, _, args in
+            guard let args else { return }
+            let result = UsagePricingResolution.gap(provider: UsagePricingResolution.string(args[0]), billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
+                             model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args)).rawValue
+            result.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
+        }, nil, nil, nil)
+        guard [keyResult, peerKeyResult, localResult, provenanceResult, modelResult, amountResult, equivalentResult, gapResult].allSatisfy({ $0 == SQLITE_OK }) else {
+            throw UsageLedgerError.invalidArgument("could not register pricing resolution")
+        }
+    }
+
+    private static func string(_ value: OpaquePointer?) -> String {
+        sqlite3_value_text(value).map { String(cString: $0) } ?? ""
+    }
+    private static func counts(_ args: UnsafeMutablePointer<OpaquePointer?>) -> UsageLedgerCounts {
+        func number(_ index: Int) -> Int64? {
+            sqlite3_value_type(args[index]) == SQLITE_NULL ? nil : sqlite3_value_int64(args[index])
+        }
+        return .init(totalTokens: number(3), inputTokens: number(4), cacheReadTokens: number(6), cacheWriteTokens: number(7),
+                     outputTokens: number(5), apiCallCount: number(8))
+    }
+}

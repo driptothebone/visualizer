@@ -1,0 +1,14 @@
+{
+  "command" : "backups list",
+  "ok" : true,
+  "result" : {
+    "backups" : [
+      {
+        "createdAt" : "2026-09-21T14:13:20Z",
+        "id" : "2026-09-21T18-13-20Z",
+        "sizeBytes" : 1048576
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

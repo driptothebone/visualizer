@@ -1,0 +1,10 @@
+{
+  "command" : "peer address",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "lanAddress" : "",
+    "tailscaleAddress" : "100.101.102.103"
+  },
+  "schema" : "visualizer-cli/1"
+}

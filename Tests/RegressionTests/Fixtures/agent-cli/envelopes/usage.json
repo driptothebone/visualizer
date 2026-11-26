@@ -1,0 +1,17 @@
+{
+  "command" : "usage",
+  "ok" : true,
+  "result" : {
+    "document" : {
+      "generatedAt" : "2026-09-21T18:13:20Z",
+      "groups" : [
+        {
+          "model" : "Fable 5",
+          "totalTokens" : 1200
+        }
+      ],
+      "outcome" : "ok"
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

@@ -1,0 +1,22 @@
+{
+  "weekId" : "2026-W15",
+  "weekStart" : 797104800,
+  "totalTokens" : 640000,
+  "totalActiveTime" : 2400,
+  "totalCost" : 19.2,
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 10000,
+  "totalCacheRead" : 250000,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {
+    "Bash" : 5
+  },
+  "sessionSummaries" : [],
+  "previousWeekTokens" : 0,
+  "previousWeekActiveTime" : 0,
+  "previousWeekCost" : 0,
+  "previousWeekStart" : 796975200
+}

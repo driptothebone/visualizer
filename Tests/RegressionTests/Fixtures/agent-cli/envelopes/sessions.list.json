@@ -1,0 +1,41 @@
+{
+  "command" : "sessions",
+  "ok" : true,
+  "result" : {
+    "counts" : {
+      "available" : 1,
+      "total" : 2,
+      "working" : 1
+    },
+    "note" : null,
+    "observedAt" : "2026-09-21T14:13:20Z",
+    "sessions" : [
+      {
+        "agents" : 2,
+        "contextPercent" : 37.5,
+        "harness" : "claude",
+        "id" : "a1b2c3d4",
+        "lastActiveAt" : "2026-09-21T14:13:20Z",
+        "machine" : "this-mac",
+        "model" : "Fable 5",
+        "project" : "visualizer",
+        "startedAt" : "2026-09-21T13:13:20Z",
+        "state" : "working"
+      },
+      {
+        "agents" : 0,
+        "contextPercent" : null,
+        "harness" : "codex",
+        "id" : "e5f6a7b8",
+        "lastActiveAt" : null,
+        "machine" : "studio",
+        "model" : null,
+        "project" : "website",
+        "startedAt" : null,
+        "state" : "available"
+      }
+    ],
+    "unavailableReason" : null
+  },
+  "schema" : "visualizer-cli/1"
+}

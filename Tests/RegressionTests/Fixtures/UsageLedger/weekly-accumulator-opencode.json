@@ -1,0 +1,19 @@
+{
+  "weekStart" : 795330000,
+  "closedTokens" : 420000,
+  "closedActiveTime" : 1800,
+  "closedCost" : 3.75,
+  "closedSessionIds" : [
+    "opencode-1"
+  ],
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 0,
+  "totalCacheRead" : 0,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {
+    "Bash" : 4
+  }
+}

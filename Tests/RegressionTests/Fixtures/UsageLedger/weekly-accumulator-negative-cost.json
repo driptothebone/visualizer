@@ -1,0 +1,15 @@
+{
+  "weekStart" : 795330000,
+  "closedTokens" : 10000,
+  "closedActiveTime" : 60,
+  "closedCost" : -1.5,
+  "closedSessionIds" : [],
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 0,
+  "totalCacheRead" : 0,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {}
+}

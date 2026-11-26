@@ -1,0 +1,183 @@
+{
+  "about": "Output of the code before P6 (97b8fb3) for a Mac peer: the golden document projected without a platform, the Blob feed and the web dashboard peer machine. Ids are replaced by position.",
+  "blobFeed": [
+    {
+      "activeTools": [],
+      "backgroundTasks": [],
+      "children": [],
+      "displayName": "Hermes session",
+      "id": "id-0",
+      "machine": "Other Mac",
+      "provider": "hermes",
+      "remote": true,
+      "status": "working"
+    },
+    {
+      "activeTools": [],
+      "backgroundTasks": [],
+      "children": [],
+      "displayName": "OpenCode session",
+      "id": "id-1",
+      "machine": "Other Mac",
+      "provider": "opencode",
+      "remote": true,
+      "status": "available"
+    }
+  ],
+  "dashboardPeerMachine": {
+    "name": "Other Mac",
+    "state": {
+      "balances": {},
+      "capacity": {},
+      "counts": {
+        "active": 1,
+        "available": 1,
+        "dead": 0,
+        "total": 2
+      },
+      "generatedAt": "2026-11-12T08:00:00Z",
+      "machineName": "Other Mac",
+      "providerCounts": {
+        "hermes": {
+          "active": 1,
+          "available": 0,
+          "dead": 0,
+          "total": 1
+        },
+        "opencode": {
+          "active": 0,
+          "available": 1,
+          "dead": 0,
+          "total": 1
+        }
+      },
+      "quotaHistory": [],
+      "rateLimits": {},
+      "schemaVersion": 2,
+      "sessions": [
+        {
+          "activeTools": [],
+          "backendProvider": "fixture-backend-beta",
+          "children": [],
+          "contextLimit": 200000,
+          "contextUsed": 50000,
+          "costs": {},
+          "displayName": "Hermes session",
+          "goalActive": false,
+          "id": "id-0",
+          "model": "fixture-model-alpha",
+          "operationalState": "working",
+          "provider": "hermes",
+          "remote": false,
+          "role": "session",
+          "status": "working",
+          "timestamps": {
+            "lastActiveAt": "2026-11-12T07:59:00Z",
+            "startedAt": "2026-11-12T07:30:00Z"
+          },
+          "tokens": {
+            "total": 1200
+          },
+          "toolCounts": {}
+        },
+        {
+          "activeTools": [],
+          "children": [],
+          "costs": {},
+          "displayName": "OpenCode session",
+          "goalActive": false,
+          "id": "id-1",
+          "model": "fixture-model-gamma",
+          "operationalState": "unknown",
+          "provider": "opencode",
+          "remote": false,
+          "role": "session",
+          "status": "available",
+          "timestamps": {},
+          "tokens": {},
+          "toolCounts": {}
+        }
+      ],
+      "updatedAt": "2026-11-12T08:00:00Z",
+      "weekly": {}
+    },
+    "status": "live"
+  },
+  "projection": {
+    "balances": {},
+    "capacity": {},
+    "counts": {
+      "active": 1,
+      "available": 1,
+      "dead": 0,
+      "total": 2
+    },
+    "generatedAt": "2026-11-12T08:00:00Z",
+    "machineName": "Other Mac",
+    "providerCounts": {
+      "hermes": {
+        "active": 1,
+        "available": 0,
+        "dead": 0,
+        "total": 1
+      },
+      "opencode": {
+        "active": 0,
+        "available": 1,
+        "dead": 0,
+        "total": 1
+      }
+    },
+    "quotaHistory": [],
+    "rateLimits": {},
+    "schemaVersion": 2,
+    "sessions": [
+      {
+        "activeTools": [],
+        "backendProvider": "fixture-backend-beta",
+        "backgroundTasks": [],
+        "children": [],
+        "contextLimit": 200000,
+        "contextUsed": 50000,
+        "costs": {},
+        "displayName": "Hermes session",
+        "goalActive": false,
+        "id": "id-0",
+        "model": "fixture-model-alpha",
+        "operationalState": "working",
+        "provider": "hermes",
+        "remote": false,
+        "role": "session",
+        "status": "working",
+        "timestamps": {
+          "lastActiveAt": "2026-11-12T07:59:00Z",
+          "startedAt": "2026-11-12T07:30:00Z"
+        },
+        "tokens": {
+          "total": 1200
+        },
+        "toolCounts": {}
+      },
+      {
+        "activeTools": [],
+        "backgroundTasks": [],
+        "children": [],
+        "costs": {},
+        "displayName": "OpenCode session",
+        "goalActive": false,
+        "id": "id-1",
+        "model": "fixture-model-gamma",
+        "operationalState": "unknown",
+        "provider": "opencode",
+        "remote": false,
+        "role": "session",
+        "status": "available",
+        "timestamps": {},
+        "tokens": {},
+        "toolCounts": {}
+      }
+    ],
+    "updatedAt": "2026-11-12T08:00:00Z",
+    "weekly": {}
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "command" : "keys list",
+  "ok" : true,
+  "result" : {
+    "keys" : [
+      {
+        "createdAt" : "2026-09-21T14:13:20Z",
+        "expiresAt" : null,
+        "lastListener" : "dashboard",
+        "lastNetwork" : "tailscale",
+        "lastUsedAt" : "2026-09-21T14:14:20Z",
+        "name" : "phone",
+        "origin" : "generated",
+        "revokedAt" : null,
+        "scopes" : [
+          "dashboard"
+        ],
+        "state" : "active"
+      },
+      {
+        "createdAt" : "2026-09-21T14:13:20Z",
+        "expiresAt" : null,
+        "lastListener" : null,
+        "lastNetwork" : null,
+        "lastUsedAt" : null,
+        "name" : "legacy-shared-token",
+        "origin" : "legacy",
+        "revokedAt" : null,
+        "scopes" : [
+          "peer"
+        ],
+        "state" : "active"
+      }
+    ],
+    "recoveryNote" : null,
+    "requireKeyOnThisMac" : false
+  },
+  "schema" : "visualizer-cli/1"
+}

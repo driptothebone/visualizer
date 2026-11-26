@@ -1,0 +1,8 @@
+{"timestamp":"2026-09-22T10:00:00.000Z","type":"session_meta","payload":{"id":"00000000-0000-4000-8000-0000000c0001","cwd":"/work/gamma-project","timestamp":"2026-09-22T10:00:00.000Z","model":"gpt-5.5"}}
+{"timestamp":"2026-09-22T10:00:01.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-1","model_context_window":258400}}
+{"timestamp":"2026-09-22T10:00:02.000Z","type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400,"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":200,"total_tokens":1200},"last_token_usage":{"input_tokens":900,"cached_input_tokens":700,"output_tokens":50}}}}
+{"timestamp":"2026-09-22T10:00:03.000Z","type":"event_msg","payload":{"type":"exec_command_begin","command":["zsh","-lc","swift build"]}}
+{"timestamp":"2026-09-22T10:00:04.000Z","type":"event_msg","payload":{"type":"collab_agent_spawn_end","new_thread_id":"agent-1","new_agent_nickname":"Scout","new_agent_role":"explorer","prompt":"Inspect parser activity state","model":"gpt-5.5"}}
+not-json
+{"timestamp":"2026-09-22T10:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn-1","reason":"interrupted"}}
+{"timestamp":"2026-09-22T10:25:00.000Z","type":"event_msg","payload":{"type":"token_count","info":{"model_context_window":258400,"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"output_tokens":200,"total_tokens":1200},"last_token_usage":{"input_tokens":900,"cached_input_tokens":700,"output_tokens":50}},"rate_limits":{"limit_id":"codex","primary":{"used_percent":42.0,"window_minutes":300,"resets_at":1790078400},"secondary":{"used_percent":17.0,"window_minutes":10080,"resets_at":1790553600}}}}

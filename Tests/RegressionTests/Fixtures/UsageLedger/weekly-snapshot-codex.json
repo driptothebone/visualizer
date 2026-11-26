@@ -1,0 +1,43 @@
+{
+  "weekId" : "2026-W15",
+  "weekStart" : 797148000,
+  "totalTokens" : 880000,
+  "totalActiveTime" : 3600,
+  "totalCost" : 26.4,
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 1,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 20000,
+  "totalCacheRead" : 500000,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {
+    "Bash" : 9
+  },
+  "sessionSummaries" : [
+    {
+      "id" : "codex-session-day",
+      "displayName" : "synthetic-codex-day",
+      "startedAt" : 797148000,
+      "finishedAt" : 797151000,
+      "tokens" : 300000,
+      "cost" : 9.5,
+      "activeTime" : 1800,
+      "cacheCreation" : 8000,
+      "cacheRead" : 150000,
+      "inputTokens" : 200000,
+      "hookBlocks" : 0,
+      "compactions" : 0,
+      "toolCounts" : {
+        "Bash" : 3
+      },
+      "turnCount" : 4,
+      "peakContextUsed" : 60000,
+      "peakContextTotal" : 400000
+    }
+  ],
+  "previousWeekTokens" : 0,
+  "previousWeekActiveTime" : 0,
+  "previousWeekCost" : 0,
+  "previousWeekStart" : 797061600
+}

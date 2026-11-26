@@ -1,0 +1,9 @@
+{
+  "command" : "dashboard open",
+  "ok" : true,
+  "result" : {
+    "opened" : true,
+    "url" : "http://127.0.0.1:8077/"
+  },
+  "schema" : "visualizer-cli/1"
+}

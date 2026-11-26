@@ -1,0 +1,71 @@
+{
+  "weekStart" : 795330000,
+  "closedTokens" : 1200000,
+  "closedActiveTime" : 5400,
+  "closedCost" : 12.5,
+  "closedSessionIds" : [
+    "session-day",
+    "session-cross"
+  ],
+  "totalSessionCount" : 2,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 3,
+  "totalCacheCreation" : 40000,
+  "totalCacheRead" : 300000,
+  "totalCompactions" : 1,
+  "toolCountsAggregate" : {
+    "Bash" : 7,
+    "Read" : 5
+  },
+  "closedToolCounts" : {
+    "Bash" : 7,
+    "Read" : 5
+  },
+  "closedSessionSummaries" : [
+    {
+      "id" : "session-day",
+      "displayName" : "synthetic-single-day",
+      "startedAt" : 795445200,
+      "finishedAt" : 795447600,
+      "tokens" : 150000,
+      "cost" : 1.25,
+      "activeTime" : 2400,
+      "cacheCreation" : 5000,
+      "cacheRead" : 40000,
+      "inputTokens" : 100000,
+      "hookBlocks" : 0,
+      "compactions" : 0,
+      "toolCounts" : {
+        "Bash" : 2
+      },
+      "turnCount" : 3,
+      "peakContextUsed" : 50000,
+      "peakContextTotal" : 200000
+    },
+    {
+      "id" : "session-cross",
+      "displayName" : "synthetic-cross-day",
+      "startedAt" : 795578400,
+      "finishedAt" : 795592800,
+      "tokens" : 250000,
+      "cost" : 2.5,
+      "activeTime" : 3600,
+      "cacheCreation" : 9000,
+      "cacheRead" : 60000,
+      "inputTokens" : 180000,
+      "hookBlocks" : 0,
+      "compactions" : 0,
+      "toolCounts" : {
+        "Read" : 4
+      },
+      "turnCount" : 5,
+      "peakContextUsed" : 70000,
+      "peakContextTotal" : 200000
+    }
+  ],
+  "previousWeekTokens" : 900000,
+  "previousWeekActiveTime" : 3600,
+  "previousWeekCost" : 9,
+  "previousWeekStart" : 794725200
+}

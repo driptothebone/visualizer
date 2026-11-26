@@ -1,0 +1,14 @@
+{
+  "command" : "cli remove",
+  "ok" : true,
+  "result" : {
+    "change" : "removed",
+    "message" : "Removed ~/.local/bin/visualizer. Reinstall brings it back.",
+    "onPath" : false,
+    "otherCopy" : null,
+    "path" : "~/.local/bin/visualizer",
+    "removedByUser" : true,
+    "state" : "missing"
+  },
+  "schema" : "visualizer-cli/1"
+}

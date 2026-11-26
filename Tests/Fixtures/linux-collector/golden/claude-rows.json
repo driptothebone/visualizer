@@ -1,0 +1,114 @@
+{
+  "sessions" : [
+    {
+      "children" : [
+        {
+          "children" : [
+
+          ],
+          "costs" : {
+            "totalUSD" : 0.011
+          },
+          "displayName" : "Agent 1",
+          "id" : "scout01",
+          "model" : "claude-sonnet-5",
+          "operationalState" : "dead",
+          "provider" : "claude",
+          "role" : "general-purpose",
+          "status" : "dead",
+          "timestamps" : {
+            "endedAt" : "2026-09-21T00:00:07Z",
+            "lastActiveAt" : "2026-09-21T00:00:07Z",
+            "startedAt" : "2026-09-20T23:59:50Z"
+          },
+          "tokens" : {
+            "total" : 41733
+          }
+        },
+        {
+          "children" : [
+
+          ],
+          "contextFraction" : 0,
+          "contextLimit" : 1000000,
+          "contextUsed" : 130,
+          "costs" : {
+            "totalUSD" : 0.0007
+          },
+          "displayName" : "Headless agent 1",
+          "id" : "a1b2c3d4-0000-4000-8000-00000000000c",
+          "model" : "claude-opus-4-6",
+          "operationalState" : "free",
+          "provider" : "claude",
+          "role" : "process",
+          "status" : "available",
+          "timestamps" : {
+            "lastActiveAt" : "2026-09-22T10:06:00Z",
+            "startedAt" : "2026-09-22T10:05:00Z"
+          },
+          "tokens" : {
+            "total" : 135
+          }
+        },
+        {
+          "children" : [
+
+          ],
+          "displayName" : "SDK agent 1",
+          "id" : "a1b2c3d4-0000-4000-8000-00000000000f",
+          "operationalState" : "working",
+          "provider" : "claude",
+          "role" : "process",
+          "status" : "working",
+          "timestamps" : {
+            "currentTaskStartedAt" : "2026-09-22T10:20:00Z",
+            "lastActiveAt" : "2026-09-22T10:30:00Z",
+            "startedAt" : "2026-09-22T10:20:00Z"
+          }
+        }
+      ],
+      "contextFraction" : 0.2,
+      "contextLimit" : 1000000,
+      "contextUsed" : 200020,
+      "costs" : {
+        "totalUSD" : 0.0709,
+        "weeklyUSD" : 0.0807
+      },
+      "displayName" : "alpha-project",
+      "id" : "a1b2c3d4-0000-4000-8000-00000000000a",
+      "model" : "claude-opus-5-5",
+      "operationalState" : "agentsWorking",
+      "provider" : "claude",
+      "role" : "session",
+      "status" : "available",
+      "timestamps" : {
+        "lastActiveAt" : "2026-09-22T10:00:13Z",
+        "startedAt" : "2026-09-22T09:59:00Z"
+      },
+      "tokens" : {
+        "total" : 301420,
+        "weekly" : 341908
+      }
+    },
+    {
+      "children" : [
+
+      ],
+      "contextUsed" : 40,
+      "displayName" : "beta-project",
+      "id" : "a1b2c3d4-0000-4000-8000-00000000000b",
+      "operationalState" : "free",
+      "provider" : "claude",
+      "role" : "session",
+      "status" : "available",
+      "timestamps" : {
+        "lastActiveAt" : "2026-09-22T10:01:05Z",
+        "startedAt" : "2026-09-22T10:00:30Z"
+      },
+      "tokens" : {
+        "total" : 52,
+        "weekly" : 52
+      }
+    }
+  ]
+}

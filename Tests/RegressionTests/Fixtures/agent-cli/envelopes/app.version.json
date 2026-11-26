@@ -1,0 +1,14 @@
+{
+  "command" : "version",
+  "ok" : true,
+  "result" : {
+    "app" : {
+      "build" : "126",
+      "bundleIdentifier" : "com.driptothebone.visualizer",
+      "version" : "1.3.48"
+    },
+    "appRunning" : true,
+    "cli" : "dev (source checkout)"
+  },
+  "schema" : "visualizer-cli/1"
+}

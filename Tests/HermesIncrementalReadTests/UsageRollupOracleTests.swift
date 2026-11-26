@@ -1,0 +1,647 @@
+import Foundation
+import SQLite3
+import XCTest
+@_spi(LedgerOracle) @testable import ClaudeVisualizerCore
+import VisualizerTestSupport
+
+/// #177 C2: persistent day rollups. Every read on rollups must equal the
+/// pre-C1 engine (`onLegacyEngine`) field by field, through writes of every
+/// kind, settings-only edits, a bounded resumable first build and injected
+/// faults; and the work and keys must stay scoped to what changed.
+final class UsageRollupOracleTests: XCTestCase {
+    typealias Fixture = UsageLiftFoldFixture
+    typealias Control = UsageLedgerRollupControl
+
+    // MARK: - Harness
+
+    /// Runs `body` with the fixture's settings suite, its clock and `budget`.
+    static func within<T>(_ fixture: Fixture, budget: Control.Budget = .standard, _ body: () throws -> T) rethrows -> T {
+        try Control.$settings.withValue(Control.Settings(fixture.defaults.defaults)) {
+            try Control.$now.withValue(Fixture.now) {
+                try Control.$budget.withValue(budget) { try body() }
+            }
+        }
+    }
+
+    static func setProjects(_ fixture: Fixture, assignments: [String: String], groups: [String: [String]]) throws {
+        fixture.defaults.defaults.set(UsageProjectAssignments.text(assignments), forKey: UsageProjectAssignments.defaultsKey)
+        fixture.defaults.defaults.set(try JSONEncoder().encode(groups), forKey: UsageProjectPreferences.groupsKey)
+    }
+
+    /// Builds every pending closed day.
+    static func buildAll(_ fixture: Fixture) throws {
+        try within(fixture, budget: .init(days: 10_000, milliseconds: 1e9)) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            _ = try store.maintainRollups(now: Fixture.now)
+        }
+    }
+
+    struct Shape: CustomStringConvertible {
+        var filter: UsageLedgerFilter
+        var grouping: [UsageLedgerGrouping]
+        var limit: Int
+        var description: String { "filter=\(filter) grouping=\(grouping.map(\.rawValue)) limit=\(limit)" }
+    }
+
+    /// Random query shapes over the fixture: every grouping the engine has
+    /// (hour included), day, week and composed windows, project and session
+    /// filters, allocation, mixed-only, explicit maps.
+    static func randomShape(_ random: inout Fixture.Random, _ fixture: Fixture) -> Shape {
+        let days = fixture.days
+        var sources = Fixture.sources
+        if random.chance(20) { sources = Array(sources.shuffledDeterministically(&random).prefix(random.int(1...4))) }
+        var filter: UsageLedgerFilter
+        var grains: [UsageLedgerGrouping] = []
+        switch random.int(0...4) {
+        case 0, 1, 2:
+            var from = random.pick(days), to = random.pick(days)
+            if from > to { swap(&from, &to) }
+            if random.chance(8) { from = AccountingCalendar.dayKey(days[0], shiftedByDays: -random.int(1...30))! }
+            filter = UsageLedgerFilter(grain: .day, periodFrom: from, periodTo: to, measurementSources: sources)
+            grains = [.day, .hour]
+        case 3:
+            let all = fixture.weeks + days.map { AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: $0)!) }
+            var from = random.pick(all), to = random.pick(all)
+            if from > to { swap(&from, &to) }
+            filter = UsageLedgerFilter(grain: .week, periodFrom: from, periodTo: to, measurementSources: sources)
+            grains = [.week]
+        default:
+            let base = UsageLedgerFilter(measurementSources: sources)
+            let month = String(random.pick(days).prefix(7))
+            filter = UsageLedgerWeekComposition.filter(weeks: UsageLedgerWeekComposition.weeks(forMonthKey: month), base: base)!
+            let monthDays = AccountingCalendar.dayKeys(ofMonthKey: month)!
+            filter.periodFrom = monthDays.first; filter.periodTo = monthDays.last
+            grains = [.week]
+        }
+        if random.chance(12) { filter.installationID = random.pick([Fixture.local, Fixture.peer]) }
+        if random.chance(12) { filter.harness = random.pick([Fixture.profileTool, Fixture.transcriptTool, Fixture.rolloutTool, Fixture.messageTool]) }
+        if random.chance(10) { filter.profileID = random.pick(Fixture.profiles + ["repo-r"]) }
+        if random.chance(25) { filter.projectID = random.pick(["repo-r", "repo-s", "Repo-R", "group-g", "group-h", "repo-t", "no-project:"]) }
+        if random.chance(20) { filter.projectAssignments = Fixture.assignments; filter.projectGroups = Fixture.groups }
+        if random.chance(5) { filter.projectAssignments = [:]; filter.projectGroups = [:] }
+        if random.chance(15) { filter.projectMemberBreakdown = true }
+        if random.chance(10) { filter.projectMixedOnly = true }
+        if random.chance(8) { filter.parentSessionID = "s-\(random.int(0...40))" }
+        if random.chance(8) { filter.childSessionID = "s-\(random.int(0...40))" + (random.chance(50) ? "" : "-c\(random.int(0...3))") }
+        if random.chance(8) { filter.provider = random.pick(["xai", "openai-codex", "anthropic", "self-hosted", "unknown"]) }
+        if random.chance(8) { filter.model = random.pick(["Fixture local", "Peer local", "grok-4.3", "unknown", "default", "unspecified"]) }
+        if random.chance(15) { filter.billingClass = random.pick(BillingClass.allCases) }
+        if random.chance(6) { filter.quality = random.pick([MeasurementQuality.exactSourceRecorded, .estimated, .lowerBound]) }
+        var dimensions: [UsageLedgerGrouping] = [.machine, .installation, .harness, .profile, .project, .parentSession,
+                                                 .childSession, .provider, .model, .billingClass, .quality] + grains
+        dimensions = dimensions.shuffledDeterministically(&random)
+        return Shape(filter: filter, grouping: Array(dimensions.prefix(random.int(0...4))), limit: random.pick([1, 3, 50, 5_000]))
+    }
+
+    /// Describes the first difference between two results.
+    static func difference(_ new: OracleOutcome<UsageLedgerQueryResult>, _ old: OracleOutcome<UsageLedgerQueryResult>) -> String? {
+        guard new != old else { return nil }
+        switch (new, old) {
+        case (.value(let a), .value(let b)):
+            if a.truncated != b.truncated { return "truncated \(a.truncated) vs \(b.truncated)" }
+            if a.aggregates.count != b.aggregates.count {
+                return "rows \(a.aggregates.count) vs \(b.aggregates.count): new keys \(a.aggregates.map(\.groupKey).prefix(8)) old keys \(b.aggregates.map(\.groupKey).prefix(8))"
+            }
+            for (x, y) in zip(a.aggregates, b.aggregates) where x != y {
+                return "row \(y.groupKey):\n new \(x)\n old \(y)"
+            }
+            return "equal rows, different result"
+        case (.failure(let message), _): return "new failed: \(message)"
+        case (_, .failure(let message)): return "old failed: \(message)"
+        }
+    }
+
+    /// Every shape on rollups (TEMP read and lone queries) equals the pre-C1 engine.
+    static func assertShapesEqualOracle(_ fixture: Fixture, shapes: [Shape], context: String,
+                                        file: StaticString = #filePath, line: UInt = #line) throws {
+        try within(fixture) {
+            let store = try fixture.readOnlyStore()
+            defer { store.close() }
+            let old = onLegacyEngine { shapes.map { shape in OracleOutcome { try store.query(shape.filter, grouping: shape.grouping, limit: shape.limit) } } }
+            let lone = shapes.map { shape in OracleOutcome { try store.query(shape.filter, grouping: shape.grouping, limit: shape.limit) } }
+            var read: [OracleOutcome<UsageLedgerQueryResult>] = []
+            let window = UsageLedgerLift.Window(dayFrom: AccountingCalendar.dayKey(fixture.days[0], shiftedByDays: -40)!, dayTo: fixture.days.last!,
+                                                weekFrom: fixture.weeks.min()!, weekTo: AccountingCalendar.weekKey(for: Fixture.now))!
+            try store.withLiftedWindow(window) {
+                read = shapes.map { shape in OracleOutcome { try store.query(shape.filter, grouping: shape.grouping, limit: shape.limit) } }
+            }
+            for index in shapes.indices {
+                if let difference = difference(lone[index], old[index]) {
+                    XCTFail("\(context) lone shape \(index): \(shapes[index])\n\(difference)", file: file, line: line); return
+                }
+                if let difference = difference(read[index], old[index]) {
+                    XCTFail("\(context) read shape \(index): \(shapes[index])\n\(difference)", file: file, line: line); return
+                }
+            }
+        }
+    }
+
+    static func count(_ store: UsageLedgerStore, _ sql: String) throws -> Int {
+        try store.withStatement(sql) { statement in
+            _ = try store.stepRow(statement)
+            return Int(store.columnInt64(statement, 0) ?? -1)
+        }
+    }
+
+    // MARK: - I1: fold equals full recompute
+
+    func testRandomShapesOnBuiltRollupsEqualThePreLiftEngine() throws {
+        let fixture = try Fixture(seed: 0xC2_0001)
+        defer { fixture.remove() }
+        try Self.setProjects(fixture, assignments: Fixture.assignments, groups: Fixture.groups)
+        try Self.buildAll(fixture)
+        let store = try fixture.readOnlyStore()
+        let built = try Self.count(store, "SELECT count(*) FROM usage_day_state WHERE built_rev = rev")
+        store.close()
+        XCTAssertGreaterThan(built, 60, "control: the closed days are built")
+        var random = Fixture.Random(state: 0xC2)
+        let shapes = (0..<200).map { _ in Self.randomShape(&random, fixture) }
+        let fallbacksBefore = UsageLedgerRollupFallbacks.shared.snapshot()
+        try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "built")
+        // The shapes no rollup table serves (the PR lists them): an hour
+        // grouping with sessions or allocation, explicit project maps.
+        let reasons = Set(UsageLedgerRollupFallbacks.shared.snapshot().filter { $0.value != fallbacksBefore[$0.key] }.keys.map { String($0.prefix { $0 != " " }) })
+        XCTAssertTrue(reasons.isSubset(of: ["outsideWindow", "hourWithSessionOrAllocation", "projectSettingsOverride"]), "\(reasons)")
+        for (shape, count) in UsageLedgerRollupFallbacks.shared.snapshot().sorted(by: { $0.key < $1.key }) where count != fallbacksBefore[shape] {
+            print("rollupLiveFallback \(count - (fallbacksBefore[shape] ?? 0))x \(shape)")
+        }
+    }
+
+    /// `VZ_ROLLUP_FIXTURE_OUT=<absolute path>`: leaves a copy of the seeded
+    /// fixture ledger there (no rollups built), so the `rollups` benchmark
+    /// mode can be smoke-run without any real ledger. Skipped otherwise.
+    func testWritesASyntheticBenchmarkLedgerWhenAsked() throws {
+        guard let out = ProcessInfo.processInfo.environment["VZ_ROLLUP_FIXTURE_OUT"], out.hasPrefix("/") else {
+            throw XCTSkip("set VZ_ROLLUP_FIXTURE_OUT to write a synthetic ledger")
+        }
+        let fixture = try Fixture(seed: 0xB3, dayCount: 120, bigDayFacts: 2_000)
+        defer { fixture.remove() }
+        let store = try fixture.writableStore()
+        store.close()
+        Self.raw(fixture, "UPDATE usage_day_state SET built_rev = NULL, built_epoch = NULL; PRAGMA wal_checkpoint(TRUNCATE);")
+        try? FileManager.default.removeItem(atPath: out)
+        try FileManager.default.copyItem(atPath: fixture.path, toPath: out)
+    }
+
+    /// #233: finished days are built once, not a few facts per round. At the
+    /// production budget one maintenance transaction folds only a handful of
+    /// facts, so a real ledger's backlog (the Mini: 2 of 214 finished days
+    /// built) was never caught up and every history read lifted the rest
+    /// live. One ingest round now runs bounded transactions until no
+    /// finished day is pending; every read still equals the oracle.
+    func testOneRoundDrainsABacklogOfFinishedDaysAtTheProductionBudget() throws {
+        let fixture = try Fixture(seed: 0x233, dayCount: 30, bigDayFacts: 80)
+        defer { fixture.remove() }
+        Self.raw(fixture, "UPDATE usage_day_state SET built_rev = NULL, built_epoch = NULL")
+        let today = AccountingCalendar.dayKey(for: Fixture.now)
+        let pending = "SELECT count(*) FROM usage_day_state WHERE day_key < '\(today)' AND built_rev IS NOT rev"
+        let backlog = try Self.scalar(fixture, pending)
+        XCTAssertGreaterThan(backlog, 20, "the fixture starts with every finished day unbuilt")
+        // The old round: ONE transaction at the production budget.
+        try Self.within(fixture) {
+            let store = try fixture.writableStore(); defer { store.close() }
+            _ = try store.maintainRollups(now: Fixture.now)
+        }
+        XCTAssertGreaterThan(try Self.scalar(fixture, pending), 0, "one bounded transaction cannot build them all")
+        // The new round: bounded transactions until none is pending.
+        let work = try Self.within(fixture) {
+            let store = try fixture.writableStore(); defer { store.close() }
+            return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
+        }
+        XCTAssertGreaterThan(work, 0)
+        XCTAssertEqual(try Self.scalar(fixture, pending), 0, "one round builds every finished day")
+        // Idle afterwards: nothing pending means no transaction at all.
+        XCTAssertEqual(try Self.within(fixture) {
+            let store = try fixture.writableStore(); defer { store.close() }
+            return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
+        }, 0)
+        var random = Fixture.Random(state: 0x233)
+        try Self.assertShapesEqualOracle(fixture, shapes: (0..<40).map { _ in Self.randomShape(&random, fixture) }, context: "drained backlog")
+    }
+
+    // MARK: - Helpers for writes
+
+    /// Direct SQL on a current connection exercises the per-connection TEMP
+    /// triggers. Actual untracked/released writers are covered separately by
+    /// UsageCompanionTests and the linked f091cb38 downloader regression.
+    static func raw(_ fixture: Fixture, _ sql: String, file: StaticString = #filePath, line: UInt = #line) {
+        do {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            let db = try store.requireOpen()
+            var error: UnsafeMutablePointer<CChar>?
+            if sqlite3_exec(db, sql, nil, nil, &error) != SQLITE_OK {
+                XCTFail("direct SQL failed: \(error.map { String(cString: $0) } ?? "?")", file: file, line: line)
+                sqlite3_free(error)
+            }
+        } catch { XCTFail("direct SQL setup failed", file: file, line: line) }
+    }
+
+    static func write(_ fixture: Fixture, _ body: (UsageLedgerStore) throws -> Void) throws {
+        try within(fixture) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            try body(store)
+        }
+    }
+
+    static func maintain(_ fixture: Fixture) throws -> Int {
+        try within(fixture, budget: .init(days: 10_000, milliseconds: 1e9)) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            return try store.maintainRollups(now: Fixture.now)
+        }
+    }
+
+    static func scalar(_ fixture: Fixture, _ sql: String) throws -> Int {
+        let store = try fixture.readOnlyStore()
+        defer { store.close() }
+        return try count(store, sql)
+    }
+
+    static func lateFact(day: String, event: String, revision: Int64 = 0, tokens: Int64, profile: String = "alpha",
+                         billing: BillingClass = .meteredAPI, model: String = "grok-4.3", provider: String = "xai") -> UsageLedgerFact {
+        let at = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000) + 3_600_000
+        return UsageLedgerFact(installationID: Fixture.local, measurementSource: HermesLedgerMeasurementSource.all[0], sourceEventID: event,
+                               sourceRevision: revision, harness: Fixture.profileTool, profileID: profile, parentSessionID: "s-late",
+                               childSessionID: "s-late", provider: provider, model: model, billingClass: billing, quality: .exactSourceRecorded,
+                               periodGrain: .day, dayKey: day, counts: UsageLedgerCounts(totalTokens: tokens, inputTokens: tokens / 2),
+                               money: [UsageLedgerMoneyAmount(kind: .actualAPI, amount: try! MicroUSD(tokens))], sourceAtMs: at, observedAtMs: at)
+    }
+
+    static func reportsEqualOracle(_ fixture: Fixture, context: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        try within(fixture) {
+            let source = fixture.reportSource(maximumRows: 50)
+            for period in UsageReportsPresentation.startupPeriods(now: Fixture.now) {
+                let scope = UsageReportScopeToken.token(from: "oracle")
+                let old = try onLegacyEngine { try source.readModel(scope: .local(installation: scope), period: period, now: Fixture.now) }
+                let new = try source.readModel(scope: .local(installation: scope), period: period, now: Fixture.now)
+                XCTAssertEqual(try UsageReportBuilder.build(new, archivedProfiles: []).json, try UsageReportBuilder.build(old, archivedProfiles: []).json,
+                               "\(context) \(period.key)", file: file, line: line)
+            }
+        }
+    }
+
+    // MARK: - Writes of every kind (I2), settings-only edits (I3)
+
+    func testWritesOfEveryKindAndSettingsEditsKeepReadsEqualTheOracle() throws {
+        // #206: every write's flush runs on the step clock, so "the writer's
+        // transaction rebuilt it" is a property of the budget logic, not of
+        // how fast this machine folds a day. Real time: `PollingBenchmarks
+        // rollup-budget`.
+        try Fixture.onStepClock { try writesOfEveryKindAndSettingsEdits() }
+    }
+
+    private func writesOfEveryKindAndSettingsEdits() throws {
+        let fixture = try Fixture(seed: 0xC2_0002, dayCount: 30, bigDayFacts: 80)
+        defer { fixture.remove() }
+        try Self.setProjects(fixture, assignments: Fixture.assignments, groups: Fixture.groups)
+        try Self.buildAll(fixture)
+        var random = Fixture.Random(state: 0xC2_0002)
+        let shapes = (0..<70).map { _ in Self.randomShape(&random, fixture) }
+        func check(_ context: String, line: UInt = #line) throws {
+            try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: context, line: line)
+        }
+        func rev(_ day: String) throws -> (rev: Int, built: Int) {
+            (try Self.scalar(fixture, "SELECT rev FROM usage_day_state WHERE day_key = '\(day)'"),
+             try Self.scalar(fixture, "SELECT coalesce(built_rev, -1) FROM usage_day_state WHERE day_key = '\(day)'"))
+        }
+        try check("built")
+
+        // A late fact on a closed day, then its revision: rebuilt in the writer's transaction.
+        let late = fixture.days[3]
+        let before = try rev(late)
+        try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: late, event: "late-1", tokens: 1_000)]) }
+        try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: late, event: "late-1", revision: 1, tokens: 3_000)]) }
+        let after = try rev(late)
+        XCTAssertGreaterThan(after.rev, before.rev, "the late write moved its day")
+        XCTAssertEqual(after.built, after.rev, "the writer's transaction rebuilt it")
+        try check("late write")
+
+        // An older writer (no rollup code at all): plain-SQL triggers mark the days.
+        Self.raw(fixture, "UPDATE usage_fact SET total_tokens = coalesce(total_tokens, 0) + 7 WHERE fact_id = (SELECT min(fact_id) FROM usage_fact WHERE day_key = '\(fixture.days[5])')")
+        Self.raw(fixture, "DELETE FROM usage_fact WHERE fact_id = (SELECT max(fact_id) FROM usage_fact WHERE day_key = '\(fixture.days[6])')")
+        Self.raw(fixture, "DELETE FROM usage_money WHERE fact_id = (SELECT max(fact_id) FROM usage_money m JOIN usage_fact f USING (fact_id) WHERE f.day_key = '\(fixture.days[7])')")
+        for day in fixture.days[5...7] { let state = try rev(day); XCTAssertNotEqual(state.built, state.rev, "\(day) is dirty, read live") }
+        try check("older writer, dirty")
+        XCTAssertGreaterThan(try Self.maintain(fixture), 0)
+        try check("older writer, rebuilt")
+
+        // A session attribution: the days of that session move.
+        try Self.write(fixture) { store in
+            let target = try store.withStatement("SELECT profile_id, child_session_id FROM usage_fact WHERE harness = 'hermes' AND period_grain = 'day' AND installation_id = '\(Fixture.local)' AND profile_id IS NOT NULL AND day_key < '\(fixture.days.last!)' ORDER BY fact_id DESC LIMIT 1") { statement -> (String, String) in
+                XCTAssertTrue(try store.stepRow(statement), "control: a Hermes session")
+                return (store.columnText(statement, 0) ?? "", store.columnText(statement, 1) ?? "")
+            }
+            let value = try String(decoding: JSONSerialization.data(withJSONObject: [
+                "installationID": Fixture.local, "profileID": target.0, "sessionID": target.1, "repositories": ["repo-s", "repo-r"],
+            ], options: [.sortedKeys]), as: UTF8.self)
+            let revisions = try Self.count(store, "SELECT sum(rev) FROM usage_day_state")
+            try store.writeMetadata(key: "session_attribution.c2-new", value: value)
+            XCTAssertGreaterThan(try Self.count(store, "SELECT sum(rev) FROM usage_day_state"), revisions, "the session's days moved")
+        }
+        try check("attribution")
+        // An attribution file stamp alone moves no day.
+        let revisions = try Self.scalar(fixture, "SELECT sum(rev) FROM usage_day_state")
+        try Self.write(fixture) { try $0.writeMetadata(key: "session_attribution_stamp.c2", value: "123:456") }
+        XCTAssertEqual(try Self.scalar(fixture, "SELECT sum(rev) FROM usage_day_state"), revisions, "stamps move nothing")
+
+        // An older writer's self-hosted metadata: unexplained, so every
+        // self-hosted day reads live until the next flush applies it.
+        Self.raw(fixture, "UPDATE ledger_metadata SET value = '{\"micros\":31337,\"name\":\"Peer local\",\"provenance\":\"your price\"}' WHERE key = (SELECT min(key) FROM ledger_metadata WHERE key LIKE 'self_hosted_peer.%')")
+        XCTAssertNotEqual(try Self.scalar(fixture, "SELECT value FROM rollup_state WHERE key = 'sh_rev'"),
+                          try Self.scalar(fixture, "SELECT value FROM rollup_state WHERE key = 'sh_explained'"))
+        try check("unexplained self-hosted write")
+        XCTAssertGreaterThan(try Self.maintain(fixture), 0, "the flush applies it")
+        try check("self-hosted write applied")
+
+        // Settings only (no writer ran): equal to live recomputation at once.
+        try SelfHostedModels.save(try SelfHostedModels.Configuration(name: "Fixture local", prices: ["9", "8", "7", "6"]),
+                                  host: Fixture.selfHostedHost, detectedModel: "default", defaults: fixture.defaults.defaults)
+        try check("self-hosted price edit, before any writer")
+        try Self.setProjects(fixture, assignments: ["alpha": "repo-s", "beta": "group-g", "gamma": "group-h"],
+                             groups: ["group-g": ["repo-s", "repo-t"], "group-h": ["repo-r"]])
+        try check("project settings edit, before any writer")
+        try Self.reportsEqualOracle(fixture, context: "settings edit")
+        let built = SettledWork.shared.count(.rollupDaysBuilt)
+        XCTAssertGreaterThan(try Self.maintain(fixture), 0, "scoped rebuilds")
+        XCTAssertGreaterThan(SettledWork.shared.count(.rollupDaysBuilt), built)
+        XCTAssertEqual(try Self.maintain(fixture), 0, "then idle")
+        try check("settings edits rebuilt")
+
+        // A backup merge (raw connection, plain SQL) of another machine's ledger.
+        let other = try Fixture(seed: 0xC2_0003, dayCount: 20, bigDayFacts: 40)
+        defer { other.remove() }
+        let outside = fixture.root.deletingLastPathComponent().appendingPathComponent("vz177c2-backup-\(UUID())")
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let backup = outside.appendingPathComponent("other.\(UsageLedgerBackup.fileExtension)")
+        try UsageLedgerBackup.download(from: other.root, to: backup, machineLabel: "Other")
+        let merged = try UsageLedgerBackup.importBackup(backup, into: fixture.root)
+        XCTAssertGreaterThan(merged, 0, "control: the merge added facts")
+        try check("backup merged, dirty")
+        _ = try Self.maintain(fixture)
+        try check("backup merged, rebuilt")
+
+        // Clear: no fact, no row.
+        try Self.write(fixture) { try $0.clearUsageHistory() }
+        XCTAssertEqual(try Self.scalar(fixture, "SELECT count(*) FROM usage_day_cell"), 0)
+        try check("cleared")
+    }
+
+    // MARK: - Bounded, resumable first build; faults
+
+    func testFirstBuildResumesNewestFirstWithinTheBudget() throws {
+        // #206: the production budget on the step clock: how many days one
+        // transaction builds, and that it resumes newest first without a gap,
+        // is the same on every machine. Real time: `PollingBenchmarks
+        // rollup-budget` and `rollups`.
+        try Fixture.onStepClock { try firstBuildResumesNewestFirst() }
+    }
+
+    private func firstBuildResumesNewestFirst() throws {
+        let fixture = try Fixture(seed: 0xC2_0004, dayCount: 40, bigDayFacts: 60)
+        defer { fixture.remove() }
+        Self.raw(fixture, "UPDATE usage_day_state SET built_rev = NULL, built_epoch = NULL")
+        let today = AccountingCalendar.dayKey(for: Fixture.now)
+        let closed = try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE day_key < '\(today)'")
+        XCTAssertGreaterThan(closed, 30)
+        var random = Fixture.Random(state: 4)
+        let shapes = (0..<30).map { _ in Self.randomShape(&random, fixture) }
+        var transactions = 0
+        while true {
+            let before = try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE built_rev = rev AND day_key < '\(today)'")
+            let steps = try Self.within(fixture) { () -> Int in
+                let store = try fixture.writableStore()
+                defer { store.close() }
+                return try store.maintainRollups(now: Fixture.now)
+            }
+            if steps == 0 { break }
+            transactions += 1
+            let after = try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE built_rev = rev AND day_key < '\(today)'")
+            XCTAssertLessThanOrEqual(after - before, 8, "at most 8 completed days per transaction")
+            XCTAssertGreaterThan(steps, 0, "partial builds or discovery also count as progress")
+            XCTAssertLessThanOrEqual(steps, 8, "the retained work-count contract is still bounded")
+            // Built days are always the newest closed days: newest first.
+            let builtDays = try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE built_rev = rev AND day_key < '\(today)'")
+            let oldestBuilt = try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE day_key < '\(today)' AND day_key >= (SELECT min(day_key) FROM usage_day_state WHERE built_rev = rev)")
+            XCTAssertEqual(builtDays, oldestBuilt, "no gap: the build resumes newest-first")
+            if transactions == 2 { try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "half built") }
+            XCTAssertLessThan(transactions, 100)
+        }
+        XCTAssertGreaterThanOrEqual(transactions, (closed + 7) / 8)
+        XCTAssertEqual(try Self.scalar(fixture, "SELECT count(*) FROM usage_day_state WHERE day_key = '\(today)' AND built_rev IS NOT NULL"), 0,
+                       "today is never folded")
+        try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "fully built")
+    }
+
+    func testFaultsAndRollbacksKeepPreviousRowsAndBuiltRevision() throws {
+        let fixture = try Fixture(seed: 0xC2_0005, dayCount: 20, bigDayFacts: 40)
+        defer { fixture.remove() }
+        try Self.buildAll(fixture)
+        let day = fixture.days[4]
+        func state() throws -> [Int] {
+            [try Self.scalar(fixture, "SELECT rev FROM usage_day_state WHERE day_key = '\(day)'"),
+             try Self.scalar(fixture, "SELECT built_rev FROM usage_day_state WHERE day_key = '\(day)'"),
+             try Self.scalar(fixture, "SELECT count(*) FROM usage_day_cell WHERE day_key = '\(day)'"),
+             try Self.scalar(fixture, "SELECT coalesce(sum(s_total_tokens), 0) FROM usage_day_cell WHERE day_key = '\(day)'"),
+             try Self.scalar(fixture, "SELECT count(*) FROM usage_fact WHERE day_key = '\(day)'")]
+        }
+        let initial = try state()
+        // A writer transaction that fails: nothing of it stays.
+        XCTAssertThrowsError(try Self.write(fixture) { store in
+            try store.inTransaction {
+                _ = try store.apply(facts: [Self.lateFact(day: day, event: "rolled-back", tokens: 77)])
+                throw UsageLedgerError.invalidArgument("injected")
+            }
+        })
+        XCTAssertEqual(try state(), initial, "a rolled-back writer leaves rows and revisions")
+        // A rebuild that fails after deleting the day's rows: the fact
+        // commits, the rows and built_rev stay as they were, reads are live.
+        try UsageLedgerRollupControl.$buildFault.withValue({ if $0 == day { throw UsageLedgerError.invalidArgument("injected build fault") } }) {
+            try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: day, event: "faulted", tokens: 55)]) }
+        }
+        let faulted = try state()
+        XCTAssertEqual(faulted[4], initial[4] + 1, "the fact committed")
+        XCTAssertGreaterThan(faulted[0], initial[0], "its day moved")
+        XCTAssertEqual(Array(faulted[1...3]), Array(initial[1...3]), "previous rows and built_rev kept")
+        var random = Fixture.Random(state: 5)
+        let shapes = (0..<40).map { _ in Self.randomShape(&random, fixture) }
+        try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "after a build fault")
+        _ = try Self.maintain(fixture)
+        let healed = try state()
+        XCTAssertEqual(healed[1], healed[0], "the next transaction builds it")
+        try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "healed")
+    }
+
+    // MARK: - Completed-period keys (design 3.1)
+
+    func testCompletedPeriodKeysMoveExactlyWithTheirInputs() throws {
+        let fixture = try Fixture(seed: 0xC2_0006, dayCount: 30, bigDayFacts: 40)
+        defer { fixture.remove() }
+        try Self.setProjects(fixture, assignments: Fixture.assignments, groups: Fixture.groups)
+        try Self.buildAll(fixture)
+        // A closed day with self-hosted and Hermes alpha facts.
+        let candidates = fixture.days.dropLast(2).filter { day in
+            ((try? Self.scalar(fixture, "SELECT count(*) FROM usage_fact WHERE day_key = '\(day)' AND billing_class = 'localSelfHosted'")) ?? 0) > 0
+                && ((try? Self.scalar(fixture, "SELECT count(*) FROM usage_fact WHERE day_key = '\(day)' AND harness = 'hermes' AND profile_id = 'alpha'")) ?? 0) > 0
+        }
+        let day = try XCTUnwrap(candidates.first)
+        let period = try UsageReportPeriod.day(day)
+        func key() -> String? {
+            Self.within(fixture) { UsageReportLedgerSource.periodFingerprint(ledgerPath: fixture.path, period: period, selfHostedDefaults: fixture.defaults.defaults) }
+        }
+        let first = try XCTUnwrap(key())
+        XCTAssertEqual(key(), first, "stable")
+        // (A day of another week: a composed week's whole day span is in
+        // the key on purpose, design 3.1.)
+        func week(_ day: String) -> String { AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: day)!) }
+        let other = fixture.days.last { week($0) != week(day) && $0 < fixture.days.last! }!
+        try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: other, event: "elsewhere", tokens: 5)]) }
+        XCTAssertEqual(key(), first, "another day's write leaves it")
+        try Self.write(fixture) { try $0.writeMetadata(key: "session_attribution_stamp.c2", value: "1:2") }
+        XCTAssertEqual(key(), first, "an attribution stamp leaves it")
+
+        // Drain the legitimate earlier late write before measuring an
+        // unrelated settings edit (one bounded write need not finish a day).
+        try Self.buildAll(fixture)
+        // Unrelated settings: identical key, zero rebuild work.
+        let rowsBefore = try Self.scalar(fixture, "SELECT CAST(value AS INTEGER) FROM rollup_state WHERE key='rows_rev'")
+        let builtBefore = SettledWork.shared.count(.rollupDaysBuilt)
+        try Self.setProjects(fixture, assignments: Fixture.assignments.merging(["delta": "repo-z"]) { $1 }, groups: Fixture.groups)
+        try SelfHostedModels.save(try SelfHostedModels.Configuration(name: "Elsewhere", prices: ["1", "1", "1", "1"]),
+                                  host: "elsewhere.local", detectedModel: "zzz", defaults: fixture.defaults.defaults)
+        XCTAssertEqual(key(), first, "another profile's assignment or another model's price leaves it")
+        _ = try Self.maintain(fixture) // discovery steps are not rebuilt days
+        XCTAssertEqual(try Self.scalar(fixture, "SELECT CAST(value AS INTEGER) FROM rollup_state WHERE key='rows_rev'"), rowsBefore, "no rollup rows were rebuilt")
+        XCTAssertEqual(SettledWork.shared.count(.rollupDaysBuilt), builtBefore)
+
+        // Its own inputs move it, before any writer runs.
+        try Self.setProjects(fixture, assignments: Fixture.assignments.merging(["alpha": "repo-t"]) { $1 }, groups: Fixture.groups)
+        let reassigned = try XCTUnwrap(key())
+        XCTAssertNotEqual(reassigned, first, "its profile's assignment moves it")
+        try SelfHostedModels.save(try SelfHostedModels.Configuration(name: "Fixture local", prices: ["3", "3", "3", "3"]),
+                                  host: Fixture.selfHostedHost, detectedModel: "default", defaults: fixture.defaults.defaults)
+        let repriced = try XCTUnwrap(key())
+        if (try Self.scalar(fixture, "SELECT count(*) FROM usage_fact WHERE day_key = '\(day)' AND billing_class = 'localSelfHosted' AND model = 'default'")) > 0 {
+            XCTAssertNotEqual(repriced, reassigned, "its self-hosted model's price moves it")
+        }
+        try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: day, event: "inside", tokens: 5)]) }
+        XCTAssertNotEqual(key(), repriced, "a late write to it moves it")
+
+        // Fail closed.
+        UsageLedgerRollupControl.$forcesInexactKeys.withValue(true) { XCTAssertNil(key(), "inexact discovery: no reuse") }
+        Self.raw(fixture, "UPDATE ledger_metadata SET value = '{}' WHERE key = (SELECT min(key) FROM ledger_metadata WHERE key LIKE 'self_hosted_%')")
+        XCTAssertNil(key(), "an unexplained older-writer self-hosted write: no reuse")
+        _ = try Self.maintain(fixture)
+        XCTAssertNotNil(key())
+
+        // A week-only profile in a composed month: its settings move the key.
+        let week = fixture.weeks.last!
+        let monday = AccountingCalendar.mondayStart(forWeekKey: week)!
+        let monthKey = String(AccountingCalendar.dayKey(for: monday).prefix(7))
+        let month = try UsageReportPeriod.month(monthKey)
+        try Self.write(fixture) { store in
+            let at = Int64(monday.timeIntervalSince1970 * 1000) + 7_200_000
+            _ = try store.apply(facts: [UsageLedgerFact(installationID: Fixture.local, measurementSource: UsageLedgerLegacyLane.allCases.first { $0.harness == Fixture.profileTool }!.measurementSource,
+                                                        sourceEventID: "week-only-omega", sourceRevision: 0, harness: Fixture.profileTool, profileID: "omega",
+                                                        provider: "xai", model: "grok-4.3", billingClass: .meteredAPI, quality: .estimated,
+                                                        periodGrain: .week, weekKey: week, counts: UsageLedgerCounts(totalTokens: 12_345), sourceAtMs: at, observedAtMs: at)])
+        }
+        func monthKeyValue() -> String? {
+            Self.within(fixture) { UsageReportLedgerSource.periodFingerprint(ledgerPath: fixture.path, period: month, selfHostedDefaults: fixture.defaults.defaults) }
+        }
+        let monthFirst = monthKeyValue()
+        try Self.setProjects(fixture, assignments: Fixture.assignments.merging(["alpha": "repo-t", "omega": "repo-s"]) { $1 }, groups: Fixture.groups)
+        XCTAssertNotEqual(monthKeyValue(), monthFirst, "a week-only profile's assignment moves the composed month before any writer")
+        try Self.reportsEqualOracle(fixture, context: "week-only assignment")
+
+        // Coverage: a first day fact inside a weekly-only week of a closed
+        // month changes which weeks compose, so the month key moves.
+        let weeklyOnly = fixture.weeks[3]
+        let weeklyMonday = AccountingCalendar.mondayStart(forWeekKey: weeklyOnly)!
+        let coveredDay = AccountingCalendar.dayKey(AccountingCalendar.dayKey(for: weeklyMonday), shiftedByDays: 2)!
+        let coveredMonth = try UsageReportPeriod.month(String(coveredDay.prefix(7)))
+        func coveredKey() -> String? {
+            Self.within(fixture) { UsageReportLedgerSource.periodFingerprint(ledgerPath: fixture.path, period: coveredMonth, selfHostedDefaults: fixture.defaults.defaults) }
+        }
+        let uncovered = try XCTUnwrap(coveredKey())
+        try Self.write(fixture) { _ = try $0.apply(facts: [Self.lateFact(day: coveredDay, event: "covers-week", tokens: 9)]) }
+        XCTAssertNotEqual(coveredKey(), uncovered, "a coverage change moves the composed month")
+        var random = Fixture.Random(state: 6)
+        let monthDays = AccountingCalendar.dayKeys(ofMonthKey: String(coveredDay.prefix(7)))!
+        var composed = UsageLedgerWeekComposition.filter(weeks: UsageLedgerWeekComposition.weeks(forMonthKey: String(coveredDay.prefix(7))),
+                                                         base: UsageLedgerFilter(measurementSources: Fixture.sources))!
+        composed.periodFrom = monthDays.first; composed.periodTo = monthDays.last
+        let shapes = [Shape(filter: composed, grouping: [.week, .profile], limit: 50), Shape(filter: composed, grouping: [.project], limit: 50)]
+            + (0..<20).map { _ in Self.randomShape(&random, fixture) }
+        try Self.assertShapesEqualOracle(fixture, shapes: shapes, context: "coverage change")
+    }
+
+    // MARK: - Production shapes: report and history on rollups
+
+    func testReportAndHistoryOnRollupsEqualTheOracleWithoutLiveFallbacks() throws {
+        let fixture = try Fixture(seed: 0x177C1)
+        defer { fixture.remove() }
+        try Self.setProjects(fixture, assignments: Fixture.assignments, groups: Fixture.groups)
+        try Self.buildAll(fixture)
+        let fallbacksBefore = UsageLedgerRollupFallbacks.shared.snapshot()
+        try Self.within(fixture) {
+            let source = fixture.reportSource(maximumRows: 50)
+            for period in UsageReportsPresentation.startupPeriods(now: Fixture.now) {
+                let scope = UsageReportScopeToken.token(from: "oracle")
+                let old = try onLegacyEngine { try source.readModel(scope: .local(installation: scope), period: period, now: Fixture.now) }
+                let before = SettledWork.shared.snapshot()
+                let new = try source.readModel(scope: .local(installation: scope), period: period, now: Fixture.now)
+                let work = SettledWork.shared.since(before)
+                XCTAssertEqual(new, old, period.key)
+                XCTAssertEqual(work[.usageLifts], 1, period.key)
+                XCTAssertEqual(work[.inlineLifts] ?? 0, 0, "\(period.key): every statement folds rollups plus the lift")
+                XCTAssertEqual(work[.rollupLiveFallbacks] ?? 0, 0, "\(period.key): no production shape falls back")
+                // A reused read takes the current session titles again.
+                var stale = new
+                stale.sessionLabels = stale.sessionLabels.mapValues { _ in .init(title: "stale", subtitle: nil) }
+                XCTAssertEqual(source.refreshingSessionLabels(stale), new, "\(period.key): labels refreshed on reuse")
+            }
+            let store = try fixture.readOnlyStore()
+            defer { store.close() }
+            func build() throws -> Data {
+                try UsageHistoryDocument.build(store: store, measurementSources: Fixture.sources, localMachineID: Fixture.localMachine,
+                    machineNames: [Fixture.peerMachine: "Peer"], now: Fixture.now, projectAssignments: Fixture.assignments,
+                    projectGroups: Fixture.groups, archivedProfiles: []).json
+            }
+            let old = try onLegacyEngine { try build() }
+            let before = SettledWork.shared.snapshot()
+            let new = try build()
+            let work = SettledWork.shared.since(before)
+            XCTAssertEqual(new, old, "history document bytes")
+            XCTAssertEqual(work[.inlineLifts] ?? 0, 0)
+            XCTAssertEqual(work[.rollupLiveFallbacks] ?? 0, 0, "the history's shapes are all served")
+            XCTAssertLessThan(work[.liftedFacts] ?? 0, fixture.factCount / 4, "only today, week facts and stale rows are lifted")
+        }
+        var shapes: [String: Int] = [:]
+        for (shape, count) in UsageLedgerRollupFallbacks.shared.snapshot() where count != fallbacksBefore[shape] { shapes[shape] = count - (fallbacksBefore[shape] ?? 0) }
+        print("rollupLiveFallbacks (report + history): \(shapes)")
+        // Trigger SQL is plain: an older build or `sqlite3` can write.
+        let store = try fixture.readOnlyStore()
+        defer { store.close() }
+        XCTAssertEqual(try Self.count(store, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'rollup_%' AND sql LIKE '%vis\\_%' ESCAPE '\\'"), 0)
+    }
+
+    /// The fixture as its own writer transactions left it (some days built
+    /// on the way, the rest dirty), with the standard (empty) settings.
+    func testRandomShapesOnPartlyBuiltRollupsEqualThePreLiftEngine() throws {
+        let fixture = try Fixture(seed: 0x177C1)
+        defer { fixture.remove() }
+        var random = Fixture.Random(state: 0x177C1 ^ 0xA11)
+        let shapes = (0..<200).map { _ in Self.randomShape(&random, fixture) }
+        let store = try fixture.readOnlyStore()
+        let old = onLegacyEngine { shapes.map { shape in OracleOutcome { try store.query(shape.filter, grouping: shape.grouping, limit: shape.limit) } } }
+        let new = shapes.map { shape in OracleOutcome { try store.query(shape.filter, grouping: shape.grouping, limit: shape.limit) } }
+        store.close()
+        for index in shapes.indices {
+            if let difference = Self.difference(new[index], old[index]) { XCTFail("shape \(index): \(shapes[index])\n\(difference)"); return }
+        }
+    }
+}

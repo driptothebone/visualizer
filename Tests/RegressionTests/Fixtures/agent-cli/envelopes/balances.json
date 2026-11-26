@@ -1,0 +1,19 @@
+{
+  "command" : "balances",
+  "ok" : true,
+  "result" : {
+    "balances" : [
+      {
+        "amounts" : [
+          {
+            "currency" : "USD",
+            "total" : "12.34"
+          }
+        ],
+        "observedAt" : "2026-09-21T14:13:20Z",
+        "provider" : "deepseek"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

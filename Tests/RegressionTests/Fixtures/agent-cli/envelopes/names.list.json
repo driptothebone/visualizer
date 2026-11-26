@@ -1,0 +1,13 @@
+{
+  "command" : "names list",
+  "ok" : true,
+  "result" : {
+    "names" : [
+      {
+        "host" : "http://lab-node.local:8000",
+        "name" : "Lab node"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

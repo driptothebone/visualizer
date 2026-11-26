@@ -1,0 +1,60 @@
+name: Visualizer CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: Visualizer full test suite
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Show tool versions
+        shell: bash
+        run: |
+          xcodebuild -version
+          swift --version
+          python3 --version
+          node --version
+      - name: Run every suite (scripts/check-all.sh)
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          set +e
+          bash scripts/check-all.sh 2>&1 | tee "$RUNNER_TEMP/check-all.out"
+          status=${PIPESTATUS[0]}
+          set -e
+          logs="$(sed -n 's/^logs: //p' "$RUNNER_TEMP/check-all.out")"
+          for name in $(sed -n 's/^FAIL //p' "$RUNNER_TEMP/check-all.out"); do
+            echo "::group::Last 200 lines of $name"
+            tail -n 200 "$logs/$name.log"
+            echo "::endgroup::"
+          done
+          grep -Fxq 'ALL PASSED' "$RUNNER_TEMP/check-all.out"
+          exit "$status"
+      - name: Check both shipped products built
+        shell: bash
+        run: |
+          products="$(swift build --show-bin-path)"
+          test -x "$products/ClaudeVisualizer"
+          test -x "$products/visualizer-api"

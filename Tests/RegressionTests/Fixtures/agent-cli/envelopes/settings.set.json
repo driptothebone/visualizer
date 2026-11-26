@@ -1,0 +1,26 @@
+{
+  "command" : "settings set",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "listeners" : null,
+    "setting" : {
+      "allowed" : [
+        "standard",
+        "retro"
+      ],
+      "default" : "retro",
+      "description" : "Retro CRT or the standard macOS look, for the dashboard and the menu-bar panel.",
+      "id" : "display.theme",
+      "live" : true,
+      "page" : "display",
+      "title" : "Theme",
+      "type" : "enum",
+      "value" : "standard"
+    },
+    "warnings" : [
+
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

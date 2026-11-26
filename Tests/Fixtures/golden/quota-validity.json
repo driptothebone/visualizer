@@ -1,0 +1,89 @@
+{
+  "now": "2027-01-15T08:00:00Z",
+  "cases": [
+    {
+      "name": "app-server-between-ten-and-fifteen",
+      "maximumAge": 900,
+      "window": {
+        "usagePercent": 41,
+        "reportedPercent": 41,
+        "observedAt": "2027-01-15T07:48:00Z",
+        "resetsAt": "2027-01-16T08:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-16T08:00:00Z",
+        "source": "official-app-server",
+        "reasonCode": "current"
+      }
+    },
+    {
+      "name": "weekly-rollout-has-no-age-limit",
+      "maximumAge": 600,
+      "window": {
+        "usagePercent": 41,
+        "reportedPercent": 41,
+        "observedAt": "2027-01-15T07:48:00Z",
+        "resetsAt": "2027-01-16T08:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-16T08:00:00Z",
+        "source": "rollout",
+        "reasonCode": "current"
+      }
+    },
+    {
+      "name": "true-zero",
+      "maximumAge": 600,
+      "window": {
+        "usagePercent": 0,
+        "reportedPercent": 0,
+        "observedAt": "2027-01-15T07:59:30Z",
+        "resetsAt": "2027-01-16T08:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-16T08:00:00Z",
+        "source": "rollout",
+        "reasonCode": "current"
+      }
+    },
+    {
+      "name": "nineteen-minute-weekly",
+      "maximumAge": 600,
+      "window": {
+        "usagePercent": 23,
+        "reportedPercent": 23,
+        "observedAt": "2027-01-15T07:41:00Z",
+        "resetsAt": "2027-01-16T08:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-16T08:00:00Z",
+        "source": "usage-api",
+        "reasonCode": "current"
+      }
+    },
+    {
+      "name": "overnight-weekly",
+      "maximumAge": 600,
+      "window": {
+        "usagePercent": 23,
+        "reportedPercent": 23,
+        "observedAt": "2027-01-14T22:00:00Z",
+        "resetsAt": "2027-01-16T08:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-16T08:00:00Z",
+        "source": "usage-api",
+        "reasonCode": "current"
+      }
+    },
+    {
+      "name": "reset-weekly-starts-at-zero",
+      "maximumAge": 600,
+      "window": {
+        "usagePercent": 0,
+        "reportedPercent": 23,
+        "observedAt": "2027-01-14T22:00:00Z",
+        "resetsAt": "2027-01-15T07:00:00Z",
+        "isStale": false,
+        "validUntil": "2027-01-15T07:00:00Z",
+        "source": "usage-api",
+        "reasonCode": "current"
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "command" : "reports show",
+  "ok" : true,
+  "result" : {
+    "document" : {
+      "outcome" : "ok",
+      "report" : {
+        "title" : "Week 39",
+        "totalTokens" : 5000
+      }
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

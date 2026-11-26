@@ -1,0 +1,33 @@
+{
+  "command" : "peer machines",
+  "ok" : true,
+  "result" : {
+    "changed" : false,
+    "machine" : null,
+    "machines" : [
+      {
+        "connection" : "live",
+        "enabled" : true,
+        "id" : "first",
+        "keyStatus" : "ready",
+        "keyStored" : true,
+        "lanAddress" : "192.168.1.20",
+        "localName" : "Studio",
+        "name" : "Studio",
+        "tailscaleAddress" : "100.101.102.103"
+      },
+      {
+        "connection" : "unreachable",
+        "enabled" : true,
+        "id" : "m0123456789ab",
+        "keyStatus" : "missing",
+        "keyStored" : false,
+        "lanAddress" : "",
+        "localName" : "Linux server",
+        "name" : "Linux server",
+        "tailscaleAddress" : "100.101.102.104"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

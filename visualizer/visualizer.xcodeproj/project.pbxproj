@@ -1,0 +1,583 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		AA0000000000000000000003 /* ClaudeVisualizerCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000001 /* ClaudeVisualizerCore */; };
+		AA0000000000000000000004 /* ClaudeVisualizerCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000002 /* ClaudeVisualizerCore */; };
+		AA0000000000000000000021 /* TicToolsTheme in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000020 /* TicToolsTheme */; };
+		AA0000000000000000000011 /* BlobWorldWeb in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000010 /* BlobWorldWeb */; };
+		AA0000000000000000000013 /* Dashboard index.html in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* Dashboard index.html */; };
+		AA0000000000000000000023 /* Dashboard pwa in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000022 /* Dashboard pwa */; };
+		A2C184F62FDFF87300DD72FC /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2C184F52FDFF87300DD72FC /* WidgetKit.framework */; };
+		A2C184F82FDFF87300DD72FC /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A2C184F72FDFF87300DD72FC /* SwiftUI.framework */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		AA0000000000000000000010 /* BlobWorldWeb */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BlobWorldWeb; path = visualizer/BlobWorldWeb; sourceTree = "<group>"; };
+		AA0000000000000000000012 /* Dashboard index.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = index.html; path = ../dashboard/index.html; sourceTree = "<group>"; };
+		AA0000000000000000000022 /* Dashboard pwa */ = {isa = PBXFileReference; lastKnownFileType = folder; name = pwa; path = ../dashboard/pwa; sourceTree = "<group>"; };
+		A2C184E12FDFF79200DD72FC /* visualizer.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = visualizer.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2C184F32FDFF87300DD72FC /* visualizerWidgetExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = visualizerWidgetExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2C184F52FDFF87300DD72FC /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		A2C184F72FDFF87300DD72FC /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		A2C185082FDFF87400DD72FC /* Exceptions for "visualizerWidget" folder in "visualizerWidgetExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A2C184F22FDFF87300DD72FC /* visualizerWidgetExtension */;
+		};
+		A2C185202FDFF87400DD72FC /* Exceptions for "visualizer" folder in "visualizer" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				BlobWorldWeb,
+				BlobWorldWeb/index.html,
+				BlobWorldWeb/idle.js,
+				BlobWorldWeb/lifecycle.js,
+				BlobWorldWeb/main.js,
+				BlobWorldWeb/scenes/BlobScene.js,
+				BlobWorldWeb/scenes/layout.js,
+				BlobWorldWeb/scenes/motion.js,
+				BlobWorldWeb/state/Client.js,
+				BlobWorldWeb/vendor/PressStart2P-OFL.txt,
+				BlobWorldWeb/vendor/PressStart2P-Regular.ttf,
+				BlobWorldWeb/vendor/README.md,
+				BlobWorldWeb/vendor/phaser-3.80.1.min.js,
+				BlobWorldWeb/vendor/phaser-LICENSE.md,
+				Info.plist,
+			);
+			target = A2C184E02FDFF79200DD72FC /* visualizer */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A2C184E32FDFF79200DD72FC /* visualizer */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A2C185202FDFF87400DD72FC /* Exceptions for "visualizer" folder in "visualizer" target */,
+			);
+			path = visualizer;
+			sourceTree = "<group>";
+		};
+		A2C184F92FDFF87300DD72FC /* visualizerWidget */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A2C185082FDFF87400DD72FC /* Exceptions for "visualizerWidget" folder in "visualizerWidgetExtension" target */,
+			);
+			path = visualizerWidget;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A2C184DE2FDFF79200DD72FC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000003 /* ClaudeVisualizerCore in Frameworks */,
+				AA0000000000000000000021 /* TicToolsTheme in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2C184F02FDFF87300DD72FC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A2C184F82FDFF87300DD72FC /* SwiftUI.framework in Frameworks */,
+				A2C184F62FDFF87300DD72FC /* WidgetKit.framework in Frameworks */,
+				AA0000000000000000000004 /* ClaudeVisualizerCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A2C184D82FDFF79200DD72FC = {
+			isa = PBXGroup;
+			children = (
+				A2C184E32FDFF79200DD72FC /* visualizer */,
+				AA0000000000000000000010 /* BlobWorldWeb */,
+				AA0000000000000000000012 /* Dashboard index.html */,
+				AA0000000000000000000022 /* Dashboard pwa */,
+				A2C184F92FDFF87300DD72FC /* visualizerWidget */,
+				A2C184F42FDFF87300DD72FC /* Frameworks */,
+				A2C184E22FDFF79200DD72FC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A2C184E22FDFF79200DD72FC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A2C184E12FDFF79200DD72FC /* visualizer.app */,
+				A2C184F32FDFF87300DD72FC /* visualizerWidgetExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A2C184F42FDFF87300DD72FC /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				A2C184F52FDFF87300DD72FC /* WidgetKit.framework */,
+				A2C184F72FDFF87300DD72FC /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		A2C184E02FDFF79200DD72FC /* visualizer */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2C184EC2FDFF79300DD72FC /* Build configuration list for PBXNativeTarget "visualizer" */;
+			buildPhases = (
+				A2C184DD2FDFF79200DD72FC /* Sources */,
+				A2C184DE2FDFF79200DD72FC /* Frameworks */,
+				A2C184DF2FDFF79200DD72FC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A2C184E32FDFF79200DD72FC /* visualizer */,
+			);
+			name = visualizer;
+			packageProductDependencies = (
+				AA0000000000000000000001 /* ClaudeVisualizerCore */,
+				AA0000000000000000000020 /* TicToolsTheme */,
+			);
+			productName = visualizer;
+			productReference = A2C184E12FDFF79200DD72FC /* visualizer.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A2C184F22FDFF87300DD72FC /* visualizerWidgetExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2C185092FDFF87400DD72FC /* Build configuration list for PBXNativeTarget "visualizerWidgetExtension" */;
+			buildPhases = (
+				A2C184EF2FDFF87300DD72FC /* Sources */,
+				A2C184F02FDFF87300DD72FC /* Frameworks */,
+				A2C184F12FDFF87300DD72FC /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A2C184F92FDFF87300DD72FC /* visualizerWidget */,
+			);
+			name = visualizerWidgetExtension;
+			packageProductDependencies = (
+				AA0000000000000000000002 /* ClaudeVisualizerCore */,
+			);
+			productName = visualizerWidgetExtension;
+			productReference = A2C184F32FDFF87300DD72FC /* visualizerWidgetExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A2C184D92FDFF79200DD72FC /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2650;
+				LastUpgradeCheck = 2650;
+				TargetAttributes = {
+					A2C184E02FDFF79200DD72FC = {
+						CreatedOnToolsVersion = 26.5;
+					};
+					A2C184F22FDFF87300DD72FC = {
+						CreatedOnToolsVersion = 26.5;
+					};
+				};
+			};
+			buildConfigurationList = A2C184DC2FDFF79200DD72FC /* Build configuration list for PBXProject "visualizer" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				fr,
+				Base,
+			);
+			mainGroup = A2C184D82FDFF79200DD72FC;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				A2C185192FE0007600DD72FC /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = A2C184E22FDFF79200DD72FC /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A2C184E02FDFF79200DD72FC /* visualizer */,
+				A2C184F22FDFF87300DD72FC /* visualizerWidgetExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A2C184DF2FDFF79200DD72FC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				AA0000000000000000000011 /* BlobWorldWeb in Resources */,
+				AA0000000000000000000013 /* Dashboard index.html in Resources */,
+				AA0000000000000000000023 /* Dashboard pwa in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2C184F12FDFF87300DD72FC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A2C184DD2FDFF79200DD72FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A2C184EF2FDFF87300DD72FC /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		A2C184EA2FDFF79300DD72FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		A2C184EB2FDFF79300DD72FC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			};
+			name = Release;
+		};
+		A2C184ED2FDFF79300DD72FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = visualizer/visualizer.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1.5.38;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = visualizer/Info.plist;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.5.38;
+				PRODUCT_BUNDLE_IDENTIFIER = com.driptothebone.visualizer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A2C184EE2FDFF79300DD72FC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = visualizer/visualizer.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1.5.38;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = visualizer/Info.plist;
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				MARKETING_VERSION = 1.5.38;
+				PRODUCT_BUNDLE_IDENTIFIER = com.driptothebone.visualizer;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		A2C1850A2FDFF87400DD72FC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				CODE_SIGN_ENTITLEMENTS = visualizerWidget/visualizerWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1.5.38;
+				REGISTER_APP_GROUPS = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = visualizerWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = visualizer;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.5.38;
+				PRODUCT_BUNDLE_IDENTIFIER = com.driptothebone.visualizer.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A2C1850B2FDFF87400DD72FC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_WIDGET_BACKGROUND_COLOR_NAME = WidgetBackground;
+				CODE_SIGN_ENTITLEMENTS = visualizerWidget/visualizerWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1.5.38;
+				REGISTER_APP_GROUPS = YES;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = visualizerWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = visualizer;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 1.5.38;
+				PRODUCT_BUNDLE_IDENTIFIER = com.driptothebone.visualizer.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A2C184DC2FDFF79200DD72FC /* Build configuration list for PBXProject "visualizer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2C184EA2FDFF79300DD72FC /* Debug */,
+				A2C184EB2FDFF79300DD72FC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A2C184EC2FDFF79300DD72FC /* Build configuration list for PBXNativeTarget "visualizer" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2C184ED2FDFF79300DD72FC /* Debug */,
+				A2C184EE2FDFF79300DD72FC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A2C185092FDFF87400DD72FC /* Build configuration list for PBXNativeTarget "visualizerWidgetExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A2C1850A2FDFF87400DD72FC /* Debug */,
+				A2C1850B2FDFF87400DD72FC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		A2C185192FE0007600DD72FC /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = "..";
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AA0000000000000000000001 /* ClaudeVisualizerCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A2C185192FE0007600DD72FC /* XCLocalSwiftPackageReference ".." */;
+			productName = ClaudeVisualizerCore;
+		};
+		AA0000000000000000000002 /* ClaudeVisualizerCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A2C185192FE0007600DD72FC /* XCLocalSwiftPackageReference ".." */;
+			productName = ClaudeVisualizerCore;
+		};
+		AA0000000000000000000020 /* TicToolsTheme */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A2C185192FE0007600DD72FC /* XCLocalSwiftPackageReference ".." */;
+			productName = TicToolsTheme;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A2C184D92FDFF79200DD72FC /* Project object */;
+}

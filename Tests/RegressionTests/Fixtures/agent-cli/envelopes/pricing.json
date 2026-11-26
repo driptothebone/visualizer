@@ -1,0 +1,13 @@
+{
+  "command" : "pricing",
+  "ok" : true,
+  "result" : {
+    "document" : {
+      "flags" : [
+
+      ],
+      "outcome" : "empty"
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

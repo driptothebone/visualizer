@@ -1,0 +1,3 @@
+{"type":"user","timestamp":"2026-09-23T08:00:00.000Z","message":{"role":"user","content":"summarise the log"}}
+{"type":"assistant","timestamp":"2026-09-23T08:00:01.000Z","requestId":"req_X","message":{"id":"msg_X","model":"claude-opus-5-5","usage":{"input_tokens":5,"cache_creation_input_tokens":2000,"cache_read_input_tokens":50000,"output_tokens":1},"content":[{"type":"thinking","thinking":"Reading it first."}]}}
+{"type":"assistant","timestamp":"2026-09-23T08:00:02.000Z","requestId":"req_X","message":{"id":"msg_X","model":"claude-opus-5-5","usage":{"input_tokens":5,"cache_creation_input_tokens":2000,"cache_read_input_tokens":50000,"output_tokens":1},"content":[{"type":"text","text":"Let me read the log."}]}}

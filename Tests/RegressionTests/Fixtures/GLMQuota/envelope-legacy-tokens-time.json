@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "version": 1,
+  "source_version": "visualizer-glm-probe/1",
+  "code": 200,
+  "level": "pro",
+  "limits": [
+    {
+      "type": "TOKENS_LIMIT",
+      "unit": 3,
+      "number": 5,
+      "usage": 1000000,
+      "currentValue": 550000,
+      "remaining": 450000,
+      "percentage": 55,
+      "nextResetTime": 1750010800000
+    },
+    {
+      "type": "TIME_LIMIT",
+      "unit": 5,
+      "number": 1,
+      "usage": 100,
+      "currentValue": 40,
+      "remaining": 60,
+      "percentage": 40,
+      "nextResetTime": 1750432000000
+    }
+  ],
+  "overflow": false,
+  "correlator": "672e9659f7fee4b6e3dd"
+}

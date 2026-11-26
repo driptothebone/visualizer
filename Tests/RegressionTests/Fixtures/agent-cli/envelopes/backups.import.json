@@ -1,0 +1,12 @@
+{
+  "command" : "backups import",
+  "ok" : true,
+  "result" : {
+    "backup" : "2026-09-21T18-13-20Z",
+    "summary" : {
+      "importedDays" : 12,
+      "machine" : "studio"
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

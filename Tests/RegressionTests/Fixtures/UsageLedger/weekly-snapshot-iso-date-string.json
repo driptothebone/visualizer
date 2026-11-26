@@ -1,0 +1,16 @@
+{
+  "weekId" : "2026-W15",
+  "weekStart" : "2026-04-06T00:00:00Z",
+  "totalTokens" : 1000,
+  "totalActiveTime" : 60,
+  "totalCost" : 0.5,
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 0,
+  "totalCacheRead" : 0,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {},
+  "sessionSummaries" : []
+}

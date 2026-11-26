@@ -1,0 +1,171 @@
+# Phase 1 explicit release allowlist — the ONLY paths that may enter a public
+# source export. Reviewed path by path; a directory entry means "everything
+# tracked under it".
+#
+# scripts/verify_fresh_snapshot.sh builds and tests the export produced from
+# this list, and the docs in docs/RELEASE-PROCESS.md describe it. Anything absent
+# here is private working material: agent-local configuration, CLAUDE.md,
+# IDEAS.md, private notes, worktrees, build caches, archives and
+# generated bundles. Retired private filenames remain denied by the exporter.
+#
+# `scripts/scan_release_privacy.py` is included through `scripts`; the private
+# identity denylist is deliberately NOT exported (loaded from TIC_PRIVACY_DENYLIST
+# or the local user configuration path). Run the exported scanner in --strict mode.
+# Grammar: blank lines and lines starting with '#' are ignored; every other line
+# is a tracked path or directory prefix. No wildcards, no negations — the list is
+# read literally so it can be reviewed in a diff.
+
+.gitignore
+# The one GitHub workflow: manual-only dashboard screenshot comparison (#43).
+.github/workflows/dashboard-screenshots.yml
+AGENTS.md
+LICENSE
+THIRD-PARTY-NOTICES.md
+PRIVACY.md
+README.md
+USER_GUIDE.md
+Package.swift
+install.sh
+run_regression_tests.sh
+
+Sources
+Tests
+assets
+dashboard
+# Scanner adversarial fixtures and their fixture-dependent unit test remain
+# private: exporting them would intentionally ship credential-shaped payloads.
+# The scanner self-test and full Python suite run from the private worktree.
+scripts/export_public_snapshot.py
+scripts/source_links.py
+scripts/source-links.json
+scripts/tests/test_public_snapshot.py
+scripts/tests/test_signature_scope.py
+scripts/bounded-build.json
+scripts/bounded_build.py
+scripts/build-only.sh
+scripts/build-release.sh
+scripts/apple_distribution.py
+scripts/build_app.sh
+scripts/capture-rates.sh
+scripts/check-all.sh
+scripts/dashboard_screenshots.mjs
+scripts/dashboard_screenshots.sh
+scripts/install-release.sh
+scripts/merge-status-line.py
+scripts/new-release-evidence.sh
+scripts/package-dmg.sh
+scripts/release-allowlist.txt
+scripts/release-identity.sh
+scripts/release-privacy-allowlist.json
+scripts/release-privacy-source-allowlist.json
+scripts/scan_release_privacy.py
+scripts/setup-peer-dashboard.sh
+scripts/test_access_keys_visual.sh
+scripts/test_agent_cli.sh
+scripts/test_blob_world_server.sh
+scripts/test_provisioning.py
+scripts/test_hermes_conversations.py
+scripts/test_peer_auth_recovery.py
+scripts/tests/test_claude_usage_probe.py
+scripts/tests/test_nous_usage_probe.py
+scripts/tests/test_bounded_build.py
+scripts/tests/test_public_docs.py
+scripts/tests/test_150_cleanup.py
+scripts/tests/test_hermes_sqlite_reader.py
+scripts/tests/test_hermes_conversation_sql.py
+scripts/tests/test_peer_name_sharing.py
+scripts/tests/test_peer_auth_recovery.py
+scripts/tests/test_isolated_defaults.py
+scripts/tests/test_verify_release_parsing.py
+scripts/tests/test_apple_distribution.py
+scripts/tests/test_release_housekeeping.py
+scripts/tests/test_connections_clarity.py
+scripts/verify-release.sh
+scripts/verify_app_icon.sh
+scripts/verify_fresh_clone.sh
+scripts/verify_fresh_snapshot.sh
+visualizer/visualizer.xcodeproj
+visualizer/visualizer
+visualizer/visualizerWidget
+
+# Public guide to optional provider key entry and per-device Keychain access.
+docs/USER_GUIDE.md
+docs/AGENT-SETUP.md
+docs/API-KEYS.md
+docs/BUILD-STORAGE.md
+docs/BLOB-WORLD.md
+docs/CAPABILITY-MATRIX.md
+docs/CAPACITY-CONNECTOR.md
+docs/CLI.md
+docs/MIGRATION-AND-ROLLBACK.md
+docs/OTHER-MAC.md
+docs/OTHER-MACHINES.md
+docs/PRICING-MAINTENANCE.md
+docs/RELEASE-NOTES-1.3.26.md
+docs/RELEASE-NOTES-1.3.27.md
+docs/RELEASE-NOTES-1.3.29.md
+docs/RELEASE-NOTES-1.3.30.md
+docs/RELEASE-NOTES-1.3.31.md
+docs/RELEASE-NOTES-1.3.32.md
+docs/RELEASE-NOTES-1.3.33.md
+docs/RELEASE-NOTES-1.3.34.md
+docs/RELEASE-NOTES-1.3.35.md
+docs/RELEASE-NOTES-1.3.36.md
+docs/RELEASE-NOTES-1.3.37.md
+docs/RELEASE-NOTES-1.3.38.md
+docs/RELEASE-NOTES-1.3.39.md
+docs/RELEASE-NOTES-1.3.40.md
+docs/RELEASE-NOTES-1.3.41.md
+docs/RELEASE-NOTES-1.3.42.md
+docs/RELEASE-NOTES-1.3.43.md
+docs/RELEASE-NOTES-1.3.44.md
+docs/RELEASE-NOTES-1.3.45.md
+docs/RELEASE-NOTES-1.3.46.md
+docs/RELEASE-NOTES-1.3.47.md
+docs/RELEASE-NOTES-1.3.48.md
+docs/RELEASE-NOTES-1.3.49.md
+docs/RELEASE-NOTES-1.3.50.md
+docs/RELEASE-NOTES-1.3.51.md
+docs/RELEASE-NOTES-1.3.52.md
+docs/RELEASE-NOTES-1.3.53.md
+docs/RELEASE-NOTES-1.3.54.md
+docs/RELEASE-NOTES-1.3.55.md
+docs/RELEASE-NOTES-1.3.56.md
+docs/RELEASE-NOTES-1.3.57.md
+docs/RELEASE-NOTES-1.3.58.md
+docs/RELEASE-NOTES-1.3.59.md
+docs/RELEASE-NOTES-1.3.60.md
+docs/RELEASE-NOTES-1.3.61.md
+docs/RELEASE-NOTES-1.4.0.md
+docs/RELEASE-NOTES-1.4.1.md
+docs/RELEASE-NOTES-1.4.2.md
+docs/RELEASE-NOTES-1.4.3.md
+docs/RELEASE-NOTES-1.4.4.md
+docs/RELEASE-NOTES-1.4.5.md
+docs/RELEASE-PROCESS.md
+docs/USAGE-LEDGER.md
+docs/USAGE-REPORTS.md
+docs/current-runtime-map.md
+docs/RELEASE-NOTES-1.4.6.md
+docs/RELEASE-NOTES-1.4.7.md
+docs/RELEASE-NOTES-1.5.0.md
+docs/RELEASE-NOTES-1.5.19.md
+docs/RELEASE-NOTES-1.5.20.md
+docs/RELEASE-NOTES-1.5.21.md
+docs/RELEASE-NOTES-1.5.22.md
+docs/RELEASE-NOTES-1.5.23.md
+docs/RELEASE-NOTES-1.5.24.md
+docs/RELEASE-NOTES-1.5.25.md
+docs/RELEASE-NOTES-1.5.26.md
+docs/RELEASE-NOTES-1.5.27.md
+docs/RELEASE-NOTES-1.5.28.md
+docs/RELEASE-NOTES-1.5.29.md
+docs/RELEASE-NOTES-1.5.30.md
+docs/RELEASE-NOTES-1.5.31.md
+docs/RELEASE-NOTES-1.5.32.md
+docs/RELEASE-NOTES-1.5.33.md
+docs/RELEASE-NOTES-1.5.34.md
+docs/RELEASE-NOTES-1.5.35.md
+docs/RELEASE-NOTES-1.5.36.md
+docs/RELEASE-NOTES-1.5.37.md
+docs/RELEASE-NOTES-1.5.38.md

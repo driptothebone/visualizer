@@ -1,0 +1,23 @@
+{
+  "command" : "keys rename",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "key" : {
+      "createdAt" : "2026-09-21T14:13:20Z",
+      "expiresAt" : null,
+      "lastListener" : "dashboard",
+      "lastNetwork" : "tailscale",
+      "lastUsedAt" : "2026-09-21T14:14:20Z",
+      "name" : "tablet",
+      "origin" : "generated",
+      "revokedAt" : null,
+      "scopes" : [
+        "dashboard"
+      ],
+      "state" : "active"
+    },
+    "note" : null
+  },
+  "schema" : "visualizer-cli/1"
+}

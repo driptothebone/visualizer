@@ -1,0 +1,16 @@
+{
+  "command" : "reports list",
+  "ok" : true,
+  "result" : {
+    "document" : {
+      "outcome" : "ok",
+      "reports" : [
+        {
+          "title" : "Week 39",
+          "token" : "tok_example"
+        }
+      ]
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

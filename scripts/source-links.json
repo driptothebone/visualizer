@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "links": {
+    "Tests/AdapterHardeningTests/ClaudeQuotaScanService.swift": "visualizer/visualizer/ClaudeVisualizer/Services/ClaudeQuotaScanService.swift",
+    "Tests/AdapterHardeningTests/HermesCodexQuotaScanService.swift": "visualizer/visualizer/ClaudeVisualizer/Services/HermesCodexQuotaScanService.swift"
+  }
+}

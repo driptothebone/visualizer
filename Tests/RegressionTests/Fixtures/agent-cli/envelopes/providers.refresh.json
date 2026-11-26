@@ -1,0 +1,58 @@
+{
+  "command" : "providers refresh",
+  "ok" : true,
+  "result" : {
+    "providers" : [
+      {
+        "balance" : [
+          {
+            "currency" : "USD",
+            "total" : "12.34"
+          }
+        ],
+        "connected" : true,
+        "error" : null,
+        "id" : "deepseek",
+        "kind" : "balance",
+        "lastCheckedAt" : "2026-09-21T14:13:20Z",
+        "limitsSummary" : null,
+        "name" : "DeepSeek",
+        "signInCommand" : null
+      },
+      {
+        "balance" : null,
+        "connected" : false,
+        "error" : null,
+        "id" : "openrouter",
+        "kind" : "balance",
+        "lastCheckedAt" : null,
+        "limitsSummary" : null,
+        "name" : "OpenRouter",
+        "signInCommand" : null
+      },
+      {
+        "balance" : null,
+        "connected" : false,
+        "error" : null,
+        "id" : "nous",
+        "kind" : "balance",
+        "lastCheckedAt" : null,
+        "limitsSummary" : null,
+        "name" : "Nous Portal",
+        "signInCommand" : "Sign in from visualizer: Settings › Providers › Nous Portal."
+      },
+      {
+        "balance" : null,
+        "connected" : true,
+        "error" : null,
+        "id" : "glm",
+        "kind" : "limits",
+        "lastCheckedAt" : "2026-09-21T14:13:20Z",
+        "limitsSummary" : "5-hour 12% · weekly 30%",
+        "name" : "GLM",
+        "signInCommand" : null
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

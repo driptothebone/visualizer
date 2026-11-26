@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "routes": {"lab-node": {"displayName": "Lab node (local)", "sessionLabel": "lab-node (self-hosted)", "historyKey": "local", "historyLabel": "Local"}},
+  "providerAliases": {"lab-node-local": "lab-node"},
+  "providerPrefixes": {"lab-node-": "lab-node"},
+  "artifactSuffixes": {"/ternary-bonsai-2-27b-ptq1_0.gguf": "ternary-bonsai-2-27b"},
+  "modelAliases": [
+    {"provider": "lab-node", "alias": "bonsai", "fromDay": "2026-09-19", "untilDay": null, "model": "ternary-bonsai-2-27b"},
+    {"provider": "lab-node", "alias": "deepseek", "fromDay": "2026-09-19", "untilDay": "2026-10-02", "model": "deepseek-v4-flash-0731"},
+    {"provider": "lab-node", "alias": "lab-node", "fromDay": "2026-08-16", "untilDay": "2026-08-31", "model": "nvidia/Qwen3.6-35B-A3B-NVFP4"},
+    {"provider": "lab-node", "alias": "lab-node", "fromDay": "2026-09-01", "untilDay": "2026-09-06", "model": "RadixArk/Qwen3.8-Flash-Next-NVFP4"},
+    {"provider": "lab-node", "alias": "lab-node", "fromDay": "2026-09-10", "untilDay": "2026-09-16", "model": "LibertAIDAI/GLM-5.3-Flash-NVFP4"},
+    {"provider": "lab-node", "alias": "lab-node", "fromDay": "2026-09-17", "untilDay": "2026-10-02", "model": "deepseek-v4-flash-0731"}
+  ]
+}

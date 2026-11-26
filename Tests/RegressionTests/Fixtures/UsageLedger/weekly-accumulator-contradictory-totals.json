@@ -1,0 +1,37 @@
+{
+  "weekStart" : 795330000,
+  "closedTokens" : 100000,
+  "closedActiveTime" : 600,
+  "closedCost" : 1,
+  "closedSessionIds" : [
+    "session-over"
+  ],
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 0,
+  "totalCacheRead" : 0,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {},
+  "closedSessionSummaries" : [
+    {
+      "id" : "session-over",
+      "displayName" : "synthetic-parts-exceed-whole",
+      "startedAt" : 795445200,
+      "finishedAt" : 795447600,
+      "tokens" : 250000,
+      "cost" : 1,
+      "activeTime" : 600,
+      "cacheCreation" : 0,
+      "cacheRead" : 0,
+      "inputTokens" : 200000,
+      "hookBlocks" : 0,
+      "compactions" : 0,
+      "toolCounts" : {},
+      "turnCount" : 2,
+      "peakContextUsed" : 1000,
+      "peakContextTotal" : 200000
+    }
+  ]
+}

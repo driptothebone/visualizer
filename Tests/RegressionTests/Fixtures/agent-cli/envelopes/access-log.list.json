@@ -1,0 +1,31 @@
+{
+  "command" : "access-log",
+  "ok" : true,
+  "result" : {
+    "events" : [
+      {
+        "auth" : "session",
+        "client" : "100.101.102.104",
+        "count" : 3,
+        "key" : "phone",
+        "listener" : "dashboard",
+        "network" : "tailscale",
+        "route" : "page",
+        "status" : 200,
+        "time" : "2026-09-21T14:13:20Z"
+      },
+      {
+        "auth" : "wrong",
+        "client" : "192.168.1.20",
+        "count" : 1,
+        "key" : null,
+        "listener" : "peer",
+        "network" : "lan",
+        "route" : "refused",
+        "status" : 403,
+        "time" : "2026-09-21T14:13:20Z"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

@@ -1,0 +1,70 @@
+{
+  "weekStart" : 795330000,
+  "baselines" : {
+    "p01\u001fses_a" : {
+      "counters" : {
+        "inputTokens" : 5000,
+        "outputTokens" : 1000,
+        "cacheReadTokens" : 200,
+        "cacheWriteTokens" : 100,
+        "toolCalls" : 9,
+        "apiCalls" : 3,
+        "toolCounts" : {
+          "Bash" : 2
+        }
+      },
+      "lastSeenAt" : 795578600
+    },
+    "s01\u001fses_b" : {
+      "counters" : {
+        "inputTokens" : 800,
+        "outputTokens" : 200,
+        "cacheReadTokens" : 50,
+        "cacheWriteTokens" : 10,
+        "toolCalls" : 1,
+        "apiCalls" : 1,
+        "toolCounts" : {}
+      },
+      "lastSeenAt" : 795578600
+    }
+  },
+  "profiles" : {
+    "p01" : {
+      "displayName" : "P01",
+      "tokens" : 500000,
+      "inputTokens" : 300000,
+      "cacheReadTokens" : 150000,
+      "cacheWriteTokens" : 50000,
+      "estimatedCostUSD" : 4.25,
+      "toolCalls" : 12,
+      "apiCalls" : 40,
+      "compactions" : 1,
+      "activeSeconds" : 1800,
+      "delegations" : 2,
+      "toolCounts" : {
+        "Bash" : 6,
+        "Read" : 3
+      },
+      "modelTokens" : {
+        "claude-sonnet-4-6" : 500000
+      },
+      "firstActivityAt" : 795427200
+    },
+    "s01" : {
+      "displayName" : "S01",
+      "tokens" : 0,
+      "inputTokens" : 0,
+      "cacheReadTokens" : 0,
+      "cacheWriteTokens" : 0,
+      "estimatedCostUSD" : 0,
+      "toolCalls" : 0,
+      "apiCalls" : 0,
+      "compactions" : 0,
+      "activeSeconds" : 0,
+      "delegations" : 0,
+      "toolCounts" : {},
+      "modelTokens" : {}
+    }
+  },
+  "lastActiveSampleAt" : 795560600
+}

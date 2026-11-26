@@ -1,0 +1,14 @@
+{
+  "command" : "cli install",
+  "ok" : true,
+  "result" : {
+    "change" : "linked",
+    "message" : "Linked ~/.local/bin/visualizer.",
+    "onPath" : false,
+    "otherCopy" : null,
+    "path" : "~/.local/bin/visualizer",
+    "removedByUser" : false,
+    "state" : "linked"
+  },
+  "schema" : "visualizer-cli/1"
+}

@@ -1,0 +1,50 @@
+{
+  "command" : "peer status",
+  "ok" : true,
+  "result" : {
+    "acceptedKeys" : 1,
+    "activeAddress" : "100.101.102.103",
+    "connection" : "live",
+    "enabled" : true,
+    "lanAddress" : "",
+    "lastError" : null,
+    "machineName" : "studio",
+    "outboundKeyProblem" : null,
+    "outboundKeyReadStatus" : null,
+    "outboundKeyStored" : true,
+    "sharing" : {
+      "acceptedKeys" : 1,
+      "enabled" : true,
+      "failure" : null,
+      "loopbackAddresses" : [
+        "127.0.0.1"
+      ],
+      "name" : "otherMac",
+      "networks" : [
+        {
+          "addresses" : [
+
+          ],
+          "closedReason" : null,
+          "network" : "lan",
+          "open" : false,
+          "wanted" : false
+        },
+        {
+          "addresses" : [
+            "100.101.102.103"
+          ],
+          "closedReason" : null,
+          "network" : "tailscale",
+          "open" : true,
+          "wanted" : true
+        }
+      ],
+      "port" : 8078,
+      "running" : true
+    },
+    "tailscaleAddress" : "100.101.102.103",
+    "usageSharing" : "on"
+  },
+  "schema" : "visualizer-cli/1"
+}

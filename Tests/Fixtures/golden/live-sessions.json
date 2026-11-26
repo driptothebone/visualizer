@@ -1,0 +1,149 @@
+{
+  "now": "2026-10-29T12:10:00Z",
+  "transportCap": 3,
+  "state": {
+    "schemaVersion": 1,
+    "generatedAt": "2026-10-29T12:10:00Z",
+    "sessions": [
+      {
+        "id": "z2",
+        "provider": "hermes",
+        "displayName": "Zulu 2",
+        "status": "available",
+        "operationalState": "free",
+        "contextFraction": 0.9,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:20Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-1111111111111111111111111111111111111111111111111111111111111111",
+          "profileLabel": "Zulu",
+          "kind": "conversation",
+          "ordinal": 2
+        }
+      },
+      {
+        "id": "b1",
+        "provider": "hermes",
+        "displayName": "beta 1",
+        "status": "available",
+        "operationalState": "agentsWorking",
+        "children": [{"id": "fixture-running-child", "provider": "hermes", "displayName": "Fixture helper", "status": "working", "currentTaskSeconds": 3900, "timestamps": {"currentTaskStartedAt": "2026-10-29T11:05:00Z"}}],
+        "contextFraction": 0.1,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:20Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-2222222222222222222222222222222222222222222222222222222222222222",
+          "profileLabel": "beta",
+          "kind": "conversation",
+          "ordinal": 1
+        }
+      },
+      {
+        "id": "a1",
+        "provider": "hermes",
+        "displayName": "Alpha 1",
+        "status": "working",
+        "operationalState": "working",
+        "contextFraction": 0.25,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:05Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-3333333333333333333333333333333333333333333333333333333333333333",
+          "profileLabel": "Alpha",
+          "kind": "conversation",
+          "ordinal": 1
+        }
+      },
+      {
+        "id": "z1",
+        "provider": "hermes",
+        "displayName": "Zulu 1",
+        "status": "working",
+        "operationalState": "working",
+        "contextFraction": 0.2,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:00Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-1111111111111111111111111111111111111111111111111111111111111111",
+          "profileLabel": "Zulu",
+          "kind": "conversation",
+          "ordinal": 1
+        }
+      },
+      {
+        "id": "b2",
+        "provider": "hermes",
+        "displayName": "beta 2",
+        "status": "available",
+        "operationalState": "free",
+        "contextFraction": 0.8,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:03Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-2222222222222222222222222222222222222222222222222222222222222222",
+          "profileLabel": "beta",
+          "kind": "conversation",
+          "ordinal": 2
+        }
+      },
+      {
+        "id": "aa1",
+        "provider": "hermes",
+        "displayName": "aardvark",
+        "status": "available",
+        "operationalState": "free",
+        "contextFraction": 0.3,
+        "timestamps": {
+          "lastActiveAt": "2026-10-29T12:00:01Z",
+          "sourceObservedAt": "2026-10-29T12:00:00Z"
+        },
+        "hermesConversation": {
+          "profileID": "hermes-profile-4444444444444444444444444444444444444444444444444444444444444444",
+          "profileLabel": "aardvark",
+          "kind": "conversation",
+          "ordinal": 1
+        }
+      }
+    ]
+  },
+  "expected": {
+    "order": [
+      "a1",
+      "z1",
+      "z2",
+      "aa1",
+      "b1",
+      "b2"
+    ],
+    "groups": [
+      "Alpha",
+      "Zulu",
+      "aardvark",
+      "beta"
+    ],
+    "status": {
+      "a1": "working",
+      "z1": "working",
+      "z2": "available",
+      "aa1": "available",
+      "b1": "available",
+      "b2": "available"
+    },
+    "counts": {
+      "total": 6,
+      "active": 2,
+      "available": 4,
+      "dead": 0
+    }
+  }
+}

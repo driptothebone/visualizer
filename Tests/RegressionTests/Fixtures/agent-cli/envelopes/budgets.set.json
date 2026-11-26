@@ -1,0 +1,14 @@
+{
+  "command" : "budgets set",
+  "ok" : true,
+  "result" : {
+    "budget" : {
+      "monthlyLimitUSD" : "25.00",
+      "route" : "openrouter",
+      "spentThisMonthUSD" : "3.10"
+    },
+    "changed" : true,
+    "route" : "openrouter"
+  },
+  "schema" : "visualizer-cli/1"
+}

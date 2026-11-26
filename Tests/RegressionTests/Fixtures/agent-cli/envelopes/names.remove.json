@@ -1,0 +1,10 @@
+{
+  "command" : "names remove",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "host" : "http://lab-node.local:8000",
+    "name" : null
+  },
+  "schema" : "visualizer-cli/1"
+}

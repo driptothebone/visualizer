@@ -1,0 +1,30 @@
+{
+  "command" : "history",
+  "ok" : true,
+  "result" : {
+    "unavailableReason" : null,
+    "weeks" : [
+      {
+        "tools" : [
+          {
+            "activeSeconds" : 5400,
+            "costUSD" : "1.50",
+            "sessions" : 3,
+            "tokens" : 1000000,
+            "tool" : "claude-code"
+          },
+          {
+            "activeSeconds" : null,
+            "costUSD" : null,
+            "sessions" : null,
+            "tokens" : null,
+            "tool" : "codex-cli"
+          }
+        ],
+        "weekId" : "2026-W39",
+        "weekStart" : "2026-09-21T14:13:20Z"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "version": 1,
+  "source_version": "visualizer-glm-probe/1",
+  "code": 200,
+  "level": "pro",
+  "limits": [
+    {
+      "type": "CREDIT_LIMIT",
+      "unit": 3,
+      "number": 5,
+      "usage": 1000,
+      "currentValue": 425,
+      "remaining": 575,
+      "percentage": 42.5,
+      "nextResetTime": 1750010800000
+    }
+  ],
+  "overflow": false,
+  "correlator": null
+}

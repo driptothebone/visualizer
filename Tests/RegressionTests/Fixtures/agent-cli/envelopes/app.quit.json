@@ -1,0 +1,8 @@
+{
+  "command" : "quit",
+  "ok" : true,
+  "result" : {
+    "quitting" : true
+  },
+  "schema" : "visualizer-cli/1"
+}

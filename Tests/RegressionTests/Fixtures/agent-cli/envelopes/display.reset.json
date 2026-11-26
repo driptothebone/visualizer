@@ -1,0 +1,8 @@
+{
+  "command" : "display reset",
+  "ok" : true,
+  "result" : {
+    "changed" : true
+  },
+  "schema" : "visualizer-cli/1"
+}

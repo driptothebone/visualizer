@@ -1,0 +1,8 @@
+{
+  "command" : "access-log clear",
+  "ok" : true,
+  "result" : {
+    "cleared" : true
+  },
+  "schema" : "visualizer-cli/1"
+}

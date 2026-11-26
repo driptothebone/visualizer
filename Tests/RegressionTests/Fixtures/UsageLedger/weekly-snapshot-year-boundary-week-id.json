@@ -1,0 +1,22 @@
+{
+  "weekId" : "2027-W01",
+  "weekStart" : 820688400,
+  "totalTokens" : 710000,
+  "totalActiveTime" : 3000,
+  "totalCost" : 21.3,
+  "totalSessionCount" : 1,
+  "peakConcurrentSessions" : 1,
+  "totalHookBlocks" : 0,
+  "totalSubagentsSpawned" : 0,
+  "totalCacheCreation" : 12000,
+  "totalCacheRead" : 300000,
+  "totalCompactions" : 0,
+  "toolCountsAggregate" : {
+    "Bash" : 6
+  },
+  "sessionSummaries" : [],
+  "previousWeekTokens" : 0,
+  "previousWeekActiveTime" : 0,
+  "previousWeekCost" : 0,
+  "previousWeekStart" : 820627200
+}

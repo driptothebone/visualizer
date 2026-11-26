@@ -1,0 +1,499 @@
+{
+  "hostile": {
+    "GET /api/state LAN-peer": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "466",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 403
+    },
+    "GET /api/state duplicate-host": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "460",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 400
+    },
+    "GET /api/state wrong-host": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "466",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 403
+    },
+    "GET /api/unknown": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "GET /blobworld/../server.py": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "466",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 403
+    },
+    "GET /blobworld/not-found": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "GET /server.py": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "HEAD /api/dashboard-state": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "POST /api/state": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "474",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 501
+    }
+  },
+  "malformed": {
+    "GET /api/dashboard-state": {
+      "body": {
+        "error": "state unavailable"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "GET /api/state": {
+      "body": {
+        "error": "state unavailable"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "GET /api/usage": {
+      "body": {
+        "error": "usage summary unavailable"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "GET /api/usage-history": {
+      "body": {
+        "error": "usage history unavailable"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "GET /state": {
+      "body": {
+        "error": "state unavailable"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "HEAD /api/dashboard-state": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "HEAD /api/state": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "HEAD /api/usage": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "HEAD /api/usage-history": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    },
+    "HEAD /state": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 503
+    }
+  },
+  "missing": {
+    "GET /api/dashboard-state": {
+      "body": {
+        "error": "state.json not found"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "GET /api/state": {
+      "body": {
+        "error": "state.json not found"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "GET /api/usage": {
+      "body": {
+        "error": "usage summary not found"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "GET /api/usage-history": {
+      "body": {
+        "error": "usage history not found"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "GET /state": {
+      "body": {
+        "error": "state.json not found"
+      },
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "HEAD /api/dashboard-state": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "HEAD /api/state": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "HEAD /api/usage": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "HEAD /api/usage-history": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    },
+    "HEAD /state": {
+      "body": "none",
+      "headers": {
+        "Content-Type": "application/json"
+      },
+      "status": 404
+    }
+  },
+  "normal": {
+    "GET /": {
+      "body": {
+        "bytes": 244287,
+        "sha256Base64": "4lHXOgK1BrAV8N/j0RIx6HHh\nlHUwBRjGq5rMmLE7zzQ="
+      },
+      "headers": {
+        "Content-Length": "244287"
+      },
+      "status": 200
+    },
+    "GET /api/dashboard-state": {
+      "body": {
+        "generatedAt": "2999-01-01T00:00:00Z",
+        "local": {
+          "status": "live"
+        },
+        "machines": [
+          {
+            "name": "Fixture Mac",
+            "origin": "local",
+            "state": {
+              "generatedAt": "2999-01-01T00:00:00Z",
+              "machineName": "Fixture Mac",
+              "schemaVersion": 1,
+              "sessions": []
+            },
+            "status": "live"
+          }
+        ],
+        "peer": {
+          "enabled": false,
+          "status": "off"
+        }
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "280",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "GET /api/state": {
+      "body": {
+        "generatedAt": "2999-01-01T00:00:00Z",
+        "machineName": "Fixture Mac",
+        "schemaVersion": 1,
+        "sessions": []
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "105",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "GET /api/usage": {
+      "body": {
+        "period": "fixture",
+        "schemaVersion": 1
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "38",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "GET /api/usage-history": {
+      "body": {
+        "days": [],
+        "dimensions": {},
+        "generator": "visualizer.usage-history",
+        "schemaVersion": 1
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "84",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "GET /blobworld": {
+      "body": {
+        "bytes": 1661,
+        "sha256Base64": "UGA2nx4m4S2vBLk2kD2HiHvc\n0RCMWCIy7HRhYUeikgQ="
+      },
+      "headers": {
+        "Content-Length": "1661",
+        "Content-Type": "text/html; charset=utf-8"
+      },
+      "status": 200
+    },
+    "GET /blobworld/index.html": {
+      "body": {
+        "bytes": 1661,
+        "sha256Base64": "UGA2nx4m4S2vBLk2kD2HiHvc\n0RCMWCIy7HRhYUeikgQ="
+      },
+      "headers": {
+        "Content-Length": "1661",
+        "Content-Type": "text/html; charset=utf-8"
+      },
+      "status": 200
+    },
+    "GET /blobworld/scene.js": {
+      "body": "html-error",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "GET /index.html": {
+      "body": {
+        "bytes": 244287,
+        "sha256Base64": "4lHXOgK1BrAV8N/j0RIx6HHh\nlHUwBRjGq5rMmLE7zzQ="
+      },
+      "headers": {
+        "Content-Length": "244287"
+      },
+      "status": 200
+    },
+    "GET /state": {
+      "body": {
+        "generatedAt": "2999-01-01T00:00:00Z",
+        "machineName": "Fixture Mac",
+        "schemaTooNew": false,
+        "schemaVersion": 1,
+        "sessions": [],
+        "stale": false
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "133",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "HEAD /": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "244287"
+      },
+      "status": 200
+    },
+    "HEAD /api/dashboard-state": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "HEAD /api/state": {
+      "body": "none",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "105",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "HEAD /api/usage": {
+      "body": "none",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "38",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "HEAD /api/usage-history": {
+      "body": "none",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "84",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "HEAD /blobworld": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "1661",
+        "Content-Type": "text/html; charset=utf-8"
+      },
+      "status": 200
+    },
+    "HEAD /blobworld/index.html": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "1661",
+        "Content-Type": "text/html; charset=utf-8"
+      },
+      "status": 200
+    },
+    "HEAD /blobworld/scene.js": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "447",
+        "Content-Type": "text/html;charset=utf-8"
+      },
+      "status": 404
+    },
+    "HEAD /index.html": {
+      "body": "none",
+      "headers": {
+        "Content-Length": "244287"
+      },
+      "status": 200
+    },
+    "HEAD /state": {
+      "body": "none",
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "133",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    }
+  },
+  "stale": {
+    "GET /api/dashboard-state": {
+      "body": {
+        "generatedAt": "2999-01-01T00:00:00Z",
+        "local": {
+          "status": "stale"
+        },
+        "machines": [],
+        "peer": {
+          "enabled": false,
+          "status": "off"
+        }
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "119",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    },
+    "GET /state": {
+      "body": {
+        "generatedAt": "2000-01-01T00:00:00Z",
+        "schemaTooNew": false,
+        "schemaVersion": 1,
+        "sessions": [],
+        "stale": true
+      },
+      "headers": {
+        "Cache-Control": "no-cache",
+        "Content-Length": "104",
+        "Content-Type": "application/json"
+      },
+      "status": 200
+    }
+  }
+}

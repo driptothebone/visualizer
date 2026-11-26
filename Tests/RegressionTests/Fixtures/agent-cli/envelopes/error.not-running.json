@@ -1,0 +1,10 @@
+{
+  "command" : "status",
+  "error" : {
+    "code" : "not_running",
+    "exit" : 3,
+    "message" : "visualizer is not running. Start it with: visualizer launch"
+  },
+  "ok" : false,
+  "schema" : "visualizer-cli/1"
+}

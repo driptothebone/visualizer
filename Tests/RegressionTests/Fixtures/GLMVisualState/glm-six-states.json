@@ -1,0 +1,204 @@
+{
+  "contract": "visualizer-glm-visual-states/1",
+  "note": "Deterministic stand-in for the plans' bounded visual pass. Plan 6 requires the connector's own visual state machine to show DISABLED/OFF, the one-time disclosure, then a normalized FRESH result, then STALE, then UNAVAILABLE at the ceiling, and to report SCHEMA DRIFT as a typed unavailable state rather than a guessed percentage. A literal GUI capture is not part of this artifact and is not possible without installing or touching the owner's app, so the SAME vectors are executed against the real Core rules (RegressionTests) and against the real dashboard page script (dashboard/test_index_formatting.mjs). Every input here is synthetic: no credential, no provider response and no network call is involved.",
+  "base_envelope": "GLMQuota/envelope-current-generation.json",
+  "now_ms": 1750000000000,
+  "five_hour_reset_ms": 1750010800000,
+  "weekly_reset_ms": 1750432000000,
+  "states": [
+    {
+      "name": "disabled",
+      "role": "the default install: connector off and undisclosed",
+      "toggles": {"connectorEnabled": false, "displayEnabled": true, "disclosureAccepted": false},
+      "observation": null,
+      "expected": {
+        "childStarts": false,
+        "networkRequests": 0,
+        "rowShown": false,
+        "state": null,
+        "rendersPercent": false,
+        "dashboard": {"hasCapacityPanel": false, "hasPercent": false, "hasBar": false, "typedState": null}
+      },
+      "export": null
+    },
+    {
+      "name": "disclosure-required",
+      "role": "enabled but unacknowledged: the one-time disclosure must precede first contact",
+      "toggles": {"connectorEnabled": true, "displayEnabled": true, "disclosureAccepted": false},
+      "observation": null,
+      "expected": {
+        "childStarts": false,
+        "networkRequests": 0,
+        "rowShown": false,
+        "state": null,
+        "rendersPercent": false,
+        "dashboard": {"hasCapacityPanel": false, "hasPercent": false, "hasBar": false, "typedState": null}
+      },
+      "export": null
+    },
+    {
+      "name": "fresh",
+      "role": "a normalized current-generation answer, one minute old",
+      "toggles": {"connectorEnabled": true, "displayEnabled": true, "disclosureAccepted": true},
+      "observation": {"age_seconds": 60},
+      "expected": {
+        "childStarts": true,
+        "networkRequests": 1,
+        "rowShown": true,
+        "state": "fresh",
+        "rendersPercent": true,
+        "dashboard": {"hasCapacityPanel": true, "hasPercent": true, "hasBar": true, "typedState": "fresh"}
+      },
+      "export": {
+        "provider": "glm",
+        "state": "fresh",
+        "sourceQuality": "experimental_internal",
+        "disclosure": "internal Z.ai source (undocumented)",
+        "experimental": true,
+        "planType": "pro",
+        "observedAt": "2025-06-15T15:07:40Z",
+        "sourceVersion": "visualizer-glm-probe/1",
+        "schemaDiscriminator": "zai.credit-limit.v1",
+        "lastSafeErrorCode": null,
+        "accountIdentified": true,
+        "windows": [
+          {
+            "limitID": "glm", "limitName": "5-hour credits", "durationMinutes": 300,
+            "usedPercent": 43, "units": "credits", "resetsAt": "2025-06-15T18:06:40Z",
+            "observedAt": "2025-06-15T15:07:40Z", "isStale": false, "rendersPercent": true,
+            "creditTotal": 1000, "creditUsed": 425, "creditRemaining": 575
+          },
+          {
+            "limitID": "glm", "limitName": "weekly credits", "durationMinutes": 10080,
+            "usedPercent": 71, "units": "credits", "resetsAt": "2025-06-20T15:06:40Z",
+            "observedAt": "2025-06-15T15:07:40Z", "isStale": false, "rendersPercent": true,
+            "creditTotal": 2000, "creditUsed": 1420, "creditRemaining": 580
+          }
+        ]
+      }
+    },
+    {
+      "name": "stale",
+      "role": "past the 20-minute freshness window, well inside the 6-hour ceiling",
+      "toggles": {"connectorEnabled": true, "displayEnabled": true, "disclosureAccepted": true},
+      "observation": {"age_seconds": 1500},
+      "expected": {
+        "childStarts": true,
+        "networkRequests": 1,
+        "rowShown": true,
+        "state": "stale",
+        "rendersPercent": false,
+        "dashboard": {"hasCapacityPanel": true, "hasPercent": false, "hasBar": false, "typedState": "stale"}
+      },
+      "export": {
+        "provider": "glm",
+        "state": "stale",
+        "sourceQuality": "experimental_internal",
+        "disclosure": "internal Z.ai source (undocumented)",
+        "experimental": true,
+        "planType": "pro",
+        "observedAt": "2025-06-15T15:31:40Z",
+        "sourceVersion": "visualizer-glm-probe/1",
+        "schemaDiscriminator": "zai.credit-limit.v1",
+        "lastSafeErrorCode": null,
+        "accountIdentified": true,
+        "windows": [
+          {
+            "limitID": "glm", "limitName": "5-hour credits", "durationMinutes": 300,
+            "usedPercent": 43, "units": "credits", "resetsAt": "2025-06-15T18:06:40Z",
+            "observedAt": "2025-06-15T15:31:40Z", "isStale": false, "rendersPercent": false,
+            "creditTotal": 1000, "creditUsed": 425, "creditRemaining": 575
+          },
+          {
+            "limitID": "glm", "limitName": "weekly credits", "durationMinutes": 10080,
+            "usedPercent": 71, "units": "credits", "resetsAt": "2025-06-20T15:06:40Z",
+            "observedAt": "2025-06-15T15:31:40Z", "isStale": false, "rendersPercent": false,
+            "creditTotal": 2000, "creditUsed": 1420, "creditRemaining": 580
+          }
+        ]
+      }
+    },
+    {
+      "name": "unavailable",
+      "role": "past the six-hour ceiling: old numbers stop being shown at all",
+      "toggles": {"connectorEnabled": true, "displayEnabled": true, "disclosureAccepted": true},
+      "observation": {"age_seconds": 25200},
+      "expected": {
+        "childStarts": true,
+        "networkRequests": 1,
+        "rowShown": true,
+        "state": "unavailable",
+        "rendersPercent": false,
+        "dashboard": {"hasCapacityPanel": true, "hasPercent": false, "hasBar": false, "typedState": "unavailable"}
+      },
+      "export": {
+        "provider": "glm",
+        "state": "unavailable",
+        "sourceQuality": "experimental_internal",
+        "disclosure": "internal Z.ai source (undocumented)",
+        "experimental": true,
+        "planType": "pro",
+        "observedAt": "2025-06-15T22:06:40Z",
+        "sourceVersion": "visualizer-glm-probe/1",
+        "schemaDiscriminator": "zai.credit-limit.v1",
+        "lastSafeErrorCode": null,
+        "accountIdentified": true,
+        "windows": [
+          {
+            "limitID": "glm", "limitName": "5-hour credits", "durationMinutes": 300,
+            "usedPercent": 43, "units": "credits", "resetsAt": "2025-06-15T18:06:40Z",
+            "observedAt": "2025-06-15T22:06:40Z", "isStale": true, "rendersPercent": false,
+            "creditTotal": 1000, "creditUsed": 425, "creditRemaining": 575
+          },
+          {
+            "limitID": "glm", "limitName": "weekly credits", "durationMinutes": 10080,
+            "usedPercent": 71, "units": "credits", "resetsAt": "2025-06-20T15:06:40Z",
+            "observedAt": "2025-06-15T22:06:40Z", "isStale": true, "rendersPercent": false,
+            "creditTotal": 2000, "creditUsed": 1420, "creditRemaining": 580
+          }
+        ]
+      }
+    },
+    {
+      "name": "schema-drift",
+      "role": "the success code arrived string-encoded: typed drift, never a percentage",
+      "toggles": {"connectorEnabled": true, "displayEnabled": true, "disclosureAccepted": true},
+      "observation": {"envelope": "envelope-success-code-string.json"},
+      "expected": {
+        "childStarts": true,
+        "networkRequests": 1,
+        "rowShown": true,
+        "state": "unsupported",
+        "rendersPercent": false,
+        "dashboard": {"hasCapacityPanel": true, "hasPercent": false, "hasBar": false, "typedState": "unsupported"}
+      },
+      "export": {
+        "provider": "glm",
+        "state": "unsupported",
+        "sourceQuality": "experimental_internal",
+        "disclosure": "internal Z.ai source (undocumented)",
+        "experimental": true,
+        "planType": "pro",
+        "observedAt": "2025-06-15T15:06:40Z",
+        "sourceVersion": "visualizer-glm-probe/1",
+        "schemaDiscriminator": "zai.credit-limit.partial",
+        "lastSafeErrorCode": "schemaDrift",
+        "accountIdentified": true,
+        "windows": [
+          {
+            "limitID": "glm", "limitName": "5-hour credits", "durationMinutes": 300,
+            "usedPercent": 43, "units": "credits", "resetsAt": "2025-06-15T18:06:40Z",
+            "observedAt": "2025-06-15T15:06:40Z", "isStale": false, "rendersPercent": false,
+            "creditTotal": 1000, "creditUsed": 425, "creditRemaining": 575
+          },
+          {
+            "limitID": "glm", "limitName": "weekly credits", "durationMinutes": 10080,
+            "usedPercent": 71, "units": "credits", "resetsAt": "2025-06-20T15:06:40Z",
+            "observedAt": "2025-06-15T15:06:40Z", "isStale": false, "rendersPercent": false,
+            "creditTotal": 2000, "creditUsed": 1420, "creditRemaining": 580
+          }
+        ]
+      }
+    }
+  ]
+}

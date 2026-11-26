@@ -1,0 +1,56 @@
+{
+  "counts" : {
+    "active" : 1,
+    "available" : 1,
+    "dead" : 0,
+    "total" : 2
+  },
+  "generatedAt" : "2026-11-12T08:00:00Z",
+  "machineName" : "linux-fixture",
+  "providerCounts" : {
+    "hermes" : {
+      "active" : 1,
+      "available" : 0,
+      "dead" : 0,
+      "total" : 1
+    },
+    "opencode" : {
+      "active" : 0,
+      "available" : 1,
+      "dead" : 0,
+      "total" : 1
+    }
+  },
+  "schemaVersion" : 1,
+  "sessions" : [
+    {
+      "backendProvider" : "fixture-backend-beta",
+      "children" : [],
+      "contextLimit" : 200000,
+      "contextUsed" : 50000,
+      "id" : "fixture-hermes-1",
+      "model" : "fixture-model-alpha",
+      "operationalState" : "working",
+      "provider" : "hermes",
+      "role" : "session",
+      "route" : "Fixture Route",
+      "status" : "working",
+      "timestamps" : {
+        "lastActiveAt" : "2026-11-12T07:59:00Z",
+        "startedAt" : "2026-11-12T07:30:00Z"
+      },
+      "tokens" : {
+        "total" : 1200
+      }
+    },
+    {
+      "children" : [],
+      "id" : "fixture-opencode-1",
+      "model" : "fixture-model-gamma",
+      "provider" : "opencode",
+      "role" : "session",
+      "status" : "available"
+    }
+  ],
+  "updatedAt" : "2026-11-12T08:00:00Z"
+}

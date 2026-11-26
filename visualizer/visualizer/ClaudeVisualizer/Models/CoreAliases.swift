@@ -1,0 +1,11 @@
+import ClaudeVisualizerCore
+
+typealias ConversationStats = ClaudeVisualizerCore.ConversationStats
+typealias ConversationParser = ClaudeVisualizerCore.ConversationParser
+typealias IncrementalParserState = ClaudeVisualizerCore.IncrementalParserState
+typealias BackgroundTaskInfo = ClaudeVisualizerCore.BackgroundTaskInfo
+typealias CodexParser = ClaudeVisualizerCore.CodexParser
+typealias CodexParserState = ClaudeVisualizerCore.CodexParserState
+typealias ModelDisplayName = ClaudeVisualizerCore.ModelDisplayName
+typealias SessionSummary = ClaudeVisualizerCore.SessionSummary
+typealias SessionSummaryMerging = ClaudeVisualizerCore.SessionSummaryMerging

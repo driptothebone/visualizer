@@ -1,0 +1,15 @@
+{
+  "command" : "profiles archive",
+  "ok" : true,
+  "result" : {
+    "changed" : true,
+    "profiles" : [
+      {
+        "archived" : true,
+        "foundOnThisMac" : false,
+        "name" : "builder"
+      }
+    ]
+  },
+  "schema" : "visualizer-cli/1"
+}

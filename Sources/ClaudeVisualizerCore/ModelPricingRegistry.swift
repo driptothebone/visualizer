@@ -1,0 +1,686 @@
+import Foundation
+
+/// Provider owning a model-pricing registry entry.
+public enum ModelPricingProvider: String, Sendable {
+    case claude
+    case openAI
+}
+
+/// A published promotion guarantee is a minimum duration, NOT an expiry.
+public struct ModelPricingPromotion: Equatable, Sendable {
+    public let label: String
+    public let guaranteedThroughDate: String
+
+    public init(label: String, guaranteedThroughDate: String) {
+        self.label = label
+        self.guaranteedThroughDate = guaranteedThroughDate
+    }
+}
+
+/// Source-backed pricing and context metadata for one model family.
+public struct ModelPricingRegistryEntry: Sendable {
+    public let provider: ModelPricingProvider
+    public let modelMatchers: [String]
+    public let claudePricing: ModelPricing?
+    public let codexPricing: CodexModelPricing?
+    public let contextWindowLimit: Int?
+    public let sourceURL: String
+    public let lastVerifiedDate: String
+    public let promotion: ModelPricingPromotion?
+
+    public init(
+        provider: ModelPricingProvider,
+        modelMatchers: [String],
+        claudePricing: ModelPricing? = nil,
+        codexPricing: CodexModelPricing? = nil,
+        contextWindowLimit: Int? = nil,
+        sourceURL: String,
+        lastVerifiedDate: String,
+        promotion: ModelPricingPromotion? = nil
+    ) {
+        self.provider = provider
+        self.modelMatchers = modelMatchers
+        self.claudePricing = claudePricing
+        self.codexPricing = codexPricing
+        self.contextWindowLimit = contextWindowLimit
+        self.sourceURL = sourceURL
+        self.lastVerifiedDate = lastVerifiedDate
+        self.promotion = promotion
+    }
+
+    func matches(_ normalizedModel: String) -> Bool {
+        modelMatchers.contains { ModelPricingRegistry.matches(model: normalizedModel, matcher: $0) }
+    }
+}
+
+/// One API-price-equivalent entry (s127): a published list price the LEDGER
+/// uses to show what subscription or local usage would cost on the API. It is
+/// deliberately a separate type from `ModelPricingRegistryEntry`, so no display
+/// cost path (`ModelPricing.forModel`, `CodexModelPricing.forModel`) can pick
+/// it up.
+public struct ModelPricingAPIEquivalentEntry: Sendable {
+    public let lane: String
+    public let entryID: String
+    public let modelMatchers: [String]
+    public let inputPerMTok: Double
+    public let cacheReadPerMTok: Double
+    public let cacheWritePerMTok: Double
+    public let outputPerMTok: Double
+    public let contextWindowLimit: Int?
+    public let sourceURL: String
+    public let lastVerifiedDate: String
+
+    public init(
+        lane: String,
+        entryID: String,
+        modelMatchers: [String],
+        inputPerMTok: Double,
+        cacheReadPerMTok: Double,
+        cacheWritePerMTok: Double,
+        outputPerMTok: Double,
+        contextWindowLimit: Int?,
+        sourceURL: String,
+        lastVerifiedDate: String
+    ) {
+        self.lane = lane
+        self.entryID = entryID
+        self.modelMatchers = modelMatchers
+        self.inputPerMTok = inputPerMTok
+        self.cacheReadPerMTok = cacheReadPerMTok
+        self.cacheWritePerMTok = cacheWritePerMTok
+        self.outputPerMTok = outputPerMTok
+        self.contextWindowLimit = contextWindowLimit
+        self.sourceURL = sourceURL
+        self.lastVerifiedDate = lastVerifiedDate
+    }
+}
+
+/// Central source for model pricing, context limits, and source provenance.
+public enum ModelPricingRegistry {
+    public static let pricingCorrectionsVerifiedDate = "2026-10-15"
+    public static let anthropicCorrectionsSourceURL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+    public static let openAICorrectionsSourceURL = "https://developers.openai.com/api/docs/pricing.md"
+    public static let gpt56SolPromotion = ModelPricingPromotion(
+        label: "Promotional pricing guaranteed at least through November 21, 2026",
+        guaranteedThroughDate: "2026-11-21"
+    )
+
+    /// Only verified full model identifiers earn these tiers/promotion.
+    /// A provider namespace is harmless, but an unknown suffix is not evidence.
+    static func matches(model: String, matcher: String) -> Bool {
+        switch matcher {
+        case "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest":
+            return model.split(separator: "/").last.map(String.init) == matcher
+        default:
+            return model.contains(matcher)
+        }
+    }
+
+    public static let lastVerifiedDate = "2026-07-15"
+    public static let anthropicPricingSourceURL = "https://platform.claude.com/docs/en/about-claude/pricing"
+    public static let openAIPricingSourceURL = "https://openai.com/api/pricing/"
+    public static let openAIModelSourceURL = "https://developers.openai.com/api/docs/models"
+    public static let openAINanoModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-5.4-nano/"
+    public static let openAIGPT56ModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-5.6/"
+    public static let openAIGPT56TerraModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-5.6-terra/"
+    public static let openAIGPT56LunaModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-5.6-luna/"
+    public static let openAIGPT6AstraModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-6-astra/"
+    public static let openAIGPT6SolModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-6-sol/"
+    public static let openAIGPT6LunaModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-6-luna/"
+    public static let openAIGPT61SolModelSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.1-sol/"
+    /// This mutable alias points to GPT-5.6 Sol at this verification date.
+    /// Keep its pricing identity separate from the underlying model and do not
+    /// infer an effective runtime/transport context limit from this catalogue.
+    public static let daybreakBlueAliasSourceURL = "https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest"
+    public static let daybreakBluePricingSourceURL = "https://developers.openai.com/api/docs/models/gpt-5.6-sol"
+    public static let daybreakBlueVerifiedDate = "2026-10-26"
+    public static let gpt62SolSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
+    public static let gpt62AstraSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+    public static let claudeFable52SourceURL = "https://platform.claude.com/docs/en/models/fable-5-2/overview"
+    public static let novemberPricingVerifiedDate = "2026-11-26"
+    public static let claudeSonnet55ModelSourceURL = "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
+    public static let newModelsVerifiedDate = "2026-09-30"
+    /// GPT-6 entries were verified separately (s125) against their model pages;
+    /// the shared `lastVerifiedDate` still describes the rest of the registry.
+    public static let gpt6LastVerifiedDate = "2026-09-23"
+    /// Claude entries added or re-checked in s125 against the official pricing
+    /// page (Opus 5.5, Opus 5, Fable 5.1, Mythos 5.1, Sonnet 5 now standard).
+    public static let claudeS125VerifiedDate = "2026-09-23"
+    /// GPT-5.6 Terra/Luna re-checked in s125 after the models.dev catalogue
+    /// disagreed: OpenAI's pages list $2/$0.20/$12 and $0.20/$0.02/$1.20.
+    public static let openAIS125RecheckedDate = "2026-09-23"
+
+    private static let claudeFallback = ModelPricingRegistryEntry(
+        provider: .claude,
+        modelMatchers: ["sonnet"],
+        claudePricing: ModelPricing(inputPerMTok: 3.0, cacheWritePerMTok: 3.75, cacheReadPerMTok: 0.30, outputPerMTok: 15.0),
+        contextWindowLimit: 200_000,
+        sourceURL: anthropicPricingSourceURL,
+        lastVerifiedDate: lastVerifiedDate
+    )
+
+    private static let codexFallback = ModelPricingRegistryEntry(
+        provider: .openAI,
+        modelMatchers: ["gpt-5.4", "default"],
+        codexPricing: CodexModelPricing(inputPerMTok: 2.50, cachedInputPerMTok: 0.25, outputPerMTok: 15.00),
+        contextWindowLimit: 1_000_000,
+        sourceURL: openAIPricingSourceURL,
+        lastVerifiedDate: lastVerifiedDate
+    )
+
+    /// The published fallback entries. They are part of the pricing contract —
+    /// they are what the registry returns when nothing matches — so they are
+    /// exposed by identity instead of every consumer re-deriving their matchers
+    /// and rates from the array tail.
+    public static var claudeFallbackEntry: ModelPricingRegistryEntry { claudeFallback }
+    public static var codexFallbackEntry: ModelPricingRegistryEntry { codexFallback }
+
+    public static let claudeEntries: [ModelPricingRegistryEntry] = [
+        // Mythos 5.1 caches read at 0.025x input ($0.25), unlike Mythos 5; listed before "mythos".
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["mythos-5-1"],
+            claudePricing: ModelPricing(inputPerMTok: 10.0, cacheWritePerMTok: 12.50, cacheReadPerMTok: 0.25, outputPerMTok: 50.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: claudeS125VerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["mythos", "mythos-5"],
+            claudePricing: ModelPricing(inputPerMTok: 10.0, cacheWritePerMTok: 12.50, cacheReadPerMTok: 1.0, outputPerMTok: 50.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["sonnet-5-5"],
+            claudePricing: ModelPricing(inputPerMTok: 2.0, cacheWritePerMTok: 2.50, cacheReadPerMTok: 0.10, outputPerMTok: 10.0, cacheWriteOneHourPerMTok: 4.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicCorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        // Sonnet 5's $2/$10 launch pricing became its standard price (the
+        // scheduled Sept 1, 2026 increase was cancelled; verified s125).
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["sonnet-5"],
+            claudePricing: ModelPricing(inputPerMTok: 2.0, cacheWritePerMTok: 2.50, cacheReadPerMTok: 0.20, outputPerMTok: 10.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        // Fable 5.1 caches read at 0.025x input ($0.25); must precede the "fable" (Fable 5) entry.
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["fable-5-1"],
+            claudePricing: ModelPricing(inputPerMTok: 10.0, cacheWritePerMTok: 12.50, cacheReadPerMTok: 0.25, outputPerMTok: 50.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: claudeS125VerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["claude-fable-5-2"],
+            claudePricing: ModelPricing(inputPerMTok: 8, cacheWritePerMTok: 10, cacheReadPerMTok: 0.20,
+                                        outputPerMTok: 40, cacheWriteOneHourPerMTok: 16),
+            contextWindowLimit: 1_000_000,
+            sourceURL: claudeFable52SourceURL,
+            lastVerifiedDate: novemberPricingVerifiedDate
+        ),
+        // Fable 5 is a new tier above Opus: 1M context, $10/$50 per MTok with
+        // the standard 1.25x cache-write / 0.1x cache-read multipliers. The
+        // "fable" matcher also covers the `claude-fable-5[1m]` CLI variant.
+        // Before this entry existed, fable fell to the Sonnet fallback pricing
+        // and the 200K default context window (both wrong).
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["fable", "fable-5"],
+            claudePricing: ModelPricing(inputPerMTok: 10.0, cacheWritePerMTok: 12.50, cacheReadPerMTok: 1.0, outputPerMTok: 50.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: "2026-06-10"
+        ),
+        // Opus 5.5: $4/$20, cache read 0.05x input ($0.20). Before s125 it fell to the generic "opus" entry at $15/$75; listed before "opus-5".
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["opus-5-5"],
+            claudePricing: ModelPricing(inputPerMTok: 4.0, cacheWritePerMTok: 5.00, cacheReadPerMTok: 0.20, outputPerMTok: 20.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: claudeS125VerifiedDate
+        ),
+        // Opus 5: $5/$25, standard cache multipliers.
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["opus-5"],
+            claudePricing: ModelPricing(inputPerMTok: 5.0, cacheWritePerMTok: 6.25, cacheReadPerMTok: 0.50, outputPerMTok: 25.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: claudeS125VerifiedDate
+        ),
+        // opus-4-8 must be listed here: the legacy ["opus-4-1", "opus-4"] entry
+        // below would otherwise capture it at $15/$75.
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"],
+            claudePricing: ModelPricing(inputPerMTok: 5.0, cacheWritePerMTok: 6.25, cacheReadPerMTok: 0.50, outputPerMTok: 25.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["opus-4-1", "opus-4"],
+            claudePricing: ModelPricing(inputPerMTok: 15.0, cacheWritePerMTok: 18.75, cacheReadPerMTok: 1.50, outputPerMTok: 75.0),
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["opus"],
+            claudePricing: ModelPricing(inputPerMTok: 15.0, cacheWritePerMTok: 18.75, cacheReadPerMTok: 1.50, outputPerMTok: 75.0),
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["sonnet-4-6"],
+            claudePricing: ModelPricing(inputPerMTok: 3.0, cacheWritePerMTok: 3.75, cacheReadPerMTok: 0.30, outputPerMTok: 15.0),
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["haiku-5-5"],
+            claudePricing: ModelPricing(
+                inputPerMTok: 0.10, cacheWritePerMTok: 0.125, cacheReadPerMTok: 0.01, outputPerMTok: 0.50,
+                cacheWriteOneHourPerMTok: 0.20,
+                longContextThreshold: 100_000, longContextInputMultiplier: 5, longContextOutputMultiplier: 5
+            ),
+            // Official Haiku 5.5 overview: 1M context (verified 2026-10-15).
+            contextWindowLimit: 1_000_000,
+            sourceURL: anthropicCorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["haiku-4-5"],
+            claudePricing: ModelPricing(inputPerMTok: 1.0, cacheWritePerMTok: 1.25, cacheReadPerMTok: 0.10, outputPerMTok: 5.0),
+            contextWindowLimit: 200_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["haiku-3-5"],
+            claudePricing: ModelPricing(inputPerMTok: 0.8, cacheWritePerMTok: 1.0, cacheReadPerMTok: 0.08, outputPerMTok: 4.0),
+            contextWindowLimit: 200_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["haiku"],
+            claudePricing: ModelPricing(inputPerMTok: 0.25, cacheWritePerMTok: 0.30, cacheReadPerMTok: 0.03, outputPerMTok: 1.25),
+            contextWindowLimit: 200_000,
+            sourceURL: anthropicPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        claudeFallback
+    ]
+
+    // Official developer pricing table, Short and Long selections verified
+    // 2026-10-30. No model context limit is inferred from pricing.
+    public static let terra61PricingDate = "2026-10-30"
+    public static let codexEntries: [ModelPricingRegistryEntry] = [
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6.1-terra"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 1, cachedInputPerMTok: 0.05, outputPerMTok: 5,
+                cacheWritePerMTok: 1.25, cacheWriteTTLMinutes: 30, longContextCacheWriteKnown: true,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            sourceURL: openAIPricingSourceURL,
+            lastVerifiedDate: terra61PricingDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6.1-sol"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 2.00, cachedInputPerMTok: 0.10, outputPerMTok: 10.00,
+                cacheWritePerMTok: 2.50,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAIGPT61SolModelSourceURL,
+            lastVerifiedDate: newModelsVerifiedDate
+        ),
+        // GPT-6 family (official model pages, verified 2026-09-23). No bare
+        // "gpt-6" id exists, so every matcher carries its suffix.
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6-astra"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 10.00, cachedInputPerMTok: 1.00, outputPerMTok: 50.00,
+                cacheWritePerMTok: 12.50,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6-sol"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 2.00, cachedInputPerMTok: 0.20, outputPerMTok: 10.00,
+                cacheWritePerMTok: 2.50,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6-luna"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 0.10, cachedInputPerMTok: 0.01, outputPerMTok: 0.50,
+                cacheWritePerMTok: 0.125,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-terra"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 2.00, cachedInputPerMTok: 0.20, outputPerMTok: 12.00,
+                cacheWritePerMTok: 2.50,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-luna"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 0.20, cachedInputPerMTok: 0.02, outputPerMTok: 1.20,
+                cacheWritePerMTok: 0.25,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-sol"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 4.00, cachedInputPerMTok: 0.40, outputPerMTok: 20.00,
+                cacheWritePerMTok: 5.00,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate,
+            promotion: gpt56SolPromotion
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-codex", "gpt-5.6"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAIGPT56ModelSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.5"],
+            codexPricing: CodexModelPricing(inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5),
+            contextWindowLimit: 1_000_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.4-mini"],
+            codexPricing: CodexModelPricing(inputPerMTok: 0.75, cachedInputPerMTok: 0.075, outputPerMTok: 4.50),
+            contextWindowLimit: 400_000,
+            sourceURL: openAIPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.4-nano"],
+            codexPricing: CodexModelPricing(inputPerMTok: 0.20, cachedInputPerMTok: 0.02, outputPerMTok: 1.25),
+            contextWindowLimit: 400_000,
+            sourceURL: openAINanoModelSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.4"],
+            codexPricing: CodexModelPricing(inputPerMTok: 2.50, cachedInputPerMTok: 0.25, outputPerMTok: 15.00,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5),
+            contextWindowLimit: 1_000_000,
+            sourceURL: openAICorrectionsSourceURL,
+            lastVerifiedDate: pricingCorrectionsVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.2", "gpt-5.3-codex"],
+            codexPricing: CodexModelPricing(inputPerMTok: 1.75, cachedInputPerMTok: 0.175, outputPerMTok: 14.00),
+            contextWindowLimit: 258_400,
+            sourceURL: openAIPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5-mini"],
+            codexPricing: CodexModelPricing(inputPerMTok: 0.25, cachedInputPerMTok: 0.025, outputPerMTok: 2.00),
+            contextWindowLimit: 400_000,
+            sourceURL: openAIPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5-nano", "nano"],
+            codexPricing: CodexModelPricing(inputPerMTok: 0.05, cachedInputPerMTok: 0.005, outputPerMTok: 0.40),
+            contextWindowLimit: 400_000,
+            sourceURL: openAIPricingSourceURL,
+            lastVerifiedDate: lastVerifiedDate
+        ),
+        // Official alias mapping + underlying snapshot rates checked together.
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-daybreak-blue-latest"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 4.00, cachedInputPerMTok: 0.40, outputPerMTok: 20.00,
+                cacheWritePerMTok: 5.00,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: daybreakBluePricingSourceURL,
+            lastVerifiedDate: daybreakBlueVerifiedDate,
+            promotion: gpt56SolPromotion
+        ),
+        // Standard pricing. The per-request price threshold is not a Codex
+        // or Hermes route capacity; leave live context resolution untouched.
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6.2-sol"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 2, cachedInputPerMTok: 0.10, outputPerMTok: 10,
+                cacheWritePerMTok: 2.50, cacheWriteTTLMinutes: 30,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            sourceURL: gpt62SolSourceURL,
+            lastVerifiedDate: novemberPricingVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6.2-astra"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 8, cachedInputPerMTok: 0.40, outputPerMTok: 40,
+                cacheWritePerMTok: 10, cacheWriteTTLMinutes: 30,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            sourceURL: gpt62AstraSourceURL,
+            lastVerifiedDate: novemberPricingVerifiedDate
+        ),
+        codexFallback
+    ]
+
+    // MARK: API-price equivalents (s127, ledger only)
+
+    /// Official list-price pages for the three providers whose usage the
+    /// ledger prices only to show "what this would cost on the API" (GLM and
+    /// Kimi coding-plan subscriptions, and local self-hosted inference of those
+    /// families). Display costs still come from Hermes/OpenCode themselves;
+    /// these entries feed ONLY the ledger's pricing snapshot.
+    public static let zaiPricingSourceURL = "https://docs.z.ai/guides/overview/pricing"
+    public static let kimiPricingSourceURL = "https://platform.kimi.ai/docs/pricing/chat"
+    public static let deepSeekPricingSourceURL = "https://api-docs.deepseek.com/quick_start/pricing"
+    public static let apiEquivalentVerifiedDate = "2026-09-24"
+
+    /// Ordered per lane, first match wins, and NO lane has a catch-all: a model
+    /// no matcher names stays unpriced. Where a provider does not charge cache
+    /// writes separately (Z.ai, DeepSeek), a written token is billed as ordinary
+    /// input, so the cache-write rate is the input rate. DeepSeek publishes a
+    /// peak and a 50%-off off-peak price; the peak (undiscounted) price is used.
+    /// Kimi's 5-minute cache write equals its input price.
+    public static let apiEquivalentEntries: [ModelPricingAPIEquivalentEntry] = [
+        // Local-only equivalents from the reviewed mapping (docs/USAGE-LEDGER.md).
+        // Qwen3.8 Flash-Next uses the closest API SKU, Frankfurt global list
+        // pricing; 3.6 uses OpenRouter's displayed input/output list price,
+        // without assuming a provider-specific cache discount.
+        ModelPricingAPIEquivalentEntry(
+            lane: "qwen-local-equivalent", entryID: "qwen-local.3.8-flash", modelMatchers: ["qwen3.8-flash"],
+            inputPerMTok: 0.113, cacheReadPerMTok: 0.014, cacheWritePerMTok: 0.177, outputPerMTok: 0.382,
+            contextWindowLimit: 1_000_000, sourceURL: "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash", lastVerifiedDate: "2026-10-02"
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "qwen-local-equivalent", entryID: "qwen-local.3.6-35b", modelMatchers: ["qwen3.6-35b-a3b"],
+            inputPerMTok: 0.05, cacheReadPerMTok: 0.05, cacheWritePerMTok: 0.05, outputPerMTok: 0.70,
+            contextWindowLimit: 262_144, sourceURL: "https://openrouter.ai/qwen/qwen3.6-35b-a3b", lastVerifiedDate: "2026-10-02"
+        ),
+        // Official global token prices checked 2026-10-02. xAI doubles every
+        // token rate at >=200K prompt tokens; UsagePricingResolution handles
+        // that only when the source proves the request tier.
+        ModelPricingAPIEquivalentEntry(
+            lane: "xai", entryID: "xai.grok-4.3", modelMatchers: ["grok-4.3"],
+            inputPerMTok: 1.25, cacheReadPerMTok: 0.20, cacheWritePerMTok: 1.25, outputPerMTok: 2.50,
+            contextWindowLimit: 1_000_000, sourceURL: "https://docs.x.ai/developers/pricing", lastVerifiedDate: "2026-10-02"
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "zai", entryID: "zai.glm-4.6", modelMatchers: ["glm-4.6"],
+            inputPerMTok: 0.60, cacheReadPerMTok: 0.11, cacheWritePerMTok: 0.60, outputPerMTok: 2.20,
+            contextWindowLimit: 200_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: "2026-10-02"
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "zai", entryID: "zai.glm-5.3-flash", modelMatchers: ["glm-5.3-flash"],
+            inputPerMTok: 0.15, cacheReadPerMTok: 0.03, cacheWritePerMTok: 0.15, outputPerMTok: 0.50,
+            contextWindowLimit: 1_000_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "zai", entryID: "zai.glm-5.3", modelMatchers: ["glm-5.3"],
+            inputPerMTok: 1.40, cacheReadPerMTok: 0.26, cacheWritePerMTok: 1.40, outputPerMTok: 4.40,
+            contextWindowLimit: 1_000_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "moonshot", entryID: "moonshot.kimi-k3", modelMatchers: ["kimi-k3", "k3"],
+            inputPerMTok: 3.00, cacheReadPerMTok: 0.30, cacheWritePerMTok: 3.00, outputPerMTok: 15.00,
+            contextWindowLimit: 1_048_576, sourceURL: kimiPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "deepseek", entryID: "deepseek.v4-pro", modelMatchers: ["deepseek-v4-pro"],
+            inputPerMTok: 1.32, cacheReadPerMTok: 0.044, cacheWritePerMTok: 1.32, outputPerMTok: 3.96,
+            contextWindowLimit: 1_000_000, sourceURL: deepSeekPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+        // `deepseek-v4-flash` is retired and billed at the Flash price (per the
+        // same page), so it and the V4.1 name share the `deepseek-flash` entry.
+        ModelPricingAPIEquivalentEntry(
+            lane: "deepseek", entryID: "deepseek.flash",
+            modelMatchers: ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4.1-flash"],
+            inputPerMTok: 0.30, cacheReadPerMTok: 0.006, cacheWritePerMTok: 0.30, outputPerMTok: 1.20,
+            contextWindowLimit: 1_000_000, sourceURL: deepSeekPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+    ]
+
+    public static func claudeEntry(forModel model: String) -> ModelPricingRegistryEntry {
+        let normalized = model.lowercased()
+        return claudeEntries.first { $0.matches(normalized) } ?? claudeFallback
+    }
+
+    public static func codexEntry(forModel model: String) -> ModelPricingRegistryEntry {
+        let normalized = model.lowercased()
+        return codexEntries.first { $0.matches(normalized) } ?? codexFallback
+    }
+
+    public static func claudePricing(forModel model: String) -> ModelPricing {
+        claudeEntry(forModel: model).claudePricing ?? claudeFallback.claudePricing!
+    }
+
+    public static func knownCodexPricing(forModel model: String) -> CodexModelPricing? {
+        let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
+        return codexEntries.first {
+            $0.modelMatchers != codexFallback.modelMatchers && $0.modelMatchers.contains(name)
+        }?.codexPricing
+    }
+
+    public static func codexPricing(forModel model: String) -> CodexModelPricing {
+        codexEntry(forModel: model).codexPricing ?? codexFallback.codexPricing!
+    }
+
+    /// Export only an observed or catalogued limit; display fallbacks are not
+    /// evidence of a model's maximum context window.
+    public static func knownContextWindowLimit(forModel model: String, observedLimit: Int? = nil) -> Int? {
+        if let observedLimit, observedLimit > 0 { return observedLimit }
+        let normalized = model.lowercased()
+        return (codexEntries + claudeEntries).first { entry in
+            entry.modelMatchers.contains { matcher in
+                guard matcher != "default" else { return false }
+                // Exact model rows must not lend context metadata to lookalikes.
+                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra"].contains(matcher) {
+                    return matches(model: normalized, matcher: matcher)
+                }
+                return normalized.contains(matcher)
+            }
+        }?.contextWindowLimit
+    }
+
+    /// Codex estimates require a registered exact identifier, never a pricing
+    /// substring match or the registry's generic fallback.
+    public static func exactCodexContextWindowLimit(forModel model: String) -> Int? {
+        let normalized = model.lowercased()
+        return codexEntries.first { entry in
+            entry.modelMatchers.contains { $0 != "default" && $0 == normalized }
+        }?.contextWindowLimit.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    public static func contextWindowLimit(forModel model: String) -> Int {
+        let normalized = model.lowercased()
+        if let limit = codexEntries.first(where: { $0.matches(normalized) })?.contextWindowLimit {
+            return limit
+        }
+        if let limit = claudeEntries.first(where: { $0.matches(normalized) })?.contextWindowLimit {
+            return limit
+        }
+        if normalized.contains("opus") { return 1_000_000 }
+        if normalized.contains("gpt-4") { return 128_000 }
+        return 200_000
+    }
+}

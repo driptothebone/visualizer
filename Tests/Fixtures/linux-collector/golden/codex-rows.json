@@ -1,0 +1,135 @@
+{
+  "rateLimits" : {
+    "fiveHour" : {
+      "isStale" : false,
+      "observedAt" : "2026-09-22T10:25:00Z",
+      "reasonCode" : "current",
+      "reportedPercent" : 42,
+      "resetsAt" : "2026-09-22T12:00:00Z",
+      "source" : "Codex CLI rollout",
+      "usagePercent" : 42,
+      "validUntil" : "2026-09-22T10:35:00Z"
+    },
+    "weekly" : {
+      "isStale" : false,
+      "observedAt" : "2026-09-22T10:25:00Z",
+      "reasonCode" : "current",
+      "reportedPercent" : 17,
+      "resetsAt" : "2026-09-28T00:00:00Z",
+      "source" : "Codex CLI rollout",
+      "usagePercent" : 17,
+      "validUntil" : "2026-09-28T00:00:00Z"
+    },
+    "weeklyFetchedAt" : "2026-09-22T10:25:00Z",
+    "weeklySource" : "Codex CLI rollout"
+  },
+  "sessions" : [
+    {
+      "children" : [
+        {
+          "children" : [
+
+          ],
+          "displayName" : "Scout",
+          "id" : "agent-1",
+          "model" : "gpt-5.5",
+          "operationalState" : "dead",
+          "provider" : "codex",
+          "role" : "explorer",
+          "status" : "dead",
+          "timestamps" : {
+            "endedAt" : "2026-09-22T10:25:30Z",
+            "lastActiveAt" : "2026-09-22T10:25:30Z",
+            "startedAt" : "2026-09-22T10:00:04Z"
+          }
+        },
+        {
+          "children" : [
+
+          ],
+          "contextCapacitySource" : "observed",
+          "contextFraction" : 0.015,
+          "contextLimit" : 258400,
+          "contextUsed" : 4000,
+          "costs" : {
+            "totalUSD" : 0.0305
+          },
+          "displayName" : "Rollout 1",
+          "id" : "00000000-0000-4000-8000-0000000c0004",
+          "model" : "gpt-5.5",
+          "operationalState" : "free",
+          "provider" : "codex",
+          "role" : "codex-session",
+          "status" : "available",
+          "timestamps" : {
+            "lastActiveAt" : "2026-09-22T10:22:00Z",
+            "startedAt" : "2026-09-22T10:12:00Z"
+          },
+          "tokens" : {
+            "total" : 4500
+          }
+        }
+      ],
+      "contextCapacitySource" : "observed",
+      "contextFraction" : 0.003,
+      "contextLimit" : 258400,
+      "contextUsed" : 900,
+      "costs" : {
+        "totalUSD" : 0.0379,
+        "weeklyUSD" : 0.0379
+      },
+      "displayName" : "gamma-project",
+      "id" : "00000000-0000-4000-8000-0000000c0001",
+      "model" : "gpt-5.5",
+      "operationalState" : "free",
+      "provider" : "codex",
+      "role" : "session",
+      "status" : "available",
+      "timestamps" : {
+        "lastActiveAt" : "2026-09-22T10:25:00Z",
+        "startedAt" : "2026-09-22T10:00:00Z"
+      },
+      "tokens" : {
+        "total" : 5700,
+        "weekly" : 5700
+      }
+    },
+    {
+      "children" : [
+
+      ],
+      "contextCapacitySource" : "unavailable",
+      "contextUsed" : 300,
+      "displayName" : "delta-project",
+      "id" : "00000000-0000-4000-8000-0000000c0005",
+      "operationalState" : "free",
+      "provider" : "codex",
+      "role" : "session",
+      "status" : "available",
+      "timestamps" : {
+        "lastActiveAt" : "2026-09-22T10:15:04Z",
+        "startedAt" : "2026-09-22T10:15:00Z"
+      },
+      "tokens" : {
+        "total" : 320,
+        "weekly" : 320
+      }
+    },
+    {
+      "children" : [
+
+      ],
+      "contextCapacitySource" : "unavailable",
+      "displayName" : "gamma-project",
+      "id" : "00000000-0000-4000-8000-0000000c0002",
+      "operationalState" : "free",
+      "provider" : "codex",
+      "role" : "session",
+      "status" : "available",
+      "timestamps" : {
+        "lastActiveAt" : "2026-09-22T10:10:09Z",
+        "startedAt" : "2026-09-22T10:10:00Z"
+      }
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array><string>en</string><string>fr</string></array>
+	<!--
+	  App Transport Security — the Phase 1 decision, stated exactly.
+
+	  Visualizer is a connect-only HTTP client of three local surfaces: the
+	  loopback web dashboard (:8077), Blob World (:7777, WKWebView) and the
+	  optional peer Mac's dashboard over Tailscale (http://100.x.y.z:8077/api/state,
+	  PeerStateClient). There is no TLS anywhere in that local/private setup.
+
+	  ATS already exempts loopback (127.0.0.1/::1), which is why the local
+	  dashboard and Blob World need no exception. A Tailscale address is a
+	  ROUTABLE IP inside 100.64.0.0/10, so ATS blocks the peer poll with
+	  "requires the use of a secure connection" unless arbitrary loads are
+	  permitted; NSExceptionDomains cannot express bare IP literals.
+
+	  NSAllowsArbitraryLoads is therefore retained DELIBERATELY, and it is not
+	  the security boundary. Every destination is fenced in code by
+	  PeerRules.isAllowedPeerHost accepts canonical loopback, RFC1918 LAN/IPv6
+	  ULA and Tailscale IP literals only. Local-network exposure is an explicit
+	  separate opt-in with an optional access token and an unencrypted-HTTP
+	  warning; PeerServingRules checks the remote, listener and Host scope per
+	  request. Public destinations and DNS names remain out of scope.
+	  The posture is locked by the Plan 13 regression suite and asserted again
+	  by scripts/verify-release.sh.
+	-->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

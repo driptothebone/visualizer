@@ -1,0 +1,181 @@
+{
+  "now_ms": 1789884000000,
+  "periods": [
+    {
+      "grain": "day",
+      "key": "2026-09-19",
+      "status": "completed",
+      "day_count": 1
+    },
+    {
+      "grain": "day",
+      "key": "2026-09-20",
+      "status": "live",
+      "day_count": 1
+    },
+    {
+      "grain": "week",
+      "key": "2026-W38",
+      "status": "live",
+      "day_count": 7
+    },
+    {
+      "grain": "week",
+      "key": "2026-W37",
+      "status": "completed",
+      "day_count": 7
+    },
+    {
+      "grain": "month",
+      "key": "2026-09",
+      "status": "live",
+      "day_count": 30
+    },
+    {
+      "grain": "month",
+      "key": "2026-02",
+      "status": "completed",
+      "day_count": 28
+    }
+  ],
+  "billing_scopes": [
+    {
+      "scope": "api",
+      "classes": [
+        "meteredAPI"
+      ]
+    },
+    {
+      "scope": "subscription",
+      "classes": [
+        "subscriptionIncluded"
+      ]
+    },
+    {
+      "scope": "both",
+      "classes": [
+        "meteredAPI",
+        "localSelfHosted",
+        "subscriptionIncluded"
+      ]
+    }
+  ],
+  "capacity_states": [
+    {
+      "name": "disabled",
+      "typed_state": "disabled",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "Capacity connector is turned off; nothing is read."
+    },
+    {
+      "name": "starting",
+      "typed_state": "starting",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "First read in progress; no observation yet."
+    },
+    {
+      "name": "fresh",
+      "typed_state": "fresh",
+      "public_state": "observed",
+      "renders_percent": true,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "Observed by the provider's own capacity source."
+    },
+    {
+      "name": "stale",
+      "typed_state": "stale",
+      "public_state": "stale",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 86400,
+      "detail": "Last observation is stale; the numbers are old but real."
+    },
+    {
+      "name": "unsupported",
+      "typed_state": "unsupported",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "This provider's capacity is not observable in this build."
+    },
+    {
+      "name": "authentication-required",
+      "typed_state": "authenticationRequired",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "Signed out — the provider reported no capacity."
+    },
+    {
+      "name": "unavailable",
+      "typed_state": "unavailable",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "No capacity window is available from this provider."
+    },
+    {
+      "name": "failed",
+      "typed_state": "failed",
+      "public_state": "unavailable",
+      "renders_percent": false,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "The last capacity read failed; the previous numbers are not shown."
+    },
+    {
+      "name": "partial",
+      "typed_state": "partial",
+      "public_state": "observed",
+      "renders_percent": true,
+      "row_shown": true,
+      "age_seconds": 0,
+      "detail": "Observed with an unmapped extra entry; the validated windows below are real."
+    }
+  ],
+  "kimi": {
+    "title": "Kimi",
+    "typed_state": "disabled",
+    "public_state": "unavailable",
+    "renders_percent": false,
+    "row_shown": true,
+    "windows": [],
+    "detail": "Kimi subscription-limit reading is off; nothing is read. Kimi execution is tracked through OpenCode/Hermes."
+  },
+  "plan5_six_state_surface": {
+    "superseded_by": "capacity_states",
+    "states": [
+      "disabled",
+      "disclosure-required",
+      "fresh",
+      "stale",
+      "unavailable",
+      "schema-drift"
+    ]
+  },
+  "non_capacity_method": "account/usage/read",
+  "money_labels": [
+    "Actual API spend",
+    "Estimated API spend",
+    "Subscription API-price equivalent",
+    "Source-reported amount (billing semantics unknown)",
+    "Combined API equivalent"
+  ],
+  "quality_labels": [
+    "Exact",
+    "Reconstructed",
+    "Estimated",
+    "Lower bound",
+    "Unavailable"
+  ]
+}

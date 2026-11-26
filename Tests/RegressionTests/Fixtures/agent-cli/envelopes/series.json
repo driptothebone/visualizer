@@ -1,0 +1,21 @@
+{
+  "command" : "series",
+  "ok" : true,
+  "partial" : true,
+  "result" : {
+    "document" : {
+      "coverage" : {
+        "reason" : "one source has no data yet",
+        "state" : "partial"
+      },
+      "outcome" : "partial",
+      "points" : [
+        {
+          "key" : "2026-09-21",
+          "totalTokens" : 900
+        }
+      ]
+    }
+  },
+  "schema" : "visualizer-cli/1"
+}

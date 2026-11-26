@@ -1,0 +1,13 @@
+{
+  "command" : "history recheck",
+  "ok" : true,
+  "result" : {
+    "checked" : true,
+    "differingParts" : 0,
+    "documentDiffered" : false,
+    "parts" : 412,
+    "published" : true,
+    "reason" : null
+  },
+  "schema" : "visualizer-cli/1"
+}

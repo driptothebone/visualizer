@@ -1,0 +1,9 @@
+{
+  "command" : "backups restore",
+  "ok" : true,
+  "result" : {
+    "restored" : "2026-09-20T08-00-00Z",
+    "safetyBackup" : "2026-09-21T18-13-20Z"
+  },
+  "schema" : "visualizer-cli/1"
+}

@@ -1,0 +1,11 @@
+{
+  "note": "Synthetic proof that Python and Swift derive the same truncated correlator.",
+  "domain": "zai-coding-plan",
+  "synthetic_key": "synthetic-glm-key-0001",
+  "expected_correlator": "672e9659f7fee4b6e3dd",
+  "second_synthetic_key": "synthetic-glm-key-0002",
+  "second_expected_correlator": "ca3f829c3d3592f93eaf",
+  "observed_at_ms": 1750000000000,
+  "five_hour_reset_ms": 1750010800000,
+  "weekly_reset_ms": 1750432000000
+}
