@@ -1206,7 +1206,7 @@ class PublicDocumentationTests(unittest.TestCase):
         self.assertIn('one switch away', looks)
         self.assertIn('**Settings → Appearance → Theme**', looks)
         self.assertIn('Web dashboard previews with synthetic data', looks)
-        for theme in ['retro', 'standard-light']:
+        for theme in ['retro', 'standard-dark']:
             image = f'Tests/Fixtures/dashboard-screenshots/{theme}-desktop.png'
             self.assertIn(f']({image})', looks)
             self.assertTrue((ROOT / image).is_file())

@@ -106,7 +106,7 @@ Web dashboard previews with synthetic data (not private sessions):
 
 | Retro CRT — default | Standard — opt-in |
 | --- | --- |
-| ![Retro CRT web dashboard](Tests/Fixtures/dashboard-screenshots/retro-desktop.png) | ![Standard web dashboard](Tests/Fixtures/dashboard-screenshots/standard-light-desktop.png) |
+| ![Retro CRT web dashboard](Tests/Fixtures/dashboard-screenshots/retro-desktop.png) | ![Standard web dashboard](Tests/Fixtures/dashboard-screenshots/standard-dark-desktop.png) |
 
 Choose **By provider** or **Limits on top** in **Settings → Appearance → Dashboard layout**; the dashboard's compact-mode button switches to denser session rows.
 
@@ -116,7 +116,7 @@ Choose **By provider** or **Limits on top** in **Settings → Appearance → Das
 
 These headless previews render the app's Analytics view with **synthetic fixture data only**: a sample month of daily tokens across five models. The usage is invented, not real sessions or costs.
 
-| Retro CRT — default | Standard — light |
+| Retro CRT — default | Standard — dark |
 | --- | --- |
 | ![Retro CRT Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-retro.png) | ![Standard Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-standard.png) |
 

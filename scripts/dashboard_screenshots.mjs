@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {dashboardFixture, usageFixture, drilldownFixture} from '../dashboard/test_web_fixture.mjs';
+import {dashboardFixture, usageFixture, drilldownFixture, historyFixture} from '../dashboard/test_web_fixture.mjs';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,7 +48,32 @@ const THEMES = [
 
 function payload() {
   const fixture = dashboardFixture();
-  for (const machine of fixture.machines) machine.state.generatedAt = NOW;
+  // The shared fixture's far-future reset (year 2999) keeps unit tests from
+  // expiring, but on screen it reads "resets in 355383d". The README shows
+  // these captures, so give the weekly limit a realistic reset relative to NOW.
+  const resetsAt = new Date(Date.parse(NOW) + (3 * 24 + 5) * 3600 * 1000).toISOString();
+  for (const machine of fixture.machines) {
+    machine.state.generatedAt = NOW;
+    for (const limits of Object.values(machine.state.rateLimits || {})) {
+      for (const window of Object.values(limits || {})) {
+        if (window && typeof window === 'object' && window.resetsAt) window.resetsAt = resetsAt;
+      }
+    }
+  }
+  return fixture;
+}
+
+// The README shows the full-page captures, so the Usage history chart gets a
+// synthetic 90-day history ending on NOW's day (the shared fixture ends on the
+// real today) instead of the "no usage history yet" empty state.
+function history() {
+  const fixture = historyFixture(90);
+  const end = new Date(NOW);
+  const key = offset => new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate() - offset)).toISOString().slice(0, 10);
+  fixture.days.forEach((row, index) => { row.day = key(fixture.days.length - 1 - index); });
+  fixture.firstDay = fixture.days[0].day;
+  fixture.lastDay = fixture.days[fixture.days.length - 1].day;
+  fixture.generatedAt = NOW;
   return fixture;
 }
 
@@ -68,6 +93,7 @@ async function capture(browser, size, look) {
     if (url.pathname === '/') return route.fulfill({contentType: 'text/html', body: html});
     if (url.pathname === '/api/dashboard-state') return route.fulfill({json: payload()});
     if (url.pathname === '/api/usage') return route.fulfill({json: size.block ? drilldownFixture() : usageFixture});
+    if (url.pathname === '/api/usage-history') return route.fulfill({json: history()});
     if (url.pathname.startsWith('/blobworld/vendor/')) {
       const file = path.join(repo, 'visualizer/visualizer/BlobWorldWeb', url.pathname.replace('/blobworld', ''));
       if (fs.existsSync(file)) return route.fulfill({body: fs.readFileSync(file)});
@@ -76,10 +102,14 @@ async function capture(browser, size, look) {
   });
   await page.goto('http://visualizer.fixture/');
   await page.locator('.session').first().waitFor();
-  // The web page no longer ships a Usage reports section (owner 2026-10-04), so
-  // mount one for the usage renderer, as dashboard/test_drilldown_browser.mjs does.
-  await page.evaluate(() => { if (!document.getElementById('usage')) { const s = document.createElement('section'); s.className = 'usage'; s.id = 'usage'; document.querySelector('main').append(s); } return fetchUsage(); });
-  await page.locator('#usage .usage-block').first().waitFor();
+  await page.locator('#historyChart svg').waitFor();
+  if (size.block) {
+    // The web page no longer ships a Usage reports section (owner 2026-10-04), so
+    // mount one for the cropped usage blocks only, as dashboard/test_drilldown_browser.mjs
+    // does. Full-page captures (shown in the README) stay what the page really shows.
+    await page.evaluate(() => { if (!document.getElementById('usage')) { const s = document.createElement('section'); s.className = 'usage'; s.id = 'usage'; document.querySelector('main').append(s); } return fetchUsage(); });
+    await page.locator('#usage .usage-block').first().waitFor();
+  }
   await page.evaluate(() => document.fonts.ready);
   const theme = await page.evaluate(() => document.documentElement.dataset.theme || 'retro');
   if (theme !== look.theme) throw new Error(`${look.name}: the page wore ${theme}`);
