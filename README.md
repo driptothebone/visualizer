@@ -114,17 +114,17 @@ Choose **By provider** or **Limits on top** in **Settings → Appearance → Das
 
 ### Analytics in the desktop app
 
-These headless previews render the app's Analytics view with **synthetic fixture data only**. All model names and API-price amounts are examples, not real sessions or costs.
+These headless previews render the app's Analytics view with **synthetic fixture data only**: a sample month of daily tokens across five models. The usage is invented, not real sessions or costs.
 
 | Retro CRT — default | Standard — light |
 | --- | --- |
-| ![Retro CRT Analytics with synthetic Example model data](assets/readme/visualizer-analytics-retro.png) | ![Standard Analytics with synthetic Example model data](assets/readme/visualizer-analytics-standard.png) |
+| ![Retro CRT Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-retro.png) | ![Standard Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-standard.png) |
 
 ## Blob World
 
 An animated view of sessions and their background tasks. Turn it on in **Settings → Connections → Blob World**, then expand **Blob World** in the dashboard or choose **Open larger**.
 
-![Blob World showing sample agent sessions and a background task](assets/readme/visualizer-blob-world.png)
+![Blob World window with sample sessions, two sub-agents and one available session](assets/readme/visualizer-blob-world.png)
 
 | What you see | What it means |
 | --- | --- |
