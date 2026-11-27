@@ -16,7 +16,8 @@
 # read literally so it can be reviewed in a diff.
 
 .gitignore
-# The one GitHub workflow: manual-only dashboard screenshot comparison (#43).
+# GitHub contributor checks and the manual dashboard comparison.
+.github/workflows/ci.yml
 .github/workflows/dashboard-screenshots.yml
 AGENTS.md
 LICENSE

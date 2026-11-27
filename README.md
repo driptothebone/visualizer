@@ -124,6 +124,8 @@ These headless previews render the app's Analytics view with **synthetic fixture
 
 An animated view of sessions and their background tasks. Turn it on in **Settings → Connections → Blob World**, then expand **Blob World** in the dashboard or choose **Open larger**.
 
+![Blob World showing sample agent sessions and a background task](assets/readme/visualizer-blob-world.png)
+
 | What you see | What it means |
 | --- | --- |
 | Round / square / triangle | Tool family: round = Claude Code or OpenCode; square = Codex CLI; triangle = Hermes Agent. |
