@@ -33480,7 +33480,7 @@ private func testReleaseDocsStateCapabilityAndPrivacyTruthfully() {
 
     for (path, needles) in [
         ("README.md", ["[MIT license](LICENSE)", "PRIVACY.md", "THIRD-PARTY-NOTICES.md",
-                       "no GitHub Actions workflow", "loopback"]),
+                       "GitHub Actions runs the full test suite on macOS", "loopback"]),
         ("USER_GUIDE.md", ["RFC1918", "~/.local/bin"]),
     ] {
         let text = Plan13.text(path)
