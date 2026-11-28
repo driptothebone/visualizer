@@ -13,6 +13,7 @@
 - Brings subscription limits and reset times together when a reading is available.
 - Shows usage history, weekly summaries and reports, with estimates labelled.
 - Offers local notifications for events such as task completion and high usage.
+- Shows sessions and usage from your other Macs and Linux machines. On Linux, a command-line collector built from source shares that machine's activity with your Mac. It has no desktop app yet and only a few commands of its own (status, doctor, keys and sharing). See [Other machines](docs/OTHER-MACHINES.md#a-linux-machine-as-the-other-machine).
 
 It reads the local files your tools already create. Keep working as usual, click the menu-bar icon for a quick view, or open **Dashboard** for details. You do not need a visualizer account. Subscription API-price equivalents show what tokens would cost at API prices; they are not your subscription bill. Analytics costs are **estimated from local logs**: every model stays listed, and a model without a verified price is shown as unpriced with the reason, never as an invented amount. Provider invoices remain the record of what you paid.
 
@@ -208,7 +209,7 @@ swift build
 swift run --disable-sandbox RegressionTests
 ```
 
-To produce a local app bundle, use [Build storage](docs/BUILD-STORAGE.md); use the [Release process](docs/RELEASE-PROCESS.md) for packaging and distribution. Both build the shipping Xcode project in `visualizer/visualizer.xcodeproj`. There is no GitHub Actions workflow on push or pull request; the only workflow is a manually triggered web dashboard screenshot comparison (locally: `bash scripts/dashboard_screenshots.sh`).
+To produce a local app bundle, use [Build storage](docs/BUILD-STORAGE.md); use the [Release process](docs/RELEASE-PROCESS.md) for packaging and distribution. Both build the shipping Xcode project in `visualizer/visualizer.xcodeproj`. GitHub Actions runs the full test suite on macOS for every push and pull request to `main` ([ci.yml](.github/workflows/ci.yml)). The web dashboard screenshot comparison is a separate, manually triggered workflow (locally: `bash scripts/dashboard_screenshots.sh`).
 
 Code lives in `visualizer/visualizer/ClaudeVisualizer/`, shared logic in `Sources/ClaudeVisualizerCore/`, and tests in `Tests/RegressionTests/`. `dashboard/` supplies the built-in browser page; its Python server is a legacy developer tool. The widget target is parked and is not shipped.
 
