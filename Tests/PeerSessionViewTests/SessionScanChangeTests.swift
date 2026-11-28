@@ -73,14 +73,25 @@ final class SessionScanChangeTests: XCTestCase {
         func table(_ processes: [Process]) -> [ProcessTableEntry] {
             processes.map { .init(pid: Int($0.processIdentifier), effectiveUID: UInt32(getuid()), name: "codex") }
         }
+        // nil is the documented "unavailable, retry next poll" answer. A freshly
+        // copied fixture binary can be briefly unreadable while macOS assesses
+        // its first launch, so retry only nil. A wrong answer still fails.
+        func available(_ processes: [Process]) async -> (openPaths: Set<String>, ownerPids: [String: Int], visiblePaths: [String])? {
+            let end = Date().addingTimeInterval(10)
+            while true {
+                let scan = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: table(processes))
+                if scan != nil || Date() >= end { return scan }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+        }
         for _ in 0..<20 {
-            let scan = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: table([first]))
+            let scan = await available([first])
             XCTAssertEqual(scan?.ownerPids, [firstFile.path: Int(first.processIdentifier)])
             XCTAssertEqual(scan?.openPaths, [firstFile.path])
         }
         let next = try sleeper(at: executable, input: nextFile)
         defer { if next.isRunning { next.terminate(); next.waitUntilExit() } }
-        let changed = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: table([first, next]))
+        let changed = await available([first, next])
         XCTAssertEqual(changed?.openPaths, [firstFile.path, nextFile.path])
         kill(first.processIdentifier, SIGKILL); first.waitUntilExit()
         if next.isRunning { kill(next.processIdentifier, SIGKILL); next.waitUntilExit() }
