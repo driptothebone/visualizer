@@ -46,6 +46,8 @@ jobs:
           set -e
           logs="$(sed -n 's/^logs: //p' "$RUNNER_TEMP/check-all.out")"
           for name in $(sed -n 's/^FAIL //p' "$RUNNER_TEMP/check-all.out"); do
+            grep -E "^Test Case '.*' failed \(" "$logs/$name.log" || true
+            grep -E "error: -\[" "$logs/$name.log" | head -40 || true
             echo "::group::Last 200 lines of $name"
             tail -n 200 "$logs/$name.log"
             echo "::endgroup::"
