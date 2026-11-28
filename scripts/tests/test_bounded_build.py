@@ -156,10 +156,11 @@ class BoundedBuildTests(unittest.TestCase):
     def assert_retirement_refused(self, b, fingerprint, replacement, sha256):
         before = m.inventory(b.store)
         state = json.loads(json.dumps(b.state))
-        with self.assertRaises(m.Refused):
+        with self.assertRaises(m.Refused) as refusal:
             b.retire_current(fingerprint, replacement, sha256)
         self.assertEqual(b.state, state)
         self.assertEqual(m.inventory(b.store), before)
+        return str(refusal.exception)
 
     def test_retire_current_requires_lock_exact_identity_and_owner(self):
         with self.locked() as b:
@@ -388,13 +389,27 @@ class BoundedBuildTests(unittest.TestCase):
             with patch.object(shutil, 'which', return_value=None):
                 self.assert_retirement_refused(b, fingerprint, replacement, sha256)
             original = subprocess.run
-            def failed_inspection(argv, **kwargs):
-                if argv[0] == 'lsof':
-                    return subprocess.CompletedProcess(argv, 1, '', 'inspection failed')
-                return original(argv, **kwargs)
-            with patch.object(shutil, 'which', return_value='/fixture/lsof'), \
-                    patch.object(subprocess, 'run', side_effect=failed_inspection):
-                self.assert_retirement_refused(b, fingerprint, replacement, sha256)
+            cases = (
+                (1, '', 'inspection failed\nsecond line',
+                 "exit=1, stdout=empty, stderr=nonempty, first stderr line='inspection failed'"),
+                (2, '', '', "exit=2, stdout=empty, stderr=empty, first stderr line=''"),
+                (0, 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n'
+                    'fixture 123 runner 3r REG 1,1 12 10 /example/held-artifact\n', '',
+                 "exit=0, stdout=nonempty, stderr=empty, first stderr line='', holder='fixture' (pid 123)"),
+                (1, 'unexpected output', '', "exit=1, stdout=nonempty, stderr=empty, first stderr line=''"),
+            )
+            for code, stdout, stderr, expected in cases:
+                with self.subTest(code=code, stdout=bool(stdout), stderr=bool(stderr)):
+                    def failed_inspection(argv, **kwargs):
+                        if argv[0] == 'lsof':
+                            return subprocess.CompletedProcess(argv, code, stdout, stderr)
+                        return original(argv, **kwargs)
+                    with patch.object(shutil, 'which', return_value='/fixture/lsof'), \
+                            patch.object(subprocess, 'run', side_effect=failed_inspection):
+                        message = self.assert_retirement_refused(b, fingerprint, replacement, sha256)
+                    self.assertIn(expected, message)
+                    self.assertNotIn('second line', message)
+                    self.assertNotIn('/example/held-artifact', message)
 
     def test_unchanged_inputs_reuse_real_artifact_without_builder(self):
         with self.locked() as b:
@@ -431,8 +446,9 @@ class BoundedBuildTests(unittest.TestCase):
             self.assertEqual(Path(first['path']).read_text(), 'version one')
 
     def test_superseded_requires_exact_approval_and_blocks_more_builds(self):
-        self.real_lsof()
-        with self.locked() as b:
+        # Check the approval/slot rules independently of unrelated host processes.
+        # The real open-file refusal is exercised by test_active_open_artifact_refused_then_safe_after_close.
+        with self.locked() as b, self.retirement_inspection():
             first = b.build(); b.promote(first['fingerprint'])
             (self.repo / 'source').write_text('version two')
             second = b.build(); b.promote(second['fingerprint'])
@@ -657,10 +673,21 @@ class BoundedBuildTests(unittest.TestCase):
         self.real_lsof()
         with self.locked() as b:
             result = b.build()
-            with Path(result['path']).open():
-                with self.assertRaisesRegex(m.Refused, 'open/in use'): b.reject(result['fingerprint'])
+            artifact = Path(result['path'])
+            with artifact.open():
+                with self.assertRaisesRegex(m.Refused, 'open/in use') as refusal:
+                    b.reject(result['fingerprint'])
+                self.assertIn('stdout=nonempty', str(refusal.exception))
+                self.assertRegex(str(refusal.exception), r", holder=.+ \(pid \d+\)")
             b.reject(result['fingerprint'])
-            self.assertEqual(len(b.plan()['items']), 1)
+            plan = b.plan()
+            self.assertEqual(len(plan['items']), 1)
+            with artifact.open():
+                with self.assertRaisesRegex(m.Refused, 'open/in use'):
+                    b.clean(plan['approval_sha256'])
+                self.assertTrue(artifact.is_file())
+            b.clean(plan['approval_sha256'])
+            self.assertFalse(artifact.exists())
 
     def test_default_registry_and_lock_survive_profile_home_changes(self):
         common = self.manager.common

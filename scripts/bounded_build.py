@@ -304,7 +304,20 @@ class Manager:
         require(shutil.which('lsof') is not None, 'lsof is required for retirement checks')
         argv = ['lsof', '-nP', '+D', str(path)] if path.is_dir() else ['lsof', '-nP', '--', str(path)]
         result = subprocess.run(argv, capture_output=True, text=True)
-        require(result.returncode == 1 and not result.stdout and not result.stderr, 'artifact open/in use or lsof inspection failed')
+        if result.returncode != 1 or result.stdout or result.stderr:
+            rows = result.stdout.splitlines()
+            holder = ''
+            # Report one process if lsof emitted its usual table, not the raw file list.
+            if rows and rows[0].split()[:2] == ['COMMAND', 'PID']:
+                for row in rows[1:]:
+                    fields = row.split(maxsplit=2)
+                    if len(fields) >= 2 and fields[1].isdigit():
+                        holder = f', holder={fields[0]!r} (pid {fields[1]})'
+                        break
+            first_error = (result.stderr.splitlines() or [''])[0]
+            raise Refused(f'artifact open/in use or lsof inspection failed '
+                          f'(exit={result.returncode}, stdout={"nonempty" if result.stdout else "empty"}, '
+                          f'stderr={"nonempty" if result.stderr else "empty"}, first stderr line={first_error!r}{holder})')
         commands = subprocess.check_output(['ps', '-axo', 'command'], text=True)
         require(str(path) not in commands, 'active process references artifact')
 
