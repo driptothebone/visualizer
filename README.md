@@ -7,29 +7,39 @@
 
 **No account, provider key or companion app is needed for local monitoring.**
 
-## What it does
-
 - Shows live Claude Code, Codex CLI, Hermes and OpenCode sessions, context use and activity.
 - Brings subscription limits and reset times together when a reading is available.
 - Shows usage history, weekly summaries and reports, with estimates labelled.
 - Offers local notifications for events such as task completion and high usage.
-- Shows sessions and usage from your other Macs and Linux machines. On Linux, a command-line collector built from source shares that machine's activity with your Mac. It has no desktop app yet and only a few commands of its own (status, doctor, keys and sharing). See [Other machines](docs/OTHER-MACHINES.md#a-linux-machine-as-the-other-machine).
+- Shows sessions and usage from your other Macs and Linux machines.
 
 It reads the local files your tools already create. Keep working as usual, click the menu-bar icon for a quick view, or open **Dashboard** for details. You do not need a visualizer account. Subscription API-price equivalents show what tokens would cost at API prices; they are not your subscription bill. Analytics costs are **estimated from local logs**: every model stays listed, and a model without a verified price is shown as unpriced with the reason, never as an invented amount. Provider invoices remain the record of what you paid.
 
-## Self-hosted models
+There is no Linux desktop app yet. See [Linux](#linux) for what runs there.
 
-Detection uses the model name Hermes or OpenCode records, not a probe of your inference server. A recorded private endpoint identifies the machine; if the tool records no host, Visualizer does not guess one. If a server reports one generic name such as `default`, all its usage is one bucket.
+## Two looks
 
-For per-model tracking, configure your inference server to report each model's real name.
+**Retro CRT** is the default. **Standard** is one switch away in **Settings → Appearance → Theme** for a native macOS look. Both show the same information. In Standard, **Accent colour** picks visualizer's purple (the default) or your System Settings accent for switches, buttons and menus. In Retro, **CRT refresh sweep** turns the slow scan band on or off; it is on by default and always off while Reduce Motion is on. In the web dashboard, use its **Theme** menu; that choice stays in your browser.
 
-Open **Settings → Connections → Self-hosted** to see detected machines and each machine's model names with token totals. Edit a machine's display name and choose **Save name**. Under a detected model, type part of a name (for example, `qwen`) to search the tracked pricing catalogue, then pick a result, or type your own display name and choose **Save model**.
+Web dashboard previews with synthetic data (not private sessions):
 
-A catalogue match uses its published price. For a name with no catalogue price, optionally enter USD per million tokens for **input**, **output**, **cache read** and **cache write**. Prices must be non-negative decimals up to 1,000,000, with at most six decimal places. Empty fields add no money; leave all four empty for local inference. Usage still counts tokens and shows **no price · N tokens**, not an unavailable valuation. User-entered rates are labelled **your price**, distinct from published catalogue rates. These amounts are **API equivalent / not a bill**.
+| Retro CRT — default | Standard — opt-in |
+| --- | --- |
+| ![Retro CRT web dashboard](Tests/Fixtures/dashboard-screenshots/retro-desktop.png) | ![Standard web dashboard](Tests/Fixtures/dashboard-screenshots/standard-dark-desktop.png) |
 
-Names and rate settings are local to this Mac, keyed by private host and the model name the tool recorded. Saving changes the query-time display and estimates without rewriting ledger facts or stored money, and without re-ingestion. Analytics and report publications refresh from the existing ledger. When Other machines sharing is enabled, projected estimates carry their pricing label, not the private host or your rate settings.
+Choose **By provider** or **Limits on top** in **Settings → Appearance → Dashboard layout**; the dashboard's compact-mode button switches to denser session rows.
 
-## Download and first open
+**Settings → Appearance → Sections** is one list of the dashboard's sections — Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World, Analytics and Usage reports. Drag each into place and set it to **Show**, **Auto** or **Hide**, so you can arrange the dashboard around the tools you use.
+
+### Analytics in the desktop app
+
+These headless previews render the app's Analytics view with **synthetic fixture data only**: a sample month of daily tokens across five models. The usage is invented, not real sessions or costs.
+
+| Retro CRT — default | Standard — dark |
+| --- | --- |
+| ![Retro CRT Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-retro.png) | ![Standard Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-standard.png) |
+
+## Install
 
 **Version 1.5.38 · macOS 14 or later · Apple silicon and Intel.**
 
@@ -53,7 +63,7 @@ visualizer, its command-line tool and any agent you use cannot click these for y
 
 | When | What macOS asks | Your click |
 | --- | --- | --- |
-| First open of a downloaded copy | Confirm that you want to open an app downloaded from the internet | **Open**. If macOS still blocks it, see [Download and first open](#download-and-first-open) |
+| First open of a downloaded copy | Confirm that you want to open an app downloaded from the internet | **Open**. If macOS still blocks it, see [Install](#install) |
 | First launch with notification permission undecided | Allow alerts, sounds and badges for completion and usage notifications | **Allow**, or manage it later in **System Settings → Notifications → visualizer** |
 | Reading Other machines or sharing with devices on your LAN | Local Network access, if macOS requests it | **Allow** only for intended LAN use; review **System Settings → Privacy & Security → Local Network**. Addresses are entered explicitly; visualizer does not browse Bonjour devices |
 | Sharing on Local network or Tailscale with the macOS firewall on | Accept incoming network connections | **Allow** |
@@ -64,22 +74,6 @@ visualizer, its command-line tool and any agent you use cannot click these for y
 | Selecting a relocated tool folder or importing/exporting a backup | A folder/file chooser; macOS can additionally restrict a protected location | Select only the intended folder/file. If access is denied, inspect its permissions; basic monitoring does not request blanket Full Disk Access |
 
 `visualizer doctor` lists the approvals it can detect and the click each one still needs; it does not certify all macOS permissions. This build does not request microphone, camera, screen recording, Accessibility or Automation access. The app links its command-line tool into `~/.local/bin` (a user-owned link, not an administrator helper). Optional account readers can use external Python or Hermes tools; any developer-tools installation or provider/browser sign-in approval belongs to that tool and is not required for basic monitoring.
-
-## Where Visualizer looks
-
-visualizer checks known tool folders, not the whole disk. A folder chosen in **Settings → Diagnostics → Tool folders** wins over an absolute environment override visible to the visualizer process; otherwise the default below is used. A Finder-launched app may not inherit variables set only in your shell.
-
-| Tool | Default location | Override |
-| --- | --- | --- |
-| Claude Code | `~/.claude` (account identity in `~/.claude.json`) | `CLAUDE_CONFIG_DIR`; with a custom root, identity is `<root>/.claude.json` |
-| Codex CLI | `~/.codex` (`sessions`, `archived_sessions`, `auth.json`, goals) | `CODEX_HOME` |
-| Hermes | The hidden, dot-prefixed `hermes` folder in your home; each profile is `<Hermes root>/profiles/<name>` | `HERMES_HOME`; profile directory names keep their case |
-| OpenCode | `~/.local/share/opencode` (`opencode.db` and `auth.json`) | `XDG_DATA_HOME` selects `<data home>/opencode` |
-| GLM / Kimi via OpenCode | The selected primary OpenCode folder's `auth.json`, records `zai-coding-plan` / `kimi-code-plan-global` | Same OpenCode folder selection / `XDG_DATA_HOME`; each reader must be enabled separately |
-
-For each Hermes profile, visualizer also checks these paths relative to that profile folder: `home/.claude`, `home/.codex` and `home/.local/share/opencode`, with Claude identity at `home/.claude.json`. These are conventional tool homes inside that profile, not extra per-profile environment overrides. OpenCode's model catalogue uses `XDG_CACHE_HOME` (default `~/.cache`); the registry also resolves `XDG_CONFIG_HOME` (default `~/.config`).
-
-**Tool folders** shows each resolved path and its directory health: `found`, `missing`, `permissionDenied` or `unsupportedFormat`. These are folder checks, not a guarantee that every file format inside is supported. Use **Choose folder…** on a primary tool row, select that tool's data folder (for OpenCode, the `opencode` folder itself), then **restart visualizer** to reconnect all readers. **Reset** removes that chosen root and returns to environment/default detection. Profile rows are discovered under the selected Hermes root and have no separate folder chooser. Paths stay in this local Settings view, not network source diagnostics.
 
 ## How to use it
 
@@ -99,27 +93,33 @@ Details belong to that conversation and its proved continuations/children, not t
 
 **Settings → Usage & reports → Projects** assigns a profile to a repository or group. A Git starting folder wins; group sessions use a labelled **estimated split** (one touched member: all; several: equal shares; none: profile own work). Sub-agents are attributed independently. Projects has one **No project** row, and Analytics has a **Project** filter. Archiving hides old profile choices, not usage or totals; **Include archived** reveals them. Usage Reports has period-scoped sub-agent history and dated session rows. See [Projects](docs/USAGE-REPORTS.md#projects).
 
-## Two looks
+## Where Visualizer looks
 
-**Retro CRT** is the default. **Standard** is one switch away in **Settings → Appearance → Theme** for a native macOS look. Both show the same information. In Standard, **Accent colour** picks visualizer's purple (the default) or your System Settings accent for switches, buttons and menus. In Retro, **CRT refresh sweep** turns the slow scan band on or off; it is on by default and always off while Reduce Motion is on. In the web dashboard, use its **Theme** menu; that choice stays in your browser.
+visualizer checks known tool folders, not the whole disk. A folder chosen in **Settings → Diagnostics → Tool folders** wins over an absolute environment override visible to the visualizer process; otherwise the default below is used. A Finder-launched app may not inherit variables set only in your shell.
 
-Web dashboard previews with synthetic data (not private sessions):
+| Tool | Default location | Override |
+| --- | --- | --- |
+| Claude Code | `~/.claude` (account identity in `~/.claude.json`) | `CLAUDE_CONFIG_DIR`; with a custom root, identity is `<root>/.claude.json` |
+| Codex CLI | `~/.codex` (`sessions`, `archived_sessions`, `auth.json`, goals) | `CODEX_HOME` |
+| Hermes | The hidden, dot-prefixed `hermes` folder in your home; each profile is `<Hermes root>/profiles/<name>` | `HERMES_HOME`; profile directory names keep their case |
+| OpenCode | `~/.local/share/opencode` (`opencode.db` and `auth.json`) | `XDG_DATA_HOME` selects `<data home>/opencode` |
+| GLM / Kimi via OpenCode | The selected primary OpenCode folder's `auth.json`, records `zai-coding-plan` / `kimi-code-plan-global` | Same OpenCode folder selection / `XDG_DATA_HOME`; each reader must be enabled separately |
 
-| Retro CRT — default | Standard — opt-in |
-| --- | --- |
-| ![Retro CRT web dashboard](Tests/Fixtures/dashboard-screenshots/retro-desktop.png) | ![Standard web dashboard](Tests/Fixtures/dashboard-screenshots/standard-dark-desktop.png) |
+For each Hermes profile, visualizer also checks these paths relative to that profile folder: `home/.claude`, `home/.codex` and `home/.local/share/opencode`, with Claude identity at `home/.claude.json`. These are conventional tool homes inside that profile, not extra per-profile environment overrides. OpenCode's model catalogue uses `XDG_CACHE_HOME` (default `~/.cache`); the registry also resolves `XDG_CONFIG_HOME` (default `~/.config`).
 
-Choose **By provider** or **Limits on top** in **Settings → Appearance → Dashboard layout**; the dashboard's compact-mode button switches to denser session rows.
+**Tool folders** shows each resolved path and its directory health: `found`, `missing`, `permissionDenied` or `unsupportedFormat`. These are folder checks, not a guarantee that every file format inside is supported. Use **Choose folder…** on a primary tool row, select that tool's data folder (for OpenCode, the `opencode` folder itself), then **restart visualizer** to reconnect all readers. **Reset** removes that chosen root and returns to environment/default detection. Profile rows are discovered under the selected Hermes root and have no separate folder chooser. Paths stay in this local Settings view, not network source diagnostics.
 
-**Settings → Appearance → Sections** is one list of the dashboard's sections — Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World, Analytics and Usage reports. Drag each into place and set it to **Show**, **Auto** or **Hide**, so you can arrange the dashboard around the tools you use.
+## Self-hosted models
 
-### Analytics in the desktop app
+Detection uses the model name Hermes or OpenCode records, not a probe of your inference server. A recorded private endpoint identifies the machine; if the tool records no host, Visualizer does not guess one. If a server reports one generic name such as `default`, all its usage is one bucket.
 
-These headless previews render the app's Analytics view with **synthetic fixture data only**: a sample month of daily tokens across five models. The usage is invented, not real sessions or costs.
+For per-model tracking, configure your inference server to report each model's real name.
 
-| Retro CRT — default | Standard — dark |
-| --- | --- |
-| ![Retro CRT Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-retro.png) | ![Standard Analytics: one sample month of daily tokens by model, synthetic data](assets/readme/visualizer-analytics-standard.png) |
+Open **Settings → Connections → Self-hosted** to see detected machines and each machine's model names with token totals. Edit a machine's display name and choose **Save name**. Under a detected model, type part of a name (for example, `qwen`) to search the tracked pricing catalogue, then pick a result, or type your own display name and choose **Save model**.
+
+A catalogue match uses its published price. For a name with no catalogue price, optionally enter USD per million tokens for **input**, **output**, **cache read** and **cache write**. Prices must be non-negative decimals up to 1,000,000, with at most six decimal places. Empty fields add no money; leave all four empty for local inference. Usage still counts tokens and shows **no price · N tokens**, not an unavailable valuation. User-entered rates are labelled **your price**, distinct from published catalogue rates. These amounts are **API equivalent / not a bill**.
+
+Names and rate settings are local to this Mac, keyed by private host and the model name the tool recorded. Saving changes the query-time display and estimates without rewriting ledger facts or stored money, and without re-ingestion. Analytics and report publications refresh from the existing ledger. When Other machines sharing is enabled, projected estimates carry their pricing label, not the private host or your rate settings.
 
 ## Blob World
 
@@ -200,7 +200,11 @@ Every command has `--help` and `--json`. Destructive or access-opening commands 
 - [Agent setup](docs/AGENT-SETUP.md): the end-to-end guide an agent follows, including which approvals only you can give.
 - [AGENTS.md](AGENTS.md): safe setup and contributor rules.
 
-## For developers
+## Linux
+
+There is no Linux desktop app yet. On Linux you build a command-line collector from source. It shares that machine's sessions and usage with your Mac, where they show up under **Other machines**. On the Linux machine itself the collector only has a few commands (status, doctor, keys and sharing). Setup is in [A Linux machine as the other machine](docs/OTHER-MACHINES.md#a-linux-machine-as-the-other-machine).
+
+## Build from source
 
 On a Mac with Xcode and its command-line tools selected, clone this repository and run the following from its root. SwiftPM provides the shared core, CLI, regression runner and a compile check; these commands do not make an installable app bundle.
 
@@ -215,6 +219,6 @@ Code lives in `visualizer/visualizer/ClaudeVisualizer/`, shared logic in `Source
 
 See [capabilities](docs/CAPABILITY-MATRIX.md), [runtime map](docs/current-runtime-map.md), [pricing maintenance](docs/PRICING-MAINTENANCE.md) and [contributor rules](AGENTS.md#part-2--contributing).
 
-## Licence
+## License
 
 Released under the [MIT license](LICENSE), copyright © 2026 driptothebone. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) for bundled components.
