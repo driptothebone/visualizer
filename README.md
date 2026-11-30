@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="assets/readme/visualizer-header.png" width="468" alt="Visualizer" />
+  <img src="assets/readme/visualizer-header.png" width="468" alt="visualizer" />
   <p>See your AI coding sessions, limits and costs from the Mac menu bar.</p>
   <a href="https://github.com/driptothebone/visualizer/releases/latest">Download for macOS</a> · <a href="docs/CLI.md">Command line</a> · <a href="LICENSE">License</a>
-  <p><sub>Part of the <strong>tic-tools</strong> suite: Visualizer · Voice Hub · Snippet Bar · Services Hub</sub></p>
+  <p><sub>Part of the <strong>tic-tools</strong> suite: visualizer · voice-hub · snippet-bar · services-hub</sub></p>
 </div>
 
 **No account, provider key or companion app is needed for local monitoring.**
@@ -43,13 +43,13 @@ These headless previews render the app's Analytics view with **synthetic fixture
 
 **Version 1.5.38 · macOS 14 or later · Apple silicon and Intel.**
 
-See [what Visualizer supports](docs/CAPABILITY-MATRIX.md) and the [1.5.38 release notes](docs/RELEASE-NOTES-1.5.38.md).
+See [what visualizer supports](docs/CAPABILITY-MATRIX.md) and the [1.5.38 release notes](docs/RELEASE-NOTES-1.5.38.md).
 
 1. Download **Visualizer-1.5.38-macOS-universal.dmg** from [Releases](https://github.com/driptothebone/visualizer/releases/latest). Compare its [SHA-256 checksum](docs/AGENT-SETUP.md#1-download-and-verify) if one is published.
 2. Open the disk image and drag **visualizer.app** to **Applications**.
 3. Open the app. The release app and disk image are **Developer ID signed, notarized by Apple and stapled**. When macOS asks whether to open an app downloaded from the internet, click **Open**.
 4. If macOS rejects the signature or notarization, stop and re-download from Releases; do not bypass Gatekeeper.
-5. Start or continue a session in Claude Code, Codex CLI, Hermes or OpenCode. Click the Visualizer menu-bar icon, then **Dashboard** in the footer to see sessions from all four tools. For Claude Code or Codex, you can also expand its header in the menu-bar panel.
+5. Start or continue a session in Claude Code, Codex CLI, Hermes or OpenCode. Click the visualizer menu-bar icon, then **Dashboard** in the footer to see sessions from all four tools. For Claude Code or Codex, you can also expand its header in the menu-bar panel.
 
 **Updating from an earlier version?** A saved Keychain item can require approval again after an update. An earlier **Always Allow** does not guarantee access. See the [update steps](docs/USER_GUIDE.md#updating-from-an-earlier-version) for item-specific approval and [Migration and rollback](docs/MIGRATION-AND-ROLLBACK.md#access-tokens-become-named-keys) for legacy tokens.
 
@@ -87,13 +87,13 @@ Settings pages, in order: **Appearance**, **Providers**, **Usage & reports**, **
 
 ### Conversations and history
 
-Hermes **Working** includes a running gateway turn or an active turn lease. Older versions without these signals can report work through recent activity. A Telegram command approval doesn't finish the turn, but Visualizer's read-only sources don't show whether an approval is currently pending. **Available** means a resumable conversation with real messages or token/context evidence. Empty sessions are not shown or counted. Unrouted worker/CLI conversations remain Available for one hour after last activity; routed chats with context remain while their gateway runs. A chat reset replaces the old conversation immediately. Root counts do not include delegated agents a second time.
+Hermes **Working** includes a running gateway turn or an active turn lease. Older versions without these signals can report work through recent activity. A Telegram command approval doesn't finish the turn, but visualizer's read-only sources don't show whether an approval is currently pending. **Available** means a resumable conversation with real messages or token/context evidence. Empty sessions are not shown or counted. Unrouted worker/CLI conversations remain Available for one hour after last activity; routed chats with context remain while their gateway runs. A chat reset replaces the old conversation immediately. Root counts do not include delegated agents a second time.
 
 Details belong to that conversation and its proved continuations/children, not the profile's entire history. Agents are newest first, ten initially with **Show all (N)**. Recent events keep up to twenty finishes and show the newest six: a still-present conversation's event has no time expiry; after it disappears the event lasts one hour. Gone conversations are evicted first at the cap. Both layouts show dates for older events.
 
 **Settings → Usage & reports → Projects** assigns a profile to a repository or group. A Git starting folder wins; group sessions use a labelled **estimated split** (one touched member: all; several: equal shares; none: profile own work). Sub-agents are attributed independently. Projects has one **No project** row, and Analytics has a **Project** filter. Archiving hides old profile choices, not usage or totals; **Include archived** reveals them. Usage Reports has period-scoped sub-agent history and dated session rows. See [Projects](docs/USAGE-REPORTS.md#projects).
 
-## Where Visualizer looks
+## Where visualizer looks
 
 visualizer checks known tool folders, not the whole disk. A folder chosen in **Settings → Diagnostics → Tool folders** wins over an absolute environment override visible to the visualizer process; otherwise the default below is used. A Finder-launched app may not inherit variables set only in your shell.
 
@@ -111,7 +111,7 @@ For each Hermes profile, visualizer also checks these paths relative to that pro
 
 ## Self-hosted models
 
-Detection uses the model name Hermes or OpenCode records, not a probe of your inference server. A recorded private endpoint identifies the machine; if the tool records no host, Visualizer does not guess one. If a server reports one generic name such as `default`, all its usage is one bucket.
+Detection uses the model name Hermes or OpenCode records, not a probe of your inference server. A recorded private endpoint identifies the machine; if the tool records no host, visualizer does not guess one. If a server reports one generic name such as `default`, all its usage is one bucket.
 
 For per-model tracking, configure your inference server to report each model's real name.
 
