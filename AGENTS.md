@@ -61,6 +61,8 @@ State the version, how the download was verified, checks completed, approvals st
 
 ## Part 2 — Contributing
 
+Work is tracked in GitHub issues: [CONTRIBUTING.md](CONTRIBUTING.md) covers labels, pull requests and releases.
+
 ### Structure and invariants
 
 - App sources: `visualizer/visualizer/ClaudeVisualizer/`; shared pure logic: `Sources/ClaudeVisualizerCore/`; executable regression runner: `Tests/RegressionTests/`.
