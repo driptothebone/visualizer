@@ -17,9 +17,11 @@
 
 .gitignore
 # GitHub contributor checks and the manual dashboard comparison.
+.github/ISSUE_TEMPLATE/task.md
 .github/workflows/ci.yml
 .github/workflows/dashboard-screenshots.yml
 AGENTS.md
+CONTRIBUTING.md
 LICENSE
 THIRD-PARTY-NOTICES.md
 PRIVACY.md
