@@ -1198,6 +1198,11 @@ class SessionScanner {
         var activeSessionsById: [String: (session: ClaudeSession, isDirectMatch: Bool)] = [:]
         var syntheticSdkTempSessions: [ClaudeSession] = []
         var syntheticSdkEntrypoints: [String: String] = [:]
+        // #15: per row, the session its transcript's `derived-from` record
+        // names as having started it as a subprocess, and the session ids the
+        // row is known as (its own and its live record's).
+        var subprocessParents: [String: String] = [:]
+        var subprocessKnownAs: [String: [String]] = [:]
 
         // Pre-pass 1: load all live SessionMeta entries.
         var liveMetas: [(file: String, meta: SessionMeta)] = []
@@ -1515,6 +1520,8 @@ class SessionScanner {
                 syntheticSdkEntrypoints[session.id] = effectiveEntrypoint
                 continue
             }
+            subprocessParents[session.id] = parserState.subprocessParentSessionId
+            subprocessKnownAs[session.id, default: []].append(meta.sessionId)
             if let existing = activeSessionsById[session.id] {
                 if shouldReplaceSessionCandidate(
                     existing: existing.session,
@@ -1619,8 +1626,20 @@ class SessionScanner {
             uniquingKeysWith: { first, _ in first }
         )
 
+        // #15: a session another listed session started as a subprocess is
+        // not a root: it is listed under that session as a headless child
+        // (no row, no Claude Code count, no Recent Events entry, no
+        // notification). A child whose parent is not listed stays a root.
+        // Same rule as the Linux collector.
+        let subprocessOwners = SubprocessChildRules.owners(activeSessions.map {
+            SubprocessChildRules.Run(id: $0.id, knownAs: subprocessKnownAs[$0.id] ?? [],
+                                     parentSessionId: subprocessParents[$0.id])
+        })
+        let subprocessChildren = activeSessions.filter { subprocessOwners[$0.id] != nil }
+
         // Group same-cwd sessions: oldest = parent, newer = child subagents
-        activeSessions = groupSameCwdSessions(activeSessions)
+        activeSessions = groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
+        activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)
 
         // Same-CWD grouping folds real headless children into their root,
         // so their PIDs are no longer session PIDs. Preserve that ownership:
@@ -1985,51 +2004,98 @@ class SessionScanner {
             )
 
             for child in children {
-                // Tight child detection: if no pending tool call and JSONL is stale,
-                // the child has finished — don't wait for the final-response grace period.
-                // When a tool call IS pending, trust the parser's longer window.
-                let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
-                    currentTaskIsActive: child.currentTaskIsActive,
-                    hasPendingToolCall: child.hasPendingToolCall,
-                    jsonlFileAge: child.jsonlFileAge
-                )
-
-                // Build description from actual parsed stats. Pid is included
-                // for debuggability now that the displayName no longer carries
-                // it.
-                var desc: [String] = ["pid \(child.pid)"]
-                if child.turns.count > 0 { desc.append("\(child.turns.count) turns") }
-                let toolTotal = child.toolCounts.values.reduce(0, +)
-                if toolTotal > 0 { desc.append("\(toolTotal) tools") }
-                if child.estimatedCostUSD > 0.01 {
-                    desc.append(String(format: "$%.2f", child.estimatedCostUSD))
-                }
-                desc.append(isWorking ? "working" : "idle")
-
-                let childAgent = SubagentInfo(
-                    id: child.id,
-                    displayName: nameMap[child.id] ?? "Headless agent",
-                    description: desc.joined(separator: ", "),
-                    subagentType: "process",
-                    model: child.usage?.model ?? "unknown",
-                    tokenCount: child.totalTokensConsumed,
-                    estimatedCostUSD: child.estimatedCostUSD,
-                    isActive: isWorking,
-                    activeTools: child.activeTools,
-                    startDate: child.currentTaskStart ?? child.startedAt,
-                    lastActiveDate: isWorking ? Date() : child.jsonlLastModifiedAt,
-                    didComplete: !child.isAlive,
-                    // The child is a full session with real usage: give Blob World its
-                    // real context fill instead of the "no data" full body (s125 audit).
-                    contextWindowUsed: child.usage?.contextWindowUsed,
-                    contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
-                    contextCapacitySource: child.contextCapacitySource
-                )
                 mergeSessionMetrics(from: child, into: &parent)
-                parent.subagents.append(childAgent)
+                parent.subagents.append(headlessChildAgent(from: child, displayName: nameMap[child.id] ?? "Headless agent"))
             }
 
             result.append(parent)
+        }
+        return result
+    }
+
+    /// A headless child session as its root's `process` agent: a same-cwd
+    /// session (`groupSameCwdSessions`) or a subprocess child (#15).
+    private func headlessChildAgent(from child: ClaudeSession, displayName: String) -> SubagentInfo {
+        // Tight child detection: if no pending tool call and JSONL is stale,
+        // the child has finished — don't wait for the final-response grace period.
+        // When a tool call IS pending, trust the parser's longer window.
+        let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
+            currentTaskIsActive: child.currentTaskIsActive,
+            hasPendingToolCall: child.hasPendingToolCall,
+            jsonlFileAge: child.jsonlFileAge
+        )
+
+        // Build description from actual parsed stats. Pid is included
+        // for debuggability now that the displayName no longer carries
+        // it.
+        var desc: [String] = ["pid \(child.pid)"]
+        if child.turns.count > 0 { desc.append("\(child.turns.count) turns") }
+        let toolTotal = child.toolCounts.values.reduce(0, +)
+        if toolTotal > 0 { desc.append("\(toolTotal) tools") }
+        if child.estimatedCostUSD > 0.01 {
+            desc.append(String(format: "$%.2f", child.estimatedCostUSD))
+        }
+        desc.append(isWorking ? "working" : "idle")
+
+        return SubagentInfo(
+            id: child.id,
+            displayName: displayName,
+            description: desc.joined(separator: ", "),
+            subagentType: "process",
+            model: child.usage?.model ?? "unknown",
+            tokenCount: child.totalTokensConsumed,
+            estimatedCostUSD: child.estimatedCostUSD,
+            isActive: isWorking,
+            activeTools: child.activeTools,
+            startDate: child.currentTaskStart ?? child.startedAt,
+            lastActiveDate: isWorking ? Date() : child.jsonlLastModifiedAt,
+            didComplete: !child.isAlive,
+            // The child is a full session with real usage: give Blob World its
+            // real context fill instead of the "no data" full body (s125 audit).
+            contextWindowUsed: child.usage?.contextWindowUsed,
+            contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
+            contextCapacitySource: child.contextCapacitySource
+        )
+    }
+
+    /// #15: sessions another listed session started as a subprocess
+    /// (`SubprocessChildRules.owners`), each listed under the root that holds
+    /// its owner (the owner itself, or the root whose same-cwd child it is)
+    /// as that root's headless children are: a `process` agent whose usage
+    /// counts in the root's totals. A child whose owner is in no root stays a
+    /// root (never dropped). Same rule as the Linux collector.
+    private func attachSubprocessChildren(
+        _ children: [ClaudeSession],
+        owners: [String: String],
+        to roots: [ClaudeSession]
+    ) -> [ClaudeSession] {
+        guard !children.isEmpty else { return roots }
+        var result = roots
+        var rootIndex: [String: Int] = [:]
+        for (index, root) in roots.enumerated() {
+            rootIndex[root.id] = index
+            for agent in root.subagents where agent.subagentType == "process" && rootIndex[agent.id] == nil {
+                rootIndex[agent.id] = index
+            }
+        }
+        var byRoot: [Int: [ClaudeSession]] = [:]
+        for child in children {
+            guard let owner = owners[child.id], let index = rootIndex[owner] else {
+                result.append(child)
+                continue
+            }
+            byRoot[index, default: []].append(child)
+        }
+        for (index, group) in byRoot {
+            let existing = result[index].subagents.filter { $0.subagentType == "process" }.count
+            let names = SubprocessChildRules.childNames(
+                group.map { (id: $0.id, pid: $0.pid, startedAt: $0.startedAt) },
+                after: existing
+            )
+            for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
+                mergeSessionMetrics(from: child, into: &result[index])
+                result[index].subagents.append(headlessChildAgent(from: child, displayName: names[child.id] ?? "Headless agent"))
+            }
         }
         return result
     }

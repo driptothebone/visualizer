@@ -119,7 +119,15 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                 byId[row.id] = (row, isDirectMatch)
             }
         }
-        var roots = groupSameCwd(byId.values.map(\.session), now: now)
+        // #15: a session another listed session started as a subprocess is
+        // listed under it, never as a root of its own (the Mac's rule).
+        let rows = byId.values.map(\.session)
+        let subprocessOwners = SubprocessChildRules.owners(rows.map {
+            .init(id: $0.id, knownAs: $0.knownAs, parentSessionId: $0.subprocessParentSessionId)
+        })
+        var roots = groupSameCwd(rows.filter { subprocessOwners[$0.id] == nil }, now: now)
+        roots = attachSubprocessChildren(rows.filter { subprocessOwners[$0.id] != nil },
+                                         owners: subprocessOwners, to: roots, now: now)
         roots = attachSdkSessions(sdkSessions, to: roots, processes: processes, now: now)
         roots.sort { lhs, rhs in
             let lhsContext = lhs.usage?.contextWindowUsed ?? 0
@@ -360,7 +368,9 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             // or not shown at all; a Hermes helper run's work is already its
             // Hermes session's row.
             isSdkTemporary: ScannerDecisionRules.isClaudeOneShotRun(cwd: effective.cwd, entrypoint: entrypoint),
-            entrypoint: entrypoint)
+            entrypoint: entrypoint,
+            knownAs: [meta.sessionId],
+            subprocessParentSessionId: state.subprocessParentSessionId)
     }
 
     /// The Mac's `scanSubagents`: regular agents under `subagents/`, workflow
@@ -501,23 +511,44 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             let names = Dictionary(uniqueKeysWithValues: SameCwdGrouping.nameClaudeChildren(
                 children.map { .init(id: $0.id, pid: $0.pid, startedAt: $0.startedAt) }).map { ($0.id, $0.displayName) })
             for child in children {
-                let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
-                    currentTaskIsActive: child.isWorking, hasPendingToolCall: child.hasPendingToolCall,
-                    jsonlFileAge: child.transcriptAge)
-                parent.absorb(child)
-                parent.processChildren.append(ClaudeProcessChild(
-                    info: SubagentInfo(
-                        id: child.id, displayName: names[child.id] ?? "Headless agent", description: "",
-                        subagentType: "process", model: child.usage?.model ?? "",
-                        tokenCount: child.totalTokens, estimatedCostUSD: child.totalCost, isActive: isWorking,
-                        startDate: child.currentTaskStart ?? child.startedAt,
-                        lastActiveDate: isWorking ? now : child.transcriptModifiedAt,
-                        didComplete: false,
-                        contextWindowUsed: child.usage?.contextWindowUsed,
-                        contextWindowLimit: child.usage?.knownContextWindowLimit),
-                    usageWasRead: child.transcriptWasRead, costIsCovered: child.totalCostCovered))
+                parent.absorbHeadless(child, displayName: names[child.id] ?? "Headless agent", now: now)
             }
             result.append(parent)
+        }
+        return result
+    }
+
+    /// #15: sessions another listed session started as a subprocess
+    /// (`SubprocessChildRules.owners`), each listed under the root that
+    /// holds its owner (the owner itself, or the root whose same-folder
+    /// child it is) as that root's headless children are. A child whose
+    /// owner is in no root stays a root (never dropped).
+    private func attachSubprocessChildren(_ children: [ClaudeRow], owners: [String: String],
+                                          to roots: [ClaudeRow], now: Date) -> [ClaudeRow] {
+        guard !children.isEmpty else { return roots }
+        var result = roots
+        var rootIndex: [String: Int] = [:]
+        for (index, root) in roots.enumerated() {
+            rootIndex[root.id] = index
+            for child in root.processChildren where rootIndex[child.info.id] == nil {
+                rootIndex[child.info.id] = index
+            }
+        }
+        var byRoot: [Int: [ClaudeRow]] = [:]
+        for child in children {
+            guard let owner = owners[child.id], let index = rootIndex[owner] else {
+                result.append(child)
+                continue
+            }
+            byRoot[index, default: []].append(child)
+        }
+        for (index, group) in byRoot {
+            let existing = result[index].processChildren.count
+            let names = SubprocessChildRules.childNames(
+                group.map { (id: $0.id, pid: $0.pid, startedAt: $0.startedAt) }, after: existing)
+            for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
+                result[index].absorbHeadless(child, displayName: names[child.id] ?? "Headless agent", now: now)
+            }
         }
         return result
     }
@@ -673,6 +704,11 @@ struct ClaudeRow {
     let isSdkTemporary: Bool
     /// The entrypoint the one-shot rules read (#148, #157).
     let entrypoint: String?
+    /// The session id the live record names, when the row follows a newer
+    /// transcript (#15: a child's `derived-from` may name either).
+    var knownAs: [String] = []
+    /// The session that started this one as a subprocess (#15).
+    var subprocessParentSessionId: String?
     var processChildren: [ClaudeProcessChild] = []
     var groupedPids: [Int] = []
 
@@ -691,6 +727,27 @@ struct ClaudeRow {
         totalCostCovered = totalCostCovered && child.totalCostCovered
         weeklyCostCovered = weeklyCostCovered && child.weeklyCostCovered
         groupedPids.append(child.pid)
+    }
+
+    /// The Mac's headless child: a same-folder session (`groupSameCwd`) or
+    /// a subprocess child (#15), as a `process` agent whose usage counts in
+    /// this root's totals.
+    mutating func absorbHeadless(_ child: ClaudeRow, displayName: String, now: Date) {
+        let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
+            currentTaskIsActive: child.isWorking, hasPendingToolCall: child.hasPendingToolCall,
+            jsonlFileAge: child.transcriptAge)
+        absorb(child)
+        processChildren.append(ClaudeProcessChild(
+            info: SubagentInfo(
+                id: child.id, displayName: displayName, description: "",
+                subagentType: "process", model: child.usage?.model ?? "",
+                tokenCount: child.totalTokens, estimatedCostUSD: child.totalCost, isActive: isWorking,
+                startDate: child.currentTaskStart ?? child.startedAt,
+                lastActiveDate: isWorking ? now : child.transcriptModifiedAt,
+                didComplete: false,
+                contextWindowUsed: child.usage?.contextWindowUsed,
+                contextWindowLimit: child.usage?.knownContextWindowLimit),
+            usageWasRead: child.transcriptWasRead, costIsCovered: child.totalCostCovered))
     }
 
     func collectorSession(now: Date) -> CollectorSession {
