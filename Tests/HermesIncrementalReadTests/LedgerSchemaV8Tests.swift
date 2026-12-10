@@ -81,8 +81,13 @@ final class LedgerSchemaV8Tests: XCTestCase {
     /// The same rows in a file at v7: the chain stops before v8, the objects
     /// this build creates outside the numbered steps are added from the
     /// seeded file's own SQL, then every table is copied.
-    private func v7Copy(of source: String, _ name: String) throws -> String {
-        let file = path(name)
+    ///
+    /// `folder` builds it in place elsewhere (an app-data folder). Never
+    /// `copyItem` a WAL-mode file instead: Apple's SQLite keeps the `-wal`
+    /// and `-shm` files after close, and on macOS a read-only open of a
+    /// WAL-mode file without them fails at its first read.
+    private func v7Copy(of source: String, _ name: String, in folder: URL? = nil) throws -> String {
+        let file = folder?.appendingPathComponent(name).path ?? path(name)
         XCTAssertThrowsError(try UsageLedgerStore(path: file, migrationFaultInjection: .fail(version: 8)))
         XCTAssertEqual(Self.scalar(file, "PRAGMA user_version"), "7")
         let db = try SQLiteFile(file)
@@ -391,9 +396,9 @@ final class LedgerSchemaV8Tests: XCTestCase {
         let folder = root.appendingPathComponent("app-data", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let seed = try seededLedger("seed.db")
-        let seven = try v7Copy(of: seed, "v7.db")
-        let live = folder.appendingPathComponent("usage-ledger.db").path
-        try FileManager.default.copyItem(atPath: seven, toPath: live)
+        // Built in place, as a v7 build leaves its ledger (sidecars included).
+        let live = try v7Copy(of: seed, "usage-ledger.db", in: folder)
+        XCTAssertEqual(live, folder.appendingPathComponent("usage-ledger.db").path)
         let destination = root.appendingPathComponent("download.visualizer-usage")
         XCTAssertThrowsError(try UsageLedgerBackup.download(from: folder, to: destination, machineLabel: "Fixture")) { error in
             XCTAssertTrue("\(error)".contains("unsupported database version"), "\(error)")
