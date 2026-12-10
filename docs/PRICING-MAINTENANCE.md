@@ -55,6 +55,12 @@ A model with dated rows is never priced by a broader matcher or a catch-all. Whe
 
 Each is an exact identifier (optionally provider-namespaced, case-insensitive) placed before the broader matcher that used to catch it; lookalikes and unknown suffixes keep their old entries. Mythos 5.2's cache reads are 0.025× input, like Fable 5.2. Z.ai lists cache storage as limited-time free; cache writes are priced at the input rate, as for the other GLM entries. Kimi and GLM are API-price equivalents, as before.
 
+### Estimates already stored when the price list changes
+
+The app stores its own list-price estimate with the price list (pricing snapshot) it used, and it keeps that number. Claude Code and Codex add each new read to the day's stored estimate, so without a correction a day stored under an older list kept the older rate after an upgrade (for example 1 December Sol usage recorded by 1.5.38 at the promotional rate, or Mythos 5.2 at the Mythos 5 rate).
+
+On the first writable open under a new price list, the app checks each of its own stored estimates that was priced under another list. For each (price list, pricing lane, model, day) it compares the old row with the current row; if every priced field is the same, the fact is left exactly as stored. If the row changed, the app replays its own formula on the stored counts under the old row. If that reproduces the stored amount, the same usage is priced under the current row, which is what a fresh import writes. If it does not (a Codex day with a request above 272K tokens, whose long-context share is per request and not stored), the stored estimate is removed and the day shows the existing "context tier unknown" estimate (or its exact price when the day holds a single request), never a guessed split. Later reads never add onto a removed estimate. Source-reported amounts, including zero, are never changed, and counts never change. The check runs once per price list in one transaction; a read-only view shows what is stored until the next writable open. Copied ledgers and dropped folders follow the same rule when they are imported.
+
 ## 29 October 2026: GPT-6.1 Terra and unpriced models
 
 Re-verified on 30 October 2026 against the official [OpenAI pricing table](https://developers.openai.com/api/docs/pricing), using both Short and Long (>272K input tokens) selections. The marketing pricing page was bot-blocked; the developer reference was reachable. USD per million tokens:

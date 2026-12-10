@@ -403,8 +403,13 @@ public enum UsageLedgerMachineHistory {
     /// Digest of what a plan reads: every file's path, size and modification
     /// time under the folder (bounded walk), the plan's versions, and that
     /// machine's imported fact keys.
-    static func inputStamp(_ folder: URL, index: UsageLedgerStore.ImportedMachineFactIndex) -> String {
-        var lines = [version, UsageLedgerLegacyCorrection.current.version, StatsCache.version, "facts:\(index.digest)"]
+    static func inputStamp(_ folder: URL, index: UsageLedgerStore.ImportedMachineFactIndex,
+                           pricing: UsageLedgerPricingSnapshot = PricingProvenance.current) -> String {
+        // #6: the price list prices every fact a plan writes, so a new list
+        // re-plans the whole set from its files (an exact rebuild, Codex
+        // long-context share included).
+        var lines = [version, UsageLedgerLegacyCorrection.current.version, StatsCache.version, "facts:\(index.digest)",
+                     "pricing:\(pricing.snapshotID)"]
         var stack: [(URL, Int)] = [(folder, 0)]
         var seen = 0
         while let (directory, depth) = stack.popLast(), seen < maximumFiles * 4 {

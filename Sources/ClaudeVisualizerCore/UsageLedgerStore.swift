@@ -212,6 +212,11 @@ public final class UsageLedgerStore {
             // resolver's raw-path answers, which must not happen per row.
             UsageProjectResolver.shared.restoreRecordedRepositories(restored)
             rollupsReady = true
+            // PR #7 review (#6): the app's own stored estimates follow a
+            // price-list change once, here, before any lane reads or writes.
+            // A failure leaves the check for the next writable open and never
+            // refuses the ledger.
+            do { try reconcileStoredEstimates() } catch {}
             try ensurePrivateArtifacts()
         } catch {
             closeHandle()
@@ -1555,6 +1560,40 @@ extension UsageLedgerStore {
         }
         return try fallbackPricingEntry(provider: provider, registryVersion: version)
     }
+
+    /// PR #7 review: one recorded price list, rebuilt from its persisted
+    /// immutable rows in table order, so a stored estimate can be checked
+    /// against the row it was priced under. Nil when the snapshot is not
+    /// recorded here or its rows are incomplete: never a partial list.
+    func persistedPricingSnapshot(id snapshotID: String) throws -> UsageLedgerPricingSnapshot? {
+        let header = try withStatement(
+            "SELECT registry_version, row_count FROM pricing_snapshot_header WHERE snapshot_id = ?;"
+        ) { statement -> (version: String, count: Int64)? in
+            try self.bind(statement, 1, snapshotID)
+            guard try self.stepRow(statement), let version = self.columnText(statement, 0),
+                  let count = self.columnInt64(statement, 1) else { return nil }
+            return (version, count)
+        }
+        guard let header else { return nil }
+        let rows = try withStatement(
+            Self.pricingRowColumns + "FROM pricing_snapshot WHERE snapshot_id = ? "
+                + "ORDER BY provider, entry_ordinal, matcher_ordinal;"
+        ) { statement -> [UsageLedgerPricingRow] in
+            try self.bind(statement, 1, snapshotID)
+            var rows: [UsageLedgerPricingRow] = []
+            while let row = try self.pricingRow(from: statement) { rows.append(row) }
+            return rows
+        }
+        guard Int64(rows.count) == header.count, rows.allSatisfy({ $0.registryVersion == header.version }) else { return nil }
+        return UsageLedgerPricingSnapshot(snapshotID: snapshotID, registryVersion: header.version, rows: rows)
+    }
+
+    private static let pricingRowColumns = "SELECT registry_version, provider, entry_id, entry_ordinal, "
+        + "matcher_ordinal, model_matcher, input_rate_micro_usd_per_mtok, output_rate_micro_usd_per_mtok, "
+        + "cache_read_rate_micro_usd_per_mtok, cache_write_rate_micro_usd_per_mtok, "
+        + "reasoning_rate_micro_usd_per_mtok, long_context_threshold_tokens, "
+        + "long_context_input_multiplier_micro, long_context_output_multiplier_micro, "
+        + "context_window_limit_tokens, source_url, verified_date, effective_from_ms, effective_until_ms "
 
     private static let pricingEntrySelect = "SELECT registry_version, provider, entry_id, entry_ordinal, "
         + "matcher_ordinal, model_matcher, input_rate_micro_usd_per_mtok, output_rate_micro_usd_per_mtok, "

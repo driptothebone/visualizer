@@ -351,6 +351,15 @@ public enum UsageRouteMoney {
            row.entryID == PricingProvenance.fallbackEntryID(provider: lane) {
             return nil
         }
+        return estimate(row: row, counts: counts, kind: estimateKind(billingClass: route.billingClass),
+                        publishedBaseRate: publishedBaseRate)
+    }
+
+    /// The arithmetic of one estimate under one given row (no lane or
+    /// catch-all rule). PR #7 review: a stored estimate is checked against the
+    /// row of the price list it was written under (`UsageLedgerEstimateBasis`).
+    static func estimate(row: UsageLedgerPricingRow, counts: UsageLedgerCounts, kind: MoneyKind,
+                         publishedBaseRate: Bool = false) -> UsageLedgerMoneyAmount? {
         // Counts are already disjoint. Cache reads/writes contribute to the
         // prompt tier; never subtract them from input a second time.
         let long = !publishedBaseRate && usesLongContext(row: row, counts: counts)
@@ -387,7 +396,7 @@ public enum UsageRouteMoney {
         guard !components.isEmpty,
               let amount = try? UsageLedgerMoneyMath.amount(components: components),
               amount.value > 0 else { return nil }
-        return UsageLedgerMoneyAmount(kind: estimateKind(billingClass: route.billingClass), amount: amount)
+        return UsageLedgerMoneyAmount(kind: kind, amount: amount)
     }
 
     static func usesLongContext(row: UsageLedgerPricingRow, counts: UsageLedgerCounts) -> Bool {
