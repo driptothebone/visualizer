@@ -46,7 +46,7 @@ public enum DashboardAccountCorrelator {
 public struct DashboardStateDTO: Encodable {
     public enum ProjectionError: Error { case malformedRoot, malformedSessions, tooManySessions }
     private static let identitySalt = UUID().uuidString
-    private static let providers: Set<String> = ["claude", "codex", "hermes", "opencode"]
+    private static let providers: Set<String> = ["claude", "codex", "hermes", "opencode", "antigravity"]
 
     private static func opaque(_ value: String) -> String {
         let digest = SHA256.hash(data: Data((identitySalt + ":" + value).utf8))
@@ -299,7 +299,7 @@ public struct DashboardStateDTO: Encodable {
                 id = DashboardStateDTO.opaque((sourceID?.isEmpty == false && sourceID!.utf8.count <= 4096) ? sourceID! : fallback)
             }
             let fallbackName = ["claude": "Claude session", "codex": "Codex session",
-                                "hermes": "Hermes session", "opencode": "OpenCode session"][provider] ?? "Session"
+                                "hermes": "Hermes session", "opencode": "OpenCode session", "antigravity": "Antigravity session"][provider] ?? "Session"
             let safeName = peerNameSharing == false ? nil
                 : (raw["displayName"] as? String).flatMap { DashboardSafeLabel.allows($0) ? $0 : nil }
             let claimsT3 = raw["displayNameSource"] as? String == "t3"

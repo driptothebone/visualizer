@@ -291,6 +291,14 @@ final class PeerStateClient: NSObject {
         return PeerRules.visibleSessions(state.sessions)
     }
 
+    /// #11: the rows a provider section lists: `visibleSessions` plus rows
+    /// their own tool reported ended (`PeerRules.listedSessions`). Counts and
+    /// every other consumer keep reading `visibleSessions`.
+    var listedSessions: [PeerSession] {
+        guard freshness == .live, let state else { return [] }
+        return PeerRules.listedSessions(state.sessions)
+    }
+
     /// Weekly account readings survive a temporarily offline peer. Short
     /// windows still require a live snapshot; changing/removing a peer clears state.
     func rateLimits(provider: String) -> PeerRateLimits? {

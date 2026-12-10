@@ -12,6 +12,10 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
     case otherPlans
     case hermes
     case opencode
+    /// #11: Antigravity sessions (T3 Code's Gemini driver), today only from
+    /// another machine's collector. Right after OpenCode; a saved order from
+    /// an older build gets it there through `normalized`.
+    case antigravity
     case blobWorld
     case analytics
     case usageReports
@@ -27,6 +31,7 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: return "Other plans"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         case .blobWorld: return "Blob World"
         case .analytics: return "Analytics"
         case .usageReports: return "Usage reports"
@@ -43,6 +48,7 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: return "GLM, Kimi, DeepSeek, OpenRouter, Nous Portal. Auto shows it once one has a reading."
         case .hermes: return "Hermes Agent profiles. Auto shows it once a profile is found."
         case .opencode: return "OpenCode sessions. Auto shows it once OpenCode is used here."
+        case .antigravity: return "Antigravity sessions run through T3 Code. Auto shows it while one is listed."
         case .blobWorld: return "The blob scene. Auto shows it while Blob World is on in Connections."
         case .analytics: return "The usage chart. Auto is the same as Show."
         case .usageReports: return "Day, week and month reports. Auto is the same as Show."
@@ -54,7 +60,7 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
     public var autoFollowsActivity: Bool {
         switch self {
         case .overview, .analytics, .usageReports: return false
-        case .claude, .codex, .otherPlans, .hermes, .opencode, .blobWorld: return true
+        case .claude, .codex, .otherPlans, .hermes, .opencode, .antigravity, .blobWorld: return true
         }
     }
 
@@ -66,6 +72,7 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: return .otherPlans
         case .hermes: return .hermes
         case .opencode: return .opencode
+        case .antigravity: return .antigravity
         case .overview, .blobWorld, .analytics, .usageReports: return nil
         }
     }
@@ -77,6 +84,7 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: self = .otherPlans
         case .hermes: self = .hermes
         case .opencode: self = .opencode
+        case .antigravity: self = .antigravity
         }
     }
 
@@ -93,8 +101,8 @@ public enum DashboardSection: String, CaseIterable, Sendable, Identifiable {
 /// dashboard read.
 ///
 /// The default is the order the dashboard used before the setting existed:
-/// Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World,
-/// Analytics, Usage reports.
+/// Overview, Claude, Codex, Other plans, Hermes, OpenCode, Antigravity (#11),
+/// Blob World, Analytics, Usage reports.
 ///
 /// Decoding never fails: unknown names and repeats are dropped, and a missing
 /// entry is put back after the last entry that precedes it in the default
@@ -183,8 +191,9 @@ public struct DashboardSectionOrder: RawRepresentable, Equatable, Sendable {
     ///
     /// By provider: one block per section. Limits on top: the accounts' limits
     /// become ONE block, placed where the first provider section would be;
-    /// Claude, Codex, Hermes and OpenCode then appear as their tool groups in
-    /// their own places, and Other plans lives only inside the limits block.
+    /// Claude, Codex, Hermes, OpenCode and Antigravity then appear as their
+    /// tool groups in their own places, and Other plans lives only inside the
+    /// limits block. Antigravity has no limits: no source reports Google's.
     public static func blocks(for visible: [DashboardSection], limitsOnTop: Bool) -> [DashboardBlock] {
         guard limitsOnTop else { return visible.map(DashboardBlock.section) }
         let hasLimits = visible.contains(where: \.hasLimits)
@@ -207,7 +216,11 @@ public struct DashboardSectionOrder: RawRepresentable, Equatable, Sendable {
         var result = raw.filter { seen.insert($0).inserted }
         for (index, item) in DashboardSection.allCases.enumerated() where !seen.contains(item) {
             let predecessors = DashboardSection.allCases[..<index]
-            let anchor = predecessors.compactMap { result.firstIndex(of: $0) }.max()
+            // #11: a provider added in a later build with a named neighbour
+            // (Antigravity → OpenCode) follows that neighbour's saved place.
+            let neighbour = item.providerItem?.addedAfter.map(DashboardSection.init)
+            let anchor = neighbour.flatMap { result.firstIndex(of: $0) }
+                ?? predecessors.compactMap { result.firstIndex(of: $0) }.max()
             result.insert(item, at: anchor.map { $0 + 1 } ?? 0)
             seen.insert(item)
         }

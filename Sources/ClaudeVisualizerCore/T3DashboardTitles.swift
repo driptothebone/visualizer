@@ -84,7 +84,7 @@ public struct T3DashboardTitles: Codable, Sendable {
     }
 
     public static func isProvider(_ provider: String?) -> Bool {
-        provider == "claude" || provider == "codex" || provider == "opencode"
+        provider == "claude" || provider == "codex" || provider == "opencode" || provider == "antigravity"
     }
 
     public func applying(to state: Data) -> Data? {

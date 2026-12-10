@@ -481,7 +481,7 @@ extension AppControlHost {
         switch id {
         case "display.section-overview", "display.section-claude", "display.section-codex",
              "display.section-otherPlans", "display.section-hermes", "display.section-opencode",
-             "display.section-blobWorld", "display.section-analytics", "display.section-usageReports":
+             "display.section-antigravity", "display.section-blobWorld", "display.section-analytics", "display.section-usageReports":
             return DashboardSection(rawValue: String(id.dropFirst(sectionPrefix.count)))
         default:
             return nil

@@ -59,9 +59,14 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         // The Mac's publication policy: only live roots are published, at
         // most `publishedSessionBudget` of them on the wire (the peer reader
         // rejects a larger snapshot whole), while the counts describe every
-        // live root before that cap.
+        // live root before that cap. Issue #11: roots their own tool reported
+        // ended (status `dead`, lifecycle `ended`: a stopped T3 Antigravity
+        // thread) follow the live ones, newest first, so the Mac can list
+        // them as Ended; they are never counted. Every other dead row is
+        // still left out.
         let publication = ExternalStateRules.rosterForPublication(
-            live: ExternalStateRules.liveRows(sessions, status: { $0.status }))
+            live: ExternalStateRules.liveRows(sessions, status: { $0.status }),
+            reportedEnded: Self.reportedEnded(sessions))
         // Counted exactly as the Mac counts its own export: only rows whose
         // status was read count as working or available. With a tool unread
         // the machine total is unknown and left out, never published as a
@@ -75,6 +80,19 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         try container.encode(publication.sessions, forKey: .sessions)
         if !rateLimits.isEmpty { try container.encode(rateLimits, forKey: .rateLimits) }
         if !unreadProviders.isEmpty { try container.encode(unreadProviders, forKey: .unreadProviders) }
+    }
+
+    /// Root rows their tool reported ended (`SessionLifecycle.reportsEnded`),
+    /// newest first (ended, else last active), then by id.
+    static func reportedEnded(_ sessions: [CollectorSession]) -> [CollectorSession] {
+        sessions
+            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle) }
+            .sorted { lhs, rhs in
+                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
+                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
+                if l != r { return l > r }
+                return lhs.id < rhs.id
+            }
     }
 
     /// The bytes written to `state.json`: sorted keys and ISO-8601 dates, as
@@ -100,6 +118,10 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var status: String?
     /// `working`, `agentsWorking`, `free` or `dead`, when it was read.
     public var operationalState: String?
+    /// The tool's own lifecycle where its source records one (a
+    /// `SessionLifecycle` raw value; #11: T3's Antigravity threads). `status`
+    /// stays the roster value older readers use.
+    public var lifecycle: String? = nil
     public var model: String?
     /// The model's backend (the service that served it). Never the tool and
     /// never derived from `model`.
@@ -161,7 +183,7 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, provider, displayName, displayNameSource, role, status, operationalState, model, backendProvider, route
+        case id, provider, displayName, displayNameSource, role, status, operationalState, lifecycle, model, backendProvider, route
         case contextUsed, contextLimit, contextFraction, contextCapacitySource
         case tokens, costs, timestamps, children
         case conversationScope = "hermesConversation"
@@ -176,6 +198,7 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(role, forKey: .role)
         try container.encodeIfPresent(status, forKey: .status)
         try container.encodeIfPresent(operationalState, forKey: .operationalState)
+        try container.encodeIfPresent(lifecycle, forKey: .lifecycle)
         try container.encodeIfPresent(model, forKey: .model)
         try container.encodeIfPresent(backendProvider, forKey: .backendProvider)
         try container.encodeIfPresent(route, forKey: .route)
