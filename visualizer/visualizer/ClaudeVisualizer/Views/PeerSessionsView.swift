@@ -560,6 +560,9 @@ struct CompactPeerSessionRowView: View {
         // provider this Mac actually runs. Same identity hue as the app's local
         // OpenCode rows and the browser dashboard.
         case "opencode": style = ("O", openCodeMark)
+        // Issue #5: another machine's T3 Antigravity rows; a neutral mark,
+        // never Claude's.
+        case "antigravity": style = ("A", .gray)
         default: style = ("C", claudeMark)
         }
         return Text(style.mark)

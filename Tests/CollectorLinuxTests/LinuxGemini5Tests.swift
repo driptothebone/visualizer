@@ -549,4 +549,95 @@ final class LinuxGemini5Tests: XCTestCase {
         XCTAssertEqual(T3AntigravityLifecycle.threads(databaseURL: folder.appendingPathComponent("absent.sqlite"),
                                                       instanceIDs: ["antigravity"]), [:])
     }
+
+    // MARK: T3 lifecycle → live rows (design check 2: in this PR)
+
+    private static let t3Now = ISO8601DateFormatter().date(from: "2026-11-14T10:30:00Z")!
+    private static let collectorProcess = CollectorProcess(pid: 100, executablePath: "/usr/local/bin/visualizer-collector")
+    private static let agyProcess = CollectorProcess(pid: 200, executablePath: "/opt/fixture/bin/agy")
+
+    private func lifecycleFixture(_ extra: [String] = []) throws -> UsageFixtureHome {
+        let fixture = try home()
+        _ = try statev2(fixture, [
+            Self.providerThread(1), Self.run(1, ordinal: 1, status: "completed"), Self.run(1, ordinal: 2, status: "running"), Self.session(1),
+            Self.providerThread(2), Self.run(2, ordinal: 1, status: "running"), Self.session(2),
+            "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q', 't2', 'n', NULL, 'approval', 'pending', 'x', NULL, '{}')",
+            Self.providerThread(3, status: "idle"), Self.run(3, ordinal: 1, status: "completed"), Self.session(3, status: "ready"),
+            Self.providerThread(4), Self.run(4, ordinal: 1, status: "failed"), Self.session(4),
+            Self.providerThread(5, status: "idle"), Self.run(5, ordinal: 1, status: "completed"), Self.session(5, status: "stopped"),
+            Self.providerThread(6, status: "idle"), Self.session(6, status: "ready"),
+            Self.providerThread(7, driver: "codex"),
+        ] + extra)
+        return fixture
+    }
+
+    func testT3AntigravityThreadsBecomeLiveRowsWithEveryUnreportedValueUnknown() throws {
+        let fixture = try lifecycleFixture([
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'Fixture thread title', NULL)",
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('t3', 'Deleted title', '2026-11-14T10:05:00Z')",
+            "INSERT INTO orchestration_v2_projection_threads VALUES ('t4', 'bad' || char(10) || 'title', NULL)",
+        ])
+        let collector = AntigravityCollector.standard(home: fixture.home)
+        XCTAssertEqual(collector.provider, "antigravity")
+        let reading = try collector.collect(processes: FixedProcessTable([Self.collectorProcess, Self.agyProcess]), now: Self.t3Now)
+        let rows = Dictionary(uniqueKeysWithValues: reading.sessions.map { ($0.id, $0) })
+        XCTAssertEqual(Set(rows.keys), Set((1...6).map(Self.native)), "only the Antigravity driver's threads, by agy conversation id")
+        XCTAssertEqual((1...6).map { rows[Self.native($0)]?.status },
+                       ["working", "available", "available", "available", "dead", "available"])
+        XCTAssertEqual((1...6).map { rows[Self.native($0)]?.operationalState },
+                       ["working", "free", "free", "free", "dead", "free"])
+        let first = try XCTUnwrap(rows[Self.native(1)])
+        XCTAssertEqual(first.provider, "antigravity", "the tool, never Google and never T3")
+        XCTAssertEqual(first.role, "session")
+        XCTAssertEqual(first.model, "gemini-4-neon")
+        XCTAssertEqual(first.displayName, "Fixture thread title")
+        XCTAssertEqual(first.displayNameSource, "t3")
+        XCTAssertEqual(first.timestamps?.currentTaskStartedAt, ISO8601DateFormatter().date(from: "2026-11-14T10:02:00Z"))
+        XCTAssertEqual(rows[Self.native(6)]?.model, "gemini-4-carbon")
+        XCTAssertNil(rows[Self.native(3)]?.displayName, "a deleted thread's title is not used")
+        XCTAssertNil(rows[Self.native(4)]?.displayName, "a title with a control character is not used")
+        XCTAssertNotNil(rows[Self.native(5)]?.timestamps?.endedAt)
+        for row in reading.sessions {
+            XCTAssertNil(row.backendProvider, "no source reports the backend here")
+            XCTAssertNil(row.contextUsed); XCTAssertNil(row.contextLimit); XCTAssertNil(row.contextFraction)
+            XCTAssertNil(row.tokens, "statev2 is never a usage source")
+            XCTAssertNil(row.costs)
+            XCTAssertTrue(row.children.isEmpty)
+        }
+        XCTAssertNil(reading.rateLimits, "no limits source")
+    }
+
+    func testWithoutAnAgyProcessNothingIsPublishedAsWorking() throws {
+        let fixture = try lifecycleFixture()
+        let collector = AntigravityCollector.standard(home: fixture.home)
+        let read = try collector.collect(processes: FixedProcessTable([Self.collectorProcess]), now: Self.t3Now)
+        XCTAssertEqual(read.sessions.first { $0.id == Self.native(1) }?.status, "unknown")
+        XCTAssertEqual(read.sessions.first { $0.id == Self.native(1) }?.operationalState, "unknown")
+        // An unread process table proves nothing: T3's own state stands.
+        let unread = try collector.collect(processes: FixedProcessTable([]), now: Self.t3Now)
+        XCTAssertEqual(unread.sessions.first { $0.id == Self.native(1) }?.status, "working")
+    }
+
+    func testOldThreadsAbsentT3AndForeignInstancesPublishNothing() throws {
+        let fixture = try lifecycleFixture()
+        let collector = AntigravityCollector.standard(home: fixture.home)
+        let later = Self.t3Now.addingTimeInterval(AntigravityCollector.rosterRecencyWindow + 3_600)
+        XCTAssertEqual(try collector.collect(processes: FixedProcessTable([Self.collectorProcess, Self.agyProcess]), now: later).sessions, [])
+
+        let empty = try home()
+        XCTAssertEqual(try AntigravityCollector.standard(home: empty.home)
+            .collect(processes: FixedProcessTable([Self.collectorProcess]), now: Self.t3Now).sessions, [])
+
+        // Settings that name no Antigravity instance (T3's default one
+        // removed) read no threads.
+        let settings = AntigravityRoots.t3StateDirectory(home: fixture.home).appendingPathComponent("settings.json")
+        try Data(#"{"providerInstances":{"antigravity":{"driver":"codex"}}}"#.utf8).write(to: settings)
+        XCTAssertEqual(try collector.collect(processes: FixedProcessTable([Self.collectorProcess, Self.agyProcess]), now: Self.t3Now).sessions, [])
+    }
+
+    func testTheStandardReadersIncludeAntigravity() {
+        let readers = CollectorReaders.standard(environment: ["HOME": "/nonexistent-fixture-home"], machineID: "fixture")
+        XCTAssertEqual(readers.map(\.provider), ["claude", "codex", "hermes", "opencode", "antigravity"])
+        XCTAssertEqual(CollectorReaders.providers.last, SessionProvider.antigravity.rawValue)
+    }
 }

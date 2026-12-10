@@ -206,6 +206,9 @@ public enum PeerRules {
                 // OpenCode publishes these rows, and this Mac must accept them
                 // into the opencode lane instead of failing them closed.
                 return declared == SessionProvider.opencode.rawValue
+            case .antigravity:
+                // Issue #5: the Linux collector's T3 Antigravity threads.
+                return declared == SessionProvider.antigravity.rawValue
             }
         }
     }

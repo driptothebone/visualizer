@@ -400,6 +400,21 @@ final class LedgerSchemaV8Tests: XCTestCase {
         let opened = try UsageLedgerStore(path: live); opened.close()
         XCTAssertNoThrow(try UsageLedgerBackup.download(from: folder, to: destination, machineLabel: "Fixture"))
         XCTAssertEqual(Self.scalar(destination.path, "PRAGMA user_version"), "8")
+
+        // Restore keeps its current rule too: a backup file at an older
+        // version (as a v7 build wrote it) is refused, and nothing is merged.
+        let older = root.appendingPathComponent("older.visualizer-usage")
+        try FileManager.default.copyItem(at: destination, to: older)
+        let file = try SQLiteFile(older.path)
+        try file.exec("PRAGMA user_version=7")
+        file.close()
+        let target = root.appendingPathComponent("restore-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let fresh = try UsageLedgerStore(path: target.appendingPathComponent("usage-ledger.db").path); fresh.close()
+        XCTAssertThrowsError(try UsageLedgerBackup.importBackup(older, into: target)) { error in
+            XCTAssertTrue("\(error)".contains("unsupported database version"), "\(error)")
+        }
+        XCTAssertEqual(Self.scalar(target.appendingPathComponent("usage-ledger.db").path, "SELECT count(*) FROM usage_fact"), "0")
     }
 
     // MARK: - Wire

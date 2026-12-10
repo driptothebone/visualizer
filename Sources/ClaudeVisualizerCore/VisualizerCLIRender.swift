@@ -300,6 +300,7 @@ public enum VisualizerCLIRender {
         case "codex": return "Codex"
         case "hermes": return "Hermes"
         case "opencode": return "OpenCode"
+        case "antigravity": return "Antigravity"
         default: return id
         }
     }

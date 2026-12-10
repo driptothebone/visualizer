@@ -7,6 +7,11 @@ public enum SessionProvider: String, Codable {
     /// OpenCode (`~/.local/share/opencode/opencode.db`, SQLite). Durable
     /// sessions read read-only; no rate-limit/quota lane exists for it.
     case opencode
+    /// Antigravity (`agy`), issue #5: T3 Code's Antigravity threads, whose
+    /// lifecycle the Linux collector reads from T3's own database. Google is
+    /// the model's provider, never this tool value; no rate-limit or context
+    /// source reports anything for it, so those stay unknown.
+    case antigravity
 }
 
 /// A completed model turn with its reported duration.

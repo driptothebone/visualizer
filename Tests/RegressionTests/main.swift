@@ -12765,7 +12765,7 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
     // 1. Peer mark: a peer OpenCode row must not borrow the Claude mark.
     expect(peerRows.contains("case \"opencode\": style = (\"O\", openCodeMark)"),
            "an OpenCode peer row renders its own mark instead of falling through to Claude")
-    for declared in ["claude", "codex", "hermes", "opencode"] {
+    for declared in ["claude", "codex", "hermes", "opencode", "antigravity"] {
         expect(peerRows.contains("case \"\(declared)\": style = "),
                "the peer mark switch names every provider explicitly (\(declared))")
     }
@@ -12821,7 +12821,7 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
         .components(separatedBy: "\n}").first ?? ""
     let declaredProviders = enumBody.components(separatedBy: "case ").dropFirst()
         .compactMap { $0.components(separatedBy: CharacterSet.whitespacesAndNewlines).first }
-    expect(declaredProviders == ["claude", "codex", "hermes", "opencode"],
+    expect(declaredProviders == ["claude", "codex", "hermes", "opencode", "antigravity"],
            "the provider enum is the roster of record (found: \(declaredProviders.joined(separator: ", ")))")
 
     let trackedLine = webClient.components(separatedBy: "\n")
