@@ -65,8 +65,9 @@ public enum T3AntigravityInstances {
 /// the file generation bracketing the read. Every statement is index-backed
 /// (the database is large and has a live writer), pinned with `INDEXED BY`
 /// so the planner can never fall back to a scan: provider threads by
-/// `..._provider_threads_instance_status_idx`, the latest run by
-/// `..._runs_thread_ordinal_idx`, provider sessions and thread titles by
+/// `..._provider_threads_instance_status_idx`, the provider thread's active
+/// run by `..._runs_thread_status_idx`, its latest settled run by
+/// `..._runs_thread_ordinal_idx`, runs, provider sessions and app threads by
 /// their primary keys and pending requests by
 /// `..._runtime_requests_thread_status_idx`. A T3 database without those
 /// tables and indexes (an older T3) fails to prepare: unread, never a scan.
@@ -106,8 +107,10 @@ public enum T3AntigravityLifecycle {
             if sessionStatus == "stopped" { return .ended }
             if threadStatus == "error" || sessionStatus == "error" || runStatus == "failed" { return .failed }
             if runStatus == "waiting" || pendingRequests > 0 { return .waiting }
+            // `queued` is never selected (see `query`); were it ever read,
+            // it is not work in progress.
             switch runStatus {
-            case "preparing", "queued", "starting", "running": return .working
+            case "preparing", "starting", "running": return .working
             case "completed", "interrupted", "cancelled", "rolled_back": return .finished
             default: return .idle
             }
@@ -117,15 +120,42 @@ public enum T3AntigravityLifecycle {
     /// Thread statuses read: loaded or failed threads only.
     public static let threadStatuses = ["active", "idle", "error"]
 
+    /// Which run describes a provider thread:
+    /// 1. its newest ACTIVE run (T3's own `isActiveRun` in CommandPolicy.ts:
+    ///    preparing, starting, running, waiting). `queued` is not active: T3
+    ///    accepts follow-ups (any model, any provider) behind an active run,
+    ///    with the next ordinal, long before they run. So a queued, cancelled
+    ///    or another provider's run with a higher ordinal never hides the
+    ///    one that is working;
+    /// 2. otherwise its newest run that reached the provider: never a queued
+    ///    one, and never one cancelled before it started (T3's own rule in
+    ///    `isHandoffSourceRun`: `cancelled` counts only with a `startedAt`);
+    /// 3. otherwise none (idle), never another provider thread's run.
+    /// Only runs of the provider thread itself are read (`provider_thread_id`),
+    /// so a queued Codex follow-up on the same app thread is invisible here.
+    ///
+    /// The model is the selected run's `modelSelection.model`, else the
+    /// provider session's `payload_json.model`: T3's session writer
+    /// (ProjectionStore `provider-session.updated`) never fills the `model`
+    /// column, so that column is not read.
+    ///
+    /// A thread T3 deleted keeps its tombstone row (`deleted_at` set) and its
+    /// provider metadata (ProjectionMaintenance `DELETED_THREAD_CONTENT_TABLES`
+    /// purges runs but keeps provider threads and sessions): only provider
+    /// threads whose app thread exists and is not deleted are rows at all.
     public static let query = """
         SELECT lower(json_extract(p.payload_json, '$.nativeThreadRef.nativeId')) AS nativeID,
                p.status AS threadStatus,
                p.updated_at AS updatedAt,
-               CASE WHEN r.provider_thread_id = p.provider_thread_id THEN r.status END AS runStatus,
-               CASE WHEN r.provider_thread_id = p.provider_thread_id THEN r.requested_at END AS requestedAt,
-               CASE WHEN r.provider_thread_id = p.provider_thread_id THEN r.completed_at END AS completedAt,
-               coalesce(CASE WHEN r.provider_thread_id = p.provider_thread_id AND json_valid(r.payload_json)
-                             THEN json_extract(r.payload_json, '$.modelSelection.model') END, s.model) AS model,
+               r.status AS runStatus,
+               r.requested_at AS requestedAt,
+               r.completed_at AS completedAt,
+               coalesce(CASE WHEN json_valid(r.payload_json) THEN
+                             CASE WHEN json_type(r.payload_json, '$.modelSelection.model') = 'text'
+                                  THEN json_extract(r.payload_json, '$.modelSelection.model') END END,
+                        CASE WHEN json_valid(s.payload_json) THEN
+                             CASE WHEN json_type(s.payload_json, '$.model') = 'text'
+                                  THEN json_extract(s.payload_json, '$.model') END END) AS model,
                s.status AS sessionStatus,
                s.updated_at AS sessionUpdatedAt,
                (SELECT CASE WHEN typeof(t.title) = 'text' AND length(CAST(t.title AS BLOB)) <= 256
@@ -138,11 +168,22 @@ public enum T3AntigravityLifecycle {
         FROM orchestration_v2_projection_provider_threads p
           INDEXED BY orchestration_v2_projection_provider_threads_instance_status_idx
         LEFT JOIN orchestration_v2_projection_runs r
-          INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-          ON r.thread_id = p.thread_id
-         AND r.ordinal = (SELECT max(r2.ordinal) FROM orchestration_v2_projection_runs r2
-                            INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
-                           WHERE r2.thread_id = p.thread_id)
+          ON r.run_id = coalesce(
+               (SELECT a.run_id FROM orchestration_v2_projection_runs a
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                 WHERE a.thread_id = p.thread_id
+                   AND a.status IN ('preparing', 'starting', 'running', 'waiting')
+                   AND a.provider_thread_id = p.provider_thread_id
+                 ORDER BY a.ordinal DESC LIMIT 1),
+               (SELECT b.run_id FROM orchestration_v2_projection_runs b
+                  INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                 WHERE b.thread_id = p.thread_id
+                   AND b.provider_thread_id = p.provider_thread_id
+                   AND b.status NOT IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                   AND (b.status <> 'cancelled'
+                        OR CASE WHEN json_valid(b.payload_json)
+                                THEN json_type(b.payload_json, '$.startedAt') = 'text' ELSE 0 END)
+                 ORDER BY b.ordinal DESC LIMIT 1))
         LEFT JOIN orchestration_v2_projection_provider_sessions s ON s.provider_session_id = p.provider_session_id
         WHERE p.provider_instance_id IN (SELECT value FROM json_each(?1))
           AND p.status IN ('active', 'idle', 'error')
@@ -150,6 +191,8 @@ public enum T3AntigravityLifecycle {
           AND json_valid(p.payload_json)
           AND json_extract(p.payload_json, '$.nativeThreadRef.strength') = 'strong'
           AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
+          AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads d
+                       WHERE d.thread_id = p.thread_id COLLATE BINARY AND d.deleted_at IS NULL)
         LIMIT 2000
         """
 

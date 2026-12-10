@@ -63,27 +63,39 @@ final class LinuxT3Gemini11Tests: XCTestCase {
 
     static func native(_ n: Int) -> String { String(format: "dddddddd-0000-4000-8000-%012d", n) }
 
+    /// A provider thread plus its app thread row (T3 always has one; a
+    /// deleted thread keeps it as a tombstone with `deleted_at` set).
     static func providerThread(_ n: Int, status: String = "active", driver: String = "antigravity",
                                instance: String = "antigravity", owner: String? = nil, strength: String = "strong") -> String {
         """
         INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt\(n)', 't\(n)', \(FixtureDatabases.text(owner)),
             '\(driver)', 'ps\(n)', '\(status)', 1, 2, '2026-11-14T10:00:00Z',
             '{"nativeThreadRef":{"driver":"\(driver)","nativeId":"\(native(n).uppercased())","strength":"\(strength)"}}',
-            '\(driver)', '\(instance)')
+            '\(driver)', '\(instance)');
+        INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES ('t\(n)', NULL, NULL)
         """
     }
 
-    static func run(_ n: Int, ordinal: Int, status: String, model: String = "gemini-4-neon") -> String {
-        """
-        INSERT INTO orchestration_v2_projection_runs VALUES ('r\(n)-\(ordinal)', 't\(n)', \(ordinal), 'antigravity', 'pt\(n)',
-            '\(status)', '2026-11-14T10:0\(ordinal):00Z', NULL, '{"modelSelection":{"model":"\(model)"}}')
+    /// A run as T3's run writer stores it: `startedAt` in the payload is
+    /// null until the run reaches the provider (always so for `queued`).
+    static func run(_ n: Int, ordinal: Int, status: String, model: String = "gemini-4-neon",
+                    providerThread: String? = nil, started: Bool? = nil) -> String {
+        let startedAt = (started ?? (status != "queued")) ? "\"2026-11-14T10:0\(ordinal):05Z\"" : "null"
+        return """
+        INSERT INTO orchestration_v2_projection_runs VALUES ('r\(n)-\(ordinal)', 't\(n)', \(ordinal), 'antigravity',
+            '\(providerThread ?? "pt\(n)")', '\(status)', '2026-11-14T10:0\(ordinal):00Z', NULL,
+            '{"modelSelection":{"model":"\(model)"},"startedAt":\(startedAt)}')
         """
     }
 
-    static func session(_ n: Int, status: String = "running", updatedAt: String = "2026-11-14T10:00:00Z") -> String {
-        """
+    /// A provider session as T3's session writer stores it: the model only
+    /// in `payload_json` (the `model` column is never written).
+    static func session(_ n: Int, status: String = "running", updatedAt: String = "2026-11-14T10:00:00Z",
+                        model: String? = "gemini-4-carbon") -> String {
+        let payload = model.map { #"{"model":"\#($0)"}"# } ?? #"{"model":null}"#
+        return """
         INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('ps\(n)', 't\(n)', 'antigravity', '\(status)',
-            'gemini-4-carbon', '\(updatedAt)', '{}', 'antigravity', 'antigravity')
+            NULL, '\(updatedAt)', '\(payload)', 'antigravity', 'antigravity')
         """
     }
 
@@ -114,6 +126,9 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         let text = plan.joined(separator: "\n")
         XCTAssertTrue(text.contains("SEARCH p USING INDEX orchestration_v2_projection_provider_threads_instance_status_idx"), text)
         XCTAssertTrue(text.contains("orchestration_v2_projection_runs_thread_ordinal_idx"), text)
+        XCTAssertTrue(text.contains("SEARCH a USING INDEX orchestration_v2_projection_runs_thread_status_idx"), text)
+        XCTAssertTrue(text.contains("SEARCH r USING INDEX sqlite_autoindex_orchestration_v2_projection_runs_1"), text)
+        XCTAssertTrue(text.contains("SEARCH d USING INDEX sqlite_autoindex_orchestration_v2_projection_threads_1"), text)
         XCTAssertTrue(text.contains("orchestration_v2_projection_runtime_requests_thread_status_idx"), text)
         XCTAssertTrue(text.contains("SEARCH s USING INDEX sqlite_autoindex_orchestration_v2_projection_provider_sessions_1"), text)
         for line in plan where line.contains("SCAN") {
@@ -151,13 +166,109 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         // With a live writer (WAL and shared memory present) the same answer.
         let writer = try FixtureDatabases.Writer(file)
         defer { writer.close() }
-        try writer.execute(["INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'x', NULL)"])
+        try writer.execute(["UPDATE orchestration_v2_projection_threads SET title = 'Written while open' WHERE thread_id = 't1'",
+                            "UPDATE orchestration_v2_projection_provider_sessions SET status = 'stopped' WHERE provider_session_id = 'ps3'"])
         let live = FixtureDatabases.folderStamps(folder)
-        XCTAssertEqual(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"])?.count, 6)
+        let read = try XCTUnwrap(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"]))
+        XCTAssertEqual(read.count, 6)
+        XCTAssertEqual(read[Self.native(1)]?.title, "Written while open", "the committed WAL change is read")
+        XCTAssertEqual(read[Self.native(3)]?.state, .ended, "a release committed to the WAL is read")
         XCTAssertEqual(Set(FixtureDatabases.folderStamps(folder).keys), Set(live.keys))
 
         XCTAssertEqual(T3AntigravityLifecycle.threads(databaseURL: folder.appendingPathComponent("absent.sqlite"),
                                                       instanceIDs: ["antigravity"]), [:])
+    }
+
+    // MARK: Which run describes a thread (review 1, finding 1)
+
+    /// T3 queues follow-ups (any model, any provider) behind an active run
+    /// with the next ordinal. Only the provider thread's own active run, or
+    /// else its newest run that reached the provider, describes it.
+    func testAQueuedOrCancelledFollowUpNeverHidesOrRelabelsTheRunThatIsWorking() throws {
+        let fixture = try home()
+        let file = try statev2(fixture, [
+            // 1: running, then an Antigravity follow-up queued with another model.
+            Self.providerThread(1), Self.run(1, ordinal: 1, status: "running"),
+            Self.run(1, ordinal: 2, status: "queued", model: "gemini-4-queued"), Self.session(1),
+            // 2: running, then a Codex follow-up queued on the same app thread.
+            Self.providerThread(2), Self.run(2, ordinal: 1, status: "running"),
+            Self.providerThread(102, driver: "codex"),
+            Self.run(2, ordinal: 2, status: "queued", model: "gpt-fixture", providerThread: "pt102"), Self.session(2),
+            // 3: running; a follow-up queued and then cancelled before it started.
+            Self.providerThread(3), Self.run(3, ordinal: 1, status: "running"),
+            Self.run(3, ordinal: 2, status: "cancelled", model: "gemini-4-queued", started: false), Self.session(3),
+            // 4: failed; a follow-up cancelled while still queued is not news.
+            Self.providerThread(4), Self.run(4, ordinal: 1, status: "failed"),
+            Self.run(4, ordinal: 2, status: "cancelled", model: "gemini-4-queued", started: false), Self.session(4),
+            // 5: completed; a later run cancelled after it started does count.
+            Self.providerThread(5), Self.run(5, ordinal: 1, status: "completed"),
+            Self.run(5, ordinal: 2, status: "cancelled", model: "gemini-4-later"), Self.session(5),
+            // 6: only a queued run (behind another provider's active run): idle,
+            //    with the session's model as T3 stores it (payload, not column).
+            Self.providerThread(6, status: "idle"), Self.run(6, ordinal: 1, status: "queued", model: "gemini-4-queued"),
+            Self.session(6, status: "ready"),
+            // 7: the session's model column alone is never read (T3 never writes it).
+            Self.providerThread(7, status: "idle"), Self.session(7, status: "ready", model: nil),
+            "UPDATE orchestration_v2_projection_provider_sessions SET model = 'column-only' WHERE provider_session_id = 'ps7'",
+            // 8: an active run older than a settled one of the same provider
+            //    thread still wins (a waiting run behind a finished steer).
+            Self.providerThread(8), Self.run(8, ordinal: 1, status: "waiting"),
+            Self.run(8, ordinal: 2, status: "completed", model: "gemini-4-later"), Self.session(8),
+        ])
+        let threads = try XCTUnwrap(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"]))
+        let ids = (1...8).map(Self.native)
+        XCTAssertEqual(ids.map { threads[$0]?.state }, [.working, .working, .working, .failed, .finished, .idle, .idle, .waiting])
+        XCTAssertEqual(ids.map { threads[$0]?.model },
+                       ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon", "gemini-4-neon", "gemini-4-later",
+                        "gemini-4-carbon", nil, "gemini-4-neon"])
+        XCTAssertEqual(ids.map { threads[$0]?.requestedAt },
+                       ["2026-11-14T10:01:00Z", "2026-11-14T10:01:00Z", "2026-11-14T10:01:00Z", "2026-11-14T10:01:00Z",
+                        "2026-11-14T10:02:00Z", nil, nil, "2026-11-14T10:01:00Z"])
+
+        // Through the collector: the working row keeps its own model and start.
+        let reading = try AntigravityCollector.standard(home: fixture.home).collect(processes: bothProcesses, now: Self.t3Now)
+        let rows = Dictionary(uniqueKeysWithValues: reading.sessions.map { ($0.id, $0) })
+        for n in 1...3 {
+            XCTAssertEqual(rows[Self.native(n)]?.status, "working", "thread \(n)")
+            XCTAssertEqual(rows[Self.native(n)]?.model, "gemini-4-neon", "thread \(n)")
+            XCTAssertEqual(rows[Self.native(n)]?.timestamps?.currentTaskStartedAt,
+                           ISO8601DateFormatter().date(from: "2026-11-14T10:01:00Z"), "thread \(n)")
+        }
+        XCTAssertEqual(rows[Self.native(6)]?.lifecycle, "idle", "a queued run is not work in progress")
+        XCTAssertEqual(rows[Self.native(6)]?.status, "available")
+        XCTAssertNil(rows[Self.native(6)]?.timestamps?.currentTaskStartedAt)
+    }
+
+    // MARK: Deleted threads (review 1, finding 2)
+
+    /// T3's Delete keeps the app thread as a tombstone (`deleted_at` set)
+    /// and keeps its provider threads and sessions; runs may be purged. Such
+    /// a thread is no row at all, Ended or otherwise.
+    func testADeletedT3ThreadIsNeverARowEvenWhenItsSessionWasJustReleased() throws {
+        let fixture = try lifecycleFixture([
+            // 20: stopped recently, then deleted; its runs already purged.
+            Self.providerThread(20, status: "idle"), Self.session(20, status: "stopped", updatedAt: "2026-11-14T10:25:00Z"),
+            "UPDATE orchestration_v2_projection_threads SET title = 'Deleted thread', deleted_at = '2026-11-14T10:26:00Z' WHERE thread_id = 't20'",
+            // 21: deleted while its runs are still there (before the purge).
+            Self.providerThread(21), Self.run(21, ordinal: 1, status: "running"), Self.session(21),
+            "UPDATE orchestration_v2_projection_threads SET deleted_at = '2026-11-14T10:27:00Z' WHERE thread_id = 't21'",
+            // 22: no app thread row at all: not read (fails closed).
+            Self.providerThread(22), Self.run(22, ordinal: 1, status: "running"), Self.session(22),
+            "DELETE FROM orchestration_v2_projection_threads WHERE thread_id = 't22'",
+        ])
+        let file = T3AntigravityInstances.stateDirectory(home: fixture.home).appendingPathComponent("statev2.sqlite")
+        let threads = try XCTUnwrap(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"]))
+        XCTAssertEqual(Set(threads.keys), Set((1...6).map(Self.native)), "no deleted or orphaned thread is read")
+
+        // End to end: the stopped, not deleted thread 5 is still the one Ended
+        // row the Mac lists; the deleted one never reaches it.
+        let (raw, reading) = try publishedState(fixture)
+        XCTAssertEqual(Set(reading.sessions.map(\.id)), Set((1...6).map(Self.native)))
+        let sessions = try PeerState.decode(NetworkStateProjection.encode(raw, keepDisplayNames: false, platform: "linux")).sessions
+        let listed = PeerRules.listedSessions(sessions)
+        XCTAssertEqual(listed.count, 6)
+        XCTAssertEqual(listed.filter(\.isDead).count, 1, "only the stopped thread that still exists is Ended")
+        XCTAssertEqual(listed.last?.timestamps?.endedAt, Self.releasedAt)
     }
 
     // MARK: T3 lifecycle → rows
@@ -197,9 +308,8 @@ final class LinuxT3Gemini11Tests: XCTestCase {
 
     func testT3AntigravityThreadsBecomeRowsWithEveryUnreportedValueUnknown() throws {
         let fixture = try lifecycleFixture([
-            "INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'Fixture thread title', NULL)",
-            "INSERT INTO orchestration_v2_projection_threads VALUES ('t3', 'Deleted title', '2026-11-14T10:05:00Z')",
-            "INSERT INTO orchestration_v2_projection_threads VALUES ('t4', 'bad' || char(10) || 'title', NULL)",
+            "UPDATE orchestration_v2_projection_threads SET title = 'Fixture thread title' WHERE thread_id = 't1'",
+            "UPDATE orchestration_v2_projection_threads SET title = 'bad' || char(10) || 'title' WHERE thread_id = 't4'",
         ])
         let collector = AntigravityCollector.standard(home: fixture.home)
         XCTAssertEqual(collector.provider, "antigravity")
@@ -220,7 +330,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         XCTAssertEqual(first.displayNameSource, "t3")
         XCTAssertEqual(first.timestamps?.currentTaskStartedAt, ISO8601DateFormatter().date(from: "2026-11-14T10:02:00Z"))
         XCTAssertEqual(rows[Self.native(6)]?.model, "gemini-4-carbon")
-        XCTAssertNil(rows[Self.native(3)]?.displayName, "a deleted thread's title is not used")
+        XCTAssertNil(rows[Self.native(3)]?.displayName, "no title stored: none shown")
         XCTAssertNil(rows[Self.native(4)]?.displayName, "a title with a control character is not used")
         // T3 releases a session without touching its thread row: the release
         // is the session's own change.
