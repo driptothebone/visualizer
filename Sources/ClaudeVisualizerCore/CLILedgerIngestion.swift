@@ -888,8 +888,7 @@ public enum CLILedgerReader {
             // rule, applied to the same per-event delta).
             var isLong = false
             if key.model != CLILedgerDimensions.unspecifiedModel,
-               let row = pricing.entry(provider: CLILedgerLane.codexCLI.pricingProvider, model: key.model,
-                                       on: .day(key.dayKey)),
+               let row = pricing.entry(provider: CLILedgerLane.codexCLI.pricingProvider, model: key.model),
                let threshold = row.longContextThresholdTokens {
                 isLong = dInput > threshold
             }
@@ -968,13 +967,6 @@ public enum CLILedgerPlanner {
         // its own rate.
         guard model != CLILedgerDimensions.unspecifiedModel,
               let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date) else { return nil }
-        return apiEquivalent(lane: lane, delta: delta, row: row)
-    }
-
-    /// The same arithmetic under one given row. PR #7 review: a stored
-    /// estimate is checked against the row of the price list it was written
-    /// under (`UsageLedgerEstimateBasis`).
-    static func apiEquivalent(lane: CLILedgerLane, delta: CLILedgerBucketDelta, row: UsageLedgerPricingRow) -> MicroUSD? {
         var components: [UsageLedgerMoneyMath.Component] = []
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
             guard tokens > 0, let rate else { return }
@@ -1047,11 +1039,9 @@ public enum CLILedgerPlanner {
         read: CLILedgerFileRead,
         installationID: String,
         pricing: UsageLedgerPricingSnapshot = PricingProvenance.current,
-        estimateBasis: UsageLedgerEstimateBasis.Resolver? = nil,
         factLookup: (_ sourceEventID: String) throws -> UsageLedgerStoredFactState?
     ) throws -> [UsageLedgerFact] {
         let lane = file.lane
-        let basis = estimateBasis ?? UsageLedgerEstimateBasis.Resolver(current: pricing)
         // A Codex rollout names its parent thread inside the file.
         let parent = file.parentSessionID ?? (lane == .codexCLI ? read.position.carryIdentity : nil)
         var facts: [UsageLedgerFact] = []
@@ -1083,18 +1073,10 @@ public enum CLILedgerPlanner {
                 activeMilliseconds: sum(old.activeMilliseconds, delta.activeMs)
             )
             var money: [UsageLedgerMoneyAmount] = []
-            // PR #7 review: the stored estimate is a running sum priced read by
-            // read. A new read adds onto it only when it holds under the
-            // current price list; a stored day whose estimate is unknown (its
-            // price changed and it could not be repriced exactly) stays
-            // without one as it grows, never a partial sum.
-            var oldAmount: Int64? = 0
-            if let stored {
-                oldAmount = basis.storedTranscriptEstimate(stored, lane: lane, model: key.model, dayKey: key.dayKey)
-            }
+            let oldAmount = stored?.money.first { $0.kind == .subscriptionAPIEquivalent }?.amount.value ?? 0
             let newAmount = apiEquivalent(lane: lane, model: key.model, delta: delta, pricing: pricing,
                                           on: .day(key.dayKey))?.value ?? 0
-            if let oldAmount, oldAmount + newAmount > 0 {
+            if oldAmount + newAmount > 0 {
                 money = [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(oldAmount + newAmount))]
             }
             let fact = UsageLedgerFact(
@@ -1254,7 +1236,6 @@ public final class CLILedgerImporter {
         isCancelled: () -> Bool = { false }
     ) -> CLILedgerRoundOutcome {
         var outcome = CLILedgerRoundOutcome()
-        let estimateBasis = UsageLedgerEstimateBasis.Resolver(store: store, current: configuration.pricing)
         let files = discover()
         outcome.filesSeen = files.count
         let coverage = coverage(for: files)
@@ -1324,8 +1305,7 @@ public final class CLILedgerImporter {
                     file: file,
                     read: read,
                     installationID: configuration.installationID,
-                    pricing: configuration.pricing,
-                    estimateBasis: estimateBasis
+                    pricing: configuration.pricing
                 ) { eventID in
                     try store.factState(
                         installationID: self.configuration.installationID,

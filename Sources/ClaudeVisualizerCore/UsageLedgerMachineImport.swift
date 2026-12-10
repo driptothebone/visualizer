@@ -270,9 +270,7 @@ public enum UsageLedgerMachineImport {
         if let ledger {
             facts += copiedLedgerFacts(
                 ledger.facts, installationID: installationID, archivedWeeks: archivedWeeks,
-                localSessions: localSessions, knownSnapshots: knownSnapshots,
-                estimates: UsageLedgerEstimateBasis.Resolver(store: store, current: PricingProvenance.current),
-                summary: &summary
+                localSessions: localSessions, knownSnapshots: knownSnapshots, summary: &summary
             )
             summary.notes += ledger.notes
         }
@@ -322,7 +320,6 @@ public enum UsageLedgerMachineImport {
         archivedWeeks: Set<String>,
         localSessions: [String: Set<String>],
         knownSnapshots: Set<String>,
-        estimates: UsageLedgerEstimateBasis.Resolver? = nil,
         summary: inout Summary
     ) -> [UsageLedgerFact] {
         let legacySources = Set(CLILedgerLane.allCases.map { $0.legacyLane.measurementSource })
@@ -359,9 +356,6 @@ public enum UsageLedgerMachineImport {
             if let snapshot = copy.pricingSnapshotID, !knownSnapshots.contains(snapshot) {
                 copy.pricingSnapshotID = nil
             }
-            // #6: that ledger's own estimate under an older price list follows
-            // the current one exactly as this ledger's facts do.
-            if let estimates { copy = estimates.corrected(copy) }
             facts.append(rekey(copy, installationID: installationID))
         }
         return facts
@@ -410,9 +404,7 @@ public enum UsageLedgerMachineImport {
                     ?? (source.projectID == nil ? nil : "Other Mac project")
                 return fact
             }, installationID: installation, archivedWeeks: [],
-            localSessions: localSessions, knownSnapshots: try store.pricingSnapshotIDs(),
-            estimates: UsageLedgerEstimateBasis.Resolver(store: store, current: PricingProvenance.current),
-            summary: &summary
+            localSessions: localSessions, knownSnapshots: try store.pricingSnapshotIDs(), summary: &summary
         )
         if document.skippedFacts > 0 {
             summary.skippedFacts["unreadable_on_the_wire", default: 0] += document.skippedFacts
