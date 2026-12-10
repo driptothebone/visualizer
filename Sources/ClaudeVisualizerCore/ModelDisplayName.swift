@@ -26,8 +26,23 @@ public enum ModelDisplayName {
         if normalized.contains("gpt-5.2") { return "GPT-5.2" }
         if normalized.contains("gpt-5") { return "GPT-5" }
         if normalized.contains("gpt-4") { return "GPT-4" }
+        if let geminiName = geminiShortName(normalized) { return geminiName }
 
         return trimmed
+    }
+
+    /// Issue #5: `google/gemini-4-neon-high` reads "Gemini 4 Neon High". The
+    /// namespace is dropped; every other part of the id stays visible.
+    private static func geminiShortName(_ normalized: String) -> String? {
+        let name = normalized.split(separator: "/").last.map(String.init) ?? normalized
+        guard name.hasPrefix("gemini-") else { return nil }
+        let parts = name.split(separator: "-").map(String.init)
+        guard parts.count >= 2 else { return nil }
+        let words = parts.dropFirst().map { part -> String in
+            guard let first = part.first, first.isLetter else { return part }
+            return part.count <= 2 ? part : String(first).uppercased() + part.dropFirst()
+        }
+        return (["Gemini"] + words).joined(separator: " ")
     }
 
     private static func claudeShortName(from normalized: String, original: String) -> String? {
