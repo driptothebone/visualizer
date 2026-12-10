@@ -70,6 +70,16 @@ public enum UsageBillingRouteRules {
         "moonshotai": (.meteredAPI, "moonshot"),
         "openai": (.meteredAPI, "openai"),
         "openai-api": (.meteredAPI, "openai"),
+        // Issue #5: Google's own API. The Gemini Developer API (AI Studio
+        // keys) has a verified price list; Vertex AI prices were not checked,
+        // so its route has no lane and stays unpriced.
+        "google": (.meteredAPI, "google-ai-studio"),
+        "gemini": (.meteredAPI, "google-ai-studio"),
+        "google-gemini": (.meteredAPI, "google-ai-studio"),
+        "google-ai-studio": (.meteredAPI, "google-ai-studio"),
+        "vertex": (.meteredAPI, "google-vertex"),
+        "vertex-ai": (.meteredAPI, "google-vertex"),
+        "google-vertex": (.meteredAPI, "google-vertex"),
         // The rule's own ids, so a stored route id classifies to itself.
         "self-hosted": (.localSelfHosted, "self-hosted"),
     ]
@@ -88,6 +98,8 @@ public enum UsageBillingRouteRules {
         "nous-portal": "Nous Portal",
         "openrouter": "OpenRouter",
         "xai": "xAI API",
+        "google-ai-studio": "Google AI Studio API",
+        "google-vertex": "Google Vertex AI",
         "self-hosted": "Self-hosted",
         "unknown": "Unknown route",
     ]
@@ -160,6 +172,11 @@ public enum UsageBillingRouteRules {
         if matches("openrouter.ai") { return make(.meteredAPI, "openrouter") }
         if matches("x.ai") { return make(.meteredAPI, "xai") }
         if matches("openai.com") { return make(.meteredAPI, "openai") }
+        if matches("generativelanguage.googleapis.com") { return make(.meteredAPI, "google-ai-studio") }
+        if matches("aiplatform.googleapis.com") || host.hasSuffix("-aiplatform.googleapis.com") {
+            // Vertex AI, global or regional (`<region>-aiplatform...`).
+            return make(.meteredAPI, "google-vertex")
+        }
         if isPrivateHost(host) {
             // Explicit owner data may retain a private route identity.
             if let id = ownerMapping.routeID(for: providerID) { return make(.localSelfHosted, id) }
@@ -203,6 +220,7 @@ public enum UsageBillingRouteRules {
         case "kimi-code-plan-global", "moonshot": return "moonshot"
         case "deepseek": return "deepseek"
         case "xai": return "xai"
+        case "google-ai-studio": return "google"
         default: return nil
         }
     }

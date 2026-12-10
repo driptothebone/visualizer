@@ -112,6 +112,9 @@ public enum ModelPricingRegistry {
         case "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest":
             return model.split(separator: "/").last.map(String.init) == matcher
         default:
+            // Google ids are exact (issue #5): `gemini-4-neon` must never price
+            // `gemini-4-neon-preview-x` or an orchestrator id by substring.
+            if matcher.hasPrefix("gemini-") { return GeminiModelID.pricedBase(of: model) == matcher }
             return model.contains(matcher)
         }
     }
@@ -618,7 +621,79 @@ public enum ModelPricingRegistry {
             inputPerMTok: 0.30, cacheReadPerMTok: 0.006, cacheWritePerMTok: 0.30, outputPerMTok: 1.20,
             contextWindowLimit: 1_000_000, sourceURL: deepSeekPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
         ),
+        // Google Gemini Developer API, Standard paid tier (issue #10). Gemini 4
+        // caches implicitly only (no storage fee); no model has a write
+        // surcharge, so a written token is billed as input, and explicit-cache
+        // storage fees are not reconstructed. Exact ids
+        // only (`GeminiModelID`); 3.1 Pro's >200K prompt tier applies to the
+        // whole request (input and cache x2, output x1.5).
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-4-neon", modelMatchers: ["gemini-4-neon"],
+            inputPerMTok: 3.00, cacheReadPerMTok: 0.15, cacheWritePerMTok: 3.00, outputPerMTok: 15.00,
+            contextWindowLimit: 1_048_576, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-4-carbon", modelMatchers: ["gemini-4-carbon"],
+            inputPerMTok: 4.00, cacheReadPerMTok: 0.20, cacheWritePerMTok: 4.00, outputPerMTok: 20.00,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-4-hydrogen", modelMatchers: ["gemini-4-hydrogen"],
+            inputPerMTok: 1.50, cacheReadPerMTok: 0.075, cacheWritePerMTok: 1.50, outputPerMTok: 7.50,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        // Deprecated; from 2026-12-15 Google routes it to Carbon at Carbon's
+        // rates, which are the same numbers.
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-4-argon", modelMatchers: ["gemini-4-argon"],
+            inputPerMTok: 4.00, cacheReadPerMTok: 0.20, cacheWritePerMTok: 4.00, outputPerMTok: 20.00,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-3.1-pro-preview", modelMatchers: ["gemini-3.1-pro-preview"],
+            inputPerMTok: 2.00, cacheReadPerMTok: 0.20, cacheWritePerMTok: 2.00, outputPerMTok: 12.00,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-3.5-flash-lite", modelMatchers: ["gemini-3.5-flash-lite"],
+            inputPerMTok: 0.30, cacheReadPerMTok: 0.03, cacheWritePerMTok: 0.30, outputPerMTok: 2.50,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-3.1-flash-lite", modelMatchers: ["gemini-3.1-flash-lite"],
+            inputPerMTok: 0.25, cacheReadPerMTok: 0.025, cacheWritePerMTok: 0.25, outputPerMTok: 1.50,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-3-flash-preview", modelMatchers: ["gemini-3-flash-preview"],
+            inputPerMTok: 0.50, cacheReadPerMTok: 0.05, cacheWritePerMTok: 0.50, outputPerMTok: 3.00,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "google", entryID: "google.gemini-2.5-flash-lite", modelMatchers: ["gemini-2.5-flash-lite"],
+            inputPerMTok: 0.10, cacheReadPerMTok: 0.01, cacheWritePerMTok: 0.10, outputPerMTok: 0.40,
+            contextWindowLimit: nil, sourceURL: googlePricingSourceURL, lastVerifiedDate: googlePricingVerifiedDate
+        ),
     ]
+
+    /// Google's official Gemini Developer API pricing page (it redirects to
+    /// `aistudio.google.com/docs/pricing`), checked for issue #5.
+    public static let googlePricingSourceURL = "https://ai.google.dev/gemini-api/docs/pricing"
+    public static let googlePricingVerifiedDate = "2026-12-10"
+
+    /// Why a Gemini model the price list knows about stays unpriced, or nil.
+    /// Kept beside the entries so the reason travels with the list (docs:
+    /// PRICING-MAINTENANCE.md); the ledger's gap stays `rateMissing`.
+    public static func googleUnpricedReason(forModel model: String) -> String? {
+        guard let base = GeminiModelID.pricedBase(of: model) else { return nil }
+        if ["gemini-3.8-flash", "gemini-3.6-flash"].contains(base) {
+            return "List price changes on 2027-01-01"
+        }
+        if base.contains("orchestrator") {
+            return "Antigravity routing model: Google publishes no price for it"
+        }
+        return nil
+    }
 
     public static func claudeEntry(forModel model: String) -> ModelPricingRegistryEntry {
         let normalized = model.lowercased()
