@@ -35,6 +35,17 @@ public enum PeerRules {
         case unavailable
     }
 
+    /// The label (a localization key) that replaces this row's plain
+    /// "Available" with the tool's own lifecycle, e.g. "Waiting for you" for
+    /// a T3 Antigravity thread on an approval and "Completed" once its run
+    /// finished (#5, PR #8 review 1 finding 3). nil keeps the usual label.
+    public static func lifecycleLabel(_ session: PeerSession) -> String? {
+        guard !session.isDead, operationalAvailability(session) == .available else { return nil }
+        return SessionLifecycle.availabilityLabel(status: session.status ?? "available",
+                                                  operationalState: session.operationalState,
+                                                  lifecycle: session.lifecycle)
+    }
+
     /// Interprets a peer's declared operational state without turning schema drift
     /// into a green "Available" row. Only an absent legacy field may fall back to
     /// the old status vocabulary; an explicit unknown value always fails closed.

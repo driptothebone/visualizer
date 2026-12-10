@@ -17,8 +17,8 @@ final class LinuxGemini5Tests: XCTestCase {
         super.tearDown()
     }
 
-    private func home() throws -> UsageFixtureHome {
-        let fixture = try UsageFixtureHome()
+    private func home(now: Date = UsageFixtureHome.defaultNow) throws -> UsageFixtureHome {
+        let fixture = try UsageFixtureHome(now: now)
         fixtures.append(fixture)
         return fixture
     }
@@ -86,7 +86,7 @@ final class LinuxGemini5Tests: XCTestCase {
 
     /// One conversation: a Neon call with a retry, a step repeating that call
     /// with a larger output, and a step without a response id.
-    static func conversationRows(id: String) -> [String] {
+    static func conversationRows(id: String, at: Int = LinuxGemini5Tests.at) -> [String] {
         let first = generation(model: "Gemini 4 Neon (High)", at: at,
                                usage: usage(input: 1_000, output: 200, cacheRead: 4_000, thinking: 50, response: "resp-1"),
                                retries: [usage(input: 900, output: 100, response: "resp-2")])
@@ -329,19 +329,26 @@ final class LinuxGemini5Tests: XCTestCase {
     }
 
     func testCollectorPublishesEachCallOnceForTheMac() throws {
-        let fixture = try home()
+        // Real clock: T3's sign-in proves a call's route only for calls made
+        // after its settings last changed (PR #8 review 1, finding 1), and
+        // the folders below are made now.
+        let fixture = try home(now: Date())
+        let folder = t3Profile(fixture)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let at = Int(Date().timeIntervalSince1970) + 1
         // T3's default instance profile, and the CLI's own folder holding a
         // second copy of the SAME conversation plus one of its own.
-        _ = try conversationFile(t3Profile(fixture), Self.conversationA)
+        _ = try conversationFile(folder, Self.conversationA, rows: Self.conversationRows(id: Self.conversationA, at: at))
         let cli = AntigravityRoots.cliConversations(home: fixture.home)
-        _ = try conversationFile(cli, Self.conversationA)
-        _ = try conversationFile(cli, Self.conversationB)
+        _ = try conversationFile(cli, Self.conversationA, rows: Self.conversationRows(id: Self.conversationA, at: at))
+        _ = try conversationFile(cli, Self.conversationB, rows: Self.conversationRows(id: Self.conversationB, at: at))
         // Files the reader must never open sit beside them.
         try Data("token".utf8).write(to: cli.deletingLastPathComponent().appendingPathComponent("oauth_token"))
         try FixtureDatabases.create(cli.appendingPathComponent("conversation_summaries.db"), wal: false, ["CREATE TABLE s (x)"])
 
         let ledger = collector(fixture)
-        let round = ledger.runRound(now: fixture.now)
+        let round = ledger.runRound(now: fixture.now.addingTimeInterval(30))
         XCTAssertNil(round.ledgerFailure)
         XCTAssertTrue(round.committed)
         XCTAssertEqual(round.antigravityUnreadableFiles, 0)
@@ -375,7 +382,7 @@ final class LinuxGemini5Tests: XCTestCase {
         XCTAssertEqual(Set(facts.map(\.childSessionID)).count, 2)
 
         // Unchanged files: the next round writes nothing.
-        let again = ledger.runRound(now: fixture.now.addingTimeInterval(60))
+        let again = ledger.runRound(now: fixture.now.addingTimeInterval(90))
         XCTAssertFalse(again.committed)
         XCTAssertEqual(try PeerUsageExchange.decode(Data(contentsOf: ledger.usageFactsURL)).facts
             .filter { $0.harness == .antigravity }.count, 4)

@@ -107,10 +107,6 @@ public struct AntigravityUsageRecord: Equatable, Sendable {
 public struct AntigravityConversation: Equatable, Sendable {
     public let id: String
     public let records: [AntigravityUsageRecord]
-    /// The latest model the file recorded for a call, if any.
-    public var latestModel: String? {
-        records.filter { $0.model != nil }.max { ($0.timestampMs ?? 0) < ($1.timestampMs ?? 0) }?.model
-    }
     public var lastActivityMs: Int64? { records.compactMap(\.timestampMs).max() }
 }
 
@@ -220,12 +216,17 @@ public enum AntigravityConversationReader {
 
     struct Metadata {
         let index: Int64
+        /// The name this entry recorded (normalized), if any.
         let model: String?
+        /// The numeric model id the entry recorded for its own call (its
+        /// model block, else its primary usage), 0 when none. Only ever
+        /// compared with other ids in the same file, never looked up.
+        let modelID: Int64
         let timestampMs: Int64?
         let usages: [[Int: [AntigravityProtobuf.Value]]]
     }
 
-    private static func metadata(_ blob: [UInt8], index: Int64, step: Bool) throws -> Metadata {
+    static func metadata(_ blob: [UInt8], index: Int64, step: Bool) throws -> Metadata {
         typealias P = AntigravityProtobuf
         let root = try P.fields(blob[...], wanted: step ? stepFields : rootFields)
         if !step, P.bytes(root, 1) == nil { throw P.DecodeError() }
@@ -233,6 +234,7 @@ public enum AntigravityConversationReader {
         let model = step ? try P.nested(data, 24, wanted: stepModelFields) : data
         var usages: [[Int: [P.Value]]] = []
         if let usage = P.bytes(data, step ? 9 : 4) { usages.append(try P.fields(usage[...], wanted: usageFields)) }
+        let primaryModelID = usages.first.map { P.number($0, 1) } ?? 0
         for case .bytes(let retry) in data[step ? 28 : 17] ?? [] {
             let wrapper = try P.fields(retry[...], wanted: retryFields)
             if let usage = P.bytes(wrapper, 2) { usages.append(try P.fields(usage[...], wanted: usageFields)) }
@@ -245,7 +247,9 @@ public enum AntigravityConversationReader {
         } else {
             timestamp = try milliseconds(P.nested(P.nested(data, 9, wanted: timeWrapperFields), 4, wanted: timestampFields))
         }
+        let ownModelID = P.number(model, step ? 1 : 3)
         return Metadata(index: index, model: names.first(where: isConcreteModel) ?? names.first { !$0.hasPrefix("model_") && !$0.hasPrefix("model-") },
+                        modelID: ownModelID != 0 ? ownModelID : primaryModelID,
                         timestampMs: timestamp, usages: usages)
     }
 
@@ -276,8 +280,40 @@ public enum AntigravityConversationReader {
     /// id are ONE call, merged as T3 Code's reader merges them: the larger
     /// count per field, a concrete model name over a placeholder, the earliest
     /// recorded time, and the first entry's key.
+    ///
+    /// A call's model is the name recorded for THAT call (PR #8 review 1,
+    /// finding 2): a retry can run another model than the entry around it,
+    /// and its usage then carries its own model id. The entry's name is used
+    /// only when the call's model id is absent or equal to the entry's; a
+    /// step may use its generation's (same index) name under the same rule;
+    /// otherwise the one concrete name this same file records for that id
+    /// (two different names for one id: none). Anything else leaves the
+    /// call's model unknown, so it stays unpriced: there is no compiled id
+    /// table and no borrowing of another call's model.
     static func records(generations: [Metadata], steps: [Metadata]) -> [AntigravityUsageRecord] {
         typealias P = AntigravityProtobuf
+        var learned: [Int64: String?] = [:]
+        for entry in generations + steps where entry.modelID > 0 {
+            guard let name = entry.model, isConcreteModel(name) else { continue }
+            if let previous = learned[entry.modelID] {
+                if previous != name { learned[entry.modelID] = .some(nil) }
+            } else {
+                learned[entry.modelID] = .some(name)
+            }
+        }
+        var generationByIndex: [Int64: Metadata] = [:]
+        for generation in generations where generationByIndex[generation.index] == nil {
+            generationByIndex[generation.index] = generation
+        }
+        func model(for usageModelID: Int64, entry: Metadata, step: Bool) -> String? {
+            func matches(_ metadata: Metadata) -> Bool { usageModelID == 0 || metadata.modelID == usageModelID }
+            if matches(entry), let name = entry.model { return name }
+            if step, let generation = generationByIndex[entry.index], matches(generation), let name = generation.model {
+                return name
+            }
+            guard usageModelID > 0, let known = learned[usageModelID] else { return nil }
+            return known
+        }
         var candidates: [(record: AntigravityUsageRecord, ids: [String])] = []
         func add(_ entry: Metadata, source: String, keyedOnly: Bool) {
             for (retry, usage) in entry.usages.enumerated() {
@@ -286,9 +322,11 @@ public enum AntigravityConversationReader {
                 guard input + cached + created + output > 0 else { continue }
                 let ids = [11, 12, 7].compactMap { key in P.text(usage, key).map { "r\(key):\($0)" } }
                 if keyedOnly, ids.isEmpty { continue }
+                let usageModelID = P.number(usage, 1)
                 candidates.append((AntigravityUsageRecord(
                     key: ids.first ?? "\(source):\(entry.index):\(retry)",
-                    model: entry.model, timestampMs: entry.timestampMs,
+                    model: model(for: usageModelID != 0 ? usageModelID : entry.modelID, entry: entry, step: source == "s"),
+                    timestampMs: entry.timestampMs,
                     inputTokens: input, cacheReadTokens: cached, cacheWriteTokens: created,
                     outputTokens: output, reasoningTokens: min(output, P.number(usage, 9))), ids))
             }

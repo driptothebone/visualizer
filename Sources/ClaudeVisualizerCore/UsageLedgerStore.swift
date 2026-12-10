@@ -1142,9 +1142,10 @@ extension UsageLedgerStore {
         let header = try withStatement(
             "SELECT fact_id, source_revision, content_digest, total_tokens, input_tokens, cache_read_tokens, "
                 + "cache_write_tokens, output_tokens, reasoning_tokens, api_call_count, tool_call_count, "
-                + "active_milliseconds, pricing_snapshot_id, quality FROM usage_fact WHERE installation_id = ? "
+                + "active_milliseconds, pricing_snapshot_id, quality, provider, billing_class FROM usage_fact WHERE installation_id = ? "
                 + "AND measurement_source = ? AND source_event_id = ? AND period_grain = ?;"
-        ) { statement -> (factID: Int64, revision: Int64, digest: String, counts: UsageLedgerCounts, snapshot: String?, quality: MeasurementQuality?)? in
+        ) { statement -> (factID: Int64, revision: Int64, digest: String, counts: UsageLedgerCounts, snapshot: String?,
+                          quality: MeasurementQuality?, provider: String?, billing: BillingClass?)? in
             try self.bind(statement, 1, installationID)
             try self.bind(statement, 2, measurementSource)
             try self.bind(statement, 3, sourceEventID)
@@ -1169,7 +1170,9 @@ extension UsageLedgerStore {
                     activeMilliseconds: self.columnInt64(statement, 11)
                 ),
                 snapshot: self.columnText(statement, 12),
-                quality: self.columnText(statement, 13).flatMap(MeasurementQuality.init(rawValue:))
+                quality: self.columnText(statement, 13).flatMap(MeasurementQuality.init(rawValue:)),
+                provider: self.columnText(statement, 14),
+                billing: self.columnText(statement, 15).flatMap(BillingClass.init(rawValue:))
             )
         }
         guard let header else { return nil }
@@ -1195,7 +1198,9 @@ extension UsageLedgerStore {
             counts: header.counts,
             money: money,
             pricingSnapshotID: header.snapshot,
-            quality: header.quality
+            quality: header.quality,
+            provider: header.provider,
+            billingClass: header.billing
         )
     }
 

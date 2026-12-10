@@ -53,6 +53,10 @@ public enum AntigravityRoots {
     /// Measurement sources: WHERE it ran, kept apart from provider and model.
     public static let t3MeasurementSource = "antigravity-t3-v1"
     public static let cliMeasurementSource = "antigravity-cli-v1"
+    /// Both, for the read allowlists (reports, history, queries): the ledger
+    /// never reads an implicit source set, so a lane absent from them is
+    /// written but never shown (PR #8 review 1, finding 4).
+    public static let measurementSources = [t3MeasurementSource, cliMeasurementSource]
 
     public enum Origin: String, Sendable { case t3Code, cli }
 
@@ -60,7 +64,38 @@ public enum AntigravityRoots {
         public let origin: Origin
         /// The `conversations` folder.
         public let conversations: URL
+        /// The sign-in the settings name NOW. It is evidence for a call only
+        /// from `signInSinceMs` on (PR #8 review 1, finding 1): T3's sign-in
+        /// method is editable and the instance keeps its profile, so today's
+        /// value says nothing about a call made before the settings last
+        /// changed.
         public let signIn: AntigravitySignIn
+        /// The earliest call time (ms) the current sign-in held for: the
+        /// latest change or status change time of `settings.json` (or, with
+        /// no such file, of the folder that would hold it). nil: never proven.
+        public let signInSinceMs: Int64?
+
+        public init(origin: Origin, conversations: URL, signIn: AntigravitySignIn, signInSinceMs: Int64?) {
+            self.origin = origin
+            self.conversations = conversations
+            self.signIn = signIn
+            self.signInSinceMs = signInSinceMs
+        }
+
+        /// The sign-in a call at `callMs` provably ran under: the current one
+        /// only for a call stamped at or after the settings' last change,
+        /// else unknown. A call without its own time proves nothing.
+        public func signIn(forCallAt callMs: Int64?) -> AntigravitySignIn {
+            guard signIn != .unknown, let callMs, let since = signInSinceMs, callMs >= since else { return .unknown }
+            return signIn
+        }
+    }
+
+    /// T3's Antigravity instances with their CURRENT sign-in, and the time
+    /// from which that answer is known to have held.
+    public struct T3SignIns: Equatable, Sendable {
+        public let instances: [String: AntigravitySignIn]
+        public let provenSinceMs: Int64?
     }
 
     /// T3 Code's state folder (`~/.t3/userdata`, as `T3ThreadTitles` reads it).
@@ -84,19 +119,20 @@ public enum AntigravityRoots {
     /// T3), with an unknown sign-in.
     public static func roots(home: URL, fileManager: FileManager = .default) -> [Root] {
         let state = t3StateDirectory(home: home)
-        let instances = t3Instances(settingsURL: state.appendingPathComponent("settings.json"))
+        let settings = t3SignIns(settingsURL: state.appendingPathComponent("settings.json"))
         var signIns: [String: AntigravitySignIn] = [:]
-        for (id, signIn) in instances { signIns[t3ProfileKey(instanceID: id)] = signIn }
+        for (id, signIn) in settings.instances { signIns[t3ProfileKey(instanceID: id)] = signIn }
         var result: [Root] = []
         let profiles = state.appendingPathComponent("providers/antigravity", isDirectory: true)
         let names = (try? fileManager.contentsOfDirectory(atPath: profiles.path)) ?? []
         for name in names.sorted() where name.count == 64 && name.allSatisfy(\.isHexDigit) {
             let conversations = profiles.appendingPathComponent(name).appendingPathComponent("antigravity-acp/conversations", isDirectory: true)
             guard isDirectory(conversations) else { continue }
-            result.append(Root(origin: .t3Code, conversations: conversations, signIn: signIns[name.lowercased()] ?? .unknown))
+            result.append(Root(origin: .t3Code, conversations: conversations, signIn: signIns[name.lowercased()] ?? .unknown,
+                               signInSinceMs: settings.provenSinceMs))
         }
         let cli = cliConversations(home: home)
-        if isDirectory(cli) { result.append(Root(origin: .cli, conversations: cli, signIn: .unknown)) }
+        if isDirectory(cli) { result.append(Root(origin: .cli, conversations: cli, signIn: .unknown, signInSinceMs: nil)) }
         return result
     }
 
@@ -108,13 +144,32 @@ public enum AntigravityRoots {
     /// A missing settings file is T3's defaults. A file that exists but cannot
     /// be read or decoded proves nothing: every profile's sign-in is unknown.
     public static func t3Instances(settingsURL: URL) -> [String: AntigravitySignIn] {
+        t3SignIns(settingsURL: settingsURL).instances
+    }
+
+    /// `t3Instances`, plus the time from which that answer is known to have
+    /// held (PR #8 review 1, finding 1): the later of the settings file's
+    /// change and status-change times (a file restored with an old mtime
+    /// still gets a new ctime), read from the same open file as its bytes
+    /// and unchanged across the read. With no settings file, T3's defaults
+    /// held at least since its folder last changed (removing the file would
+    /// have changed it). Anything that cannot be stamped proves nothing.
+    public static func t3SignIns(settingsURL: URL) -> T3SignIns {
         var result: [String: AntigravitySignIn] = ["antigravity": AntigravitySignIn(t3AuthMethod: nil)]
         var info = stat()
-        if lstat(settingsURL.path, &info) != 0, errno == ENOENT { return result }
-        guard let data = boundedRegularFile(settingsURL, limit: 1 << 20),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
-        guard let value = root["providerInstances"] else { return result }
-        guard let instances = value as? [String: Any] else { return [:] }
+        if lstat(settingsURL.path, &info) != 0, errno == ENOENT {
+            let folder = settingsURL.deletingLastPathComponent().path
+            guard let before = changeTimeMs(path: folder) else { return T3SignIns(instances: result, provenSinceMs: nil) }
+            let stillAbsent = lstat(settingsURL.path, &info) != 0 && errno == ENOENT
+            guard stillAbsent, changeTimeMs(path: folder) == before else { return T3SignIns(instances: result, provenSinceMs: nil) }
+            return T3SignIns(instances: result, provenSinceMs: before)
+        }
+        guard let (data, since) = boundedRegularFileStamped(settingsURL, limit: 1 << 20),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return T3SignIns(instances: [:], provenSinceMs: nil)
+        }
+        guard let value = root["providerInstances"] else { return T3SignIns(instances: result, provenSinceMs: since) }
+        guard let instances = value as? [String: Any] else { return T3SignIns(instances: [:], provenSinceMs: nil) }
         for (id, value) in instances {
             guard let instance = value as? [String: Any], instance["driver"] as? String == "antigravity" else {
                 if id == "antigravity" { result[id] = nil }
@@ -135,7 +190,7 @@ public enum AntigravityRoots {
             }
             result[id] = AntigravitySignIn(t3AuthMethod: method)
         }
-        return result
+        return T3SignIns(instances: result, provenSinceMs: since)
     }
 
     /// The `<uuid>.db` files in one conversations folder (names only; the
@@ -152,14 +207,33 @@ public enum AntigravityRoots {
         return lstat(url.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }
 
-    static func boundedRegularFile(_ url: URL, limit: Int) -> Data? {
+    /// The file's bytes and the later of its change and status-change times
+    /// (ms), both from one open file whose stamp did not move during the read.
+    static func boundedRegularFileStamped(_ url: URL, limit: Int) -> (Data, Int64)? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var before = stat(), after = stat()
+        guard fstat(fd, &before) == 0, before.st_mode & S_IFMT == S_IFREG, before.st_size <= limit,
+              let data = try? handle.read(upToCount: limit + 1), data.count <= limit,
+              fstat(fd, &after) == 0, before.st_size == after.st_size,
+              changeTimeMs(before) == changeTimeMs(after) else { return nil }
+        return (data, changeTimeMs(after))
+    }
+
+    static func changeTimeMs(path: String) -> Int64? {
         var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size <= limit,
-              let data = try? handle.read(upToCount: limit + 1), data.count <= limit else { return nil }
-        return data
+        guard lstat(path, &info) == 0 else { return nil }
+        return changeTimeMs(info)
+    }
+
+    /// max(mtime, ctime) in ms, rounded UP so a call in the same
+    /// millisecond as a change is never counted before it.
+    static func changeTimeMs(_ info: stat) -> Int64 {
+        func ms(_ time: timespec) -> Int64 {
+            Int64(time.tv_sec) * 1000 + (Int64(time.tv_nsec) + 999_999) / 1_000_000
+        }
+        return max(ms(info.st_mtimespec), ms(info.st_ctimespec))
     }
 }
 
@@ -174,9 +248,8 @@ public enum AntigravityRoots {
 /// pending requests by `..._runtime_requests_thread_status_idx`. A T3
 /// schema without those indexes fails to prepare: unavailable, not a scan.
 public enum T3AntigravityLifecycle {
-    public enum State: String, Equatable, Sendable {
-        case working, waiting, finished, failed, ended, idle
-    }
+    /// T3's thread state, published as the row's `lifecycle`.
+    public typealias State = SessionLifecycle
 
     public struct Thread: Equatable, Sendable, Decodable {
         public let nativeID: String

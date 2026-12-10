@@ -100,6 +100,10 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var status: String?
     /// `working`, `agentsWorking`, `free` or `dead`, when it was read.
     public var operationalState: String?
+    /// The tool's own lifecycle where its source records one (a
+    /// `SessionLifecycle` raw value; #5: T3's Antigravity threads). `status`
+    /// stays the roster value older readers use.
+    public var lifecycle: String? = nil
     public var model: String?
     /// The model's backend (the service that served it). Never the tool and
     /// never derived from `model`.
@@ -161,7 +165,7 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, provider, displayName, displayNameSource, role, status, operationalState, model, backendProvider, route
+        case id, provider, displayName, displayNameSource, role, status, operationalState, lifecycle, model, backendProvider, route
         case contextUsed, contextLimit, contextFraction, contextCapacitySource
         case tokens, costs, timestamps, children
         case conversationScope = "hermesConversation"
@@ -176,6 +180,7 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(role, forKey: .role)
         try container.encodeIfPresent(status, forKey: .status)
         try container.encodeIfPresent(operationalState, forKey: .operationalState)
+        try container.encodeIfPresent(lifecycle, forKey: .lifecycle)
         try container.encodeIfPresent(model, forKey: .model)
         try container.encodeIfPresent(backendProvider, forKey: .backendProvider)
         try container.encodeIfPresent(route, forKey: .route)

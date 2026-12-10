@@ -132,6 +132,17 @@ actor CLILedgerIngestionService {
                     legacyWeeksImported = true
                 }
                 let outcome = importer.runRound(store: store, nowMs: nowMs) { Task.isCancelled }
+                // Issue #5 (PR #8 review 1, finding 4): this Mac's own
+                // Antigravity conversations (T3 Code's profiles and the CLI's
+                // folder), through the same Core lane the Linux collector
+                // runs, read in place without creating sidecars. A failure
+                // here costs only this lane's round, never the others'.
+                if !Task.isCancelled,
+                   let antigravity = try? AntigravityLedgerIngestion.run(home: registry.homeURL, store: store,
+                                                                          installationID: local, nowMs: nowMs,
+                                                                          isCancelled: { Task.isCancelled }) {
+                    committed = committed || antigravity.committed
+                }
                 if !machineImportsDone {
                     // Once per launch, after this lane's first round. A folder
                     // that fails is retried on the next launch, not every round.

@@ -924,6 +924,12 @@ public struct UsageLedgerStoredFactState: Equatable, Sendable {
     /// The stored fact's quality, so an accruing lane never upgrades a day it
     /// already marked weaker (an `estimated` spread stays `estimated`).
     public let quality: MeasurementQuality?
+    /// The stored fact's billing route (provider and billing class), so a
+    /// lane whose route evidence is only good from some time on keeps the
+    /// route it proved when it first wrote the fact (issue #5, Antigravity
+    /// sign-in) instead of re-deriving it from today's settings.
+    public let provider: String?
+    public let billingClass: BillingClass?
 
     public init(
         revision: Int64,
@@ -931,7 +937,9 @@ public struct UsageLedgerStoredFactState: Equatable, Sendable {
         counts: UsageLedgerCounts,
         money: [UsageLedgerMoneyAmount],
         pricingSnapshotID: String? = nil,
-        quality: MeasurementQuality? = nil
+        quality: MeasurementQuality? = nil,
+        provider: String? = nil,
+        billingClass: BillingClass? = nil
     ) {
         self.revision = revision
         self.contentDigest = contentDigest
@@ -939,6 +947,8 @@ public struct UsageLedgerStoredFactState: Equatable, Sendable {
         self.money = money
         self.pricingSnapshotID = pricingSnapshotID
         self.quality = quality
+        self.provider = provider
+        self.billingClass = billingClass
     }
 }
 

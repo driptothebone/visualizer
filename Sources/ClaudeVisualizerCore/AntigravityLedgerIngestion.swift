@@ -8,8 +8,9 @@ import Crypto
 /// Antigravity usage into the ledger (issue #5): one fact per model call a
 /// conversation database recorded, harness `antigravity`, the measurement
 /// source saying where it ran (T3 Code or the CLI). The model is stored as
-/// recorded (`gemini-4-neon-high`); the provider is the billing ROUTE the
-/// sign-in proves (`AntigravitySignIn.route`), never guessed. Agy records no
+/// recorded for that call (`gemini-4-neon-high`); the provider is the billing
+/// ROUTE the sign-in proves for the call's own time (`AntigravitySignIn.route`,
+/// `AntigravityRoots.Root.signIn(forCallAt:)`), never guessed. Agy records no
 /// cost, so facts carry no money: the read-time price resolution adds an API
 /// estimate or equivalent only where the route has a verified list price.
 ///
@@ -89,23 +90,40 @@ public enum AntigravityLedgerIngestion {
 
     /// The facts one conversation adds or changes, against what the ledger
     /// holds (an unchanged call plans nothing).
+    ///
+    /// Billing route (PR #8 review 1, finding 1): the route a stored fact was
+    /// written with is kept; a new fact gets the sign-in the settings name
+    /// now only when the call's OWN time is at or after the settings' last
+    /// change (`Root.signIn(forCallAt:)`), else the unknown route. So
+    /// editing T3's sign-in never re-bills a call already counted, and a call
+    /// first read after such an edit is never billed by the new method.
+    ///
+    /// Model (finding 2): the name recorded for that call
+    /// (`AntigravityConversationReader.records`), else unspecified; never
+    /// another call's model.
     public static func plan(conversation: AntigravityConversation, root: AntigravityRoots.Root, installationID: String,
                             factLookup: (_ source: String, _ event: String) -> UsageLedgerStoredFactState?) throws
         -> (facts: [UsageLedgerFact], undated: Int) {
         let source = root.origin == .t3Code ? AntigravityRoots.t3MeasurementSource : AntigravityRoots.cliMeasurementSource
-        let route = root.signIn.route
         let fallbackTime = conversation.lastActivityMs
         var facts: [UsageLedgerFact] = []
         var undated = 0
         for record in conversation.records {
             guard let at = record.timestampMs ?? fallbackTime else { undated += 1; continue }
             let event = eventID(conversation: conversation.id, key: record.key)
-            let model = record.model.flatMap(ledgerModel) ?? conversation.latestModel.flatMap(ledgerModel)
-                ?? HermesLedgerDimensions.unspecifiedModel
+            let model = record.model.flatMap(ledgerModel) ?? HermesLedgerDimensions.unspecifiedModel
             let counts = UsageLedgerCounts(
                 totalTokens: record.totalTokens, inputTokens: record.inputTokens,
                 cacheReadTokens: record.cacheReadTokens, cacheWriteTokens: record.cacheWriteTokens,
                 outputTokens: record.outputTokens, reasoningTokens: record.reasoningTokens, apiCallCount: 1)
+            let stored = factLookup(source, event)
+            let proven = root.signIn(forCallAt: record.timestampMs).route
+            let route: (billingClass: BillingClass, providerID: String)
+            if let provider = stored?.provider, let billing = stored?.billingClass {
+                route = (billing, provider)
+            } else {
+                route = proven
+            }
             func fact(_ revision: Int64) -> UsageLedgerFact {
                 UsageLedgerFact(
                     installationID: installationID, measurementSource: source, sourceEventID: event,
@@ -114,7 +132,6 @@ public enum AntigravityLedgerIngestion {
                     quality: .exactSourceRecorded, periodGrain: .day, dayKey: AccountingCalendar.dayKey(forMs: at),
                     counts: counts, sourceAtMs: at, observedAtMs: at)
             }
-            let stored = factLookup(source, event)
             let candidate = fact(stored?.revision ?? 0)
             if let stored, stored.contentDigest == candidate.contentDigest { continue }
             let planned = stored == nil ? candidate : fact((stored?.revision ?? 0) + 1)

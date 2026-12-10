@@ -13,6 +13,8 @@ import Foundation
 ///   holds (waiting on a request, finished, failed, idle) is `available`.
 ///   When the process table was read and no `agy` process runs, nothing can
 ///   be working, so a `working` reading is published as `unknown`.
+/// - `lifecycle` carries T3's state itself (`SessionLifecycle`), so the Mac
+///   tells an approval prompt from a completed or failed run.
 /// - The row's name is T3's thread title, when it passes the dashboard's
 ///   title rule; else none.
 /// - `model` is the model T3 recorded for the latest run (else the session's).
@@ -85,6 +87,10 @@ public struct AntigravityCollector: SessionCollector {
             )
             // The title is T3's own thread title, named as such.
             if session.displayName != nil { session.displayNameSource = "t3" }
+            // T3's own lifecycle rides beside the roster status (PR #8
+            // review 1, finding 3): waiting on an approval, completed, failed
+            // and idle are all `available`, and only this tells them apart.
+            session.lifecycle = thread.state.rawValue
             return session
         }
         return CollectorReading(sessions: sessions.sorted { $0.id < $1.id })
