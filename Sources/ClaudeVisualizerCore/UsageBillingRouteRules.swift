@@ -70,18 +70,39 @@ public enum UsageBillingRouteRules {
         "moonshotai": (.meteredAPI, "moonshot"),
         "openai": (.meteredAPI, "openai"),
         "openai-api": (.meteredAPI, "openai"),
-        // Issue #5: Google's own API. The Gemini Developer API (AI Studio
-        // keys) has a verified price list; Vertex AI prices were not checked,
-        // so its route has no lane and stays unpriced.
-        "google": (.meteredAPI, "google-ai-studio"),
-        "gemini": (.meteredAPI, "google-ai-studio"),
-        "google-gemini": (.meteredAPI, "google-ai-studio"),
-        "google-ai-studio": (.meteredAPI, "google-ai-studio"),
-        "vertex": (.meteredAPI, "google-vertex"),
-        "vertex-ai": (.meteredAPI, "google-vertex"),
-        "google-vertex": (.meteredAPI, "google-vertex"),
         // The rule's own ids, so a stored route id classifies to itself.
         "self-hosted": (.localSelfHosted, "self-hosted"),
+        // Issue #10: Google routes are decided by their HOST (`googleHostRoute`).
+        // A Google provider id alone (`google`, `gemini`, `vertex`, ...) proves
+        // neither the endpoint nor a paid tier, so it is deliberately absent
+        // and stays `unknown`, as it did before. Only the two stored route ids
+        // below, which no tool and no earlier release ever wrote, classify to
+        // themselves.
+        googleAIStudioRouteID: (.meteredAPI, googleAIStudioRouteID),
+        googleVertexRouteID: (.meteredAPI, googleVertexRouteID),
+    ]
+
+    /// Issue #10: the stored route id of a Gemini API-key call on Google's
+    /// Gemini API host (AI Studio, Standard paid tier, priced on the `google`
+    /// lane). New on purpose: a release before #10 stored the bare provider id
+    /// (`gemini`, `google-ai-studio`, ...) for AI Studio AND Vertex Express
+    /// calls alike, so only this id proves the AI Studio route.
+    public static let googleAIStudioRouteID = "google-ai-studio-api"
+    /// Issue #10: the stored route id of a call to Vertex AI's host. Metered,
+    /// with no price list (Vertex rates were not verified).
+    public static let googleVertexRouteID = "google-vertex-api"
+
+    /// Hermes' Gemini API-key provider and its aliases (stock `gemini`
+    /// profile). That profile refuses a free-tier key at setup, so on Google's
+    /// Gemini API host it is the paid AI Studio route. The same host also
+    /// serves plan sign-ins (Google AI Ultra: `google-ai-ultra`, `solstice`),
+    /// which are not this route.
+    static let geminiAPIKeyProviders: Set<String> = [
+        "gemini", "google", "google-gemini", "google-ai-studio", googleAIStudioRouteID,
+    ]
+    /// Hermes' Vertex provider and its aliases.
+    static let vertexProviders: Set<String> = [
+        "vertex", "google-vertex", "vertex-ai", "gcp-vertex", "vertexai", googleVertexRouteID,
     ]
 
     /// Readable names for the stable route ids. Surfaces show these; the id is
@@ -98,8 +119,8 @@ public enum UsageBillingRouteRules {
         "nous-portal": "Nous Portal",
         "openrouter": "OpenRouter",
         "xai": "xAI API",
-        "google-ai-studio": "Google AI Studio API",
-        "google-vertex": "Google Vertex AI",
+        googleAIStudioRouteID: "Google AI Studio API",
+        googleVertexRouteID: "Google Vertex AI",
         "self-hosted": "Self-hosted",
         "unknown": "Unknown route",
     ]
@@ -172,11 +193,7 @@ public enum UsageBillingRouteRules {
         if matches("openrouter.ai") { return make(.meteredAPI, "openrouter") }
         if matches("x.ai") { return make(.meteredAPI, "xai") }
         if matches("openai.com") { return make(.meteredAPI, "openai") }
-        if matches("generativelanguage.googleapis.com") { return make(.meteredAPI, "google-ai-studio") }
-        if matches("aiplatform.googleapis.com") || host.hasSuffix("-aiplatform.googleapis.com") {
-            // Vertex AI, global or regional (`<region>-aiplatform...`).
-            return make(.meteredAPI, "google-vertex")
-        }
+        if let route = googleHostRoute(host: host, providerID: providerID, matches: matches) { return route }
         if isPrivateHost(host) {
             // Explicit owner data may retain a private route identity.
             if let id = ownerMapping.routeID(for: providerID) { return make(.localSelfHosted, id) }
@@ -188,6 +205,33 @@ public enum UsageBillingRouteRules {
         if let rule = providerRules[providerID] { return make(rule.0, rule.1) }
         let id = nonEvidenceProviders.contains(providerID) ? host : providerID
         return UsageBillingRoute(billingClass: .meteredAPI, providerID: id, pricingLane: nil)
+    }
+
+    /// Issue #10: Google serves its Gemini API-key path, its plan sign-ins
+    /// (Google AI Ultra) and anything a custom provider points there from the
+    /// SAME Gemini API host. The host proves Google; only the provider id
+    /// proves which account paid. So the provider id is honoured before the
+    /// host: Hermes' Gemini API-key profile is the paid AI Studio route; any
+    /// other id (a plan, a custom provider, an unknown one) stays `unknown`
+    /// with no price lane, never pay-per-use spend. Vertex AI's host is
+    /// metered with no lane for Hermes' Vertex and Gemini (Vertex Express)
+    /// profiles and custom providers; any other id stays `unknown` too.
+    static func googleHostRoute(host: String, providerID: String, matches: (String) -> Bool) -> UsageBillingRoute? {
+        let unproven = UsageBillingRoute(
+            billingClass: .unknown,
+            providerID: nonEvidenceProviders.contains(providerID) ? host : providerID,
+            pricingLane: nil
+        )
+        if matches("generativelanguage.googleapis.com") {
+            return geminiAPIKeyProviders.contains(providerID) ? make(.meteredAPI, googleAIStudioRouteID) : unproven
+        }
+        if matches("aiplatform.googleapis.com") || host.hasSuffix("-aiplatform.googleapis.com") {
+            // Vertex AI, global or regional (`<region>-aiplatform...`).
+            let known = vertexProviders.contains(providerID) || geminiAPIKeyProviders.contains(providerID)
+                || nonEvidenceProviders.contains(providerID)
+            return known ? make(.meteredAPI, googleVertexRouteID) : unproven
+        }
+        return nil
     }
 
     static func isPrivateHost(_ host: String) -> Bool {
@@ -220,7 +264,7 @@ public enum UsageBillingRouteRules {
         case "kimi-code-plan-global", "moonshot": return "moonshot"
         case "deepseek": return "deepseek"
         case "xai": return "xai"
-        case "google-ai-studio": return "google"
+        case googleAIStudioRouteID: return "google"
         default: return nil
         }
     }

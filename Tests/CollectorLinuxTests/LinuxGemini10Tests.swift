@@ -6,6 +6,10 @@ import XCTest
 /// Issue #10: Google Gemini prices, exact model ids, display names and
 /// billing routes. Pure rules only: no tool file or ledger is opened.
 final class LinuxGemini10Tests: XCTestCase {
+    /// The stored route id of a host-proven AI Studio call (the only id the
+    /// Google price lane answers for).
+    private let studio = UsageBillingRouteRules.googleAIStudioRouteID
+
     // MARK: Prices and routes
 
     private func counts(input: Int64 = 0, output: Int64 = 0, cacheRead: Int64 = 0, calls: Int64? = 1) -> UsageLedgerCounts {
@@ -21,20 +25,20 @@ final class LinuxGemini10Tests: XCTestCase {
     func testGooglePricesAreExactIdsFromTheOfficialList() {
         let million = counts(input: 1_000_000, output: 1_000_000)
         // Gemini 4 Neon: $3 in + $15 out; cached input $0.15.
-        XCTAssertEqual(amount("google", .meteredAPI, "gemini-4-neon", million), 18_000_000)
-        XCTAssertEqual(amount("google", .meteredAPI, "gemini-4-neon", counts(input: 0, output: 1, cacheRead: 1_000_000)), 150_015)
-        XCTAssertEqual(amount("google", .meteredAPI, "google/gemini-4-neon", million), 18_000_000, "a namespace is harmless")
-        XCTAssertEqual(amount("gemini", .meteredAPI, "models/gemini-4-carbon", million), 24_000_000)
-        XCTAssertEqual(amount("google-ai-studio", .meteredAPI, "gemini-4-hydrogen", million), 9_000_000)
-        XCTAssertEqual(amount("google", .meteredAPI, "gemini-2.5-flash-lite", million), 500_000)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-4-neon", million), 18_000_000)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-4-neon", counts(input: 0, output: 1, cacheRead: 1_000_000)), 150_015)
+        XCTAssertEqual(amount(studio, .meteredAPI, "google/gemini-4-neon", million), 18_000_000, "a namespace is harmless")
+        XCTAssertEqual(amount(studio, .meteredAPI, "models/gemini-4-carbon", million), 24_000_000)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-4-hydrogen", million), 9_000_000)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-2.5-flash-lite", million), 500_000)
         // Enumerated effort variants share the base price; other suffixes do not.
         for variant in ["gemini-4-neon-high", "gemini-4-neon-extra-low", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-tiered"] {
-            XCTAssertEqual(amount("google", .meteredAPI, variant, million), 18_000_000, variant)
+            XCTAssertEqual(amount(studio, .meteredAPI, variant, million), 18_000_000, variant)
         }
         for unpriced in ["gemini-4-neon-preview-x", "gemini-4-neon-2", "gemini-4", "gemini-4-neo", "gemini-pro-orchestrator-neon",
                          "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.8-flash-low", "xgemini-4-neon"] {
-            XCTAssertNil(amount("google", .meteredAPI, unpriced, million), unpriced)
-            XCTAssertEqual(UsagePricingResolution.gap(provider: "google", billing: .meteredAPI, model: unpriced, counts: million),
+            XCTAssertNil(amount(studio, .meteredAPI, unpriced, million), unpriced)
+            XCTAssertEqual(UsagePricingResolution.gap(provider: studio, billing: .meteredAPI, model: unpriced, counts: million),
                            .rateMissing, unpriced)
         }
         XCTAssertEqual(ModelPricingRegistry.googleUnpricedReason(forModel: "gemini-3.8-flash"), "List price changes on 2027-01-01")
@@ -43,8 +47,8 @@ final class LinuxGemini10Tests: XCTestCase {
         XCTAssertNil(ModelPricingRegistry.googleUnpricedReason(forModel: "gemini-4-neon"))
         // 3.1 Pro: a single request over 200K prompt tokens is the long tier
         // ($4 in instead of $2), for the whole request.
-        XCTAssertEqual(amount("google", .meteredAPI, "gemini-3.1-pro-preview", counts(input: 100_000, output: 1)), 200_012)
-        XCTAssertEqual(amount("google", .meteredAPI, "gemini-3.1-pro-preview", counts(input: 300_000, output: 1)), 1_200_018)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-3.1-pro-preview", counts(input: 100_000, output: 1)), 200_012)
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-3.1-pro-preview", counts(input: 300_000, output: 1)), 1_200_018)
         XCTAssertEqual(PricingProvenance.currentEntry(provider: "google", model: "gemini-4-neon")?.sourceURL,
                        "https://ai.google.dev/gemini-api/docs/pricing")
         XCTAssertEqual(PricingProvenance.currentEntry(provider: "google", model: "gemini-4-neon")?.verifiedDate, "2026-12-10")
@@ -56,32 +60,34 @@ final class LinuxGemini10Tests: XCTestCase {
         for provider in ["nous", "openrouter", "vertex", "vertex-ai", "google-vertex"] {
             XCTAssertNil(amount(provider, .meteredAPI, "google/gemini-4-neon", million), provider)
         }
-        XCTAssertEqual(UsageBillingRouteRules.route(provider: "vertex", baseURL: nil).providerID, "google-vertex")
-        let host = UsageBillingRouteRules.route(provider: "custom", baseURL: "https://generativelanguage.googleapis.com/v1beta")
-        XCTAssertEqual([host.billingClass.rawValue, host.providerID, host.pricingLane],
-                       [BillingClass.meteredAPI.rawValue, "google-ai-studio", "google"])
-        let vertexHost = UsageBillingRouteRules.route(provider: "custom", baseURL: "https://europe-west4-aiplatform.googleapis.com/v1")
-        XCTAssertEqual(vertexHost.providerID, "google-vertex")
+        let vertexID = UsageBillingRouteRules.googleVertexRouteID
+        let vertexHost = UsageBillingRouteRules.route(provider: "vertex", baseURL: "https://europe-west4-aiplatform.googleapis.com/v1")
+        XCTAssertEqual([vertexHost.billingClass.rawValue, vertexHost.providerID], [BillingClass.meteredAPI.rawValue, vertexID])
         XCTAssertNil(vertexHost.pricingLane)
         let globalVertex = UsageBillingRouteRules.route(provider: "custom", baseURL: "https://aiplatform.googleapis.com/v1")
         XCTAssertEqual([globalVertex.billingClass.rawValue, globalVertex.providerID],
-                       [BillingClass.meteredAPI.rawValue, "google-vertex"])
+                       [BillingClass.meteredAPI.rawValue, vertexID])
         XCTAssertNil(globalVertex.pricingLane)
+        // Vertex Express through Hermes' Gemini API-key profile is Vertex too.
+        XCTAssertEqual(UsageBillingRouteRules.route(provider: "gemini", baseURL: "https://aiplatform.googleapis.com/v1").providerID, vertexID)
 
-        // AI Studio: every Google route id is metered on the Google lane.
-        for provider in ["google", "gemini", "google-gemini", "google-ai-studio"] {
-            let route = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
+        // AI Studio: Hermes' Gemini API-key profile on Google's Gemini API host
+        // is metered on the Google lane, under the new stored route id.
+        for provider in ["google", "gemini", "google-gemini", "google-ai-studio", studio] {
+            let route = UsageBillingRouteRules.route(provider: provider, baseURL: "https://generativelanguage.googleapis.com/v1beta")
             XCTAssertEqual([route.billingClass.rawValue, route.providerID, route.pricingLane],
-                           [BillingClass.meteredAPI.rawValue, "google-ai-studio", "google"], provider)
-            XCTAssertEqual(amount(provider, .meteredAPI, "gemini-4-neon", million), 18_000_000, provider)
+                           [BillingClass.meteredAPI.rawValue, studio, "google"], provider)
         }
-        for provider in ["vertex", "vertex-ai", "google-vertex"] {
-            let route = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
-            XCTAssertEqual([route.billingClass.rawValue, route.providerID], [BillingClass.meteredAPI.rawValue, "google-vertex"], provider)
-            XCTAssertNil(route.pricingLane, provider)
-        }
-        XCTAssertEqual(UsageBillingRouteRules.displayName(providerID: "google-ai-studio"), "Google AI Studio API")
-        XCTAssertEqual(UsageBillingRouteRules.displayName(providerID: "google-vertex"), "Google Vertex AI")
+        // The stored ids classify to themselves.
+        let stored = UsageBillingRouteRules.route(provider: studio, baseURL: nil)
+        XCTAssertEqual([stored.billingClass.rawValue, stored.providerID, stored.pricingLane],
+                       [BillingClass.meteredAPI.rawValue, studio, "google"])
+        XCTAssertEqual(amount(studio, .meteredAPI, "gemini-4-neon", million), 18_000_000)
+        let storedVertex = UsageBillingRouteRules.route(provider: vertexID, baseURL: nil)
+        XCTAssertEqual([storedVertex.billingClass.rawValue, storedVertex.providerID], [BillingClass.meteredAPI.rawValue, vertexID])
+        XCTAssertNil(storedVertex.pricingLane)
+        XCTAssertEqual(UsageBillingRouteRules.displayName(providerID: studio), "Google AI Studio API")
+        XCTAssertEqual(UsageBillingRouteRules.displayName(providerID: vertexID), "Google Vertex AI")
 
         // Gateways keep their own route and source-reported amounts.
         XCTAssertNil(UsageBillingRouteRules.route(provider: "openrouter", baseURL: "https://openrouter.ai/api/v1").pricingLane)
