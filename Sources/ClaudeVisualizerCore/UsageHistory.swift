@@ -213,6 +213,7 @@ public enum UsageHistoryLabels {
         case .codexCLI: return ("codexCLI", "Codex CLI")
         case .hermes: return ("hermes", "Hermes")
         case .opencode: return ("opencode", "OpenCode")
+        case .antigravity: return ("antigravity", "Antigravity")
         case .unknown: return ("unknown", "Unknown tool")
         }
     }

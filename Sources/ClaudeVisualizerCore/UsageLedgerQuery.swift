@@ -5,7 +5,8 @@ import Foundation
 public enum UsageLedgerMeasurementSources {
     public static let supported = (CLILedgerMeasurementSource.all + HermesLedgerMeasurementSource.all
         + OpenCodeLedgerMeasurementSource.all + MachineHistoryMeasurementSource.all
-        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)).sorted()
+        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)
+        + AntigravityRoots.measurementSources).sorted()
 }
 
 extension UsageLedgerStore {

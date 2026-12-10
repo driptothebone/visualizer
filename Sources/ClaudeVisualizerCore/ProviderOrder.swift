@@ -11,6 +11,9 @@ public enum ProviderOrderItem: String, CaseIterable, Sendable, Identifiable {
     case otherPlans
     case hermes
     case opencode
+    /// #5: after OpenCode. Not part of the web dashboard's `providerOrder`
+    /// yet (`exportKeys`), so older web code keeps reading the order.
+    case antigravity
 
     public var id: String { rawValue }
 
@@ -21,6 +24,7 @@ public enum ProviderOrderItem: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: return "Other plans"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -32,12 +36,19 @@ public enum ProviderOrderItem: String, CaseIterable, Sendable, Identifiable {
         case .otherPlans: return "GLM, Kimi, DeepSeek, OpenRouter, Nous Portal"
         case .hermes: return "Hermes Agent profiles"
         case .opencode: return "OpenCode sessions"
+        case .antigravity: return "Antigravity sessions"
         }
     }
 
     /// Does this entry have session rows of its own (a "tool")? Other plans
     /// is accounts only, so tool-only lists skip it.
     public var isTool: Bool { self != .otherPlans }
+
+    /// The entry a saved order from an older build places this one after
+    /// (#5, design check 3). nil: after the last earlier default entry.
+    public var addedAfter: ProviderOrderItem? {
+        self == .antigravity ? .opencode : nil
+    }
 }
 
 /// The ONE saved provider order. Every surface that lists providers as rows
@@ -47,7 +58,8 @@ public enum ProviderOrderItem: String, CaseIterable, Sendable, Identifiable {
 /// above Claude moves it everywhere at once.
 ///
 /// The default is exactly the order every surface used before the setting
-/// existed: Claude, Codex, Other plans, Hermes, OpenCode.
+/// existed: Claude, Codex, Other plans, Hermes, OpenCode; Antigravity (#5)
+/// follows OpenCode.
 ///
 /// Stored in `UserDefaults` under `defaultsKey` as a comma-separated list.
 /// Decoding never fails: unknown names and repeats are dropped, and an entry
@@ -137,8 +149,15 @@ public struct ProviderOrder: RawRepresentable, Equatable, Sendable {
 
     // MARK: Web dashboard
 
-    /// What `state.json` carries as `providerOrder`: the entry names, in order.
-    public var exportKeys: [String] { items.map(\.rawValue) }
+    /// The entries the web dashboard knows. Its code refuses a whole
+    /// `providerOrder` list with an unknown name (and falls back to the
+    /// default order), so entries added after it stay out of the export
+    /// until the page learns them (#5, design check 3: Antigravity).
+    public static let webKnownItems: [ProviderOrderItem] = [.claude, .codex, .otherPlans, .hermes, .opencode]
+
+    /// What `state.json` carries as `providerOrder`: the entry names the web
+    /// dashboard knows, in order.
+    public var exportKeys: [String] { items.filter(Self.webKnownItems.contains).map(\.rawValue) }
 
     /// Reads an exported `providerOrder` back. Anything that is not a list of
     /// known names gives nil, so a peer can never inject a value.
@@ -162,6 +181,7 @@ public struct ProviderOrder: RawRepresentable, Equatable, Sendable {
         case "codexcli", "openai": return .codex
         case "hermes": return .hermes
         case "opencode": return .opencode
+        case "antigravity": return .antigravity
         case "zai", "z.ai", "glm", "kimi", "deepseek", "openrouter", "nous", "nousportal": return .otherPlans
         default: return nil
         }
@@ -188,10 +208,13 @@ public struct ProviderOrder: RawRepresentable, Equatable, Sendable {
         var seen = Set<ProviderOrderItem>()
         var result = raw.filter { seen.insert($0).inserted }
         // Put back any missing entry right after the last of the entries
-        // that come before it in the default order.
+        // that come before it in the default order. An entry added in a
+        // later build with a named neighbour goes right after that neighbour
+        // wherever the owner put it (#5: Antigravity follows OpenCode).
         for (index, item) in ProviderOrderItem.allCases.enumerated() where !seen.contains(item) {
             let predecessors = ProviderOrderItem.allCases[..<index]
-            let anchor = predecessors.compactMap { result.firstIndex(of: $0) }.max()
+            let anchor = item.addedAfter.flatMap { result.firstIndex(of: $0) }
+                ?? predecessors.compactMap { result.firstIndex(of: $0) }.max()
             result.insert(item, at: anchor.map { $0 + 1 } ?? 0)
             seen.insert(item)
         }

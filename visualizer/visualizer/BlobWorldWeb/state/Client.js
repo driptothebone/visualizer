@@ -1,5 +1,7 @@
 const POLL_INTERVAL_MS = 1500;
-const TRACKED_PROVIDERS = new Set(["claude", "codex", "hermes", "opencode"]);
+// Antigravity (#5) has no sprite family of its own and rides the round shape,
+// like OpenCode (motion.js shapeForNode).
+const TRACKED_PROVIDERS = new Set(["claude", "codex", "hermes", "opencode", "antigravity"]);
 const KNOWN_STATUSES = new Set(["working", "available", "dead", "unknown"]);
 
 // Body fill level: how much of the blob's body renders in its identity color

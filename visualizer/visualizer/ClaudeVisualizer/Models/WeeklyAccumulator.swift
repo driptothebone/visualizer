@@ -82,6 +82,7 @@ struct WeeklyAccumulator: Codable, Equatable {
         case .codex: return "\(dir)/codex-weekly-stats.json"
         case .hermes: return "\(dir)/hermes-weekly-stats.json"
         case .opencode: return "\(dir)/opencode-weekly-stats.json"
+        case .antigravity: return "\(dir)/antigravity-weekly-stats.json"
         }
     }
 
@@ -92,6 +93,7 @@ struct WeeklyAccumulator: Codable, Equatable {
         case .codex: return "\(dir)/codex-weekly-reports"
         case .hermes: return "\(dir)/hermes-weekly-reports"
         case .opencode: return "\(dir)/opencode-weekly-reports"
+        case .antigravity: return "\(dir)/antigravity-weekly-reports"
         }
     }
 

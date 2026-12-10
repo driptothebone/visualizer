@@ -15,11 +15,15 @@ public struct LiveSessionSnapshot: Sendable {
         public var contextFraction: Double?
         public var lastActivityAt: Date?
         public let sourceObservedAt: Date?
+        /// The tool's own lifecycle, where its source records one (#5).
+        public var lifecycle: SessionLifecycle?
 
         public init(id: String, provider: String, displayName: String, status: String,
                     profile: HermesConversationMetadata? = nil, contextFraction: Double? = nil,
                     lastActivityAt: Date? = nil, sourceObservedAt: Date? = nil,
-                    operationalState: String? = nil, activeAgentCount: Int = 0, runTimerStart: Date? = nil) {
+                    operationalState: String? = nil, activeAgentCount: Int = 0, runTimerStart: Date? = nil,
+                    lifecycle: SessionLifecycle? = nil) {
+            self.lifecycle = lifecycle
             self.id = id; self.provider = provider; self.displayName = displayName
             self.status = operationalState == "agentsWorking" && status == "working" ? "available" : status
             self.operationalState = operationalState ?? ExternalStateRules.operationalState(rosterStatus: status, activeChildAgentCount: activeAgentCount)
@@ -30,7 +34,11 @@ public struct LiveSessionSnapshot: Sendable {
             self.sourceObservedAt = sourceObservedAt
         }
         public var availabilityLabel: String {
-            ExternalStateRules.availabilityLabel(status: status, operationalState: operationalState, activeAgents: activeAgentCount)
+            if let refined = SessionLifecycle.availabilityLabel(status: status, operationalState: operationalState,
+                                                                lifecycle: lifecycle) {
+                return refined
+            }
+            return ExternalStateRules.availabilityLabel(status: status, operationalState: operationalState, activeAgents: activeAgentCount)
         }
         public var groupKey: String { profile?.profileID ?? "\(provider):\(id)" }
         public var groupLabel: String { profile?.profileLabel ?? displayName }
@@ -83,6 +91,7 @@ public extension PeerSession {
               status: status ?? "unknown", profile: hermesConversation,
               contextFraction: contextFraction, lastActivityAt: timestamps?.lastActiveAt,
               sourceObservedAt: timestamps?.sourceObservedAt, operationalState: operationalState,
-              activeAgentCount: (children ?? []).filter(\.isWorking).count, runTimerStart: runTimerStart)
+              activeAgentCount: (children ?? []).filter(\.isWorking).count, runTimerStart: runTimerStart,
+              lifecycle: lifecycle)
     }
 }

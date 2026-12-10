@@ -249,6 +249,7 @@ struct CompactSessionRowView: View {
         case .codex: return "X"
         case .hermes: return "H"
         case .opencode: return "O"
+        case .antigravity: return "A"
         }
     }
 
@@ -258,6 +259,7 @@ struct CompactSessionRowView: View {
         case .codex: return "Codex"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -267,6 +269,8 @@ struct CompactSessionRowView: View {
         case .codex: return codexMark
         case .hermes: return .indigo
         case .opencode: return openCodeMark
+        // Issue #5: no identity hue yet; the neutral mark, never another tool's.
+        case .antigravity: return .gray
         }
     }
 

@@ -243,6 +243,9 @@ struct ClaudeSession: Identifiable, Equatable {
             // OpenCode records no context-window reading for a stored session,
             // so the row carries token totals and no band.
             return String(localized: "OpenCode — no context window is recorded for stored sessions", bundle: VisualizerLocalization.bundle)
+        case .antigravity:
+            // Issue #5: no source reports an Antigravity context window.
+            return String(localized: "Context capacity unavailable", bundle: VisualizerLocalization.bundle)
         }
     }
 

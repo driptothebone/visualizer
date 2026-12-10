@@ -429,6 +429,9 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
     /// Open background shells/monitors (s125, additive) — Blob World robots.
     /// A leaf type like `children`, clamped by `boundedForPeerDisplay`.
     public var backgroundTasks: [PeerBackgroundTask]?
+    /// The tool's own lifecycle where its source records one (#5: T3's
+    /// Antigravity threads). Anything but a known raw value is absent.
+    public var lifecycle: SessionLifecycle? = nil
 
     public init(
         id: String,
@@ -505,7 +508,7 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         case contextUsed, contextLimit, contextCapacitySource, contextFraction, healthPhase
         case activeTools, tokens, costs, toolCounts, toolCallCount, activeSeconds, currentTaskSeconds
         case timestamps, children, backgroundTasks, hermesConversation
-        case backendProvider, displayNameSource
+        case backendProvider, displayNameSource, lifecycle
     }
 
     public init(from decoder: Decoder) throws {
@@ -548,6 +551,10 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         if provider == "hermes" {
             hermesConversation = try? values.decodeIfPresent(HermesConversationMetadata.self, forKey: .hermesConversation)
         }
+        // Optional detail: a wrong type or an unknown value is absent, never
+        // the whole row.
+        lifecycle = ((try? values.decodeIfPresent(String.self, forKey: .lifecycle)) ?? nil)
+            .flatMap(SessionLifecycle.init(rawValue:))
     }
 
     /// Name to show. Falls back to the id so a schema-drifted row is still

@@ -37,7 +37,7 @@ enum WeeklyArchiveLoader {
                 weekEnd: weekEnd
             )
             return archived.fillingHermesTurns(turns)
-        case .claude, .codex:
+        case .claude, .codex, .antigravity:
             return archived
         }
     }

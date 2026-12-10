@@ -410,13 +410,14 @@ The `settings` group reads and writes these ids. `settings list --json` prints t
 | `display.overview` | follow / alwaysLarge | follow | follow: the one-line overview in compact mode, the full panel in detailed mode. alwaysLarge: the full panel in both; session rows still follow `display.compact`. |
 | `display.blob-world-hide-idle` | on / off | on | Blob World shows only working and available blobs. |
 | `display.blob-world-hide-names` | on / off | off | Hide the name labels under blobs. |
-| `display.section-order` | list of overview, claude, codex, otherPlans, hermes, opencode, blobWorld, analytics, usageReports | that order | Dashboard sections from top to bottom. |
+| `display.section-order` | list of overview, claude, codex, otherPlans, hermes, opencode, antigravity, blobWorld, analytics, usageReports | that order | Dashboard sections from top to bottom. |
 | `display.section-overview` | auto / show / hide | auto | Overview section. auto shows it when it has something to show; show keeps it visible; hide removes it. |
 | `display.section-claude` | auto / show / hide | auto | Claude section. |
 | `display.section-codex` | auto / show / hide | auto | Codex section. |
 | `display.section-otherPlans` | auto / show / hide | auto | Other plans section. |
 | `display.section-hermes` | auto / show / hide | auto | Hermes section. |
 | `display.section-opencode` | auto / show / hide | auto | OpenCode section. |
+| `display.section-antigravity` | auto / show / hide | auto | Antigravity section. |
 | `display.section-blobWorld` | auto / show / hide | auto | Blob World section. |
 | `display.section-analytics` | auto / show / hide | auto | Analytics section. |
 | `display.section-usageReports` | auto / show / hide | auto | Usage reports section. |
