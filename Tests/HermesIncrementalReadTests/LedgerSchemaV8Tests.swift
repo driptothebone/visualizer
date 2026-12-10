@@ -13,7 +13,13 @@ final class LedgerSchemaV8Tests: XCTestCase {
     private var root: URL!
 
     override func setUpWithError() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("ledger-v8-\(UUID().uuidString)", isDirectory: true)
+        // The physical temp path (realpath): on macOS the temp folder sits
+        // behind a symbolic link, and the backup code refuses link ancestors.
+        let base = ProcessInfo.processInfo.environment["TMPDIR"] ?? NSTemporaryDirectory()
+        guard let physical = realpath(base, nil) else { throw CocoaError(.fileNoSuchFile) }
+        defer { free(physical) }
+        root = URL(fileURLWithPath: String(cString: physical))
+            .appendingPathComponent("ledger-v8-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
     }
