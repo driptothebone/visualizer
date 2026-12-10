@@ -102,9 +102,9 @@ func runDaybreakPricingStoreTests() {
             let expected = PricingProvenance.current.entry(provider: "openAI", model: model)
             daybreakCheck(actual == expected, "persisted exact alias matching: \(model)")
             for day in ["2026-11-30", "2026-12-01"] {
-                daybreakCheck(try reader.pricingEntry(provider: "openAI", model: model, on: .day(day))
-                    == PricingProvenance.current.entry(provider: "openAI", model: model, on: .day(day)),
-                    "persisted dated alias matching: \(model) on \(day)")
+                let datedActual: UsageLedgerPricingRow? = try reader.pricingEntry(provider: "openAI", model: model, on: .day(day))
+                let datedExpected = PricingProvenance.current.entry(provider: "openAI", model: model, on: .day(day))
+                daybreakCheck(datedActual == datedExpected, "persisted dated alias matching: \(model) on \(day)")
             }
         }
         reader.close()
