@@ -55,6 +55,10 @@ A model with dated rows is never priced by a broader matcher or a catch-all. Whe
 
 Each is an exact identifier (optionally provider-namespaced, case-insensitive) placed before the broader matcher that used to catch it; lookalikes and unknown suffixes keep their old entries. Mythos 5.2's cache reads are 0.025× input, like Fable 5.2. Z.ai lists cache storage as limited-time free; cache writes are priced at the input rate, as for the other GLM entries. Kimi and GLM are API-price equivalents, as before.
 
+### Known limitation: estimates already stored
+
+The app stores its own list-price estimate when it reads usage, and it keeps that number. This change prices everything read after the upgrade correctly, but it does not rewrite estimates already stored. Days stored before the upgrade keep the rate they were stored with: GPT-5.6 Sol and Daybreak Blue days from 1 December stay at the promotional rate (about 20-33% low), and Mythos 5.2, Kimi K3.1 Pro and GLM-5.3-FlashX days keep their sibling model's rate. Correcting stored history is tracked separately.
+
 ## 29 October 2026: GPT-6.1 Terra and unpriced models
 
 Re-verified on 30 October 2026 against the official [OpenAI pricing table](https://developers.openai.com/api/docs/pricing), using both Short and Long (>272K input tokens) selections. The marketing pricing page was bot-blocked; the developer reference was reachable. USD per million tokens:
