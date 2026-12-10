@@ -511,7 +511,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             let names = Dictionary(uniqueKeysWithValues: SameCwdGrouping.nameClaudeChildren(
                 children.map { .init(id: $0.id, pid: $0.pid, startedAt: $0.startedAt) }).map { ($0.id, $0.displayName) })
             for child in children {
-                parent.absorbHeadless(child, displayName: names[child.id] ?? "Headless agent", now: now)
+                parent.absorbHeadless(child, kind: .sameFolder, displayName: names[child.id] ?? "Headless agent",
+                                      now: now)
             }
             result.append(parent)
         }
@@ -547,7 +548,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             let names = SubprocessChildRules.childNames(
                 group.map { (id: $0.id, pid: $0.pid, startedAt: $0.startedAt) }, after: existing)
             for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
-                result[index].absorbHeadless(child, displayName: names[child.id] ?? "Headless agent", now: now)
+                result[index].absorbHeadless(child, kind: .subprocess,
+                                             displayName: names[child.id] ?? "Headless agent", now: now)
             }
         }
         return result
@@ -731,11 +733,15 @@ struct ClaudeRow {
 
     /// The Mac's headless child: a same-folder session (`groupSameCwd`) or
     /// a subprocess child (#15), as a `process` agent whose usage counts in
-    /// this root's totals.
-    mutating func absorbHeadless(_ child: ClaudeRow, displayName: String, now: Date) {
-        let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
-            currentTaskIsActive: child.isWorking, hasPendingToolCall: child.hasPendingToolCall,
-            jsonlFileAge: child.transcriptAge)
+    /// this root's totals. It is working while its own turn is or an agent
+    /// it started still is (`ScannerDecisionRules.foldedClaudeChildActivity`).
+    mutating func absorbHeadless(_ child: ClaudeRow, kind: ScannerDecisionRules.FoldedClaudeChild,
+                                 displayName: String, now: Date) {
+        let isWorking = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: kind, currentTaskIsActive: child.isWorking, hasPendingToolCall: child.hasPendingToolCall,
+            jsonlFileAge: child.transcriptAge,
+            activeAgentCount: ScannerDecisionRules.activeChildAgentCount(
+                in: child.subagents + child.processChildren.map(\.info))).isWorking
         absorb(child)
         processChildren.append(ClaudeProcessChild(
             info: SubagentInfo(

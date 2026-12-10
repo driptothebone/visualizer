@@ -68,19 +68,58 @@ private func testTheScannerAndTheCollectorUseTheOneRule() {
     } else {
         subprocessChildrenExpect(false, "the scanner's grouping, attach and publication lines are present")
     }
-    subprocessChildrenExpect(count(scanner, "headlessChildAgent(from: child, displayName:") == 2,
-                             "same-cwd and subprocess children are built the same way")
+    // Review pass 1: both kinds of headless child read their activity
+    // through the one Core rule, with their kind and their own active agents.
+    subprocessChildrenExpect(count(scanner, "headlessChildAgent(\n                    from: child, kind: .sameFolder, displayName:") == 1
+                             && count(scanner, "headlessChildAgent(\n                    from: child, kind: .subprocess, displayName:") == 1,
+                             "same-cwd and subprocess children are built the same way, each with its kind")
+    subprocessChildrenExpect(count(scanner, "ScannerDecisionRules.foldedClaudeChildActivity(") == 1
+                             && scanner.contains("activeAgentCount: child.activeChildAgentCount")
+                             && count(scanner, "claudeHeadlessChildIsWorking(") == 0,
+                             "the scanner reads a headless child's turn and agents through the shared rule")
 
     subprocessChildrenExpect(count(collector, "SubprocessChildRules.owners(") == 1,
                              "the Linux collector decides with the same rule")
     subprocessChildrenExpect(collector.contains("var roots = groupSameCwd(rows.filter { subprocessOwners[$0.id] == nil }, now: now)"),
                              "the collector groups same-folder sessions without the children")
-    subprocessChildrenExpect(count(collector, ".absorbHeadless(child, displayName:") == 2,
-                             "the collector builds same-folder and subprocess children the same way")
+    subprocessChildrenExpect(count(collector, ".absorbHeadless(child, kind: .sameFolder, displayName:") == 1
+                             && count(collector, ".absorbHeadless(child, kind: .subprocess,") == 1,
+                             "the collector builds same-folder and subprocess children the same way, each with its kind")
+    subprocessChildrenExpect(count(collector, "ScannerDecisionRules.foldedClaudeChildActivity(") == 1
+                             && count(collector, "claudeHeadlessChildIsWorking(") == 0,
+                             "the collector reads a headless child's activity through the shared rule")
+}
+
+// Review pass 1: a quiet busy subprocess child stays working (finding 1); a
+// child whose own turn ended keeps working while an agent it started works
+// (finding 2); a same-folder child keeps its tight quiet cutoff.
+private func testAHeadlessChildKeepsTheWorkItShowsAsARoot() {
+    let quiet = DomainTiming.`Claude`.headlessChildNoToolQuietWindow + 5
+    let quietBusySubprocess = ScannerDecisionRules.foldedClaudeChildActivity(
+        kind: .subprocess, currentTaskIsActive: true, hasPendingToolCall: false,
+        jsonlFileAge: quiet, activeAgentCount: 0)
+    subprocessChildrenExpect(quietBusySubprocess.isWorking && quietBusySubprocess.turnIsWorking,
+                             "a subprocess child that is working as a root stays working through a quiet phase")
+    let quietSameFolder = ScannerDecisionRules.foldedClaudeChildActivity(
+        kind: .sameFolder, currentTaskIsActive: true, hasPendingToolCall: false,
+        jsonlFileAge: quiet, activeAgentCount: 0)
+    subprocessChildrenExpect(!quietSameFolder.isWorking, "a quiet same-folder child keeps the tight cutoff")
+    let idleSubprocess = ScannerDecisionRules.foldedClaudeChildActivity(
+        kind: .subprocess, currentTaskIsActive: false, hasPendingToolCall: false,
+        jsonlFileAge: quiet, activeAgentCount: 0)
+    subprocessChildrenExpect(!idleSubprocess.isWorking, "a genuinely idle subprocess child is idle")
+    for kind in [ScannerDecisionRules.FoldedClaudeChild.subprocess, .sameFolder] {
+        let delegating = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: kind, currentTaskIsActive: false, hasPendingToolCall: false,
+            jsonlFileAge: quiet, activeAgentCount: 1)
+        subprocessChildrenExpect(delegating.isWorking && !delegating.turnIsWorking,
+                                 "an idle child with a running agent stays working (\(kind))")
+    }
 }
 
 func runSubprocessChildren15Tests() {
     testTheRuleListsChildrenUnderAListedParentOnly()
     testTheScannerAndTheCollectorUseTheOneRule()
+    testAHeadlessChildKeepsTheWorkItShowsAsARoot()
     print("Subprocess children (#15) checks passed")
 }

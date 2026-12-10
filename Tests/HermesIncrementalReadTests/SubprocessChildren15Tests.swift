@@ -232,6 +232,71 @@ final class SubprocessChildren15Tests: XCTestCase {
         XCTAssertTrue(before.events.contains { mentionsChild($0.sessionId) })
     }
 
+    // MARK: Review pass 1: a child under its parent keeps its work
+
+    /// The idle parent's label on the Mac when its one headless child reads
+    /// `isActive` (the child's `process` agent is the parent's only agent).
+    private func parentLabel(childIsActive: Bool) -> String {
+        let agent = SubagentInfo(id: Self.child(1), displayName: "Headless agent 1", description: "",
+                                 subagentType: "process", model: "claude-sonnet-4-6", tokenCount: 0,
+                                 estimatedCostUSD: 0, isActive: childIsActive, startDate: nil,
+                                 lastActiveDate: nil, didComplete: false)
+        let active = ScannerDecisionRules.activeChildAgentCount(in: [agent])
+        let state = ExternalStateRules.operationalState(rosterStatus: "available", activeChildAgentCount: active)
+        return ExternalStateRules.availabilityLabel(status: "available", operationalState: state, activeAgents: active)
+    }
+
+    /// Finding 1: a subprocess child whose session resolved to working (its
+    /// live record says busy) in a quiet first response or thinking phase:
+    /// no tool call, no transcript write for eight seconds.
+    func testAQuietBusySubprocessChildStaysWorkingAndKeepsItsParentBusy() {
+        let quiet: TimeInterval = 8
+        XCTAssertGreaterThan(quiet, DomainTiming.`Claude`.headlessChildNoToolQuietWindow)
+        let child = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .subprocess, currentTaskIsActive: true, hasPendingToolCall: false,
+            jsonlFileAge: quiet, activeAgentCount: 0)
+        XCTAssertTrue(child.turnIsWorking)
+        XCTAssertTrue(child.isWorking, "as a root it is working; under its parent it stays working")
+        XCTAssertEqual(parentLabel(childIsActive: child.isWorking), "Available · 1 agent working",
+                       "the idle parent is not free while its child works")
+
+        // A genuinely idle child is idle (its live record says idle).
+        let idle = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .subprocess, currentTaskIsActive: false, hasPendingToolCall: false,
+            jsonlFileAge: quiet, activeAgentCount: 0)
+        XCTAssertFalse(idle.isWorking)
+        XCTAssertEqual(parentLabel(childIsActive: idle.isWorking), "Available")
+
+        // A same-folder child keeps its tight quiet cutoff (unchanged).
+        XCTAssertFalse(ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .sameFolder, currentTaskIsActive: true, hasPendingToolCall: false,
+            jsonlFileAge: quiet, activeAgentCount: 0).isWorking)
+        XCTAssertTrue(ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .sameFolder, currentTaskIsActive: true, hasPendingToolCall: true,
+            jsonlFileAge: quiet, activeAgentCount: 0).isWorking)
+
+        // Control: the rule the reviewed head applied to subprocess children.
+        XCTAssertFalse(ScannerDecisionRules.`claudeHeadlessChildIsWorking`(
+            currentTaskIsActive: true, hasPendingToolCall: false, jsonlFileAge: quiet))
+    }
+
+    /// Finding 2: the child's own turn ended while an Agent it started keeps
+    /// working. Either kind of headless child keeps that work visible.
+    func testAnIdleChildWithARunningAgentStaysWorking() {
+        for kind in [ScannerDecisionRules.FoldedClaudeChild.subprocess, .sameFolder] {
+            let child = ScannerDecisionRules.foldedClaudeChildActivity(
+                kind: kind, currentTaskIsActive: false, hasPendingToolCall: false,
+                jsonlFileAge: 60, activeAgentCount: 1)
+            XCTAssertFalse(child.turnIsWorking, "\(kind)")
+            XCTAssertEqual(child.activeAgentCount, 1, "\(kind)")
+            XCTAssertTrue(child.isWorking, "\(kind): its Agent's work keeps it working")
+            XCTAssertEqual(parentLabel(childIsActive: child.isWorking), "Available · 1 agent working", "\(kind)")
+        }
+        XCTAssertEqual(ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .subprocess, currentTaskIsActive: false, hasPendingToolCall: false,
+            jsonlFileAge: 60, activeAgentCount: -1).activeAgentCount, 0)
+    }
+
     // MARK: Fixture helpers
 
     private static let userLine =

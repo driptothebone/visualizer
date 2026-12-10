@@ -274,4 +274,128 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertTrue(other.rootIds.contains(Self.childId(1)) && other.rootIds.contains(Self.childId(2)))
         XCTAssertEqual(other.providerTotals["total"], 5)
     }
+
+    // MARK: Review pass 1: listing a child under its parent keeps its work
+
+    /// An idle parent and one subprocess child (the first of the ten
+    /// folders). The child's transcript is written by the test.
+    private func buildIdleParentWithOneChild() throws -> (parent: String, child: String) {
+        let parent = try home.makeWorkFolder("evaluator")
+        let child = try home.makeWorkFolder("tmp/tmp00000001")
+        try home.writeClaudeSession(pid: Self.parentPid, sessionId: Self.parentId, cwd: parent,
+                                    startedAt: "2026-09-22T10:00:00Z", status: "idle",
+                                    updatedAt: "2026-09-22T10:29:55Z")
+        try writeTranscript(cwd: parent, sessionId: Self.parentId,
+                            [Self.user, Self.toolCall("parent"), Self.toolResult("parent"), Self.answer("parent")],
+                            modified: ToolHome.date("2026-09-22T10:28:40Z"))
+        return (parent, child)
+    }
+
+    /// The child alone (its parent's process is gone, so it is a root of its
+    /// own) or under its live parent.
+    private func childTable(parentAlive: Bool) -> FixedProcessTable {
+        var rows = [Self.process(Self.childPid(1), parentAlive ? Self.scriptPid : 1, "2026-09-22T10:27:51Z")]
+        if parentAlive {
+            rows.append(Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z"))
+            rows.append(Self.process(Self.scriptPid, Self.parentPid, "2026-09-22T10:27:40Z"))
+        }
+        return FixedProcessTable(rows)
+    }
+
+    private struct ChildReading {
+        /// The child as a root (parent gone): its status and operational state.
+        let asRoot: (status: String?, operational: String?)
+        /// The child under its parent: its `process` row's status, and the
+        /// parent's status and operational state.
+        let asChild: String?
+        let parent: (status: String?, operational: String?)
+        let parentWeeklyTokens: Int?
+        let peerParentOperational: String?
+    }
+
+    private func readChild(_ collector: ClaudeCodeCollector) throws -> ChildReading {
+        let alone = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                           collectors: [collector], processes: childTable(parentAlive: false))
+        let root = alone.sessions.first { $0.id == Self.childId(1) }
+        let grouped = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                             collectors: [collector], processes: childTable(parentAlive: true))
+        XCTAssertEqual(grouped.sessions.map(\.id), [Self.parentId], "the child is no row of its own")
+        let parent = grouped.sessions.first { $0.id == Self.parentId }
+        let peer = try PeerState.decode(try NetworkStateProjection.encode(try grouped.encoded()))
+        let peerRoots = PeerRules.sessions(PeerRules.visibleSessions(peer.sessions),
+                                           provider: SessionProvider(rawValue: "claude")!)
+        return ChildReading(
+            asRoot: (root?.status, root?.operationalState),
+            asChild: parent?.children.first { $0.id == Self.childId(1) }?.status,
+            parent: (parent?.status, parent?.operationalState),
+            parentWeeklyTokens: parent?.tokens?.weekly,
+            peerParentOperational: peerRoots.first?.operationalState)
+    }
+
+    /// Finding 1: a subprocess child in a quiet first response (no tool call,
+    /// no transcript write for eight seconds) while its live record says
+    /// busy. As a root it is working; under its parent it must stay working,
+    /// or the idle parent reads as free and leaves Active Tasks.
+    func testAQuietBusySubprocessChildStaysWorkingUnderItsParent() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folders.child,
+                                    startedAt: "2026-09-22T10:27:51Z", status: "busy",
+                                    updatedAt: "2026-09-22T10:29:58Z")
+        let prompt = #"{"type":"user","timestamp":"2026-09-22T10:29:50.000Z","message":{"content":"probe"}}"#
+        try writeTranscript(cwd: folders.child, sessionId: Self.childId(1),
+                            [Self.derivedFrom(Self.parentId), prompt],
+                            modified: ToolHome.date("2026-09-22T10:29:52Z"))
+        let reading = try readChild(home.collectorForClaude())
+        XCTAssertEqual(reading.asRoot.status, "working", "control: as a root the quiet busy child is working")
+        XCTAssertEqual(reading.asChild, "working", "under its parent the child keeps the same answer")
+        XCTAssertEqual(reading.parent.status, "available")
+        XCTAssertEqual(reading.parent.operational, "agentsWorking",
+                       "the idle parent is not free while its child works")
+        XCTAssertEqual(reading.peerParentOperational, "agentsWorking", "what the Mac reads from this machine")
+    }
+
+    /// Finding 1 control: a child whose live record says idle is idle under
+    /// its parent, and the parent is free.
+    func testAGenuinelyIdleSubprocessChildIsIdleUnderItsParent() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folders.child,
+                                    startedAt: "2026-09-22T10:27:51Z", status: "idle",
+                                    updatedAt: "2026-09-22T10:29:59Z")
+        try writeTranscript(cwd: folders.child, sessionId: Self.childId(1),
+                            [Self.derivedFrom(Self.parentId), Self.user, Self.answer("c1")],
+                            modified: ToolHome.date("2026-09-22T10:28:40Z"))
+        let reading = try readChild(home.collectorForClaude())
+        XCTAssertEqual(reading.asRoot.status, "available")
+        XCTAssertEqual(reading.asRoot.operational, "free")
+        XCTAssertEqual(reading.asChild, "available")
+        XCTAssertEqual(reading.parent.operational, "free")
+        XCTAssertEqual(reading.peerParentOperational, "free")
+    }
+
+    /// Finding 2: a subprocess child finished its own turn while an Agent it
+    /// started keeps working. As a root it shows that work; under its parent
+    /// the work must stay visible (and its week still counts).
+    func testAnIdleSubprocessChildWithARunningAgentStaysWorkingUnderItsParent() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folders.child,
+                                    startedAt: "2026-09-22T10:27:51Z", status: "idle",
+                                    updatedAt: "2026-09-22T10:29:59Z")
+        try writeTranscript(cwd: folders.child, sessionId: Self.childId(1),
+                            [Self.derivedFrom(Self.parentId), Self.user, Self.answer("c1")],
+                            modified: ToolHome.date("2026-09-22T10:28:40Z"))
+        // The Agent's transcript, written just now (agents are judged on the
+        // wall clock, as on the Mac).
+        let agent = home.transcriptFile(cwd: folders.child, sessionId: Self.childId(1))
+            .deletingPathExtension().appendingPathComponent("subagents/agent-bg01.jsonl")
+        try home.write([Self.user, Self.toolCall("bg01")].joined(separator: "\n") + "\n", to: agent, modified: Date())
+        let reading = try readChild(home.collectorForClaude())
+        XCTAssertEqual(reading.asRoot.status, "available", "control: the child's own turn ended")
+        XCTAssertEqual(reading.asRoot.operational, "agentsWorking", "control: as a root its Agent's work shows")
+        XCTAssertEqual(reading.asChild, "working", "under its parent the child's delegated work shows")
+        XCTAssertEqual(reading.parent.status, "available")
+        XCTAssertEqual(reading.parent.operational, "agentsWorking")
+        XCTAssertEqual(reading.peerParentOperational, "agentsWorking", "what the Mac reads from this machine")
+        XCTAssertEqual(reading.parentWeeklyTokens, (135 + 207) + 207 + 135,
+                       "the parent's week counts its own, the child's and the child's Agent's usage")
+    }
 }

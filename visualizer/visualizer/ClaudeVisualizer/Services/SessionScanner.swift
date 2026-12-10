@@ -2005,7 +2005,8 @@ class SessionScanner {
 
             for child in children {
                 mergeSessionMetrics(from: child, into: &parent)
-                parent.subagents.append(headlessChildAgent(from: child, displayName: nameMap[child.id] ?? "Headless agent"))
+                parent.subagents.append(headlessChildAgent(
+                    from: child, kind: .sameFolder, displayName: nameMap[child.id] ?? "Headless agent"))
             }
 
             result.append(parent)
@@ -2015,15 +2016,25 @@ class SessionScanner {
 
     /// A headless child session as its root's `process` agent: a same-cwd
     /// session (`groupSameCwdSessions`) or a subprocess child (#15).
-    private func headlessChildAgent(from child: ClaudeSession, displayName: String) -> SubagentInfo {
-        // Tight child detection: if no pending tool call and JSONL is stale,
-        // the child has finished — don't wait for the final-response grace period.
-        // When a tool call IS pending, trust the parser's longer window.
-        let isWorking = ScannerDecisionRules.claudeHeadlessChildIsWorking(
+    private func headlessChildAgent(
+        from child: ClaudeSession,
+        kind: ScannerDecisionRules.FoldedClaudeChild,
+        displayName: String
+    ) -> SubagentInfo {
+        // One rule with the Linux collector (#15 review pass 1). Own turn: a
+        // same-cwd child uses the tight detection (no pending tool call and
+        // a stale JSONL = finished, without the final-response grace period);
+        // a subprocess child keeps the activity its session resolved (live
+        // record, then parser), as it would show as a root. Agents the child
+        // started keep it working after its own turn ends.
+        let activity = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: kind,
             currentTaskIsActive: child.currentTaskIsActive,
             hasPendingToolCall: child.hasPendingToolCall,
-            jsonlFileAge: child.jsonlFileAge
+            jsonlFileAge: child.jsonlFileAge,
+            activeAgentCount: child.activeChildAgentCount
         )
+        let isWorking = activity.isWorking
 
         // Build description from actual parsed stats. Pid is included
         // for debuggability now that the displayName no longer carries
@@ -2035,7 +2046,11 @@ class SessionScanner {
         if child.estimatedCostUSD > 0.01 {
             desc.append(String(format: "$%.2f", child.estimatedCostUSD))
         }
-        desc.append(isWorking ? "working" : "idle")
+        desc.append(activity.turnIsWorking ? "working" : "idle")
+        if activity.activeAgentCount > 0 {
+            desc.append(activity.activeAgentCount == 1
+                ? "1 agent working" : "\(activity.activeAgentCount) agents working")
+        }
 
         return SubagentInfo(
             id: child.id,
@@ -2094,7 +2109,8 @@ class SessionScanner {
             )
             for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
                 mergeSessionMetrics(from: child, into: &result[index])
-                result[index].subagents.append(headlessChildAgent(from: child, displayName: names[child.id] ?? "Headless agent"))
+                result[index].subagents.append(headlessChildAgent(
+                    from: child, kind: .subprocess, displayName: names[child.id] ?? "Headless agent"))
             }
         }
         return result
