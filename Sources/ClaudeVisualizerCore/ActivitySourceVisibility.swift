@@ -5,6 +5,8 @@ public enum ActivitySourceID: String, Codable, CaseIterable, Sendable {
     case codex
     case hermes
     case opencode
+    /// #5: T3 Code's Antigravity rows (from another machine today).
+    case antigravity
 }
 
 public enum ActivitySourceVisibilityMode: String, Codable, CaseIterable, Sendable {
@@ -72,6 +74,10 @@ public enum ActivitySourceVisibilityRules {
             case .hermes:
                 return evidence.hasEngagedProfile
             case .opencode:
+                return evidence.hasLiveActivity
+            case .antigravity:
+                // Like OpenCode: shown while any Antigravity row is listed,
+                // working or not (a finished run stays listed).
                 return evidence.hasLiveActivity
             }
         }

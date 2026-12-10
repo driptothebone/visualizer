@@ -26,21 +26,21 @@ func runProviderOrderTests() {
 
 private func testProviderOrderDefaultIsTodaysOrderAndDecodesTolerantly() {
     let standard = ProviderOrder.standard
-    orderExpect(standard.items == [.claude, .codex, .otherPlans, .hermes, .opencode],
-                "the default is today's order: Claude, Codex, Other plans, Hermes, OpenCode")
+    orderExpect(standard.items == [.claude, .codex, .otherPlans, .hermes, .opencode, .antigravity],
+                "the default is today's order: Claude, Codex, Other plans, Hermes, OpenCode, then Antigravity (#5)")
     orderExpect(standard.isDefault, "the default reads as default")
-    orderExpect(standard.rawValue == "claude,codex,otherPlans,hermes,opencode", "stored as names")
+    orderExpect(standard.rawValue == "claude,codex,otherPlans,hermes,opencode,antigravity", "stored as names")
     orderExpect(ProviderOrder(rawValue: standard.rawValue) == standard, "round trip")
-    orderExpect(standard.tools == [.claude, .codex, .hermes, .opencode], "tools skip Other plans")
+    orderExpect(standard.tools == [.claude, .codex, .hermes, .opencode, .antigravity], "tools skip Other plans")
 
     // Never fails: junk and repeats are dropped, a missing entry returns to
     // its default place after its neighbour.
     orderExpect(ProviderOrder(rawValue: "") == standard, "empty → default")
     orderExpect(ProviderOrder(rawValue: "nonsense") == standard, "unknown → default")
-    orderExpect(ProviderOrder(rawValue: "codex,claude")?.items == [.codex, .claude, .otherPlans, .hermes, .opencode],
+    orderExpect(ProviderOrder(rawValue: "codex,claude")?.items == [.codex, .claude, .otherPlans, .hermes, .opencode, .antigravity],
                 "missing entries come back after their default neighbour")
     orderExpect(ProviderOrder(rawValue: "opencode, claude,claude,bogus")?.items
-                == [.opencode, .claude, .codex, .otherPlans, .hermes],
+                == [.opencode, .antigravity, .claude, .codex, .otherPlans, .hermes],
                 "spaces, repeats and unknown names are tolerated")
     orderExpect(ProviderOrder(rawValue: "hermes,opencode,otherPlans,codex,claude")?.isDefault == false, "custom is not default")
 
@@ -62,20 +62,20 @@ private func testProviderOrderDefaultIsTodaysOrderAndDecodesTolerantly() {
 private func testProviderOrderMovesByArrowsDragAndReset() {
     var order = ProviderOrder.standard
     orderExpect(!order.canMove(.claude, by: -1), "the top row has no ↑")
-    orderExpect(!order.canMove(.opencode, by: 1), "the bottom row has no ↓")
+    orderExpect(!order.canMove(.antigravity, by: 1), "the bottom row has no ↓")
     orderExpect(order.canMove(.codex, by: -1) && order.canMove(.codex, by: 1), "a middle row moves both ways")
     order.move(.codex, by: -1)
-    orderExpect(order.items == [.codex, .claude, .otherPlans, .hermes, .opencode], "↑ swaps with the row above")
+    orderExpect(order.items == [.codex, .claude, .otherPlans, .hermes, .opencode, .antigravity], "↑ swaps with the row above")
     order.move(.codex, by: -1)
     orderExpect(order.items.first == .codex, "an impossible move does nothing")
     order.move(.hermes, by: 1)
-    orderExpect(order.items == [.codex, .claude, .otherPlans, .opencode, .hermes], "↓ swaps with the row below")
+    orderExpect(order.items == [.codex, .claude, .otherPlans, .opencode, .hermes, .antigravity], "↓ swaps with the row below")
 
     // Drag: drop on a row below lands under it, on a row above lands above it.
     let dragged = ProviderOrder.standard.moving(.claude, to: .hermes)
-    orderExpect(dragged.items == [.codex, .otherPlans, .hermes, .claude, .opencode], "drag down lands under the target")
+    orderExpect(dragged.items == [.codex, .otherPlans, .hermes, .claude, .opencode, .antigravity], "drag down lands under the target")
     let up = ProviderOrder.standard.moving(.opencode, to: .codex)
-    orderExpect(up.items == [.claude, .opencode, .codex, .otherPlans, .hermes], "drag up lands above the target")
+    orderExpect(up.items == [.claude, .opencode, .codex, .otherPlans, .hermes, .antigravity], "drag up lands above the target")
     orderExpect(ProviderOrder.standard.moving(.codex, to: .codex) == .standard, "dropping on itself does nothing")
     orderExpect(ProviderOrder.standard.moving(.codex, to: .claude) == ProviderOrder.standard.moving(.codex, by: -1),
                 "drag and ↑ agree")
@@ -101,8 +101,12 @@ private func testProviderOrderReachesAnalyticsAndTheWebStateOnlyAsKnownNames() {
                 && ProviderOrder.item(forUsageSeries: "claude-opus-5") == nil,
                 "series map by key or label; models never map")
 
-    // Export: names only, and a hostile list is refused whole.
+    // Export: names only, and a hostile list is refused whole. Antigravity
+    // (#5) stays out until the web dashboard knows the name: today's page
+    // drops a whole list with an unknown name.
     orderExpect(codexFirst.exportKeys == ["codex", "claude", "otherPlans", "hermes", "opencode"], "export names")
+    orderExpect(ProviderOrder.standard.moving(.antigravity, to: .claude).exportKeys
+                == ["claude", "codex", "otherPlans", "hermes", "opencode"], "Antigravity never reaches the web order")
     orderExpect(ProviderOrder.fromExport(codexFirst.exportKeys) == codexFirst, "export round trip")
     orderExpect(ProviderOrder.fromExport(["codex", "not-a-provider"]) == nil, "unknown value refused")
     orderExpect(ProviderOrder.fromExport("codex,claude") == nil, "a string is not a list")

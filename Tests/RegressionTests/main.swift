@@ -7856,6 +7856,7 @@ private func testSettingsSurfaceSourceInvariants() {
         ("Codex", "codexProviderVisibility"),
         ("Hermes", "hermesProviderVisibility"),
         ("OpenCode", "openCodeProviderVisibility"),
+        ("Antigravity", "antigravityProviderVisibility"),
     ] {
         expect(displayModel.contains("return \(property)") && displayModel.contains("\(property) = mode"),
                "\(label) has an independent Auto/Show/Hide visibility choice")

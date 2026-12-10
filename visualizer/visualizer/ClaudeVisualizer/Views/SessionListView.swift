@@ -99,7 +99,7 @@ struct SessionListView: View {
             case .codex: return prefs.showCodexProvider
             // Hide in Settings › Display › Sections hides it here too (#72).
             case .otherPlans: return prefs.otherPlansVisibility != .hide && (showsGLMCapacityRow || showsKimiCapacityRow)
-            case .hermes, .opencode: return false
+            case .hermes, .opencode, .antigravity: return false
             }
         }
         return VStack(spacing: 0) {
@@ -127,7 +127,7 @@ struct SessionListView: View {
                     )
                 case .otherPlans:
                     connectorLimitsSection
-                case .hermes, .opencode:
+                case .hermes, .opencode, .antigravity:
                     EmptyView()
                 }
             }

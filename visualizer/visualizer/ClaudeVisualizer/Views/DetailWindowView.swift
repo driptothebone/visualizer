@@ -53,6 +53,9 @@ struct DetailWindowView: View {
     @State private var showHermesSessionRows = false
     @State private var showOpenCodeSection = false
     @State private var showOpenCodeSessionRows = false
+    /// #5: the Antigravity section, collapsed on every open like OpenCode's.
+    @State private var showAntigravitySection = false
+    @State private var showAntigravitySessionRows = false
     @State private var isShowingWeeklyDetail = false
     @State private var showSettings = false
     /// Compact mode's risk-chip alert list.
@@ -194,6 +197,7 @@ struct DetailWindowView: View {
         case .codex: return shouldShowCodexProvider
         case .hermes: return shouldShowHermesProvider
         case .opencode: return shouldShowOpenCodeProvider
+        case .antigravity: return shouldShowAntigravityProvider
         case .otherPlans:
             return DashboardSectionVisibilityRules.isVisible(mode, hasContent: showsConnectorLimits)
         case .blobWorld:
@@ -231,6 +235,8 @@ struct DetailWindowView: View {
                 if limitsOnTop { hermesToolGroup(usageTitle: Self.toolUsageTitle) } else { hermesSection.hudBrackets() }
             case .opencode:
                 if limitsOnTop { opencodeToolGroup(usageTitle: Self.toolUsageTitle) } else { opencodeSection.hudBrackets() }
+            case .antigravity:
+                if limitsOnTop { antigravityToolGroup } else { antigravitySection.hudBrackets() }
             case .blobWorld: blobWorldSection.hudBrackets()
             case .analytics: analyticsSection.hudBrackets()
             case .usageReports: usageReportsSection.hudBrackets()
@@ -331,7 +337,7 @@ struct DetailWindowView: View {
                             if claudeAbove || codexAbove || !observations.isEmpty { subscriptionAPIDivider }
                             apiBalancesGroup
                         }
-                    case .hermes, .opencode:
+                    case .hermes, .opencode, .antigravity:
                         EmptyView()
                     }
                 }
@@ -365,7 +371,7 @@ struct DetailWindowView: View {
                         parts.append("\(observation.providerID.connectorDisplayName) \(window.usedPercent)%")
                     }
                 }
-            case .hermes, .opencode:
+            case .hermes, .opencode, .antigravity:
                 break
             }
         }
@@ -449,6 +455,24 @@ struct DetailWindowView: View {
             opencodeWeeklyContent(title: usageTitle)
         } rows: {
             providerSessionRows(scanner.opencodeSessions, remote: peerOpenCodeSessions)
+        }
+    }
+
+    /// #5: Antigravity's tool group. No week block (the Mac has no
+    /// Antigravity week lane) and no limits (no source reports Google's). The
+    /// rows are another machine's T3 Antigravity rows; this Mac has no live
+    /// Antigravity reader, so there are no local rows yet.
+    private var antigravityToolGroup: some View {
+        let remote = peerAntigravitySessions
+        return toolGroup(
+            title: "Antigravity",
+            isExpanded: $showAntigravitySessionRows,
+            summary: providerSummaryText(local: [], remote: remote),
+            isEmpty: remote.isEmpty,
+            emptyText: String(localized: "No Antigravity sessions", bundle: VisualizerLocalization.bundle)
+        ) {
+        } rows: {
+            providerSessionRows([], remote: remote)
         }
     }
 
@@ -547,6 +571,16 @@ struct DetailWindowView: View {
                 hasFootprint: scanner.opencodeWeeklyTokens > 0
                     || scanner.opencodeWeeklyAccumulator.previousWeekTokens > 0
             )
+        )
+    }
+
+    /// #5: Auto shows the section while any Antigravity row is listed
+    /// (working, waiting, finished or idle), the same rule as OpenCode's.
+    private var shouldShowAntigravityProvider: Bool {
+        ActivitySourceVisibilityRules.isVisible(
+            source: .antigravity,
+            mode: prefs.antigravityProviderVisibility,
+            evidence: ActivitySourceEvidence(hasLiveActivity: !peerAntigravitySessions.isEmpty)
         )
     }
 
@@ -1620,6 +1654,34 @@ struct DetailWindowView: View {
         }
     }
 
+    /// #5: Antigravity by provider: a header and the rows, nothing else (no
+    /// limits, no week). Each row reads its T3 lifecycle (working, waiting
+    /// for you, completed, failed, ended) and its machine tag.
+    private var antigravitySection: some View {
+        let remoteSessions = peerAntigravitySessions
+        let total = remoteSessions.count
+
+        return VStack(alignment: .leading, spacing: 0) {
+            providerHeaderRow(
+                title: "Antigravity",
+                isExpanded: $showAntigravitySection,
+                summary: providerSummaryText(local: [], remote: remoteSessions)
+            )
+            .padding(.horizontal, 16)
+
+            if showAntigravitySection {
+                if total == 0 {
+                    emptyProviderState(String(localized: "No Antigravity sessions", bundle: VisualizerLocalization.bundle))
+                } else {
+                    sessionRowsHeader(count: total, isExpanded: $showAntigravitySessionRows)
+                    if showAntigravitySessionRows {
+                        providerSessionRows([], remote: remoteSessions)
+                    }
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func opencodeWeeklyContent(title: String) -> some View {
         if !isCompactMode {
@@ -2419,6 +2481,10 @@ struct DetailWindowView: View {
 
     private var peerOpenCodeSessions: [PeerSession] {
         PeerRules.sessions(peer.visibleSessions, provider: .opencode) + peers.additionalSessions(provider: .opencode)
+    }
+
+    private var peerAntigravitySessions: [PeerSession] {
+        PeerRules.sessions(peer.visibleSessions, provider: .antigravity) + peers.additionalSessions(provider: .antigravity)
     }
 
     private var blobWorldSummaryText: String {
