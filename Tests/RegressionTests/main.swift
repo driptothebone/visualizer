@@ -10022,6 +10022,16 @@ private func testModelPricingRegistryTablesAreWellFormedAndReachable() {
         return parts.count == 3 && parts[0].count == 4 && parts[1].count == 2
             && parts[2].count == 2 && parts.joined().allSatisfy(\.isNumber)
     }
+    // The accounting day before `day` (`YYYY-MM-DD`): the last day an ended
+    // dated row (#6) still applies to.
+    func dayBefore(_ day: String) -> String? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: day) else { return nil }
+        return formatter.string(from: date.addingTimeInterval(-86_400))
+    }
 
     for entry in ModelPricingRegistry.claudeEntries {
         expect(entry.provider == .claude, "claude table rows carry the Claude provider (\(entry.modelMatchers))")
@@ -10076,11 +10086,34 @@ private func testModelPricingRegistryTablesAreWellFormedAndReachable() {
                "pricing provenance needs a source URL (\(entry.modelMatchers))")
         expect(isISODate(entry.lastVerifiedDate),
                "pricing provenance needs a YYYY-MM-DD verification date (\(entry.modelMatchers))")
-        for matcher in entry.modelMatchers {
-            let resolved = ModelPricingRegistry.codexPricing(forModel: matcher)
-            expect(resolved.inputPerMTok == pricing.inputPerMTok
-                    && resolved.outputPerMTok == pricing.outputPerMTok,
-                   "codex matcher \(matcher) is shadowed by an earlier row with different rates")
+        // A dated change (#6) shares one matcher across rows with day windows:
+        // the ended row is reached by a lookup on a day inside its window, the
+        // open-ended row by the undated lookup. Either way the matcher must
+        // resolve to this row's rates, never an earlier shadowing row.
+        if entry.effectiveUntilDay == nil {
+            for matcher in entry.modelMatchers {
+                let resolved = ModelPricingRegistry.codexPricing(forModel: matcher)
+                expect(resolved.inputPerMTok == pricing.inputPerMTok
+                        && resolved.outputPerMTok == pricing.outputPerMTok,
+                       "codex matcher \(matcher) is shadowed by an earlier row with different rates")
+            }
+        }
+        if entry.effectiveFromDay != nil || entry.effectiveUntilDay != nil {
+            expect(entry.effectiveFromDay.map(isISODate) ?? true,
+                   "a dated row's first day is YYYY-MM-DD (\(entry.modelMatchers))")
+            expect(entry.effectiveUntilDay.map(isISODate) ?? true,
+                   "a dated row's end day is YYYY-MM-DD (\(entry.modelMatchers))")
+            guard let day = entry.effectiveFromDay ?? entry.effectiveUntilDay.flatMap(dayBefore) else {
+                expect(false, "dated codex row \(entry.modelMatchers) has no day inside its window")
+                continue
+            }
+            expect(entry.applies(onDay: day), "\(day) is inside the window of \(entry.modelMatchers)")
+            for matcher in entry.modelMatchers {
+                let resolved = ModelPricingRegistry.knownCodexPricing(forModel: matcher, onDay: day)
+                expect(resolved?.inputPerMTok == pricing.inputPerMTok
+                        && resolved?.outputPerMTok == pricing.outputPerMTok,
+                       "codex matcher \(matcher) on \(day) is shadowed by another row with different rates")
+            }
         }
     }
 
@@ -14359,10 +14392,13 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
     )
 
     // A silent drop must fail here, not merely move both derived sides together.
-    expect(ModelPricingRegistry.claudeEntries.count == 18, "claudeEntries holds eighteen published entries including Fable 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 20, "codexEntries holds twenty published entries including GPT-6.2 Sol and Astra")
-    expect(claudeRows.count == 24, "the Claude lane materializes 24 matcher rows (\(claudeRows.count))")
-    expect(codexRows.count == 24, "the Codex lane materializes 24 matcher rows (\(codexRows.count))")
+    // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
+    // and Daybreak Blue (Codex).
+    expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
+    expect(ModelPricingRegistry.codexEntries.count == 22,
+           "codexEntries holds twenty-two published entries including GPT-6.2 Sol and Astra and both dated GPT-5.6 Sol changes")
+    expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
+    expect(codexRows.count == 26, "the Codex lane materializes 26 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
         "the registry's own Claude fallback keeps its published matcher"
