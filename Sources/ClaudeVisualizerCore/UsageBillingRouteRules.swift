@@ -70,6 +70,16 @@ public enum UsageBillingRouteRules {
         "moonshotai": (.meteredAPI, "moonshot"),
         "openai": (.meteredAPI, "openai"),
         "openai-api": (.meteredAPI, "openai"),
+        // Issue #5: Google's own API. The Gemini Developer API (AI Studio
+        // keys) has a verified price list; Vertex AI prices were not checked,
+        // so its route has no lane and stays unpriced.
+        "google": (.meteredAPI, "google-ai-studio"),
+        "gemini": (.meteredAPI, "google-ai-studio"),
+        "google-gemini": (.meteredAPI, "google-ai-studio"),
+        "google-ai-studio": (.meteredAPI, "google-ai-studio"),
+        "vertex": (.meteredAPI, "google-vertex"),
+        "vertex-ai": (.meteredAPI, "google-vertex"),
+        "google-vertex": (.meteredAPI, "google-vertex"),
         // The rule's own ids, so a stored route id classifies to itself.
         "self-hosted": (.localSelfHosted, "self-hosted"),
     ]
@@ -88,6 +98,9 @@ public enum UsageBillingRouteRules {
         "nous-portal": "Nous Portal",
         "openrouter": "OpenRouter",
         "xai": "xAI API",
+        "google-ai-studio": "Google AI Studio API",
+        "google-vertex": "Google Vertex AI",
+        antigravityPlanProviderID: "Antigravity (Google plan)",
         "self-hosted": "Self-hosted",
         "unknown": "Unknown route",
     ]
@@ -160,6 +173,11 @@ public enum UsageBillingRouteRules {
         if matches("openrouter.ai") { return make(.meteredAPI, "openrouter") }
         if matches("x.ai") { return make(.meteredAPI, "xai") }
         if matches("openai.com") { return make(.meteredAPI, "openai") }
+        if matches("generativelanguage.googleapis.com") { return make(.meteredAPI, "google-ai-studio") }
+        if matches("aiplatform.googleapis.com") || host.hasSuffix("-aiplatform.googleapis.com") {
+            // Vertex AI, global or regional (`<region>-aiplatform...`).
+            return make(.meteredAPI, "google-vertex")
+        }
         if isPrivateHost(host) {
             // Explicit owner data may retain a private route identity.
             if let id = ownerMapping.routeID(for: providerID) { return make(.localSelfHosted, id) }
@@ -203,9 +221,17 @@ public enum UsageBillingRouteRules {
         case "kimi-code-plan-global", "moonshot": return "moonshot"
         case "deepseek": return "deepseek"
         case "xai": return "xai"
+        case "google-ai-studio": return "google"
         default: return nil
         }
     }
+
+    /// Issue #5: Antigravity signed in with a Google account or Gemini
+    /// Enterprise (T3 `oauth-personal`/`oauth-business`). Usage is covered by
+    /// the plan; its amount is only an API equivalent, priced by MODEL family
+    /// because Antigravity also serves Claude and GPT models. Never a
+    /// `providerRules` entry: a bare id proves no plan.
+    public static let antigravityPlanProviderID = "google-antigravity"
 
     /// The lane a model FAMILY is priced in. Used for local inference, where the
     /// route itself has no price: self-hosted GLM usage is priced at the GLM API price.
@@ -215,6 +241,7 @@ public enum UsageBillingRouteRules {
         if lowered.contains("glm") { return "zai" }
         if lowered.contains("deepseek") { return "deepseek" }
         if lowered.contains("kimi") { return "moonshot" }
+        if GeminiModelID.isGemini(lowered) { return "google" }
         if lowered.contains("gpt-") { return "openAI" }
         if lowered.contains("claude") || lowered.contains("opus") || lowered.contains("sonnet")
             || lowered.contains("fable") || lowered.contains("haiku") || lowered.contains("mythos") {
@@ -312,8 +339,16 @@ public enum UsageRouteMoney {
     /// The lane that prices `model` on `route`, or nil when no list price
     /// applies.
     public static func pricingLane(route: UsageBillingRoute, model: String) -> String? {
-        if route.billingClass == .localSelfHosted { return UsageBillingRouteRules.pricingLane(forModel: model) }
+        if route.billingClass == .localSelfHosted || pricesByModelFamily(route) {
+            return UsageBillingRouteRules.pricingLane(forModel: model)
+        }
         return route.pricingLane
+    }
+
+    /// A plan route that serves several vendors' models (Antigravity): only
+    /// a subscription equivalent, and never a lane's catch-all rate.
+    static func pricesByModelFamily(_ route: UsageBillingRoute) -> Bool {
+        route.billingClass == .subscriptionIncluded && route.providerID == UsageBillingRouteRules.antigravityPlanProviderID
     }
 
     /// A list-price estimate of `counts` for `model` on `route`, or nil when the
@@ -341,7 +376,7 @@ public enum UsageRouteMoney {
               let lane = pricingLane(route: route, model: model),
               let row = (snapshot.isBuildCurrentTable ? PricingProvenance.currentEntry(provider: lane, model: model) : snapshot.entry(provider: lane, model: model)) else { return nil }
         if lane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return nil }
-        if (lane == "openAI" || route.billingClass == .localSelfHosted),
+        if (lane == "openAI" || route.billingClass == .localSelfHosted || pricesByModelFamily(route)),
            row.entryID == PricingProvenance.fallbackEntryID(provider: lane) {
             return nil
         }

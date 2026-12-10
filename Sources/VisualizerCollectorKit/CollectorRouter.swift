@@ -382,6 +382,10 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
         if outcome.cliFailedFiles > 0 {
             notes.append("\(outcome.cliFailedFiles) transcript\(outcome.cliFailedFiles == 1 ? "" : "s") could not be read.")
         }
+        if outcome.antigravityUnreadableFiles > 0 {
+            let count = outcome.antigravityUnreadableFiles
+            notes.append("\(count) Antigravity conversation\(count == 1 ? " was" : "s were") not readable and \(count == 1 ? "is" : "are") tried again next round.")
+        }
         if outcome.hasBacklog { notes.append("Older transcripts are still being read.") }
         let published: String
         switch outcome.publication {
