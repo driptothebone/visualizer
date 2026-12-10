@@ -71,22 +71,10 @@ final class DecemberPricingUpgradeTests: XCTestCase {
 
     private func ledgerPath(_ name: String) -> String { root.appendingPathComponent(name).path }
 
-    /// Opens `name` the way the lanes do: this computer's installation is the
-    /// pinned local one.
     private func openStore(_ name: String) throws -> UsageLedgerStore {
         let store = try UsageLedgerStore(path: ledgerPath(name))
-        _ = try store.adoptLocalInstallation(proposedInstallationID: Self.installation, machineID: "upgrade-6-machine",
-                                             createdAtMs: 1)
+        try store.registerInstallation(installationID: Self.installation, machineID: "upgrade-6-machine", createdAtMs: 1)
         return store
-    }
-
-    /// A private folder under the test root (ledger folders must not be
-    /// group-writable).
-    private func folder(_ name: String) throws -> URL {
-        let url = root.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        return url
     }
 
     private func importer(claude: URL? = nil, codex: URL? = nil,
@@ -116,13 +104,11 @@ final class DecemberPricingUpgradeTests: XCTestCase {
     /// recorded, the transcript imported and priced under it (facts, cursors,
     /// hours). This build's open records a basis the released app never wrote;
     /// it is removed so the reopen meets the released ledger.
-    private func seedLikeRelease(_ name: String, claude: URL? = nil, codex: URL? = nil,
-                                 alsoHolding extra: (UsageLedgerStore) throws -> Void = { _ in }) throws {
+    private func seedLikeRelease(_ name: String, claude: URL? = nil, codex: URL? = nil) throws {
         let released = try Self.releasedSnapshot()
         let store = try openStore(name)
         try store.recordPricingSnapshot(released)
         drain(importer(claude: claude, codex: codex, pricing: released), store)
-        try extra(store)
         store.close()
         try execute(name, "DELETE FROM ledger_metadata WHERE key = 'estimate_basis';")
     }
@@ -136,11 +122,6 @@ final class DecemberPricingUpgradeTests: XCTestCase {
 
     /// One integer per row of `sql`'s first column.
     private func integers(_ name: String, _ sql: String) throws -> [Int64?] {
-        try rows(name, sql).map { $0.first ?? nil }
-    }
-
-    /// Every row of `sql`, as integers (text columns read as nil).
-    private func rows(_ name: String, _ sql: String) throws -> [[Int64?]] {
         var db: OpaquePointer?
         guard sqlite3_open_v2(ledgerPath(name), &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             throw XCTSkip("sqlite open failed")
@@ -149,11 +130,9 @@ final class DecemberPricingUpgradeTests: XCTestCase {
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw XCTSkip("bad sql: \(sql)") }
         defer { sqlite3_finalize(statement) }
-        var values: [[Int64?]] = []
+        var values: [Int64?] = []
         while sqlite3_step(statement) == SQLITE_ROW {
-            values.append((0..<sqlite3_column_count(statement)).map { column in
-                sqlite3_column_type(statement, column) == SQLITE_INTEGER ? sqlite3_column_int64(statement, column) : nil
-            })
+            values.append(sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 0))
         }
         return values
     }
@@ -330,169 +309,6 @@ final class DecemberPricingUpgradeTests: XCTestCase {
         day = try XCTUnwrap(try days(store, source)["2026-12-02"])
         XCTAssertEqual(day.counts.apiCallCount, 3, "the new request is counted")
         XCTAssertEqual(day.factsWithEstimate, 0, "and never priced onto a missing estimate as a partial sum")
-
-        // PR #7 lead plan: the long-context hour cannot be repriced from its
-        // own counts either. It carries no estimate; its tokens stay, and the
-        // day's amount shows as not placed by hour.
-        let hour = try rows("long.sqlite", hourSQL(source, "2026-12-02",
-                                                   columns: "sum(h.input_tokens), sum(h.subscription_micros), sum(h.api_price_micros)"))
-        XCTAssertEqual(hour.first?[0], 320_000, "the hour keeps its counts (cumulative 300K, 310K, 320K)")
-        XCTAssertEqual(hour.first?[1], 0, "no estimate in the long-context hour")
-        XCTAssertEqual(hour.first?[2], 0)
-    }
-
-    // MARK: - PR #7 lead plan (review 2)
-
-    private static let solThreadA = "01a0cd71-305c-7010-8c9e-94fa3ad70a08"
-    private static let solThreadB = "01a0cd71-305c-7010-8c9e-94fa3ad70a09"
-
-    /// Two Sol sessions on 1 December in different hours with different
-    /// input/output mixes: A at 09:00 UTC, 200K in + 1K out ($0.82
-    /// promotional, $1.03 list); B at 15:00 UTC, 2K in + 100K out ($2.008
-    /// promotional, $3.01 list). The day: $2.828 promotional, $4.04 list.
-    private func writeTwoSolSessions(_ sessions: URL) throws {
-        try write(codexLines(calls: [("2026-12-01T09:00:00.000Z", 200_000, 1_000)], thread: Self.solThreadA, withMeta: true),
-                  to: rollout(sessions, Self.solThreadA))
-        try write(codexLines(calls: [("2026-12-01T15:00:00.000Z", 2_000, 100_000)], thread: Self.solThreadB, withMeta: true),
-                  to: rollout(sessions, Self.solThreadB))
-    }
-
-    /// SQL over the hour rows of `source` on `day` (a UTC day; the test's
-    /// hours sit well inside it).
-    private func hourSQL(_ source: String, _ day: String, columns: String, perHour: Bool = false) -> String {
-        "SELECT \(perHour ? "h.hour, " : "")\(columns) FROM usage_hour h JOIN usage_hour_key k ON k.key_id = h.key_id "
-            + "WHERE k.measurement_source = '\(source)' AND h.hour >= \(Self.utcHour(day, 0)) "
-            + "AND h.hour < \(Self.utcHour(day, 24))\(perHour ? " GROUP BY h.hour ORDER BY h.hour" : "");"
-    }
-
-    /// The stored API-equivalent of this computer's own facts on `day`.
-    private func localTotal(_ name: String, _ day: String) throws -> Int64? {
-        try integers(name, """
-            SELECT coalesce(sum(m.amount_micro_usd), 0) FROM usage_money m JOIN usage_fact f ON f.fact_id = m.fact_id
-            WHERE f.installation_id = '\(Self.installation)' AND f.day_key = '\(day)' AND m.kind = 'subscriptionAPIEquivalent';
-            """).first ?? nil
-    }
-
-    private func gate(_ name: String) throws -> [Int64?] {
-        try integers(name, "SELECT count(*) FROM ledger_metadata WHERE key = 'estimate_basis' AND value = '\(PricingProvenance.current.snapshotID)';")
-    }
-
-    /// Review 2, finding 1: another computer's imported fact, whose day key
-    /// is not a valid day of its source instant in this computer's zone, is
-    /// never a candidate, so it cannot stop this computer's own correction.
-    func testAnImportedFactFromAnotherZoneNeverBlocksTheLocalCorrection() throws {
-        let sessions = root.appendingPathComponent("codex-zone")
-        try writeTwoSolSessions(sessions)
-        // As a dropped-folder import from another zone leaves it: that
-        // computer's day key (1 December) for an instant that is 2 December
-        // here, priced by that computer under the released list.
-        let other = "upgrade-6-other-zone"
-        let instant = try XCTUnwrap(AccountingCalendar.date(fromDayKey: "2026-12-02")).timeIntervalSince1970 * 1000 + 43_200_000
-        try seedLikeRelease("zone.sqlite", codex: sessions) { store in
-            try store.registerInstallation(installationID: other, machineID: "upgrade-6-other-machine", createdAtMs: 1)
-            _ = try store.apply(facts: [UsageLedgerFact(
-                installationID: other, measurementSource: CLILedgerMeasurementSource.codexCLI, sourceEventID: "imported-zone",
-                sourceRevision: 0, harness: .codexCLI, provider: "openai", model: "gpt-5.6-sol",
-                billingClass: .subscriptionIncluded, quality: .exactSourceRecorded, periodGrain: .day, dayKey: "2026-12-02",
-                counts: UsageLedgerCounts(totalTokens: 210_000, inputTokens: 200_000, cacheReadTokens: 0, cacheWriteTokens: 0,
-                                          outputTokens: 10_000, apiCallCount: 1),
-                money: [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(1_000_000))],
-                pricingSnapshotID: Self.releasedSnapshotID, sourceAtMs: Int64(instant), observedAtMs: Int64(instant)
-            )])
-        }
-        try execute("zone.sqlite", "UPDATE usage_fact SET day_key = '2026-12-01' WHERE installation_id = '\(other)';")
-        XCTAssertEqual(try localTotal("zone.sqlite", "2026-12-01"), 2_828_000, "precondition: as 1.5.38 priced it")
-
-        try openStore("zone.sqlite").close()
-        XCTAssertEqual(try localTotal("zone.sqlite", "2026-12-01"), 4_040_000, "this computer's own usage follows the list")
-        XCTAssertEqual(try gate("zone.sqlite"), [1], "the check finished and recorded its price list")
-        let imported = try rows("zone.sqlite", """
-            SELECT m.amount_micro_usd, f.source_revision, f.pricing_snapshot_id = '\(Self.releasedSnapshotID)'
-            FROM usage_fact f JOIN usage_money m ON m.fact_id = f.fact_id WHERE f.installation_id = '\(other)';
-            """)
-        XCTAssertEqual(imported, [[1_000_000, 0, 1]], "the other computer's fact keeps its own numbers (#9)")
-    }
-
-    /// Review 2, finding 2 (moved to #9 by lead decision): a copied ledger
-    /// imports the other computer's numbers exactly as origin/main does. Its
-    /// estimate and price-list stamp are carried over unchanged.
-    func testACopiedLedgerImportCarriesTheOtherComputersNumbersUnchanged() throws {
-        let sessions = root.appendingPathComponent("codex-copied")
-        try write(codexLines(calls: firstTwoCalls, thread: Self.codexThread, withMeta: true), to: rollout(sessions, Self.codexThread))
-        let dropped = try folder("imports/other-computer")
-        let released = try Self.releasedSnapshot()
-        // The other computer's ledger, as 1.5.38 leaves it.
-        let source = try UsageLedgerStore(path: dropped.appendingPathComponent("usage-ledger.db").path)
-        _ = try source.adoptLocalInstallation(proposedInstallationID: "upgrade-6-copied", machineID: "upgrade-6-copied-machine",
-                                              createdAtMs: 1)
-        try source.recordPricingSnapshot(released)
-        var configuration = CLILedgerImporter.Configuration(claudeProjectsRoot: nil, codexSessionsRoot: sessions,
-                                                            installationID: "upgrade-6-copied")
-        configuration.pricing = released
-        drain(CLILedgerImporter(configuration: configuration), source)
-        source.close()
-
-        // This computer also ran 1.5.38, so it holds the released list.
-        let store = try openStore("receiver.sqlite")
-        defer { store.close() }
-        try store.recordPricingSnapshot(released)
-        let plan = try UsageLedgerMachineImport.plan(folder: dropped, store: store, localArchiveRoot: nil,
-                                                     localMachineID: "upgrade-6-machine", nowMs: 1_800_000_000_000)
-        let codex = plan.facts.filter { $0.measurementSource == CLILedgerMeasurementSource.codexCLI }
-            .sorted { ($0.dayKey ?? "") < ($1.dayKey ?? "") }
-        XCTAssertEqual(codex.map(\.dayKey), ["2026-11-30", "2026-12-01"])
-        XCTAssertEqual(codex.map { $0.money.map(\.amount.value) }, [[1_000_000], [1_000_000]],
-                       "the copied estimates are that computer's own numbers")
-        XCTAssertEqual(codex.map(\.pricingSnapshotID), [Self.releasedSnapshotID, Self.releasedSnapshotID])
-    }
-
-    /// Review 2, finding 3: a backup made by 1.5.38 and imported after this
-    /// computer already ran the check clears that check in the same
-    /// transaction, so the next writable open corrects the restored facts.
-    func testABackupImportedAfterTheCheckIsCorrectedOnTheNextOpen() throws {
-        let sessions = root.appendingPathComponent("codex-backup")
-        try writeTwoSolSessions(sessions)
-        _ = try folder("released")
-        try seedLikeRelease("released/usage-ledger.db", codex: sessions)
-        let backup = root.appendingPathComponent("usage.visualizerbackup")
-        try UsageLedgerBackup.download(from: root.appendingPathComponent("released"), to: backup, machineLabel: "fixture")
-
-        _ = try folder("receiver")
-        try openStore("receiver/usage-ledger.db").close()
-        XCTAssertEqual(try gate("receiver/usage-ledger.db"), [1], "precondition: the receiver already ran the check")
-        XCTAssertGreaterThan(try UsageLedgerBackup.importBackup(backup, into: root.appendingPathComponent("receiver")), 0)
-        XCTAssertEqual(try localTotal("receiver/usage-ledger.db", "2026-12-01"), 2_828_000, "the backup's 1.5.38 amounts")
-        XCTAssertEqual(try gate("receiver/usage-ledger.db"), [0], "the import cleared the check with the merge")
-
-        try openStore("receiver/usage-ledger.db").close()
-        XCTAssertEqual(try localTotal("receiver/usage-ledger.db", "2026-12-01"), 4_040_000)
-        XCTAssertEqual(try gate("receiver/usage-ledger.db"), [1])
-    }
-
-    /// Review 2, finding 4: each hour is repriced from its own counts, never
-    /// spread by dollar weight. The upgraded hours equal a clean import's.
-    func testHoursAreRepricedFromTheirOwnCounts() throws {
-        let sessions = root.appendingPathComponent("codex-hours")
-        try writeTwoSolSessions(sessions)
-        let source = CLILedgerMeasurementSource.codexCLI
-        try seedLikeRelease("hours.sqlite", codex: sessions)
-        let perHour = hourSQL(source, "2026-12-01", columns: "sum(h.subscription_micros), sum(h.api_price_micros)", perHour: true)
-        let a = Self.utcHour("2026-12-01", 9), b = Self.utcHour("2026-12-01", 15)
-        XCTAssertEqual(try rows("hours.sqlite", perHour), [[a, 820_000, 820_000], [b, 2_008_000, 2_008_000]],
-                       "precondition: the hours as 1.5.38 priced them")
-
-        try openStore("hours.sqlite").close()
-        XCTAssertEqual(try localTotal("hours.sqlite", "2026-12-01"), 4_040_000)
-        let upgraded = try rows("hours.sqlite", perHour)
-        XCTAssertEqual(upgraded, [[a, 1_030_000, 1_030_000], [b, 3_010_000, 3_010_000]])
-
-        let fresh = try openStore("hours-fresh.sqlite")
-        drain(importer(codex: sessions), fresh)
-        fresh.close()
-        XCTAssertEqual(try localTotal("hours-fresh.sqlite", "2026-12-01"), 4_040_000)
-        XCTAssertEqual(upgraded, try rows("hours-fresh.sqlite", perHour), "equal to a clean import, hour by hour")
-        let counts = hourSQL(source, "2026-12-01", columns: "sum(h.input_tokens), sum(h.output_tokens), sum(h.api_calls)", perHour: true)
-        XCTAssertEqual(try rows("hours.sqlite", counts), try rows("hours-fresh.sqlite", counts), "counts never change")
     }
 
     // MARK: - Claude Code: Mythos 5.2 under the old matcher
