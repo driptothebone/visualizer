@@ -21,7 +21,8 @@ final class UsageLedgerEstimateBasisTests: XCTestCase {
 
     private func openStore() throws -> UsageLedgerStore {
         let store = try UsageLedgerStore(path: root.appendingPathComponent("ledger.sqlite").path)
-        try store.registerInstallation(installationID: Self.installation, machineID: "estimate-basis-machine", createdAtMs: 1)
+        _ = try store.adoptLocalInstallation(proposedInstallationID: Self.installation, machineID: "estimate-basis-machine",
+                                             createdAtMs: 1)
         return store
     }
 
@@ -110,22 +111,48 @@ final class UsageLedgerEstimateBasisTests: XCTestCase {
         XCTAssertTrue(try store.reconcileStoredEstimates().skipped, "a second pass does nothing")
     }
 
-    func testACopiedLedgerFollowsTheCurrentListToo() throws {
+    /// PR #7 lead plan: only this installation's facts are candidates, and a
+    /// local fact that cannot be rewritten is left as stored and counted; it
+    /// never aborts the round, and the gate is still written.
+    func testOnlyLocalFactsAreCheckedAndOneFactNeverAbortsTheRound() throws {
         let released = try DecemberPricingUpgradeTests.releasedSnapshot()
-        let store = try openStore()
-        defer { store.close() }
+        let path = root.appendingPathComponent("ledger.sqlite").path
+        var store = try openStore()
         try store.recordPricingSnapshot(released)
-        var summary = UsageLedgerMachineImport.Summary()
-        let copied = UsageLedgerMachineImport.copiedLedgerFacts(
-            [try claudeFact(model: "claude-mythos-5-2", amount: 1_500_000, snapshot: released.snapshotID),
-             try claudeFact(model: "claude-mythos-5-2", amount: 1_500_000, snapshot: nil, event: "day-2")],
-            installationID: "other-mac", archivedWeeks: [], localSessions: [:],
-            knownSnapshots: try store.pricingSnapshotIDs(),
-            estimates: UsageLedgerEstimateBasis.Resolver(store: store), summary: &summary
-        )
-        XCTAssertEqual(copied.count, 2)
-        let amounts = copied.map { $0.money.first?.amount.value }.sorted { ($0 ?? 0) < ($1 ?? 0) }
-        XCTAssertEqual(amounts, [1_200_000, 1_500_000], "the app's own estimate follows; the unstamped amount stays")
+        try store.registerInstallation(installationID: "another-installation", machineID: "another-machine", createdAtMs: 1)
+        var foreign = try claudeFact(model: "claude-mythos-5-2", amount: 1_500_000, snapshot: released.snapshotID, event: "foreign")
+        foreign.installationID = "another-installation"
+        _ = try store.apply(facts: [
+            try claudeFact(model: "claude-mythos-5-2", amount: 1_500_000, snapshot: released.snapshotID, event: "mythos"),
+            try claudeFact(model: "claude-mythos-5-2", amount: 1_500_000, snapshot: released.snapshotID, event: "broken"),
+            foreign,
+        ])
+        store.close()
+        // The local "broken" fact's day key no longer matches its instant, so
+        // its rewrite cannot validate.
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, """
+            UPDATE usage_fact SET day_key = '2026-12-04' WHERE source_event_id = 'broken';
+            DELETE FROM ledger_metadata WHERE key = 'estimate_basis';
+            """, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+
+        store = try openStore()
+        defer { store.close() }
+        let result = try XCTUnwrap(store.estimateReconciliation)
+        XCTAssertEqual(result.checked, 2, "the other installation's fact is never read")
+        XCTAssertEqual(result.repriced, 1)
+        XCTAssertEqual(result.unresolved, 1, "the broken fact is counted, not swallowed")
+        XCTAssertFalse(result.failed)
+        XCTAssertEqual(try store.metadataValue(forKey: UsageLedgerEstimateBasis.metadataKey), PricingProvenance.current.snapshotID)
+        func amount(_ installation: String, _ event: String) throws -> Int64? {
+            try store.factState(installationID: installation, measurementSource: CLILedgerMeasurementSource.claudeCode,
+                                sourceEventID: event, grain: .day)?.money.first?.amount.value
+        }
+        XCTAssertEqual(try amount(Self.installation, "mythos"), 1_200_000)
+        XCTAssertEqual(try amount(Self.installation, "broken"), 1_500_000, "left exactly as stored")
+        XCTAssertEqual(try amount("another-installation", "foreign"), 1_500_000, "another computer's numbers (#9)")
     }
 
     func testTheDroppedFolderStampFollowsThePriceList() throws {

@@ -13,9 +13,11 @@ import SQLite3
 /// reached a day that was already stored (GPT-5.6 Sol after its promotion,
 /// `claude-mythos-5-2` after it got its own row).
 ///
-/// On the first writable open under a new price list, each stored estimate
-/// whose snapshot is not the current one is checked for its
-/// (snapshot, pricing lane, model, day):
+/// On the first writable open under a new price list, each estimate that this
+/// installation's own lanes stored under another snapshot is checked for its
+/// (snapshot, pricing lane, model, day). Another installation's facts (copied
+/// ledgers, the live link, another computer's backup) are never touched; they
+/// keep that computer's numbers (issue #9).
 ///
 /// - The row it was priced under is rebuilt from that snapshot's persisted
 ///   rows and compared with the current row on every priced field. Equal: the
@@ -34,7 +36,9 @@ import SQLite3
 /// Source-reported money (no snapshot id) is never touched, including zero.
 /// Counts and cursors never change; a rewrite is a normal fact replacement at
 /// revision + 1, so digests, rollups and peer publication follow as for any
-/// ingest, and the hourly table keeps adding up to the day facts.
+/// ingest. Each hour row of a corrected key and day is repriced on its own
+/// counts by the same verify-or-drop; whatever the day and its hours then
+/// differ by is shown as not placed by hour.
 public enum UsageLedgerEstimateBasis {
     /// The snapshot id the stored estimates were last reconciled against.
     static let metadataKey = "estimate_basis"
@@ -235,6 +239,24 @@ public enum UsageLedgerEstimateBasis {
             return copy
         }
 
+        /// PR #7 lead plan: one hour row of a corrected (key, day), repriced on
+        /// its OWN counts, never apportioned. Its stored estimate must
+        /// reproduce under the old row (`oldSnapshots` holds exactly the one
+        /// list its day facts were priced under); then it is the current-row
+        /// amount. An hour already at the current amount keeps it. Anything
+        /// else is unknown: 0, so it shows as not placed by hour.
+        func hourEstimate(_ formula: Formula, _ hour: Stored, oldSnapshots: Set<String>, tolerance: Int64) -> Int64 {
+            guard let amount = hour.estimate else { return 0 }
+            let fresh = freshEstimate(formula, hour) ?? 0
+            if oldSnapshots.count == 1, let snapshotID = oldSnapshots.first,
+               let lane = Self.pricingLane(formula, hour),
+               let old = snapshot(snapshotID)?.entry(provider: lane, model: hour.model, on: hour.date),
+               let replayed = Self.estimate(formula, hour, row: old), abs(replayed - amount) <= tolerance {
+                return fresh
+            }
+            return abs(fresh - amount) <= tolerance ? amount : 0
+        }
+
         /// The stored part a transcript lane's next read adds onto, under the
         /// current list: nil when it is unknown (the day stays without an
         /// estimate). A stored fact with no estimate counts as zero only when
@@ -311,13 +333,29 @@ extension UsageLedgerStore {
         var checked = 0
         var repriced = 0
         var dropped = 0
+        /// Local facts (or one key's hours on one day) that could not be
+        /// resolved: an unreadable row, or a rewrite that failed. Left exactly
+        /// as stored and counted here; never a failed round.
+        var unresolved = 0
+        /// Hour rows repriced on their own counts, and hour rows whose
+        /// estimate became unknown (no longer placed by hour).
+        var hoursRepriced = 0
+        var hoursUnplaced = 0
         var skipped = false
+        /// The pass could not run at all (the open still succeeds, and the
+        /// next writable open tries again).
+        var failed = false
     }
 
-    /// Corrects the app's own stored estimates for a price-list change, once
-    /// per price list (`UsageLedgerEstimateBasis`). Everything, including the
-    /// gate, commits in ONE transaction: a crash leaves all or nothing, and the
-    /// next writable open retries. A read-only store never gets here.
+    /// Corrects THIS installation's own stored estimates for a price-list
+    /// change, once per price list (`UsageLedgerEstimateBasis`). Only facts
+    /// written by the local installation's lanes are candidates. Another
+    /// installation's facts (a copied ledger, the live link, another
+    /// computer's backup) are never read here: they keep that computer's
+    /// numbers, like a live peer's (issue #9). One fact never aborts the
+    /// round: each is corrected in its own savepoint, and one that cannot be
+    /// is left as stored and counted. Everything, including the gate, commits
+    /// in ONE transaction. A read-only store never gets here.
     @discardableResult
     func reconcileStoredEstimates(
         current: UsageLedgerPricingSnapshot = PricingProvenance.current
@@ -330,29 +368,62 @@ extension UsageLedgerStore {
         }
         let resolver = UsageLedgerEstimateBasis.Resolver(store: self, current: current)
         try inTransaction {
-            var after: Int64 = 0
-            while true {
-                let page = try estimateCandidates(excluding: current.snapshotID, after: after, limit: 2_000)
-                guard let last = page.last else { break }
-                after = last.factID
-                for candidate in page {
-                    result.checked += 1
-                    var fact = candidate.fact
-                    guard !resolver.isSettled(UsageLedgerEstimateBasis.Stored(fact: fact)) else { continue }
-                    fact.money = try money(factID: candidate.factID)
-                    let corrected = resolver.corrected(fact)
-                    guard corrected != fact else { continue }
-                    var replacement = corrected
-                    replacement.sourceRevision = fact.sourceRevision + 1
-                    try replacement.validate()
-                    let outcome = try applyFactsInOpenTransaction([replacement])
-                    guard outcome == [.replaced] else {
-                        throw UsageLedgerError.invalidArgument("stored estimate could not be replaced")
+            var days: [String: EstimateHourDay] = [:]
+            if let local = try metadataValue(forKey: Self.localInstallationKey) {
+                var after: Int64 = 0
+                while true {
+                    let page = try estimateCandidates(installationID: local, excluding: current.snapshotID,
+                                                      after: after, limit: 2_000)
+                    guard let last = page.last else { break }
+                    after = last.factID
+                    for candidate in page {
+                        result.checked += 1
+                        guard let fact = candidate.fact else {
+                            result.unresolved += 1
+                            continue
+                        }
+                        guard !resolver.isSettled(UsageLedgerEstimateBasis.Stored(fact: fact)),
+                              let formula = UsageLedgerEstimateBasis.formula(measurementSource: fact.measurementSource)
+                        else { continue }
+                        let outcome: EstimateOutcome
+                        do {
+                            outcome = try inTransaction {
+                                try correctEstimate(fact, factID: candidate.factID, resolver: resolver)
+                            }
+                        } catch {
+                            outcome = .unresolved
+                        }
+                        switch outcome {
+                        case .kept: break
+                        case .repriced: result.repriced += 1
+                        case .dropped: result.dropped += 1
+                        case .unresolved: result.unresolved += 1
+                        }
+                        guard fact.periodGrain == .day, let day = fact.dayKey,
+                              UsageLedgerHourly.measurementSources.contains(fact.measurementSource) else { continue }
+                        let key = [fact.measurementSource, fact.harness.rawValue, fact.provider, fact.model,
+                                   fact.billingClass.rawValue, day].joined(separator: "\u{1f}")
+                        var entry = days[key] ?? EstimateHourDay(fact: fact, day: day, formula: formula)
+                        // An unresolved fact leaves the old list unproven for
+                        // these hours: they keep only an amount that is
+                        // already current.
+                        entry.snapshots.insert(outcome == .unresolved ? "" : (fact.pricingSnapshotID ?? ""))
+                        entry.tolerance += UsageLedgerEstimateBasis.tolerance(formula, fact.counts) + 1
+                        entry.changed = entry.changed || outcome != .kept
+                        days[key] = entry
                     }
-                    let growth = UsageLedgerHourly.Figures(counts: nil, money: replacement.money, billing: fact.billingClass)
-                        - UsageLedgerHourly.Figures(counts: nil, money: fact.money, billing: fact.billingClass)
-                    try moveHourMoney(of: replacement, by: growth)
-                    if replacement.pricingSnapshotID == nil { result.dropped += 1 } else { result.repriced += 1 }
+                }
+            }
+            if !days.isEmpty, try hourlyTablesExist() {
+                for key in days.keys.sorted() {
+                    guard let entry = days[key], entry.changed else { continue }
+                    do {
+                        let hours = try inTransaction { try repriceHours(entry, resolver: resolver) }
+                        result.hoursRepriced += hours.repriced
+                        result.hoursUnplaced += hours.unplaced
+                    } catch {
+                        result.unresolved += 1
+                    }
                 }
             }
             try withStatement("INSERT OR REPLACE INTO ledger_metadata (key, value) VALUES (?, ?);") { statement in
@@ -364,27 +435,58 @@ extension UsageLedgerStore {
         return result
     }
 
-    /// One page of facts carrying another price list's estimate, money not
-    /// yet read.
-    private func estimateCandidates(excluding snapshotID: String, after: Int64, limit: Int)
-        throws -> [(factID: Int64, fact: UsageLedgerFact)] {
+    private enum EstimateOutcome: Equatable {
+        case kept, repriced, dropped, unresolved
+    }
+
+    /// One (hour key, day) whose day facts were checked; its hours follow.
+    private struct EstimateHourDay {
+        let fact: UsageLedgerFact
+        let day: String
+        let formula: UsageLedgerEstimateBasis.Formula
+        var snapshots: Set<String> = []
+        /// The rounding the facts' reads and ticks may leave in any hour.
+        var tolerance: Int64 = 0
+        var changed = false
+    }
+
+    /// One local fact's verify-or-drop, inside the caller's savepoint.
+    private func correctEstimate(_ stored: UsageLedgerFact, factID: Int64,
+                                 resolver: UsageLedgerEstimateBasis.Resolver) throws -> EstimateOutcome {
+        var fact = stored
+        fact.money = try money(factID: factID)
+        let corrected = resolver.corrected(fact)
+        guard corrected != fact else { return .kept }
+        var replacement = corrected
+        replacement.sourceRevision = fact.sourceRevision + 1
+        try replacement.validate()
+        guard try applyFactsInOpenTransaction([replacement]) == [.replaced] else {
+            throw UsageLedgerError.invalidArgument("stored estimate could not be replaced")
+        }
+        return replacement.pricingSnapshotID == nil ? .dropped : .repriced
+    }
+
+    /// One page of the local installation's facts carrying another price
+    /// list's estimate, money not yet read. A row this build cannot read back
+    /// exactly is nil (left alone, counted), but still pages past.
+    private func estimateCandidates(installationID: String, excluding snapshotID: String, after: Int64, limit: Int)
+        throws -> [(factID: Int64, fact: UsageLedgerFact?)] {
         try withStatement(
             "SELECT fact_id, installation_id, measurement_source, source_event_id, source_revision, period_grain, "
                 + "day_key, week_key, harness, profile_id, project_id, parent_session_id, child_session_id, provider, "
                 + "model, billing_class, quality, total_tokens, input_tokens, cache_read_tokens, cache_write_tokens, "
                 + "output_tokens, reasoning_tokens, api_call_count, tool_call_count, active_milliseconds, "
                 + "source_at_ms, observed_at_ms, pricing_snapshot_id FROM usage_fact "
-                + "WHERE pricing_snapshot_id IS NOT NULL AND pricing_snapshot_id <> ? AND fact_id > ? "
-                + "ORDER BY fact_id LIMIT ?;"
-        ) { statement -> [(factID: Int64, fact: UsageLedgerFact)] in
-            try self.bind(statement, 1, snapshotID)
-            try self.bindInt64(statement, 2, after)
-            try self.bindInt64(statement, 3, Int64(limit))
-            var page: [(factID: Int64, fact: UsageLedgerFact)] = []
+                + "WHERE installation_id = ? AND pricing_snapshot_id IS NOT NULL AND pricing_snapshot_id <> ? "
+                + "AND fact_id > ? ORDER BY fact_id LIMIT ?;"
+        ) { statement -> [(factID: Int64, fact: UsageLedgerFact?)] in
+            try self.bind(statement, 1, installationID)
+            try self.bind(statement, 2, snapshotID)
+            try self.bindInt64(statement, 3, after)
+            try self.bindInt64(statement, 4, Int64(limit))
+            var page: [(factID: Int64, fact: UsageLedgerFact?)] = []
             while try self.stepRow(statement) {
                 guard let factID = self.columnInt64(statement, 0) else { continue }
-                // A row this build cannot read back exactly is left alone, but
-                // still pages past.
                 guard let installation = self.columnText(statement, 1),
                       let source = self.columnText(statement, 2),
                       let eventID = self.columnText(statement, 3),
@@ -397,7 +499,7 @@ extension UsageLedgerStore {
                       let quality = self.columnText(statement, 16).flatMap(MeasurementQuality.init(rawValue:)),
                       let sourceAt = self.columnInt64(statement, 26),
                       let observedAt = self.columnInt64(statement, 27) else {
-                    page.append((factID, Self.unreadableCandidate))
+                    page.append((factID, nil))
                     continue
                 }
                 page.append((factID, UsageLedgerFact(
@@ -438,13 +540,6 @@ extension UsageLedgerStore {
         }
     }
 
-    /// A placeholder that is always settled (no snapshot id): never rewritten.
-    private static let unreadableCandidate = UsageLedgerFact(
-        installationID: "-", measurementSource: "-", sourceEventID: "-", sourceRevision: 0, harness: .claudeCode,
-        provider: "-", model: "-", billingClass: .unknown, quality: .lowerBound, periodGrain: .day, dayKey: nil,
-        counts: UsageLedgerCounts(), money: [], pricingSnapshotID: nil, sourceAtMs: 0, observedAtMs: 0
-    )
-
     private func money(factID: Int64) throws -> [UsageLedgerMoneyAmount] {
         try withStatement("SELECT kind, amount_micro_usd FROM usage_money WHERE fact_id = ? ORDER BY kind;") { statement in
             try self.bindInt64(statement, 1, factID)
@@ -458,47 +553,82 @@ extension UsageLedgerStore {
         }
     }
 
-    /// Moves a day fact's money change into the hours of that day its key
-    /// already holds, weighted by their stored money (else their tokens), so
-    /// the hours keep adding up to the day facts. A day with no hour rows for
-    /// the key (before hours were recorded, or a lane without hours) gets none.
-    private func moveHourMoney(of fact: UsageLedgerFact, by growth: UsageLedgerHourly.Figures) throws {
-        guard !growth.isZero, UsageLedgerHourly.measurementSources.contains(fact.measurementSource),
-              fact.periodGrain == .day, let day = fact.dayKey,
-              let start = AccountingCalendar.date(fromDayKey: day),
-              let nextDay = AccountingCalendar.dayKey(day, shiftedByDays: 1),
-              let end = AccountingCalendar.date(fromDayKey: nextDay),
-              try hourlyTablesExist() else { return }
-        let firstHour = UsageLedgerHourly.utcHour(ms: Int64((start.timeIntervalSince1970 * 1000).rounded()))
-        let lastHour = UsageLedgerHourly.utcHour(ms: Int64((end.timeIntervalSince1970 * 1000).rounded()) - 1)
-        let hours = try withStatement(
-            "SELECT h.hour, h.api_price_micros, h.total_tokens FROM usage_hour h JOIN usage_hour_key k "
-                + "ON k.key_id = h.key_id WHERE k.installation_id = ? AND k.measurement_source = ? AND k.harness = ? "
-                + "AND k.provider = ? AND k.model = ? AND k.billing_class = ? AND h.hour BETWEEN ? AND ? ORDER BY h.hour;"
-        ) { statement -> [(hour: Int64, money: Int64, tokens: Int64)] in
+    /// The hour rows of `entry`'s key on its day, each repriced on its OWN
+    /// counts (`Resolver.hourEstimate`); never apportioned by weight. Only the
+    /// estimate and the figures derived from it change. An hour that holds
+    /// other money for the key, or that straddles the accounting day (a
+    /// half-hour zone), cannot be repriced from its counts alone: its money
+    /// is unplaced (0). Counts never change. Whatever the corrected day facts
+    /// and their hours differ by shows as "Hour not recorded".
+    private func repriceHours(_ entry: EstimateHourDay, resolver: UsageLedgerEstimateBasis.Resolver)
+        throws -> (repriced: Int, unplaced: Int) {
+        let fact = entry.fact
+        guard let start = AccountingCalendar.date(fromDayKey: entry.day),
+              let nextDay = AccountingCalendar.dayKey(entry.day, shiftedByDays: 1),
+              let end = AccountingCalendar.date(fromDayKey: nextDay) else { return (0, 0) }
+        let startMs = Int64((start.timeIntervalSince1970 * 1000).rounded())
+        let endMs = Int64((end.timeIntervalSince1970 * 1000).rounded())
+        typealias HourRow = (hour: Int64, keyID: Int64, figures: UsageLedgerHourly.Figures)
+        let rows = try withStatement(
+            "SELECT h.hour, h.key_id, h.total_tokens, h.input_tokens, h.cache_read_tokens, h.cache_write_tokens, "
+                + "h.output_tokens, h.api_calls, h.actual_micros, h.estimated_micros, h.subscription_micros, "
+                + "h.reported_micros, h.api_price_micros, h.pay_per_use_micros, h.pay_per_use_estimated_micros "
+                + "FROM usage_hour h JOIN usage_hour_key k ON k.key_id = h.key_id WHERE k.installation_id = ? "
+                + "AND k.measurement_source = ? AND k.harness = ? AND k.provider = ? AND k.model = ? "
+                + "AND k.billing_class = ? AND h.hour BETWEEN ? AND ? ORDER BY h.hour;"
+        ) { statement -> [HourRow] in
             try self.bindAll(statement, [
                 .text(fact.installationID), .text(fact.measurementSource), .text(fact.harness.rawValue),
                 .text(fact.provider), .text(fact.model), .text(fact.billingClass.rawValue),
-                .int64(firstHour), .int64(lastHour),
+                .int64(UsageLedgerHourly.utcHour(ms: startMs)), .int64(UsageLedgerHourly.utcHour(ms: endMs - 1)),
             ])
-            var rows: [(hour: Int64, money: Int64, tokens: Int64)] = []
+            var rows: [HourRow] = []
             while try self.stepRow(statement) {
-                guard let hour = self.columnInt64(statement, 0) else { continue }
-                rows.append((hour, self.columnInt64(statement, 1) ?? 0, self.columnInt64(statement, 2) ?? 0))
+                guard let hour = self.columnInt64(statement, 0), let keyID = self.columnInt64(statement, 1) else { continue }
+                let columns = (2..<15).map { self.columnInt64(statement, Int32($0)) ?? 0 }
+                rows.append((hour, keyID, UsageLedgerHourly.Figures(columns: columns)))
             }
             return rows
         }
-        guard !hours.isEmpty else { return }
-        let weights = hours.contains { $0.money > 0 } ? hours.map(\.money) : hours.map(\.tokens)
-        var columns = Array(repeating: [Int64](), count: hours.count)
-        for total in growth.columns {
-            let parts = UsageLedgerHourly.apportion(total, weights: weights)
-            for index in hours.indices { columns[index].append(parts[index]) }
+        let kind = UsageRouteMoney.estimateKind(billingClass: fact.billingClass)
+        func moneyFigures(_ amount: Int64) throws -> UsageLedgerHourly.Figures {
+            guard amount > 0 else { return UsageLedgerHourly.Figures() }
+            return UsageLedgerHourly.Figures(counts: nil, money: [UsageLedgerMoneyAmount(kind: kind, amount: try MicroUSD(amount))],
+                                             billing: fact.billingClass)
         }
-        for (index, hour) in hours.enumerated() {
-            let figures = UsageLedgerHourly.Figures(columns: columns[index])
-            guard !figures.isZero else { continue }
-            try addHourInOpenTransaction(fact, utcHour: hour.hour, figures: figures)
+        var counted = (repriced: 0, unplaced: 0)
+        for row in rows {
+            let figures = row.figures
+            let amount = kind == .subscriptionAPIEquivalent ? figures.subscription : figures.estimated
+            guard amount > 0 else { continue }
+            let own = try moneyFigures(amount)
+            let pure = Array(own.columns[6...]) == Array(figures.columns[6...])
+            let inside = row.hour * 3_600_000 >= startMs && (row.hour + 1) * 3_600_000 <= endMs
+            var fresh: Int64 = 0
+            if pure, inside {
+                let counts = UsageLedgerCounts(totalTokens: figures.tokens, inputTokens: figures.input,
+                                               cacheReadTokens: figures.cacheRead, cacheWriteTokens: figures.cacheWrite,
+                                               outputTokens: figures.output, apiCallCount: figures.calls)
+                let hour = UsageLedgerEstimateBasis.Stored(
+                    measurementSource: fact.measurementSource, provider: fact.provider, model: fact.model,
+                    billingClass: fact.billingClass, date: .day(entry.day), counts: counts,
+                    money: [UsageLedgerMoneyAmount(kind: kind, amount: try MicroUSD(amount))], pricingSnapshotID: nil
+                )
+                fresh = resolver.hourEstimate(entry.formula, hour, oldSnapshots: entry.snapshots,
+                                              tolerance: entry.tolerance)
+            }
+            guard fresh != amount else { continue }
+            let money: [UsageLedgerBinding] = try moneyFigures(fresh).columns[6...].map { .int64($0) }
+            try withStatement(
+                "UPDATE usage_hour SET actual_micros = ?, estimated_micros = ?, subscription_micros = ?, "
+                    + "reported_micros = ?, api_price_micros = ?, pay_per_use_micros = ?, "
+                    + "pay_per_use_estimated_micros = ? WHERE hour = ? AND key_id = ?;"
+            ) { statement in
+                try self.bindAll(statement, money + [.int64(row.hour), .int64(row.keyID)])
+                try self.stepToCompletion(statement)
+            }
+            if fresh > 0 { counted.repriced += 1 } else { counted.unplaced += 1 }
         }
+        return counted
     }
 }

@@ -169,6 +169,10 @@ public enum UsageLedgerBackup {
             FROM incoming.ledger_metadata WHERE key='local_installation_id'
             AND value != COALESCE((SELECT value FROM main.ledger_metadata WHERE key='local_installation_id'),'')
             """)
+        // #6: the merge can bring back this computer's own estimates priced
+        // under an older list. Clearing the stored-estimate gate in the same
+        // transaction makes the next writable open check them again.
+        try db.execute("DELETE FROM main.ledger_metadata WHERE key=?", [UsageLedgerEstimateBasis.metadataKey])
         guard try db.rows("PRAGMA main.foreign_key_check").isEmpty else {
             throw Failure("The backup has usage records with missing references. Nothing was imported.")
         }

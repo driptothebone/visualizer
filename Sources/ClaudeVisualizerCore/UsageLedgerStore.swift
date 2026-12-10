@@ -43,6 +43,9 @@ public final class UsageLedgerStore {
     private let lock = NSLock()
     private var liveStatementCount = 0
     private var savepointDepth = 0
+    /// PR #7 (#6): what this writable open's stored-estimate check did (nil
+    /// for a read-only store, which never writes).
+    private(set) var estimateReconciliation: EstimateReconciliation?
     var weeklyMaterializationReady = false
     var weeklyPriceDefaults: UserDefaults = .standard
     /// Hash of the last-seen raw price preference bytes; rehashed only when they change.
@@ -214,9 +217,15 @@ public final class UsageLedgerStore {
             rollupsReady = true
             // PR #7 review (#6): the app's own stored estimates follow a
             // price-list change once, here, before any lane reads or writes.
-            // A failure leaves the check for the next writable open and never
-            // refuses the ledger.
-            do { try reconcileStoredEstimates() } catch {}
+            // One fact never fails the pass; what it could not resolve is
+            // counted in the result, kept here. A failure of the whole pass
+            // is recorded too, leaves the check for the next writable open
+            // and never refuses the ledger.
+            do {
+                estimateReconciliation = try reconcileStoredEstimates()
+            } catch {
+                estimateReconciliation = EstimateReconciliation(failed: true)
+            }
             try ensurePrivateArtifacts()
         } catch {
             closeHandle()
