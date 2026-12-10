@@ -19,7 +19,7 @@ final class UsageCompanionTests: XCTestCase {
         return try s.publicationContentRevision()
     }
 
-    func testMainSchemaIsExactlyReleasedV7AndTempTriggersAreNotPortable() throws {
+    func testMainSchemaIsExactlyTheReleasedSchemaAndTempTriggersAreNotPortable() throws {
         let f = try F(seed: 18750, dayCount: 12, bigDayFacts: 4); defer { f.remove() }
         let s = try f.writableStore(); defer { s.close() }
         let actual = try s.withStatement("SELECT sql FROM main.sqlite_master WHERE sql IS NOT NULL ORDER BY type,name") { st -> Set<String> in
@@ -28,7 +28,22 @@ final class UsageCompanionTests: XCTestCase {
         }
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open(":memory:", &db), SQLITE_OK); defer { sqlite3_close(db) }
-        for sql in UsageLedgerSchema.migrations.flatMap(\.statements) + UsageLedgerHourly.createStatements {
+        // v8 (#5) rebuilds usage_fact from the schema it finds: replay the
+        // steps as the store applies them.
+        try UsageLedgerSchema.replaySchema(execute: { sql in
+            XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK, sql)
+        }, schemaObjects: {
+            var rows: [UsageLedgerSchema.SchemaObject] = []
+            var query: OpaquePointer?
+            XCTAssertEqual(sqlite3_prepare_v2(db, UsageLedgerSchema.schemaObjectsQuery, -1, &query, nil), SQLITE_OK)
+            defer { sqlite3_finalize(query) }
+            func text(_ column: Int32) -> String? { sqlite3_column_text(query, column).map { String(cString: $0) } }
+            while sqlite3_step(query) == SQLITE_ROW {
+                rows.append(.init(type: text(0) ?? "", name: text(1) ?? "", tableName: text(2) ?? "", sql: text(3)))
+            }
+            return rows
+        })
+        for sql in UsageLedgerHourly.createStatements {
             XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
         }
         var st: OpaquePointer?
@@ -37,7 +52,7 @@ final class UsageCompanionTests: XCTestCase {
         var expected: Set<String> = []
         while sqlite3_step(st) == SQLITE_ROW { expected.insert(String(cString: sqlite3_column_text(st, 0))) }
         XCTAssertEqual(actual, expected)
-        XCTAssertEqual(try s.schemaVersion(), 7)
+        XCTAssertEqual(try s.schemaVersion(), 8)
         let companion = UsageLedgerCompanion.url(for: URL(fileURLWithPath: f.path))
         XCTAssertEqual(UsageLedgerStore.posixMode(companion.path), 0o600)
         XCTAssertNotNil(try s.publicationContentRevision())
