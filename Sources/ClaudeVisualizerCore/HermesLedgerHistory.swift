@@ -502,7 +502,8 @@ public enum HermesLedgerHistoryPlanner {
                 amount: $0.amount
             )
         }
-        let estimate = UsageRouteMoney.estimate(route: route, model: fact.model, counts: fact.counts, snapshot: pricing)
+        let estimate = UsageRouteMoney.estimate(route: route, model: fact.model, counts: fact.counts, snapshot: pricing,
+                                               on: .fact(fact))
         let combined = UsageRouteMoney.combine(source: source, estimate: estimate)
         copy.money = combined.money
         copy.pricingSnapshotID = combined.estimateApplied ? pricing.snapshotID : nil
@@ -608,7 +609,7 @@ public enum HermesLedgerHistoryPlanner {
                         amount: $0.amount
                     )
                 }
-                let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing)
+                let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing, on: .day(day))
                 let money = UsageRouteMoney.combine(source: rekinded, estimate: estimate)
                 let localEventID = HermesLedgerIngestion.eventID(
                     installationID: localInstallationID,
@@ -701,7 +702,7 @@ public enum HermesLedgerHistoryPlanner {
                         amount: micro
                     ))
                 }
-                let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing)
+                let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing, on: .day(day))
                 let money = UsageRouteMoney.combine(source: reported, estimate: estimate)
                 guard counts.hasAnyValue || !money.money.isEmpty else { continue }
                 plan.historyFacts.append(UsageLedgerFact(

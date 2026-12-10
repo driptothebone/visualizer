@@ -3790,8 +3790,9 @@ private func testCurrentModelPricingAndLongContextPremiums() {
     expect(mythos.claudePricing?.inputPerMTok == 10, "Mythos 5 must not fall through to Sonnet pricing")
     expect(mythos.claudePricing?.outputPerMTok == 50, "Mythos 5 output pricing should be explicit")
 
+    // #6: list rate since 1 December 2026 (the promotion ended 30 November).
     let sol = CodexModelPricing.forModel("gpt-5.6-sol")
-    expect(sol.inputPerMTok == 4 && sol.cachedInputPerMTok == 0.4 && sol.outputPerMTok == 20,
+    expect(sol.inputPerMTok == 5 && sol.cachedInputPerMTok == 0.5 && sol.outputPerMTok == 30,
            "GPT-5.6 Sol should not fall through to GPT-5.4 pricing")
     expect(ModelPricingRegistry.contextWindowLimit(forModel: "gpt-5.6-sol") == 1_050_000,
            "GPT-5.6 models should carry the published 1.05M context limit")
@@ -3844,8 +3845,10 @@ private func testCurrentModelPricingAndLongContextPremiums() {
 
     let standardCost = sol.cost(inputTokens: 272_000, cachedInputTokens: 200_000, outputTokens: 10_000)
     let longCost = sol.cost(inputTokens: 300_000, cachedInputTokens: 200_000, outputTokens: 10_000)
-    expect(abs(standardCost - 0.568) < 0.000_001, "272K input should remain at standard GPT-5.6 rates")
-    expect(abs(longCost - 1.26) < 0.000_001, "input above 272K should apply 2x input and 1.5x output rates")
+    // List rates (#6): 72K × 5 + 200K × 0.50 + 10K × 30 = $0.76;
+    // (100K × 5 + 200K × 0.50) × 2 + 10K × 30 × 1.5 = $1.65.
+    expect(abs(standardCost - 0.76) < 0.000_001, "272K input should remain at standard GPT-5.6 rates")
+    expect(abs(longCost - 1.65) < 0.000_001, "input above 272K should apply 2x input and 1.5x output rates")
 }
 
 private func testCacheMetricsUseAllInputCategories() {
@@ -3974,7 +3977,7 @@ private func testPricingHealthFlagsUnpricedModelsAndCatalogDrift() {
        "claude-opus-7":{"cost":{"input":6,"output":30,"cache_read":0.6},"release_date":"2026-09-20"},
        "claude-2":{"cost":{"input":8,"output":24},"release_date":"2023-07-11"}}},
      "openai":{"models":{
-       "gpt-5.6-sol":{"cost":{"input":4,"output":20,"cache_read":0.4},"release_date":"2026-07-09"},
+       "gpt-5.6-sol":{"cost":{"input":5,"output":30,"cache_read":0.5},"release_date":"2026-07-09"},
        "gpt-image-3":{"cost":{"input":5,"output":40},"release_date":"2026-09-01"},
        "gpt-6-sol":{"cost":{"input":2,"output":10,"cache_read":0.2},"release_date":"2026-09-22"}}},
      "zai":{"models":{"glm-9":{"cost":{"input":1,"output":2}}}}}
@@ -3983,7 +3986,7 @@ private func testPricingHealthFlagsUnpricedModelsAndCatalogDrift() {
     expect(models.count == 5, "anthropic + openai chat models only (image model and other providers skipped)")
     let issues = P.catalogIssues(catalog: models, now: Date(timeIntervalSince1970: 1_790_150_400))
     expect(!issues.contains { $0.kind == .catalogPriceMismatch && $0.model == "gpt-5.6-sol" },
-           "the catalogue matches the source-backed GPT-5.6 Sol promotion")
+           "the catalogue matches the source-backed GPT-5.6 Sol list rate")
     expect(!issues.contains { $0.model == "opus-5-5" || $0.model == "gpt-6-sol" }, "matching prices raise nothing")
     expect(issues.contains { $0.kind == .catalogNewModel && $0.model == "opus-7" }, "a recent model with no entry is flagged")
     expect(!issues.contains { $0.model == "2" || $0.model == "claude-2" }, "old catalogue models are not flagged")

@@ -840,7 +840,7 @@ public enum OpenCodeLedgerIngestion {
                     amount: try MicroUSD(metadata.costMicroUSD ?? 0)
                 )]
             }
-            let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts)
+            let estimate = UsageRouteMoney.estimate(route: route, model: model, counts: counts, on: .day(dayKey))
             let (money, estimateApplied) = UsageRouteMoney.combine(source: reported, estimate: estimate)
             let pricingSnapshotID = estimateApplied ? PricingProvenance.current.snapshotID : nil
             guard counts.hasAnyValue || !money.isEmpty else {

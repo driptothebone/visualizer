@@ -11,7 +11,7 @@ private func installPricingProbe(_ store: UsageLedgerStore) {
     for name in ["vis_pricing_amount", "vis_pricing_equivalent"] {
         let equivalent = name == "vis_pricing_equivalent"
         let box = Unmanaged.passRetained(NSNumber(value: equivalent)).toOpaque()
-        sqlite3_create_function_v2(db, name, 9, SQLITE_UTF8, box, { context, _, args in
+        sqlite3_create_function_v2(db, name, 10, SQLITE_UTF8, box, { context, _, args in
             guard let args else { return }
             let start = Date(); pricingEvaluations += 1
             defer { pricingEvaluationSeconds += Date().timeIntervalSince(start) }
@@ -20,7 +20,8 @@ private func installPricingProbe(_ store: UsageLedgerStore) {
             let counts = UsageLedgerCounts(totalTokens: number(3), inputTokens: number(4), cacheReadTokens: number(6), cacheWriteTokens: number(7), outputTokens: number(5), apiCallCount: number(8))
             let billing = BillingClass(rawValue: text(1)) ?? .unknown
             let equivalent = Unmanaged<NSNumber>.fromOpaque(sqlite3_user_data(context)).takeUnretainedValue().boolValue
-            let amount = equivalent ? UsagePricingResolution.apiEquivalent(provider: text(0), billing: billing, model: text(2), counts: counts)?.amount : UsagePricingResolution.estimate(provider: text(0), billing: billing, model: text(2), counts: counts)
+            let date: UsagePricingDate = sqlite3_value_type(args[9]) == SQLITE_NULL ? .unknown : .periodKey(text(9))
+            let amount = equivalent ? UsagePricingResolution.apiEquivalent(provider: text(0), billing: billing, model: text(2), counts: counts, on: date)?.amount : UsagePricingResolution.estimate(provider: text(0), billing: billing, model: text(2), counts: counts, on: date)
             if let amount { sqlite3_result_int64(context, amount.amount.value) } else { sqlite3_result_null(context) }
         }, nil, nil, { if let pointer = $0 { Unmanaged<NSNumber>.fromOpaque(pointer).release() } })
     }
