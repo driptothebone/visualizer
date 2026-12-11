@@ -90,6 +90,9 @@ enum UsageLedgerLift {
         case payPerUseEstimated = "lift_pay_per_use_estimated"
         case contextTier = "lift_context_tier"
         case unknownPrice = "lift_unknown_price"
+        case reportRecorded = "lift_report_recorded"
+        case reportEstimated = "lift_report_estimated"
+        case reportReported = "lift_report_reported"
 
         var column: String { "f." + rawValue }
     }
@@ -149,6 +152,9 @@ enum UsageLedgerLift {
             (5, Value.payPerUseEstimated.rawValue, P.payPerUseEstimatedSQL),
             (5, Value.contextTier.rawValue, P.contextTierEstimateSQL),
             (5, Value.unknownPrice.rawValue, LedgerWeeklyTotals.unknownPriceSQL),
+            (5, Value.reportRecorded.rawValue, P.reportRecordedSQL),
+            (5, Value.reportEstimated.rawValue, P.reportEstimatedSQL),
+            (5, Value.reportReported.rawValue, P.reportReportedSQL),
         ]
         return columns.map { ($0.0, $0.1, rewrite($0.2, before: $0.0)) }
     }()

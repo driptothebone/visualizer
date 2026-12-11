@@ -125,6 +125,18 @@ public enum UsagePricingResolution {
     static let payPerUseEstimatedSQL = "CASE WHEN f.billing_class = '\(BillingClass.meteredAPI.rawValue)' AND \(moneySQL(.actualAPI)) IS NULL "
         + "THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
 
+    /// Usage reports' API price of one fact (#30), split into the three parts
+    /// `UsageReportDashboard.APIPrice` shows: the recorded amount (actual API
+    /// plus subscription equivalent), else the estimate, else the
+    /// source-reported amount of unknown meaning. Exactly one part is
+    /// non-zero, so summing them per class never lets one fact's recorded
+    /// amount hide another fact's estimate.
+    private static let reportRecordedAmountSQL = "(COALESCE(\(moneySQL(.actualAPI)), 0) + COALESCE(\(moneySQL(.subscriptionAPIEquivalent)), 0))"
+    static let reportRecordedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 THEN \(reportRecordedAmountSQL) ELSE 0 END"
+    static let reportEstimatedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 THEN 0 WHEN COALESCE(\(moneySQL(.estimatedAPI)), 0) > 0 THEN \(moneySQL(.estimatedAPI)) ELSE 0 END"
+    static let reportReportedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 OR COALESCE(\(moneySQL(.estimatedAPI)), 0) > 0 THEN 0 "
+        + "WHEN COALESCE(\(moneySQL(.sourceReportedUnknown)), 0) > 0 THEN \(moneySQL(.sourceReportedUnknown)) ELSE 0 END"
+
     /// The fact's stored amount of one money kind (NULL when it has none).
     static func storedMoneySQL(_ kind: MoneyKind) -> String {
         "(SELECT m.amount_micro_usd FROM usage_money m WHERE m.fact_id = f.fact_id AND m.kind = '\(kind.rawValue)')"

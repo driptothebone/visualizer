@@ -13,6 +13,7 @@ func runS127UsageReportsUITests() {
     s127TestPresentationSnapshotMatchesLegacyMapping()
     s127TestMachineAndSessionNamesNeverShowAHash()
     s127TestDetailSourceReadsATempLedgerReadOnlyAndPseudonymises()
+    s127TestHeadlinePicksOnePricePerFactWhenProvidersMix()
     s127TestUsageReportsViewSourceContract()
 }
 
@@ -406,6 +407,82 @@ private func s127TestDetailSourceReadsATempLedgerReadOnlyAndPseudonymises() {
     s127Expect((try? missing.read(period: period, scope: .both, includeBreakdowns: true)) == nil
                && !FileManager.default.fileExists(atPath: root.appendingPathComponent("absent.db").path),
                "a missing ledger is refused and never created")
+}
+
+/// #30: the headline picks one price PER FACT before summing. In one billing
+/// class, a Gemini list-price equivalent on one fact never hides another
+/// provider's estimate (the review probe: 60,000 + 25,000 showed 60,000).
+private func s127TestHeadlinePicksOnePricePerFactWhenProvidersMix() {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("visualizer-s127-mixed-\(UUID().uuidString)", isDirectory: true)
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let ledgerPath = root.appendingPathComponent("usage-ledger.db").path
+    let source = HermesLedgerMeasurementSource.sessionModelUsage
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = AccountingCalendar.timeZone
+    let noon = calendar.date(from: DateComponents(timeZone: AccountingCalendar.timeZone, year: 2026, month: 9, day: 22, hour: 12))!
+    let at = Int64(noon.timeIntervalSince1970 * 1000)
+
+    func micros(_ value: Int64) -> MicroUSD { (try? MicroUSD(value)) ?? .zero }
+    // Only input tokens: no read-time estimate can join the stored amounts.
+    func fact(_ id: String, provider: String, model: String, billing: BillingClass = .meteredAPI,
+              money: [MoneyKind: Int64]) -> UsageLedgerFact {
+        UsageLedgerFact(
+            installationID: "s127-mixed", measurementSource: source, sourceEventID: id, sourceRevision: 0,
+            harness: .hermes, profileID: "p01", parentSessionID: nil, childSessionID: "ses-\(id)",
+            provider: provider, model: model, billingClass: billing, quality: .reconstructed, periodGrain: .day,
+            dayKey: AccountingCalendar.dayKey(forMs: at), counts: UsageLedgerCounts(totalTokens: 100, inputTokens: 100),
+            money: money.sorted { $0.key.rawValue < $1.key.rawValue }.map { UsageLedgerMoneyAmount(kind: $0.key, amount: micros($0.value)) },
+            sourceAtMs: at, observedAtMs: at
+        )
+    }
+    do {
+        let store = try UsageLedgerStore(path: ledgerPath)
+        try store.registerInstallation(installationID: "s127-mixed", machineID: "mac-s127", createdAtMs: at)
+        _ = try store.apply(facts: [
+            // The review probe: a Gemini list-price equivalent and another
+            // provider's estimate, both pay-per-use.
+            fact("gemini", provider: "gemini", model: "gemini-4-neon", money: [.subscriptionAPIEquivalent: 60_000]),
+            fact("other", provider: "deepseek", model: "deepseek-v4", money: [.estimatedAPI: 25_000]),
+            // A recorded charge with the tool's own estimate: counted once,
+            // as recorded.
+            fact("charged", provider: "openai", model: "gpt-5.4", money: [.actualAPI: 10_000, .estimatedAPI: 500_000]),
+            // An amount of unknown billing meaning only: counted as reported.
+            fact("reported", provider: "openrouter", model: "free-router", money: [.sourceReportedUnknown: 4_000]),
+            fact("none", provider: "deepseek", model: "deepseek-v4", money: [:]),
+            // Another class: its estimate stays its own.
+            fact("sub", provider: "openai-codex", model: "gpt-5.6-sol", billing: .subscriptionIncluded,
+                 money: [.subscriptionAPIEquivalent: 7_000]),
+        ])
+        store.close()
+    } catch {
+        s127Expect(false, "the mixed-provider ledger fixture could not be written: \(error)")
+        return
+    }
+    let period = try! UsageReportPeriod.week("2026-W39")
+    guard let details = try? UsageReportDetailSource(ledgerPath: ledgerPath, measurementSources: [source])
+        .read(period: period, scope: .both, includeBreakdowns: false) else {
+        s127Expect(false, "the detail source reads the mixed-provider ledger")
+        return
+    }
+    let metered = UsageReportDashboard.APIPrice(recordedMicroUSD: 70_000, estimatedMicroUSD: 25_000, reportedMicroUSD: 4_000)
+    s127Expect(details.classAPIPrice[.meteredAPI] == metered,
+               "each metered fact is priced once before summing, got \(String(describing: details.classAPIPrice[.meteredAPI]))")
+    s127Expect(UsageReportDashboard.apiPrice(details.classTotals[.meteredAPI] ?? .zero).microUSD == 70_000,
+               "control: the pick over summed class totals loses the estimate and the reported amount")
+    s127Expect(details.classAPIPrice[.subscriptionIncluded] == UsageReportDashboard.APIPrice(recordedMicroUSD: 7_000),
+               "the subscription class keeps its own price")
+
+    let both = UsageReportDashboard.summary(details: details, scope: .both)
+    s127Expect(both.apiPrice == metered.adding(UsageReportDashboard.APIPrice(recordedMicroUSD: 7_000))
+               && both.apiPrice.microUSD == 106_000 && both.apiPrice.includesEstimate && both.apiPrice.includesReported,
+               "the headline counts the estimate and the reported amount next to recorded money, got \(both.apiPrice)")
+    let model = s127Model(scope: .api, overall: details.classTotals[.meteredAPI] ?? .zero)
+    let apiOnly = UsageReportDashboard.summary(model: model, details: details)
+    s127Expect(apiOnly.apiPrice == metered, "the API-only headline is the metered per-fact sum, got \(apiOnly.apiPrice)")
+    s127Expect(apiOnly.payPerUse == UsageReportDashboard.Spend(microUSD: 10_000, isEstimate: false),
+               "the pay-per-use stat is unchanged here (#49)")
 }
 
 private func s127TestUsageReportsViewSourceContract() {

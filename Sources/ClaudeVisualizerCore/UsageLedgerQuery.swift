@@ -356,6 +356,8 @@ protocol UsageLedgerFoldEngine {
 /// Per-fact values callers sum on their own (history prices, weekly totals).
 enum UsageLedgerMeasure {
     case apiPrice, payPerUse, payPerUseEstimated, contextTier, unknownPrice
+    /// Usage reports' per-fact API price parts (#30).
+    case reportRecorded, reportEstimated, reportReported
 }
 
 extension UsageLedgerQueryEngine {
@@ -380,6 +382,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .payPerUseEstimated: return UsagePricingResolution.payPerUseEstimatedSQL
         case .contextTier: return UsagePricingResolution.contextTierEstimateSQL
         case .unknownPrice: return LedgerWeeklyTotals.unknownPriceSQL
+        case .reportRecorded: return UsagePricingResolution.reportRecordedSQL
+        case .reportEstimated: return UsagePricingResolution.reportEstimatedSQL
+        case .reportReported: return UsagePricingResolution.reportReportedSQL
         }
     }
 
@@ -392,6 +397,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .payPerUseEstimated: return "sum(\(allocated(value(.payPerUseEstimated))))"
         case .contextTier: return "sum(\(value(.contextTier)))"
         case .unknownPrice: return "sum(\(value(.unknownPrice)))"
+        case .reportRecorded: return "sum(\(allocated(value(.reportRecorded))))"
+        case .reportEstimated: return "sum(\(allocated(value(.reportEstimated))))"
+        case .reportReported: return "sum(\(allocated(value(.reportReported))))"
         }
     }
 }
@@ -440,6 +448,9 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         case .payPerUseEstimated: return "sum(f.ppue)"
         case .contextTier: return "sum(f.ctx)"
         case .unknownPrice: return "sum(f.unk)"
+        case .reportRecorded: return "sum(f.rpr)"
+        case .reportEstimated: return "sum(f.rpe)"
+        case .reportReported: return "sum(f.rpu)"
         }
     }
 
