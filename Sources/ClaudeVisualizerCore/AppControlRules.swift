@@ -387,7 +387,7 @@ public enum AppControlSessions {
     /// Far above any export the app writes (a few MB with every fan-out);
     /// anything bigger is not the app's export.
     public static let maximumExportBytes = 64 * 1024 * 1024
-    static let harnesses: Set<String> = ["claude", "codex", "hermes", "opencode"]
+    static let harnesses: Set<String> = ["claude", "codex", "hermes", "opencode", "antigravity"]
     /// One salt per app launch for this Mac's session ids, as for the other
     /// Mac's.
     static let localSalt = UUID().uuidString
@@ -459,7 +459,7 @@ public enum AppControlSessions {
         let sourceID = (session["id"] as? String).flatMap { !$0.isEmpty && $0.utf8.count <= 4096 ? $0 : nil }
         let harness = (session["provider"] as? String).flatMap { harnesses.contains($0) ? $0 : nil } ?? "unknown"
         let fallback = ["claude": "Claude session", "codex": "Codex session", "hermes": "Hermes session",
-                        "opencode": "OpenCode session"][harness] ?? "Session"
+                        "opencode": "OpenCode session", "antigravity": "Antigravity session"][harness] ?? "Session"
         let project = (session["displayName"] as? String).flatMap { DashboardSafeLabel.allows($0) ? $0 : nil } ?? fallback
         let fraction = (session["contextFraction"] as? NSNumber).flatMap { number -> Double? in
             guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
@@ -549,9 +549,9 @@ public enum AppControlSessions {
         return sessions.compactMap { session in
             let status = state(session.status)
             guard includeEnded || status != "dead" else { return nil }
-            let provider = session.provider.flatMap { ["claude", "codex", "hermes", "opencode"].contains($0) ? $0 : nil } ?? "unknown"
+            let provider = session.provider.flatMap { AppControlSessions.harnesses.contains($0) ? $0 : nil } ?? "unknown"
             let fallback = ["claude": "Claude session", "codex": "Codex session", "hermes": "Hermes session",
-                            "opencode": "OpenCode session"][provider] ?? "Session"
+                            "opencode": "OpenCode session", "antigravity": "Antigravity session"][provider] ?? "Session"
             let project = session.displayName.flatMap { DashboardSafeLabel.allows($0) ? $0 : nil } ?? fallback
             return SessionRow(
                 id: opaque(session.id), machine: label, harness: provider, project: project, state: status,
@@ -619,7 +619,7 @@ public enum AppControlOverview {
     public static func projectLabel(_ raw: String?, provider: String?) -> String {
         if let raw, DashboardSafeLabel.allows(raw) { return raw }
         return ["claude": "Claude session", "codex": "Codex session", "hermes": "Hermes session",
-                "opencode": "OpenCode session"][provider ?? ""] ?? "Session"
+                "opencode": "OpenCode session", "antigravity": "Antigravity session"][provider ?? ""] ?? "Session"
     }
 
     static func safeMessage(_ message: String) -> String {

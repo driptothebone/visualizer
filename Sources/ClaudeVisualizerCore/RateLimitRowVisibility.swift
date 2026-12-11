@@ -181,6 +181,9 @@ public struct ProviderRateLimitRowSelection: Equatable, Sendable, Codable {
         // shows a quota row (nothing is ever fabricated for it).
         case .opencode:
             return .init(showFiveHour: false, showWeekly: false)
+        // Issue #11: no source reports Google or Antigravity limits.
+        case .antigravity:
+            return .init(showFiveHour: false, showWeekly: false)
         }
     }
 }

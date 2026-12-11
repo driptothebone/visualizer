@@ -380,6 +380,9 @@ struct PeerSessionRowView: View {
         case .working:
             return String(localized: "Working", bundle: VisualizerLocalization.bundle)
         case .available:
+            // #11: the tool's own lifecycle (a T3 Antigravity thread waiting
+            // on an approval, completed, failed or idle) refines "Available".
+            if let lifecycle = PeerRules.lifecycleLabel(session) { return VisualizerLocalization.text(lifecycle) }
             guard session.operationalState?.lowercased() == "agentsworking" else {
                 return String(localized: "Available", bundle: VisualizerLocalization.bundle)
             }
@@ -526,7 +529,10 @@ struct CompactPeerSessionRowView: View {
         if session.isDead { return String(localized: "Ended", bundle: VisualizerLocalization.bundle) }
         switch PeerRules.operationalAvailability(session) {
         case .working: return String(localized: "Working", bundle: VisualizerLocalization.bundle)
-        case .available: return String(localized: "Available", bundle: VisualizerLocalization.bundle)
+        case .available:
+            // #11: the tool's own lifecycle refines "Available".
+            if let lifecycle = PeerRules.lifecycleLabel(session) { return VisualizerLocalization.text(lifecycle) }
+            return String(localized: "Available", bundle: VisualizerLocalization.bundle)
         case .unavailable: return String(localized: "Status unknown", bundle: VisualizerLocalization.bundle)
         }
     }
@@ -560,6 +566,9 @@ struct CompactPeerSessionRowView: View {
         // provider this Mac actually runs. Same identity hue as the app's local
         // OpenCode rows and the browser dashboard.
         case "opencode": style = ("O", openCodeMark)
+        // Issue #11: another machine's T3 Antigravity rows; a neutral mark,
+        // never Claude's.
+        case "antigravity": style = ("A", .gray)
         default: style = ("C", claudeMark)
         }
         return Text(style.mark)
@@ -626,7 +635,10 @@ struct CompactPeerSessionRowView: View {
         }
         if session.isDead { return VisualizerLocalization.text("ended") }
         // Status unknown: the grey dot and tooltip carry it; no "n/a" code.
-        return PeerRules.operationalAvailability(session) == .available ? String(localized: "Available", bundle: VisualizerLocalization.bundle) : ""
+        guard PeerRules.operationalAvailability(session) == .available else { return "" }
+        // #11: the tool's own lifecycle refines "Available".
+        if let lifecycle = PeerRules.lifecycleLabel(session) { return VisualizerLocalization.text(lifecycle) }
+        return String(localized: "Available", bundle: VisualizerLocalization.bundle)
     }
     private var statusColor: Color {
         if session.isDead { return deadTint }

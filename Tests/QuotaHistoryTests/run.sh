@@ -9,6 +9,7 @@ swiftc -module-cache-path "$QUOTA_TEST_SCRATCH/module-cache" \
     Sources/ClaudeVisualizerCore/QuotaHistoryCapture.swift \
     Sources/ClaudeVisualizerCore/PeerState.swift \
     Sources/ClaudeVisualizerCore/PeerRules.swift \
+    Sources/ClaudeVisualizerCore/SessionLifecycle.swift \
     Sources/ClaudeVisualizerCore/RateLimits.swift \
     Sources/ClaudeVisualizerCore/DomainTiming.swift \
     Sources/ClaudeVisualizerCore/AccountFingerprintRules.swift \

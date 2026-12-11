@@ -163,6 +163,8 @@ public enum NetworkStateProjection {
             }
             if let role = row["role"] as? String, ["session", "primary", "subagent", "agent", "child"].contains(role) { out["role"] = role }
             if let phase = row["healthPhase"] as? String, SessionHealthPhase(rawValue: phase) != nil { out["healthPhase"] = phase }
+            // The tool's own lifecycle (#11): a known raw value or nothing.
+            if let lifecycle = row["lifecycle"] as? String, SessionLifecycle(rawValue: lifecycle) != nil { out["lifecycle"] = lifecycle }
             // Readable route of the latest call and primary vs fallback (P6),
             // sent by the Linux collector only: a Mac's document keeps
             // dropping them here, byte for byte as before.

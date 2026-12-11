@@ -99,7 +99,7 @@ public enum SettingsCatalog {
     /// words), so docs, fixtures and tests can spell every id freely.
     public static let pages = ["display", "providers", "notifications", "network", "pricing", "projects", "sources"]
 
-    public static let sections = ["overview", "claude", "codex", "otherPlans", "hermes", "opencode", "blobWorld", "analytics", "usageReports"]
+    public static let sections = ["overview", "claude", "codex", "otherPlans", "hermes", "opencode", "antigravity", "blobWorld", "analytics", "usageReports"]
     static let modes = ["auto", "show", "hide"]
 
     private static func display(_ id: String, _ title: String, _ description: String, _ kind: SettingSpec.Kind, _ value: SettingValue) -> SettingSpec {
@@ -141,7 +141,7 @@ public enum SettingsCatalog {
                     .orderedList(sections), .list(sections)),
         ]
         let sectionTitles = ["overview": "Overview", "claude": "Claude", "codex": "Codex", "otherPlans": "Other plans",
-                             "hermes": "Hermes", "opencode": "OpenCode", "blobWorld": "Blob World", "analytics": "Analytics",
+                             "hermes": "Hermes", "opencode": "OpenCode", "antigravity": "Antigravity", "blobWorld": "Blob World", "analytics": "Analytics",
                              "usageReports": "Usage reports"]
         for section in sections {
             specs.append(display("section-" + section, "Section: \(sectionTitles[section] ?? section)",

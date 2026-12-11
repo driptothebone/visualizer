@@ -484,6 +484,8 @@ class SessionScanner {
         case .codex: gate = codexScanGate
         case .hermes: gate = hermesScanGate
         case .opencode: gate = opencodeScanGate
+        // Issue #11: no local Antigravity scan exists on the Mac.
+        case .antigravity: return (0, 0)
         }
         return (gate.publishedCount, gate.skippedCount)
     }

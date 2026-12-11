@@ -225,6 +225,16 @@ final class PeerConnections {
         }
     }
 
+    /// #11: the additional machines' listed rows for one tool (live rows plus
+    /// rows their tool reported ended, `PeerStateClient.listedSessions`),
+    /// marked like `additionalSessions(provider:)`.
+    func additionalListedSessions(provider: SessionProvider) -> [PeerSession] {
+        additional.flatMap { connection in
+            PeerConnectionList.tagged(PeerRules.sessions(connection.client.listedSessions, provider: provider),
+                                      connectionID: connection.id)
+        }
+    }
+
     /// Every additional machine's live rows, marked.
     var additionalVisibleSessions: [PeerSession] {
         additional.flatMap { PeerConnectionList.tagged($0.client.visibleSessions, connectionID: $0.id) }

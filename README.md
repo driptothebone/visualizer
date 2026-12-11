@@ -29,7 +29,7 @@ Web dashboard previews with synthetic data (not private sessions):
 
 Choose **By provider** or **Limits on top** in **Settings → Appearance → Dashboard layout**; the dashboard's compact-mode button switches to denser session rows.
 
-**Settings → Appearance → Sections** is one list of the dashboard's sections — Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World, Analytics and Usage reports. Drag each into place and set it to **Show**, **Auto** or **Hide**, so you can arrange the dashboard around the tools you use.
+**Settings → Appearance → Sections** is one list of the dashboard's sections — Overview, Claude, Codex, Other plans, Hermes, OpenCode, Antigravity, Blob World, Analytics and Usage reports. Drag each into place and set it to **Show**, **Auto** or **Hide**, so you can arrange the dashboard around the tools you use.
 
 ### Analytics in the desktop app
 

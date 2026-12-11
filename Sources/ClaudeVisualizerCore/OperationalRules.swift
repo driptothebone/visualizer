@@ -49,12 +49,13 @@ public enum OperationalRules {
         usageFraction: Double?
     ) -> SessionHealthPhase {
         // An unknown window is no band at all (#235), never a green "Fresh".
-        if provider == .codex || provider == .hermes, usageFraction == nil { return .unavailable }
+        if provider == .codex || provider == .hermes || provider == .antigravity, usageFraction == nil { return .unavailable }
         let usageFraction = usageFraction ?? 0
         switch provider {
         // OpenCode publishes no context window of its own, so it shares the
         // percentage bands; rows without a usage reading never reach a band.
-        case .codex, .hermes, .opencode:
+        // Antigravity (#11) reports no context reading at all: unavailable.
+        case .codex, .hermes, .opencode, .antigravity:
             if usageFraction >= 0.75 { return .critical }
             if usageFraction >= 0.50 { return .heavy }
             if usageFraction >= 0.25 { return .warm }

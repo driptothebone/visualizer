@@ -46,6 +46,8 @@ subprocess.run(common + ['-emit-library', '-emit-module', '-module-name', 'Claud
         'PeerAddressIdentity.swift',
         # The projection and pseudonym memos (#134).
         'BoundedMemo.swift',
+        # A session's own lifecycle beside its status (#11): peer rows decode and project it.
+        'SessionLifecycle.swift',
         # Linux-only shims (#92): the whole file is `#if os(Linux)`, so it compiles to nothing here,
         # but it declares Darwin/CFTypeRef stand-ins that the stale-list guard sees.
         'LinuxCompat.swift']]), str(fixture / 'FixtureDependencies.swift'),
