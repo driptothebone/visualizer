@@ -57,7 +57,11 @@ Local files include:
 
 - `state.json`: local operational state, including private session identifiers,
   goal text, working directories and the local machine name. This file is **not
-  a network response**; listeners project it before serving it.
+  a network response**; listeners project it before serving it. Because an older
+  separately installed dashboard service may still serve it as-is, background
+  tasks in it already have the network shape: an opaque id, kind, fixed label,
+  process state and meters, with no raw task id, task PID or start time. Blob
+  World's own local snapshot keeps the full task rows.
 - `usage-ledger.db` and SQLite WAL/SHM sidecars: facts, source cursors, timestamps,
   raw local installation/profile/session identifiers, project labels, token/call/time counts,
   (profiles are Hermes-only; projects resolve using local Git, including common

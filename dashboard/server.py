@@ -399,8 +399,9 @@ def _served_task_id(raw_id):
 def _project_served_background_task(task):
     """One background task as NetworkStateProjection sends it, or None.
 
-    The export carries the raw task id and the process PID for the app's own
-    loopback Blob World. Every route here can reach an allowed remote client,
+    A current app already writes tasks in this shape, but an older app's
+    export and an older peer's service still carry the raw task id and the
+    process PID. Every route here can reach an allowed remote client,
     so only the kind, a fixed label, the process state and the meter readings
     leave this process.
     """
