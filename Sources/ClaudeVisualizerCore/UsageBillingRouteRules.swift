@@ -79,21 +79,29 @@ public enum UsageBillingRouteRules {
     /// stored them, so a budget saved on the route keeps matching.
     static let geminiAPIKeyProviders: Set<String> = ["gemini", "google", "google-gemini", "google-ai-studio"]
 
-    /// The Google price-list lane. It answers only for Hermes' Gemini API-key
-    /// profile on Google's Gemini API host, and its amounts are always an
-    /// API-price equivalent, never spend.
+    /// Hermes' Google plan sign-ins (Google AI Ultra and the in-tree
+    /// `solstice` plan). They run on Google's Gemini API host too, and are
+    /// never an API-key route, whatever the endpoint path.
+    static let googlePlanProviders: Set<String> = ["google-ai-ultra", "google-account", "solstice", "solstice-oauth"]
+
+    /// Google's Gemini API host. It serves the Gemini API-key path, the
+    /// OpenAI-compatible API-key path (`/openai`) and plan sign-ins.
+    public static let geminiAPIHost = "generativelanguage.googleapis.com"
+
+    /// The Google price-list lane. It answers only for an API-key call on
+    /// Google's Gemini API host, and its amounts are always an API-price
+    /// equivalent, never spend.
     public static let googlePricingLane = "google"
 
-    /// Issue #10: a metered Gemini API-key route on which the Visualizer's own
-    /// list-price estimate is an API-price equivalent, never pay-per-use
-    /// spend. The key's tier is unknowable here (a free-tier key runs on the
-    /// same host and profile), so the Visualizer never turns a list price into
-    /// spend. An amount the tool itself reported keeps the meaning earlier
-    /// releases gave it, so budgets saved on this route read what they read
-    /// before. The route id and billing class stay as earlier releases stored
-    /// them.
-    public static func isEquivalentOnly(billingClass: BillingClass, providerID: String) -> Bool {
-        billingClass == .meteredAPI && geminiAPIKeyProviders.contains(providerID)
+    /// Issue #10: a metered route on the Google price lane. The Visualizer's
+    /// own list-price estimate there is an API-price equivalent, never
+    /// pay-per-use spend: the key's tier is unknowable (a free-tier key runs on
+    /// the same host), so the Visualizer never turns a list price into spend.
+    /// An amount the tool itself reported keeps the meaning earlier releases
+    /// gave it, so budgets saved on the route read what they read before. The
+    /// route id and billing class stay as earlier releases stored them.
+    public static func isEquivalentOnly(billingClass: BillingClass, pricingLane: String?) -> Bool {
+        billingClass == .meteredAPI && pricingLane == googlePricingLane
     }
 
     /// Readable names for the stable route ids. Surfaces show these; the id is
@@ -182,7 +190,7 @@ public enum UsageBillingRouteRules {
         if matches("openrouter.ai") { return make(.meteredAPI, "openrouter") }
         if matches("x.ai") { return make(.meteredAPI, "xai") }
         if matches("openai.com") { return make(.meteredAPI, "openai") }
-        if let route = googleHostRoute(host: host, providerID: providerID, matches: matches) { return route }
+        if let route = googleHostRoute(host: host, path: path, providerID: providerID, matches: matches) { return route }
         if isPrivateHost(host) {
             // Explicit owner data may retain a private route identity.
             if let id = ownerMapping.routeID(for: providerID) { return make(.localSelfHosted, id) }
@@ -196,25 +204,44 @@ public enum UsageBillingRouteRules {
         return UsageBillingRoute(billingClass: .meteredAPI, providerID: id, pricingLane: nil)
     }
 
-    /// Issue #10: Google serves its Gemini API-key path, its plan sign-ins
-    /// (Google AI Ultra) and anything a custom provider points there from the
-    /// SAME Gemini API host. The host proves Google; only the provider id says
-    /// which profile called it. Hermes' Gemini API-key profile keeps its own
-    /// route id (as earlier releases stored it) and takes the Google price
-    /// lane, whose amounts are an API-price equivalent only
-    /// (`isEquivalentOnly`). Any other id there (a plan, a custom provider, an
-    /// unknown one) stays `unknown` with no price lane. Every other Google host
-    /// (Vertex AI) keeps the general public-host rule: metered, no price lane.
-    static func googleHostRoute(host: String, providerID: String, matches: (String) -> Bool) -> UsageBillingRoute? {
-        guard matches("generativelanguage.googleapis.com") else { return nil }
-        if geminiAPIKeyProviders.contains(providerID) {
-            return UsageBillingRoute(billingClass: .meteredAPI, providerID: providerID, pricingLane: googlePricingLane)
+    /// Issue #10: Google serves its Gemini API-key path, its OpenAI-compatible
+    /// API-key path (`/openai`), its plan sign-ins (Google AI Ultra) and
+    /// anything a custom provider points there from the SAME Gemini API host.
+    /// The host proves Google; the provider id and the path say which profile
+    /// called it.
+    /// - Hermes' Gemini API-key profile, and any provider on the
+    ///   OpenAI-compatible path (an API-key endpoint; a Hermes custom provider),
+    ///   are billed exactly as earlier releases billed them: metered, under the
+    ///   same route id (the provider id, or the host for an id that is no
+    ///   evidence), so a saved budget keeps matching. They take the Google
+    ///   price lane, whose amounts are an API-price equivalent only
+    ///   (`isEquivalentOnly`).
+    /// - A plan sign-in, and any other id on the native path (a custom or
+    ///   unknown provider), stay `unknown` with no price lane.
+    /// Every other Google host (Vertex AI) keeps the general public-host rule:
+    /// metered, no price lane.
+    static func googleHostRoute(host: String, path: String, providerID: String, matches: (String) -> Bool) -> UsageBillingRoute? {
+        guard matches(geminiAPIHost) else { return nil }
+        let routeID = nonEvidenceProviders.contains(providerID) ? host : providerID
+        let isAPIKeyRoute = geminiAPIKeyProviders.contains(providerID)
+            || (isOpenAICompatiblePath(path) && !googlePlanProviders.contains(providerID))
+        guard isAPIKeyRoute else {
+            return UsageBillingRoute(billingClass: .unknown, providerID: routeID, pricingLane: nil)
         }
-        return UsageBillingRoute(
-            billingClass: .unknown,
-            providerID: nonEvidenceProviders.contains(providerID) ? host : providerID,
-            pricingLane: nil
-        )
+        return UsageBillingRoute(billingClass: .meteredAPI, providerID: routeID, pricingLane: googlePricingLane)
+    }
+
+    /// Google's OpenAI-compatible Gemini endpoint (`/v1beta/openai/...`).
+    static func isOpenAICompatiblePath(_ path: String) -> Bool {
+        path.split(separator: "/").contains("openai")
+    }
+
+    /// A stored route id that is the Gemini API host itself. Only the endpoint
+    /// path tells that host's billing paths apart, and a stored fact has no
+    /// path, so such a fact is never re-classified from its route id alone.
+    public static func isGeminiAPIHostRouteID(_ providerID: String) -> Bool {
+        let id = normalizedProvider(providerID)
+        return id == geminiAPIHost || id.hasSuffix("." + geminiAPIHost)
     }
 
     static func isPrivateHost(_ host: String) -> Bool {
@@ -310,9 +337,10 @@ public enum UsageBillingRouteRules {
 /// subscription or local route's amount is only what the usage WOULD cost on
 /// the API (`subscriptionAPIEquivalent`, never spend — the billing class says
 /// whether it was subscription or local). An unknown route keeps its source
-/// semantics. On a Gemini API-key route (`UsageBillingRouteRules.isEquivalentOnly`)
-/// the Visualizer's own list-price estimate is an API-price equivalent, never
-/// spend; an amount the tool reported keeps the metered meaning above.
+/// semantics. On a metered route on the Google price lane
+/// (`UsageBillingRouteRules.isEquivalentOnly`) the Visualizer's own list-price
+/// estimate is an API-price equivalent, never spend; an amount the tool
+/// reported keeps the metered meaning above.
 public enum UsageRouteMoney {
     public static func reportedKind(billingClass: BillingClass, sourceKind: MoneyKind) -> MoneyKind {
         switch billingClass {
@@ -323,8 +351,8 @@ public enum UsageRouteMoney {
     }
 
     /// The kind the Visualizer's own list-price estimate takes on a route.
-    public static func estimateKind(billingClass: BillingClass, providerID: String = "") -> MoneyKind {
-        if UsageBillingRouteRules.isEquivalentOnly(billingClass: billingClass, providerID: providerID) {
+    public static func estimateKind(billingClass: BillingClass, pricingLane: String? = nil) -> MoneyKind {
+        if UsageBillingRouteRules.isEquivalentOnly(billingClass: billingClass, pricingLane: pricingLane) {
             return .subscriptionAPIEquivalent
         }
         switch billingClass {
@@ -333,12 +361,23 @@ public enum UsageRouteMoney {
         }
     }
 
+    /// The kind of the Visualizer's own estimate on a STORED fact that carries
+    /// one. A stored fact has no price lane, but a metered fact's API-price
+    /// equivalent can only be the Visualizer's own (a reported amount on a
+    /// metered route is always `estimatedAPI`).
+    public static func storedEstimateKind(billingClass: BillingClass, money: [UsageLedgerMoneyAmount]) -> MoneyKind {
+        if billingClass == .meteredAPI, money.contains(where: { $0.kind == .subscriptionAPIEquivalent }) {
+            return .subscriptionAPIEquivalent
+        }
+        return estimateKind(billingClass: billingClass)
+    }
+
     /// One money row per kind. Source amounts of a kind ADD; the Visualizer's
     /// estimate fills its kind only when no source amount already owns it (the
     /// source's own number wins). An API-price-equivalent estimate is also
     /// skipped when the source already reported the fact's API price (actual or
-    /// estimated API): one fact carries one price (issue #10, a Gemini API-key
-    /// route). Zero and non-attachable amounts are dropped.
+    /// estimated API): one fact carries one price (issue #10, the Google price
+    /// lane). Zero and non-attachable amounts are dropped.
     public static func combine(
         source: [UsageLedgerMoneyAmount],
         estimate: UsageLedgerMoneyAmount?
@@ -435,7 +474,7 @@ public enum UsageRouteMoney {
         guard !components.isEmpty,
               let amount = try? UsageLedgerMoneyMath.amount(components: components),
               amount.value > 0 else { return nil }
-        return UsageLedgerMoneyAmount(kind: estimateKind(billingClass: route.billingClass, providerID: route.providerID), amount: amount)
+        return UsageLedgerMoneyAmount(kind: estimateKind(billingClass: route.billingClass, pricingLane: route.pricingLane), amount: amount)
     }
 
     static func usesLongContext(row: UsageLedgerPricingRow, counts: UsageLedgerCounts) -> Bool {

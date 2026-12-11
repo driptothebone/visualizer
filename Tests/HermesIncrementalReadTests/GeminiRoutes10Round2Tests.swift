@@ -97,9 +97,9 @@ final class GeminiRoutes10Round2Tests: XCTestCase {
     // MARK: Finding 2: the day's equivalent is recomputed, never frozen
 
     func testTheDaysEquivalentIsReplacedOnTheNextTick() throws {
-        let kind = UsageRouteMoney.estimateKind(billingClass: .meteredAPI, providerID: "gemini")
+        let kind = UsageRouteMoney.estimateKind(billingClass: .meteredAPI, pricingLane: UsageBillingRouteRules.googlePricingLane)
         XCTAssertEqual(kind, .subscriptionAPIEquivalent)
-        XCTAssertEqual(UsageRouteMoney.estimateKind(billingClass: .meteredAPI, providerID: "openai"), .estimatedAPI)
+        XCTAssertEqual(UsageRouteMoney.estimateKind(billingClass: .meteredAPI, pricingLane: "openAI"), .estimatedAPI)
         let accrued = HermesLedgerIngestion.accruedMoney(
             stored: [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(10))],
             storedEstimateKind: kind,
@@ -118,7 +118,7 @@ final class GeminiRoutes10Round2Tests: XCTestCase {
             XCTAssertEqual(route.billingClass, .meteredAPI, provider)
             XCTAssertEqual(route.providerID, provider, "a saved budget on \(provider) keeps matching")
             XCTAssertEqual(route.pricingLane, UsageBillingRouteRules.googlePricingLane, provider)
-            XCTAssertTrue(UsageBillingRouteRules.isEquivalentOnly(billingClass: route.billingClass, providerID: route.providerID))
+            XCTAssertTrue(UsageBillingRouteRules.isEquivalentOnly(billingClass: route.billingClass, pricingLane: route.pricingLane))
         }
         // Vertex AI keeps the general public-host rule.
         let vertex = UsageBillingRouteRules.route(provider: "vertex", baseURL: "https://europe-west4-aiplatform.googleapis.com/v1")

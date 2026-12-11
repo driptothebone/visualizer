@@ -2043,7 +2043,7 @@ public enum HermesLedgerIngestion {
             // at the day's first tick).
             let storedEstimateKind: MoneyKind? = storedFact?.pricingSnapshotID == nil
                 ? nil
-                : UsageRouteMoney.estimateKind(billingClass: route.billingClass, providerID: route.providerID)
+                : UsageRouteMoney.estimateKind(billingClass: route.billingClass, pricingLane: route.pricingLane)
             let (money, estimateApplied) = accruedMoney(
                 stored: storedFact?.money ?? [],
                 storedEstimateKind: storedEstimateKind,
