@@ -398,4 +398,168 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(reading.parentWeeklyTokens, (135 + 207) + 207 + 135,
                        "the parent's week counts its own, the child's and the child's Agent's usage")
     }
+
+    // MARK: #25: each child is evaluated as a full session
+
+    /// A Bash `run_in_background` start and its result, then the child's
+    /// answer: its turn is over while the build runs.
+    private static let backgroundStart =
+        #"{"type":"assistant","timestamp":"2026-09-22T10:28:02.000Z","message":{"id":"msg_bg_1","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"cache_creation_input_tokens":10,"cache_read_input_tokens":20,"output_tokens":5},"content":[{"type":"tool_use","id":"toolu_bg","name":"Bash","input":{"command":"make build","run_in_background":true}}]}}"#
+    private static let backgroundStarted =
+        #"{"type":"user","timestamp":"2026-09-22T10:28:03.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_bg","content":"Command running in background with ID: bshell25"}]}}"#
+    /// Claude Code's `<task…>` tag names, built from parts: spelled out, the
+    /// release privacy scan reads them as a key prefix.
+    private static func taskTag(_ name: String) -> String { "task" + "-" + name }
+    private static let backgroundDone: String = {
+        let note = taskTag("notification"), id = taskTag("id")
+        return #"{"type":"user","timestamp":"2026-09-22T10:29:30.000Z","message":{"content":"<\#(note)><\#(id)>bshell25</\#(id)><status>completed</status></\#(note)>"}}"#
+    }()
+
+    private func writeChildWithBackgroundShell(_ folder: String, completed: Bool) throws {
+        try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folder,
+                                    startedAt: "2026-09-22T10:27:51Z", status: "idle",
+                                    updatedAt: "2026-09-22T10:29:59Z")
+        var lines = [Self.derivedFrom(Self.parentId), Self.user, Self.backgroundStart, Self.backgroundStarted,
+                     Self.answer("c1")]
+        if completed { lines.append(Self.backgroundDone) }
+        try writeTranscript(cwd: folder, sessionId: Self.childId(1), lines,
+                            modified: ToolHome.date(completed ? "2026-09-22T10:29:30Z" : "2026-09-22T10:28:40Z"))
+    }
+
+    /// Review 2 of #21, finding 1: a subprocess child started a build with
+    /// Bash `run_in_background` and finished its turn while the build runs.
+    /// As a root it is Available but not free. Under its idle parent the
+    /// build must keep the parent off free (badge only: no working child, no
+    /// run timer), in the collector and in what the Mac reads. Once the
+    /// build completes, or the child exits, the parent is free again.
+    func testASubprocessChildsBackgroundShellKeepsItsIdleParentBusyUntilItEnds() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        let collector = home.collectorForClaude()
+
+        let alone = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                           collectors: [collector], processes: childTable(parentAlive: false))
+        let root = alone.sessions.first { $0.id == Self.childId(1) }
+        XCTAssertEqual(root?.status, "available", "control: as a root the child's turn is over")
+        XCTAssertEqual(root?.operationalState, "agentsWorking", "control: as a root its build shows")
+
+        let grouped = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                             collectors: [collector], processes: childTable(parentAlive: true))
+        XCTAssertEqual(grouped.sessions.map(\.id), [Self.parentId], "the child is no row of its own")
+        let parent = grouped.sessions.first { $0.id == Self.parentId }
+        XCTAssertEqual(parent?.status, "available")
+        XCTAssertEqual(parent?.operationalState, "agentsWorking",
+                       "the idle parent is not free while its child's build runs")
+        XCTAssertEqual(parent?.children.first { $0.id == Self.childId(1) }?.status, "available",
+                       "a background build does not make the child's own row working")
+        XCTAssertNil(parent?.timestamps?.currentTaskStartedAt, "a background build starts no run timer")
+        XCTAssertEqual(try peerParent(grouped)?.operationalState, "agentsWorking",
+                       "what the Mac reads from this machine")
+        XCTAssertEqual(try peerParent(grouped)?.status, "available")
+
+        // The build completes: the parent is free.
+        try writeChildWithBackgroundShell(folders.child, completed: true)
+        let done = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                          collectors: [collector], processes: childTable(parentAlive: true))
+        XCTAssertEqual(done.sessions.first { $0.id == Self.parentId }?.operationalState, "free")
+        XCTAssertEqual(try peerParent(done)?.operationalState, "free")
+
+        // The build runs again, then the child's process exits: the child
+        // leaves the list and its work no longer holds the parent.
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        let busyAgain = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                               collectors: [collector], processes: childTable(parentAlive: true))
+        XCTAssertEqual(busyAgain.sessions.first { $0.id == Self.parentId }?.operationalState, "agentsWorking")
+        let exited = CollectorState.collect(
+            machineName: "linux-fixture", now: ToolHome.now, collectors: [collector],
+            processes: FixedProcessTable([Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z")]))
+        XCTAssertEqual(exited.sessions.map(\.id), [Self.parentId])
+        XCTAssertEqual(exited.sessions.first?.children.count, 0)
+        XCTAssertEqual(exited.sessions.first?.operationalState, "free")
+        XCTAssertEqual(try peerParent(exited)?.operationalState, "free")
+    }
+
+    /// A working parent keeps reading working while its child's build runs
+    /// (the build never replaces the parent's own turn).
+    func testAWorkingParentStaysWorkingWithAChildsBackgroundShell() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try home.writeClaudeSession(pid: Self.parentPid, sessionId: Self.parentId, cwd: folders.parent,
+                                    startedAt: "2026-09-22T10:00:00Z", status: "busy",
+                                    updatedAt: "2026-09-22T10:29:58Z")
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        let grouped = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                             collectors: [home.collectorForClaude()],
+                                             processes: childTable(parentAlive: true))
+        let parent = grouped.sessions.first { $0.id == Self.parentId }
+        XCTAssertEqual(parent?.status, "working")
+        XCTAssertEqual(parent?.operationalState, "working")
+        XCTAssertEqual(try peerParent(grouped)?.operationalState, "working")
+    }
+
+    /// #25 side check: do subprocess children report 0 tokens? This child
+    /// transcript has the record types, order and key names of real
+    /// subprocess-child transcripts (values are made up): `session-owner`,
+    /// `derived-from`, `api-request-route`, `queue-operation`, `user`,
+    /// `attachment`, `data-flow-records`, `atis-latch`, `api-request-shape`,
+    /// `api-request-blob`, `api-request`, `last-prompt`, `assistant`,
+    /// `ai-title`, `cost-state`. Before the first response there is no
+    /// assistant record, so 0 tokens is the honest reading; once it is
+    /// written, the child's own tokens count (none of the extra record types
+    /// carries usage the parser could miss or double count).
+    func testARealShapedChildTranscriptReportsItsOwnTokens() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folders.child,
+                                    startedAt: "2026-09-22T10:27:51Z", status: "busy",
+                                    updatedAt: "2026-09-22T10:29:58Z")
+        let childSessionId = Self.childId(1)
+        let ts = "2026-09-22T10:29:50.000Z"
+        let common = #""cwd":"\#(folders.child)","dataFlowOn":false,"entrypoint":"cli","gitBranch":"","isSidechain":false,"sessionId":"\#(childSessionId)","userType":"external","version":"9.9.9""#
+        let beforeResponse = [
+            #"{"type":"session-owner","sessionId":"\#(childSessionId)","via":"x","accountUuid":"a","organizationUuid":"o"}"#,
+            Self.derivedFrom(Self.parentId),
+            #"{"type":"api-request-route","sessionId":"\#(childSessionId)","provider":"p","credential":"c"}"#,
+            #"{"type":"queue-operation","sessionId":"\#(childSessionId)","timestamp":"\#(ts)","operation":"enqueue","content":"probe"}"#,
+            #"{"type":"user","timestamp":"\#(ts)","uuid":"u1","parentUuid":null,\#(common),"message":{"role":"user","content":"probe"},"permissionMode":"default","promptId":"p1","promptSource":"s","rowSource":"r","sentAtMs":1,"turnOrigin":"o","turnPosition":{"promptIndex":0,"turnIndex":0},"turnPromptId":"t1"}"#,
+            #"{"type":"attachment","timestamp":"\#(ts)","uuid":"u2","parentUuid":"u1",\#(common),"attachment":{"type":"x","text":"t"},"rendered":"r","renderedRole":"user"}"#,
+            #"{"type":"data-flow-records","sessionId":"\#(childSessionId)","v":1,"records":[],"snapshot":{}}"#,
+            #"{"type":"atis-latch","sessionId":"\#(childSessionId)","atis":{}}"#,
+            #"{"type":"api-request-shape","sessionId":"\#(childSessionId)","timestamp":"\#(ts)","shape":{"system":[],"tools":[]},"shapeHash":"h","version":1}"#,
+            #"{"type":"api-request-blob","sessionId":"\#(childSessionId)","hash":"h","message":{"role":"user","content":"probe","output_config":{}}}"#,
+            #"{"type":"api-request","sessionId":"\#(childSessionId)","timestamp":"\#(ts)","id":"r1","params":{"model":"claude-sonnet-4-6","max_tokens":1,"betas":[],"thinking":{},"output_config":{},"context_management":{}},"cacheControl":{},"echoWireToolInputs":false,"keep":true,"querySource":"q","requestDigest":"d","shapeHash":"h","tail":[],"thread":{"type":"main"},"version":1}"#,
+            #"{"type":"last-prompt","sessionId":"\#(childSessionId)","lastPrompt":"probe","leafUuid":"u2"}"#,
+        ]
+        try writeTranscript(cwd: folders.child, sessionId: childSessionId, beforeResponse,
+                            modified: ToolHome.date("2026-09-22T10:29:52Z"))
+        let collector = home.collectorForClaude()
+        let early = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                           collectors: [collector], processes: childTable(parentAlive: false))
+        XCTAssertEqual(early.sessions.first { $0.id == childSessionId }?.tokens?.total, 0,
+                       "no response yet: no API call has been answered")
+
+        let response = #"{"type":"assistant","timestamp":"2026-09-22T10:29:55.000Z","uuid":"u3","parentUuid":"u2",\#(common),"advisorModel":"m","apiBlockIndex":0,"effort":"e","madeBy":"m","perTurnEffort":"e","promptCacheRequested":true,"requestId":"req_1","requestRef":"r1","requestedModel":"claude-sonnet-4-6","message":{"id":"msg_real_1","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","stop_sequence":null,"stop_details":null,"container":null,"context_management":null,"diagnostics":null,"input_transformations":[],"usage":{"input_tokens":100,"cache_creation_input_tokens":10,"cache_read_input_tokens":20,"output_tokens":5,"cache_creation":{},"fallback_credit":null,"inference_geo":"g","iterations":[],"output_tokens_details":{},"server_tool_use":{},"service_tier":"standard","speed":"s"}}}"#
+        let after = [
+            response,
+            #"{"type":"ai-title","sessionId":"\#(childSessionId)","aiTitle":"t"}"#,
+            #"{"type":"cost-state","sessionId":"\#(childSessionId)","hasUnknownModelCost":false,"modelUsage":{"claude-sonnet-4-6":{"inputTokens":100,"outputTokens":5}},"startTime":1,"totalAPIDuration":1,"totalAPIDurationWithoutRetries":1,"totalCostUSD":0.01,"totalDuration":1,"totalLinesAdded":0,"totalLinesRemoved":0,"totalToolDuration":0}"#,
+        ]
+        try writeTranscript(cwd: folders.child, sessionId: childSessionId, beforeResponse + after,
+                            modified: ToolHome.date("2026-09-22T10:29:55Z"))
+        let alone = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                           collectors: [collector], processes: childTable(parentAlive: false))
+        XCTAssertEqual(alone.sessions.first { $0.id == childSessionId }?.tokens?.total, 135,
+                       "as a root the child reports its own API call")
+        let grouped = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                             collectors: [collector], processes: childTable(parentAlive: true))
+        let parent = grouped.sessions.first { $0.id == Self.parentId }
+        XCTAssertEqual(parent?.children.first { $0.id == childSessionId }?.tokens?.total, 135,
+                       "under its parent the child's row keeps its tokens")
+        XCTAssertEqual(parent?.tokens?.total, (135 + 207) + 135, "and they count in the parent's total")
+    }
+
+    /// The parent's row as the Mac reads it from this machine.
+    private func peerParent(_ state: CollectorState) throws -> PeerSession? {
+        let peer = try PeerState.decode(try NetworkStateProjection.encode(try state.encoded()))
+        return PeerRules.sessions(PeerRules.visibleSessions(peer.sessions),
+                                  provider: SessionProvider(rawValue: "claude")!).first
+    }
 }

@@ -242,7 +242,7 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
                     subagentsSpawned: session.weeklySubagentsSpawned,
                     compactions: session.weeklyCompactionCount,
                     toolCounts: session.weeklyToolCounts,
-                    turnCount: session.turns.count,
+                    turnCount: session.totalTurnCount,
                     peakContextUsed: session.usage?.contextWindowUsed,
                     peakContextTotal: session.usage?.contextWindowLimit
                 )
@@ -292,7 +292,7 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
                 subagentsSpawned: session.weeklySubagentsSpawned,
                 compactions: session.weeklyCompactionCount,
                 toolCounts: session.weeklyToolCounts,
-                turnCount: session.turns.count,
+                turnCount: session.totalTurnCount,
                 peakContextUsed: session.usage?.contextWindowUsed,
                 peakContextTotal: session.usage?.contextWindowLimit
             ))

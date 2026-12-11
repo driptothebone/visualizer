@@ -1628,6 +1628,23 @@ class SessionScanner {
             uniquingKeysWith: { first, _ in first }
         )
 
+        // Meter the process trees behind open background shells/monitors
+        // (no-op unless a session has one). Display-only: Blob World robots.
+        // #25: done for every session BEFORE grouping, so a subprocess
+        // child's tasks are metered under its own pid and kept or dropped
+        // against its own activity, exactly as they would be as a root.
+        activeSessions = backgroundTaskMeter.annotate(activeSessions)
+        let taskNow = Date()
+        for index in activeSessions.indices {
+            let sessionWorking = activeSessions[index].currentTaskIsActive
+            activeSessions[index].backgroundTasks = activeSessions[index].backgroundTasks.filter {
+                BackgroundProcessRules.shouldKeep($0, sessionWorking: sessionWorking, now: taskNow)
+            }
+            // The transcript retains old open ids; keep badge counts aligned
+            // with the surviving tasks rather than reintroducing stale activity.
+            activeSessions[index].alignBackgroundTaskCounts()
+        }
+
         // #15: a session another listed session started as a subprocess is
         // not a root: it is listed under that session as a headless child
         // (no row, no Claude Code count, no Recent Events entry, no
@@ -1698,21 +1715,6 @@ class SessionScanner {
         saveWeekly(weeklyAccumulator)
 
         // Sort: context size (descending) → name → start time. No active-first — prevents row jumping.
-        // Meter the process trees behind open background shells/monitors
-        // (no-op unless a session has one). Display-only: Blob World robots.
-        activeSessions = backgroundTaskMeter.annotate(activeSessions)
-        let taskNow = Date()
-        for index in activeSessions.indices {
-            let sessionWorking = activeSessions[index].currentTaskIsActive
-            activeSessions[index].backgroundTasks = activeSessions[index].backgroundTasks.filter {
-                BackgroundProcessRules.shouldKeep($0, sessionWorking: sessionWorking, now: taskNow)
-            }
-            // The transcript retains old open ids; keep badge counts aligned
-            // with the surviving tasks rather than reintroducing stale activity.
-            activeSessions[index].shellCount = activeSessions[index].backgroundTasks.filter { $0.kind == "shell" }.count
-            activeSessions[index].monitorCount = activeSessions[index].backgroundTasks.filter { $0.kind == "monitor" }.count
-        }
-
         activeSessions = await T3LocalSessionNaming.applying(to: activeSessions, titles: t3ThreadTitles)
         guard permitsPublication(generation) else { return }
         activeSessions.sort { s1, s2 in
@@ -2006,7 +2008,7 @@ class SessionScanner {
             )
 
             for child in children {
-                mergeSessionMetrics(from: child, into: &parent)
+                mergeSessionMetrics(from: child, kind: .sameFolder, into: &parent)
                 parent.subagents.append(headlessChildAgent(
                     from: child, kind: .sameFolder, displayName: nameMap[child.id] ?? "Headless agent"))
             }
@@ -2110,7 +2112,7 @@ class SessionScanner {
                 after: existing
             )
             for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
-                mergeSessionMetrics(from: child, into: &result[index])
+                mergeSessionMetrics(from: child, kind: .subprocess, into: &result[index])
                 result[index].subagents.append(headlessChildAgent(
                     from: child, kind: .subprocess, displayName: names[child.id] ?? "Headless agent"))
             }
@@ -2257,7 +2259,31 @@ class SessionScanner {
         agent.subagentType == "process" && agent.displayName.hasPrefix("SDK agent ")
     }
 
-    private func mergeSessionMetrics(from child: ClaudeSession, into parent: inout ClaudeSession) {
+    /// A headless child's share of its root: its usage counts in the root's
+    /// totals. #25: a subprocess child is a full session listed under the
+    /// root, so its turns stay out of the root's turn history (only counted)
+    /// and its open background tasks, already kept against its own activity,
+    /// stay on the root's background-work badge. One Core rule each with the
+    /// Linux collector.
+    private func mergeSessionMetrics(
+        from child: ClaudeSession,
+        kind: ScannerDecisionRules.FoldedClaudeChild,
+        into parent: inout ClaudeSession
+    ) {
+        let turns = ScannerDecisionRules.foldedClaudeChildTurns(
+            kind: kind,
+            root: .init(history: parent.turns, foldedTurnCount: parent.foldedChildTurnCount),
+            childHistory: child.turns,
+            childFoldedTurnCount: child.foldedChildTurnCount
+        )
+        parent.turns = turns.history
+        parent.foldedChildTurnCount = turns.foldedTurnCount
+        let childTasks = ScannerDecisionRules.foldedClaudeChildBackgroundTasks(
+            kind: kind, childTasks: child.backgroundTasks)
+        if !childTasks.isEmpty {
+            parent.backgroundTasks += childTasks
+            parent.alignBackgroundTaskCounts()
+        }
         parent.activeTime += child.activeTime
         parent.totalTokensConsumed += child.totalTokensConsumed
         parent.estimatedCostUSD += child.estimatedCostUSD
@@ -2273,7 +2299,6 @@ class SessionScanner {
         parent.totalCacheRead += child.totalCacheRead
         parent.totalInputTokens += child.totalInputTokens
         parent.compactionCount += child.compactionCount
-        parent.turns.append(contentsOf: child.turns)
         for (tool, count) in child.toolCounts {
             parent.toolCounts[tool, default: 0] += count
         }

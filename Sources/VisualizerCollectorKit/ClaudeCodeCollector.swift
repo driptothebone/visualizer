@@ -361,7 +361,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             unpricedAgentIds: subagents.unpricedAgentIds,
             totalCostCovered: !coverage.unpricedTotal,
             weeklyCostCovered: !coverage.unpricedWeekly && !subagents.weeklyUnpriced,
-            backgroundTaskCount: backgroundTasks.count,
+            backgroundTasks: backgroundTasks,
             // #148, #157: the one rule the Mac scanner uses too. A one-shot
             // run (SDK call or Hermes helper run) is never a root of its own:
             // it is attached to the Claude session whose process started it,
@@ -702,7 +702,11 @@ struct ClaudeRow {
     var totalCostCovered: Bool
     /// The same for the week (which also counts this session's agents).
     var weeklyCostCovered: Bool
-    let backgroundTaskCount: Int
+    /// Open background shells and monitors this session keeps (filtered
+    /// against its own activity), plus those of subprocess children listed
+    /// under it (#25). Badge-only: they never make the session working.
+    var backgroundTasks: [BackgroundTaskInfo]
+    var backgroundTaskCount: Int { backgroundTasks.count }
     let isSdkTemporary: Bool
     /// The entrypoint the one-shot rules read (#148, #157).
     let entrypoint: String?
@@ -735,6 +739,8 @@ struct ClaudeRow {
     /// a subprocess child (#15), as a `process` agent whose usage counts in
     /// this root's totals. It is working while its own turn is or an agent
     /// it started still is (`ScannerDecisionRules.foldedClaudeChildActivity`).
+    /// A subprocess child's open background tasks stay on this root's
+    /// background-work badge (#25, `foldedClaudeChildBackgroundTasks`).
     mutating func absorbHeadless(_ child: ClaudeRow, kind: ScannerDecisionRules.FoldedClaudeChild,
                                  displayName: String, now: Date) {
         let isWorking = ScannerDecisionRules.foldedClaudeChildActivity(
@@ -743,6 +749,8 @@ struct ClaudeRow {
             activeAgentCount: ScannerDecisionRules.activeChildAgentCount(
                 in: child.subagents + child.processChildren.map(\.info))).isWorking
         absorb(child)
+        backgroundTasks += ScannerDecisionRules.foldedClaudeChildBackgroundTasks(
+            kind: kind, childTasks: child.backgroundTasks)
         processChildren.append(ClaudeProcessChild(
             info: SubagentInfo(
                 id: child.id, displayName: displayName, description: "",

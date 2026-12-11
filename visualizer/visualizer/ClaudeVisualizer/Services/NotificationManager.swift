@@ -111,7 +111,7 @@ class NotificationManager {
             jsonlLastModifiedAt: session.jsonlLastModifiedAt,
             lastEntryDate: session.lastEntryDate,
             estimatedCostUSD: session.estimatedCostUSD,
-            turnCount: session.turns.count,
+            turnCount: session.totalTurnCount,
             accomplishedAt: session.accomplishedAt,
             hasAuthoritativeOperationalStatus: session.hasAuthoritativeOperationalStatus
         )
