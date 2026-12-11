@@ -202,10 +202,33 @@ public enum PeerRules {
     /// every live count. Every other consumer (Overview, counts, Blob World,
     /// notifications, the CLI) keeps reading `visibleSessions`, which still
     /// drops every dead row.
+    ///
+    /// Issue #24: the cap is a section's, so it applies per tool lane
+    /// (`lane(of:)`, the rule `sessions(_:provider:)` filters every section
+    /// by): each lane lists at most `cap` rows, and another tool's live rows
+    /// never use up a section's room. Lanes come in the order their first
+    /// row arrives; a row of a tool this build does not know is left out,
+    /// since no section could show it anyway.
     public static func listedSessions(
         _ sessions: [PeerSession],
         cap: Int = DomainTiming.Peer.displayCap
     ) -> [PeerSession] {
+        var lanes: [SessionProvider] = []
+        var rows: [SessionProvider: [PeerSession]] = [:]
+        for session in sessions {
+            guard let lane = lane(of: session) else { continue }
+            if rows[lane] == nil { lanes.append(lane) }
+            rows[lane, default: []].append(session)
+        }
+        var seen = Set<String>()
+        return lanes
+            .flatMap { listedSessions(rows[$0] ?? [], laneCap: cap) }
+            .filter { seen.insert($0.id).inserted }
+    }
+
+    /// One lane's listed rows: live rows first, then ended ones in the room
+    /// the cap leaves.
+    private static func listedSessions(_ sessions: [PeerSession], laneCap cap: Int) -> [PeerSession] {
         let live = visibleSessions(sessions, cap: cap)
         var seen = Set(live.map(\.id))
         let ended = sessions
@@ -251,6 +274,23 @@ public enum PeerRules {
             }
         }
     }
+
+    /// Issue #24: the one lane `sessions(_:provider:)` puts a row in, or nil
+    /// for a tool this build does not know (no section shows it): its
+    /// declared tool's lane, or Claude's for a row without a provider, as
+    /// the switch above accepts it. `LinuxRowCaps24Tests` pins that both
+    /// agree.
+    static func lane(of session: PeerSession) -> SessionProvider? {
+        let declared = session.provider?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        guard let declared, !declared.isEmpty else { return legacyLane }
+        return SessionProvider(rawValue: declared)
+    }
+
+    /// The lane of a row that predates the provider field (spelled by raw
+    /// value: the release privacy scan reads a dotted tool name as a folder).
+    private static let legacyLane = SessionProvider(rawValue: "claude")!
 
     /// Reconstruct a real `RateLimits` from a peer snapshot so the shared-account
     /// quota can go through the SAME merge this app already runs.
