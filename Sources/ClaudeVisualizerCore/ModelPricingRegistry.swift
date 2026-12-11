@@ -776,7 +776,8 @@ public enum ModelPricingRegistry {
 
     /// Why a Gemini model the price list knows about stays unpriced, or nil.
     /// Kept beside the entries so the reason travels with the list (docs:
-    /// PRICING-MAINTENANCE.md); the ledger's gap stays `rateMissing`.
+    /// PRICING-MAINTENANCE.md); the ledger's gap stays `rateMissing`, and the
+    /// usage report's note adds this reason (`Gap.explanation(forModel:)`, #31).
     public static func googleUnpricedReason(forModel model: String) -> String? {
         guard let base = GeminiModelID.pricedBase(of: model) else { return nil }
         if ["gemini-3.8-flash", "gemini-3.6-flash"].contains(base) {

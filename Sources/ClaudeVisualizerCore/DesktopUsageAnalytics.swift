@@ -1015,7 +1015,7 @@ public struct DesktopUsageAnalytics: Sendable {
             }
             for model in affected.keys.sorted() {
                 let count = Int(affected[model] ?? 0)
-                let reason = gap == .modelMissing ? gap.explanation : "\(model): \(gap.explanation)"
+                let reason = gap == .modelMissing ? gap.explanation : "\(model): \(gap.explanation(forModel: model))"
                 notes.append(VisualizerLocalization.format("%@ (%@ %@); excluded from priced totals.", VisualizerLocalization.argument(reason), VisualizerLocalization.argument(count), VisualizerLocalization.argument(count == 1 ? "record" : "records")))
             }
         }

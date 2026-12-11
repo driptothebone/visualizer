@@ -149,6 +149,15 @@ public enum T3AntigravityLifecycle {
     /// provider metadata (ProjectionMaintenance `DELETED_THREAD_CONTENT_TABLES`
     /// purges runs but keeps provider threads and sessions): only provider
     /// threads whose app thread exists and is not deleted are rows at all.
+    ///
+    /// Issue #24: T3 keeps every provider thread it ever ran (a released
+    /// session does not touch the thread row), so old threads pile up. The
+    /// row limit therefore takes the most recently active threads first, by
+    /// the same moments the collector's recency window reads (the selected
+    /// run's completion and request, the thread's own change, and a stopped
+    /// session's release); a moment SQLite cannot read counts as oldest.
+    /// The ordering is a bounded top-N sort over the rows the indexes found,
+    /// never a table scan.
     public static let query = """
         SELECT lower(json_extract(p.payload_json, '$.nativeThreadRef.nativeId')) AS nativeID,
                p.status AS threadStatus,
@@ -202,6 +211,11 @@ public enum T3AntigravityLifecycle {
           AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
           AND EXISTS (SELECT 1 FROM orchestration_v2_projection_threads d
                        WHERE d.thread_id = p.thread_id COLLATE BINARY AND d.deleted_at IS NULL)
+        ORDER BY max(coalesce(julianday(r.completed_at), 0),
+                     coalesce(julianday(r.requested_at), 0),
+                     coalesce(julianday(p.updated_at), 0),
+                     CASE WHEN s.status = 'stopped' THEN coalesce(julianday(s.updated_at), 0) ELSE 0 END) DESC,
+                 p.provider_thread_id
         LIMIT 2000
         """
 

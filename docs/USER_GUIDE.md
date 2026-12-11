@@ -99,6 +99,12 @@ Tool support differs: Claude has cache-write/cache-read detail, while Codex repo
 
 For a detected Claude Code, Codex, or OpenCode session, visualizer can show its T3 Code V2 thread title when an exact match is available on the machine running the session, regardless of where the T3 window is open. A failed refresh keeps the last titles visualizer could read. When no exact title is available, known T3-linked OpenCode sessions use a generic label so they don’t show an old copy of the T3 title. To send approved titles to another Visualizer, enable **Share session names** on the session’s machine. When it’s off, the Other machines peer connection (8078 by default) and its legacy fallback (`/api/state` on 8077) show generic session names, including for standalone OpenCode sessions. The native app still shows local names. The built-in Web dashboard uses its own network and key settings.
 
+### Claude Code sessions started by another session
+
+A Claude Code session can start Claude Code again as a subprocess, for example from a script run in its shell. When the session that started it is listed, the subprocess appears under that session's row as one of its agents, named **Headless agent N** and numbered after any headless agents started in the parent's own folder. Its usage counts in the parent's totals. It is no longer a top-level row: it adds no Claude Code row or count, no recent event and no notification of its own. If the parent is itself listed under another row, the subprocess goes under that same row.
+
+When the parent is not listed (for example it has ended), the subprocess stays a normal session row. visualizer recognises a subprocess only from the record Claude Code writes in its transcript naming the session that started it; the folder it runs in never decides. A subprocess leaves the list when its process exits, like any session. A Linux machine read through Other machines lists its subprocesses the same way.
+
 ### Concurrent Hermes conversations
 
 
