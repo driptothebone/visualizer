@@ -41,6 +41,9 @@ public struct CodexTokenCountReduction {
     public let deltaCachedInputTokens: Int
     /// Estimated API-equivalent cost for this payload's non-negative deltas.
     public let deltaCostUSD: Double
+    /// `deltaCostUSD` split into uncached input, cached input and output,
+    /// priced at the same model and day (#22). Zero when unpriced.
+    public let deltaCostParts: CodexCostParts
     /// Latest per-call usage for the context bar, if the payload contained it.
     public let latestUsage: TokenUsage?
     /// Last known context-window limit, carried forward when the payload omits it.
@@ -81,6 +84,7 @@ public enum CodexTokenCountReducer {
                 deltaInputTokens: 0,
                 deltaCachedInputTokens: 0,
                 deltaCostUSD: 0,
+                deltaCostParts: CodexCostParts(),
                 latestUsage: nil,
                 contextWindowLimit: previousContextWindowLimit,
                 rateLimits: rateLimits
@@ -94,13 +98,14 @@ public enum CodexTokenCountReducer {
         let deltaTotal = max(totals.totalTokens - previousTotals.totalTokens, 0)
         // The event's own accounting day picks a dated change's rate (#6);
         // without a timestamp it is today's published rate.
-        let deltaCost = ModelPricingRegistry.knownCodexPricing(
+        let deltaCostParts = ModelPricingRegistry.knownCodexPricing(
             forModel: model, onDay: observedAt.map { AccountingCalendar.dayKey(for: $0) }
-        )?.cost(
+        )?.costParts(
             inputTokens: deltaInput,
             cachedInputTokens: deltaCached,
             outputTokens: deltaOutput
-        ) ?? 0
+        ) ?? CodexCostParts()
+        let deltaCost = deltaCostParts.totalUSD
 
         // Omission retains a real observation; explicit invalid/unknown values
         // revoke the observation. Exact-model estimates are resolved by TokenUsage.
@@ -119,6 +124,7 @@ public enum CodexTokenCountReducer {
             deltaInputTokens: deltaInput,
             deltaCachedInputTokens: deltaCached,
             deltaCostUSD: deltaCost,
+            deltaCostParts: deltaCostParts,
             latestUsage: latestUsage,
             contextWindowLimit: contextWindowLimit,
             rateLimits: rateLimits

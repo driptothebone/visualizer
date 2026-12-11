@@ -31,6 +31,8 @@ public final class CodexParserState {
     public var cumulativeOutputTokens: Int = 0
     public var cumulativeTokens: Int = 0
     public var totalCost: Double = 0
+    /// `totalCost` by line, accrued with it (#22).
+    public var totalCostParts = CodexCostParts()
 
     // MARK: - Rate limits (from latest token_count)
 

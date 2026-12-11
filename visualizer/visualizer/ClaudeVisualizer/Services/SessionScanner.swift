@@ -2261,6 +2261,7 @@ class SessionScanner {
         parent.activeTime += child.activeTime
         parent.totalTokensConsumed += child.totalTokensConsumed
         parent.estimatedCostUSD += child.estimatedCostUSD
+        parent.codexCostParts += child.codexCostParts
         parent.weeklyTokensConsumed += child.weeklyTokensConsumed
         parent.weeklyActiveTime += child.weeklyActiveTime
         parent.weeklyCostUSD += child.weeklyCostUSD
@@ -3772,6 +3773,7 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
+            session.codexCostParts = stats.codexCostParts
             // Robots: background commands the live Codex process still owns.
             session.backgroundTasks = CodexBackgroundCommandRules.tasks(
                 open: state.openBackgroundCommands, ownerAlive: rolloutOwnerPid != nil)
@@ -4476,6 +4478,7 @@ class SessionScanner {
                 parent.activeTime += child.activeTime
                 parent.totalTokensConsumed += child.totalTokensConsumed
                 parent.estimatedCostUSD += child.estimatedCostUSD
+                parent.codexCostParts += child.codexCostParts
                 parent.weeklyTokensConsumed += child.weeklyTokensConsumed
                 parent.weeklyActiveTime += child.weeklyActiveTime
                 parent.weeklyCostUSD += child.weeklyCostUSD

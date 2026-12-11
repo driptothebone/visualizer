@@ -102,7 +102,8 @@ public enum CodexParser {
             weeklyInputTokens: state.weeklyInputTokens,
             weeklyToolCounts: state.weeklyToolCounts,
             weeklyCompactionCount: 0,
-            weeklySubagentsSpawned: state.weeklySubagentsSpawned
+            weeklySubagentsSpawned: state.weeklySubagentsSpawned,
+            codexCostParts: state.totalCostParts
         )
     }
 
@@ -368,6 +369,7 @@ public enum CodexParser {
         state.latestUsage = reduction.latestUsage ?? state.latestUsage
 
         state.totalCost += reduction.deltaCostUSD
+        state.totalCostParts += reduction.deltaCostParts
         if isInWeek(lineDate, weekStart: weekStart, weekEnd: weekEnd) {
             state.weeklyTokens += reduction.deltaTotalTokens
             state.weeklyCost += reduction.deltaCostUSD
