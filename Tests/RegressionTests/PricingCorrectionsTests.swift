@@ -49,9 +49,14 @@ func runPricingCorrectionsTests() {
     for (model, write) in writes {
         pricingCheck(CodexModelPricing.forModel(model).cacheWritePerMTok == write, "\(model) published cache write")
     }
+    // #6: the promotion ended on 30 November 2026; today's rate is the list rate.
     let sol = CodexModelPricing.forModel("gpt-5.6-sol")
-    pricingCheck(sol.inputPerMTok == 4 && sol.cachedInputPerMTok == 0.4 && sol.cacheWritePerMTok == 5
-                 && sol.outputPerMTok == 20, "Sol 5.6 current promotional rates")
+    pricingCheck(sol.inputPerMTok == 5 && sol.cachedInputPerMTok == 0.5 && sol.cacheWritePerMTok == 6.25
+                 && sol.outputPerMTok == 30, "Sol 5.6 current list rates")
+    let solPromotion = ModelPricingRegistry.knownCodexPricing(forModel: "gpt-5.6-sol", onDay: "2026-11-30")
+    pricingCheck(solPromotion?.inputPerMTok == 4 && solPromotion?.cachedInputPerMTok == 0.4
+                 && solPromotion?.cacheWritePerMTok == 5 && solPromotion?.outputPerMTok == 20,
+                 "Sol 5.6 promotional rates through 30 November 2026")
     for alias in ["gpt-5.6", "gpt-5.6-codex", "gpt-5.6-sol-unknown"] {
         let price = CodexModelPricing.forModel(alias)
         pricingCheck(price.inputPerMTok == 5 && price.cachedInputPerMTok == 0.5 && price.outputPerMTok == 30
@@ -250,14 +255,20 @@ private func testPricingCorrectionsRecordedMoney() {
 }
 
 private func testPricingCorrectionsPromotionAndParity() {
-    let registry = ModelPricingRegistry.codexEntry(forModel: "gpt-5.6-sol")
+    // #6: the promotional row now ends on the date OpenAI published
+    // ("available until November 30, 2026"); it is looked up on its own day.
+    let registry = ModelPricingRegistry.codexEntries.first { $0.modelMatchers == ["gpt-5.6-sol"] && $0.promotion != nil }!
     let snapshot = PricingProvenance.current
-    let row = snapshot.entry(provider: "openAI", model: "gpt-5.6-sol")!
+    let promotionDay = UsagePricingDate.day("2026-11-30")
+    let row = snapshot.entry(provider: "openAI", model: "gpt-5.6-sol", on: promotionDay)!
     pricingCheck(row.entryID == "openAI.gpt-5.6-sol.promotion-guaranteed-through-2026-11-21",
-                 "promotion has a distinct persisted identity")
+                 "promotion keeps its distinct persisted identity")
     pricingCheck(row.promotion == registry.promotion && row.promotion?.guaranteedThroughDate == "2026-11-21"
-                 && row.promotion?.label.contains("at least") == true, "guaranteed-through is not an expiry")
-    pricingCheck(row.effectiveUntilMs == nil && row.effectiveFromMs == nil, "no invented promotion start or end timestamp")
+                 && row.promotion?.label.contains("at least") == true, "the original guarantee is not relabelled")
+    pricingCheck(row.effectiveFromMs == nil && row.effectiveUntilDay == "2026-12-01"
+                 && registry.effectiveUntilDay == "2026-12-01", "no invented start; the published end is recorded")
+    pricingCheck(snapshot.entry(provider: "openAI", model: "gpt-5.6-sol")?.entryID == PricingProvenance.gpt56SolListEntryID,
+                 "an undated lookup is today's list rate")
     let old = UsageLedgerPricingRow(provider: "openAI", entryID: "openAI.gpt-5.6-sol", entryOrdinal: 6,
         matcherOrdinal: 0, modelMatcher: "gpt-5.6-sol", inputRate: row.inputRate, outputRate: row.outputRate,
         sourceURL: "https://openai.com/api/pricing/", verifiedDate: "2026-07-15")
@@ -277,7 +288,7 @@ private func testPricingCorrectionsPromotionAndParity() {
             }
         }
     }
-    pricingCheck(snapshot.entry(provider: "openAI", model: "openai/gpt-5.6-sol")?.entryID == row.entryID,
+    pricingCheck(snapshot.entry(provider: "openAI", model: "openai/gpt-5.6-sol", on: promotionDay)?.entryID == row.entryID,
                  "provider namespace does not erase exact model identity")
     pricingCheck(PricingProvenance.registryVersion(for: snapshot.rows) == snapshot.registryVersion
                  && PricingProvenance.snapshotID(for: snapshot.rows) == snapshot.snapshotID, "current digests are reproducible")

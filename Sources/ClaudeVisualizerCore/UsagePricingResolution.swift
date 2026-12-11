@@ -28,22 +28,24 @@ public enum UsagePricingResolution {
         ownerMapping.model(raw.trimmingCharacters(in: .whitespacesAndNewlines), provider: provider, billing: billing, day: day)
     }
 
+    /// `date` is the fact's day (#6): a dated change prices each day at its
+    /// own rate, so a newer rate never re-prices older days.
     public static func estimate(provider: String, billing: BillingClass, model: String,
-                                counts: UsageLedgerCounts) -> UsageLedgerMoneyAmount? {
+                                counts: UsageLedgerCounts, on date: UsagePricingDate = .current) -> UsageLedgerMoneyAmount? {
         // A route is evidence, a vendor prefix is not. Gateway prices never
         // borrow the underlying vendor's price; Hermes' reported amount wins.
         guard billing != .unknown else { return nil }
         var route = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
         route = UsageBillingRoute(billingClass: billing, providerID: route.providerID, pricingLane: route.pricingLane)
         guard let lane = UsageRouteMoney.pricingLane(route: route, model: model),
-              let row = PricingProvenance.currentEntry(provider: lane, model: model),
+              let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
               row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
               counts.inputTokens != nil, counts.outputTokens != nil else { return nil }
-        return UsageRouteMoney.estimate(route: route, model: model, counts: counts)
+        return UsageRouteMoney.estimate(route: route, model: model, counts: counts, on: date)
     }
 
     public static func gap(provider: String, billing: BillingClass, model: String,
-                           counts: UsageLedgerCounts) -> Gap {
+                           counts: UsageLedgerCounts, on date: UsagePricingDate = .current) -> Gap {
         if ["", "unknown", "unspecified"].contains(model.lowercased()) { return .modelMissing }
         if billing == .unknown || provider == "unknown" { return .routeMissing }
         if OwnerHistoryMapping.current.isAmbiguousAlias(model) { return .aliasAmbiguous }
@@ -55,7 +57,7 @@ public enum UsagePricingResolution {
         let route = UsageBillingRoute(billingClass: billing, providerID: classified.providerID, pricingLane: classified.pricingLane)
         if route.pricingLane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return .rateMissing }
         if let lane = UsageRouteMoney.pricingLane(route: route, model: model),
-           let row = PricingProvenance.currentEntry(provider: lane, model: model),
+           let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
            row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
            UsageRouteMoney.requestTierMissing(row: row, counts: counts) { return .requestTierMissing }
         return .rateMissing
@@ -72,14 +74,14 @@ public enum UsagePricingResolution {
     /// Nominal comparison only. Exact known single-request tiers and the route
     /// authority remain unchanged; this never relaxes the ingestion/spend helper.
     public static func apiEquivalent(provider: String, billing: BillingClass, model: String,
-                                     counts: UsageLedgerCounts) -> APIEquivalent? {
-        if let amount = estimate(provider: provider, billing: billing, model: model, counts: counts) {
+                                     counts: UsageLedgerCounts, on date: UsagePricingDate = .current) -> APIEquivalent? {
+        if let amount = estimate(provider: provider, billing: billing, model: model, counts: counts, on: date) {
             return APIEquivalent(amount: amount, contextTierUnknown: false)
         }
-        guard gap(provider: provider, billing: billing, model: model, counts: counts) == .requestTierMissing else { return nil }
+        guard gap(provider: provider, billing: billing, model: model, counts: counts, on: date) == .requestTierMissing else { return nil }
         let classified = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
         let route = UsageBillingRoute(billingClass: billing, providerID: classified.providerID, pricingLane: classified.pricingLane)
-        guard let amount = UsageRouteMoney.publishedBaseEstimate(route: route, model: model, counts: counts) else { return nil }
+        guard let amount = UsageRouteMoney.publishedBaseEstimate(route: route, model: model, counts: counts, on: date) else { return nil }
         return APIEquivalent(amount: amount, contextTierUnknown: true)
     }
 
@@ -97,7 +99,7 @@ public enum UsagePricingResolution {
     /// rates are blank. The resolver's numeric zero is a sentinel, never known $0.
     static let noPriceLocalSQL = "(f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL)"
     static let noPriceTokensSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND (\(gapSQL)) IS NOT NULL THEN coalesce(f.total_tokens,coalesce(f.input_tokens,0)+coalesce(f.output_tokens,0)+coalesce(f.cache_read_tokens,0)+coalesce(f.cache_write_tokens,0)) ELSE 0 END"
-    static let argumentsSQL = "f.provider, f.billing_class, \(modelSQL), f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens, f.api_call_count"
+    static let argumentsSQL = "f.provider, f.billing_class, \(modelSQL), f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens, f.api_call_count, coalesce(f.day_key, f.week_key)"
     static let estimateSQL = "COALESCE(\(selfHostedSQL), vis_pricing_amount(\(argumentsSQL)))"
     static let hasMoneySQL = "EXISTS (SELECT 1 FROM usage_money pm WHERE pm.fact_id = f.fact_id)"
     static let gapSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL THEN 'noAPIEquivalent' WHEN \(hasMoneySQL) OR \(estimateSQL) IS NOT NULL THEN NULL ELSE vis_pricing_gap(\(argumentsSQL)) END"
@@ -166,26 +168,26 @@ public enum UsagePricingResolution {
                                day: sqlite3_value_type(args[3]) == SQLITE_NULL ? nil : UsagePricingResolution.string(args[3]))
             result.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
         }, nil, nil, { pointer in if let pointer { Unmanaged<UserDefaults>.fromOpaque(pointer).release() } })
-        let amountResult = sqlite3_create_function_v2(database, "vis_pricing_amount", 9, flags, nil, { context, _, args in
+        let amountResult = sqlite3_create_function_v2(database, "vis_pricing_amount", 10, flags, nil, { context, _, args in
             guard let args else { return }
             let counts = UsagePricingResolution.counts(args)
             if let amount = UsagePricingResolution.estimate(provider: UsagePricingResolution.string(args[0]), billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
-                                     model: UsagePricingResolution.string(args[2]), counts: counts) {
+                                     model: UsagePricingResolution.string(args[2]), counts: counts, on: UsagePricingResolution.date(args)) {
                 sqlite3_result_int64(context, amount.amount.value)
             } else { sqlite3_result_null(context) }
         }, nil, nil, nil)
-        let equivalentResult = sqlite3_create_function_v2(database, "vis_pricing_equivalent", 9, flags, nil, { context, _, args in
+        let equivalentResult = sqlite3_create_function_v2(database, "vis_pricing_equivalent", 10, flags, nil, { context, _, args in
             guard let args else { return }
             if let projection = UsagePricingResolution.apiEquivalent(provider: UsagePricingResolution.string(args[0]),
                 billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
-                model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args)) {
+                model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args), on: UsagePricingResolution.date(args)) {
                 sqlite3_result_int64(context, projection.amount.amount.value)
             } else { sqlite3_result_null(context) }
         }, nil, nil, nil)
-        let gapResult = sqlite3_create_function_v2(database, "vis_pricing_gap", 9, flags, nil, { context, _, args in
+        let gapResult = sqlite3_create_function_v2(database, "vis_pricing_gap", 10, flags, nil, { context, _, args in
             guard let args else { return }
             let result = UsagePricingResolution.gap(provider: UsagePricingResolution.string(args[0]), billing: BillingClass(rawValue: UsagePricingResolution.string(args[1])) ?? .unknown,
-                             model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args)).rawValue
+                             model: UsagePricingResolution.string(args[2]), counts: UsagePricingResolution.counts(args), on: UsagePricingResolution.date(args)).rawValue
             result.withCString { sqlite3_result_text(context, $0, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self)) }
         }, nil, nil, nil)
         guard [keyResult, peerKeyResult, localResult, provenanceResult, modelResult, amountResult, equivalentResult, gapResult].allSatisfy({ $0 == SQLITE_OK }) else {
@@ -202,5 +204,10 @@ public enum UsagePricingResolution {
         }
         return .init(totalTokens: number(3), inputTokens: number(4), cacheReadTokens: number(6), cacheWriteTokens: number(7),
                      outputTokens: number(5), apiCallCount: number(8))
+    }
+    /// The fact's period key (its day key, else its week key): it picks a
+    /// dated change's rate (#6). NULL or malformed stays an unknown day.
+    private static func date(_ args: UnsafeMutablePointer<OpaquePointer?>) -> UsagePricingDate {
+        sqlite3_value_type(args[9]) == SQLITE_NULL ? .unknown : .periodKey(string(args[9]))
     }
 }
