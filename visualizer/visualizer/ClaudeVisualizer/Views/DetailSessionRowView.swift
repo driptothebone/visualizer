@@ -691,11 +691,13 @@ struct DetailSessionRowView: View {
     @ViewBuilder
     private var cacheBreakdownContent: some View {
         if session.provider == .codex {
-            let pricing = ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "")
+            // Accrued per event at its own dated rate, like the session total
+            // (#22); today's rate x lifetime tokens mis-priced older usage.
+            let lines = CodexCostParts.detailLines(model: session.usage?.model ?? "", parts: session.codexCostParts)
             let uncachedInput = max(session.totalInputTokens - session.totalCacheRead, 0)
             VStack(alignment: .leading, spacing: 3) {
-                statRow(String(localized: "Input:", bundle: VisualizerLocalization.bundle), tokens: uncachedInput, rate: pricing?.inputPerMTok)
-                statRow(String(localized: "Cached input:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, rate: pricing?.cachedInputPerMTok)
+                statRow(String(localized: "Input:", bundle: VisualizerLocalization.bundle), tokens: uncachedInput, cost: lines.input)
+                statRow(String(localized: "Cached input:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, cost: lines.cachedInput)
             }
         } else {
             let pricing = ModelPricing.forModel(session.usage?.model ?? "")
@@ -727,8 +729,11 @@ struct DetailSessionRowView: View {
     }
 
     private func statRow(_ label: String, tokens: Int, rate: Double?) -> some View {
-        let cost = rate.map { Double(tokens) / 1_000_000 * $0 }
-        return HStack {
+        statRow(label, tokens: tokens, cost: rate.map { Double(tokens) / 1_000_000 * $0 })
+    }
+
+    private func statRow(_ label: String, tokens: Int, cost: Double?) -> some View {
+        HStack {
             Text(label)
                 .font(.caption2)
                 .foregroundStyle(.secondary)

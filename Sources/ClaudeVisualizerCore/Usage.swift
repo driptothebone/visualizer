@@ -113,13 +113,55 @@ public struct CodexModelPricing: Sendable {
     }
 
     public func cost(inputTokens: Int, cachedInputTokens: Int, outputTokens: Int) -> Double {
+        costParts(inputTokens: inputTokens, cachedInputTokens: cachedInputTokens, outputTokens: outputTokens).totalUSD
+    }
+
+    /// `cost` split by line. The parts add up to `cost` exactly (same terms,
+    /// same order).
+    public func costParts(inputTokens: Int, cachedInputTokens: Int, outputTokens: Int) -> CodexCostParts {
         let uncachedInput = max(inputTokens - cachedInputTokens, 0)
         let usesLongContext = longContextThreshold.map { inputTokens > $0 } ?? false
         let inputMultiplier = usesLongContext ? longContextInputMultiplier : 1
         let outputMultiplier = usesLongContext ? longContextOutputMultiplier : 1
-        return Double(uncachedInput) / 1_000_000 * inputPerMTok * inputMultiplier
-        + Double(cachedInputTokens) / 1_000_000 * cachedInputPerMTok * inputMultiplier
-        + Double(outputTokens) / 1_000_000 * outputPerMTok * outputMultiplier
+        return CodexCostParts(
+            uncachedInputUSD: Double(uncachedInput) / 1_000_000 * inputPerMTok * inputMultiplier,
+            cachedInputUSD: Double(cachedInputTokens) / 1_000_000 * cachedInputPerMTok * inputMultiplier,
+            outputUSD: Double(outputTokens) / 1_000_000 * outputPerMTok * outputMultiplier
+        )
+    }
+}
+
+/// A Codex API-equivalent estimate split into its uncached input, cached
+/// input and output lines (#22). A session accrues the parts event by event,
+/// each priced at its own model and accounting day, exactly like the total,
+/// so the session detail's breakdown never re-prices old usage at today's
+/// rate.
+public struct CodexCostParts: Equatable, Sendable {
+    public var uncachedInputUSD: Double
+    public var cachedInputUSD: Double
+    public var outputUSD: Double
+
+    public init(uncachedInputUSD: Double = 0, cachedInputUSD: Double = 0, outputUSD: Double = 0) {
+        self.uncachedInputUSD = uncachedInputUSD
+        self.cachedInputUSD = cachedInputUSD
+        self.outputUSD = outputUSD
+    }
+
+    public var totalUSD: Double { uncachedInputUSD + cachedInputUSD + outputUSD }
+
+    public static func += (lhs: inout CodexCostParts, rhs: CodexCostParts) {
+        lhs.uncachedInputUSD += rhs.uncachedInputUSD
+        lhs.cachedInputUSD += rhs.cachedInputUSD
+        lhs.outputUSD += rhs.outputUSD
+    }
+
+    /// Dollar amounts for a Codex session detail's "Input" and "Cached
+    /// input" lines: the accrued parts, so they use the same dated rates as
+    /// the session total. Both are nil (shown unpriced) exactly when the
+    /// session total is shown unpriced: no verified rate for `model`.
+    public static func detailLines(model: String, parts: CodexCostParts) -> (input: Double?, cachedInput: Double?) {
+        guard ModelPricingRegistry.knownCodexPricing(forModel: model) != nil else { return (nil, nil) }
+        return (parts.uncachedInputUSD, parts.cachedInputUSD)
     }
 }
 

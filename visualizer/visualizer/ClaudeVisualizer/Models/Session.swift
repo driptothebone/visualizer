@@ -65,6 +65,9 @@ struct ClaudeSession: Identifiable, Equatable {
     var activeTools: [String] = []    // pending tool_use names waiting for tool_result
     var totalTokensConsumed: Int      // cumulative tokens across all API calls
     var estimatedCostUSD: Double      // approximate API cost
+    /// Codex: `estimatedCostUSD` by line at each event's own dated rate, for
+    /// the cache breakdown (#22). Zero for other providers.
+    var codexCostParts = CodexCostParts()
     var weeklyTokensConsumed: Int     // tokens since week start
     var weeklyActiveTime: TimeInterval // active time since week start
     var weeklyCostUSD: Double         // API cost since week start
