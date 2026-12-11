@@ -41,7 +41,9 @@ public final class DashboardLocalHTTPServer {
     private let workers = DispatchQueue(label: "com.local.dashboard.requests", qos: .utility, attributes: .concurrent)
     private let lock = NSLock()
     private var inFlight = 0
-    private var sources: [String: DispatchSourceRead] = [:]
+    /// Listening descriptors by literal address; stopping one returns once
+    /// it is closed.
+    private lazy var listening = ListenerDescriptors(queue: queue)
     private var network = DashboardNetworkSettings()
     private let loginBackoff = DashboardLoginBackoff()
     private let sessions = DashboardAccessSessions()
@@ -209,7 +211,7 @@ public final class DashboardLocalHTTPServer {
     /// Synchronous loopback bind is mandatory. Remote address failures stay visible
     /// but cannot take the local dashboard away. Every socket binds a literal IP.
     @discardableResult public func start(network: DashboardNetworkSettings = .init()) -> Status {
-        guard sources.isEmpty else { return status }
+        guard listening.isEmpty else { return status }
         do {
             correlatorKey = try DashboardAccountCorrelator.installationKey(in: statePath.deletingLastPathComponent())
         } catch {
@@ -255,8 +257,8 @@ public final class DashboardLocalHTTPServer {
                 break
             }
             lock.lock(); listeningPort = port; lock.unlock()
-            sources["127.0.0.1"] = makeSource(v4, address: "127.0.0.1")
-            sources["::1"] = makeSource(v6, address: "::1")
+            watch(v4, address: "127.0.0.1")
+            watch(v6, address: "::1")
             return nil
         }
         return lastCode == EADDRINUSE
@@ -293,13 +295,10 @@ public final class DashboardLocalHTTPServer {
         keyObserver = nil
         addressTimer?.cancel()
         addressTimer = nil
-        let hadDescriptors = !sources.isEmpty
-        for source in sources.values { source.cancel() }
-        sources.removeAll()
-        // Cancel handlers close descriptors on the accept queue before another
-        // toggle can bind the same port. No polling timer survives an off switch.
-        // (Nothing to wait for after an earlier stop, e.g. from deinit.)
-        if hadDescriptors { queue.sync {} }
+        // Returns once every descriptor is closed, so switching the dashboard
+        // on again binds a port nothing of this listener holds any more
+        // (#54). No polling timer survives an off switch.
+        listening.stopAll()
         addresses = []
         lastActive = []
         failedAddresses = []
@@ -317,7 +316,7 @@ public final class DashboardLocalHTTPServer {
             network: scope, listenerRunning: status == .ready, wanted: policy.allows(scope),
             keyStoreAvailable: policy.permitsKeyless(scope) || keyStore.isAvailable,
             hasValidKey: policy.permitsKeyless(scope) || keyStore.hasValidKey(for: .dashboard),
-            activeAddresses: lastActive, boundAddresses: Set(sources.keys), failedAddresses: failedAddresses)
+            activeAddresses: lastActive, boundAddresses: listening.addresses, failedAddresses: failedAddresses)
     }
 
     /// The key list changed. Rebinding touches the descriptor table, which
@@ -356,12 +355,8 @@ public final class DashboardLocalHTTPServer {
         return socket
     }
 
-    private func makeSource(_ fd: Int32, address: String) -> DispatchSourceRead {
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
-        source.setEventHandler { [weak self] in self?.acceptPending(fd, address: address) }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        return source
+    private func watch(_ fd: Int32, address: String) {
+        listening.add(fd, address: address) { [weak self] in self?.acceptPending(fd, address: address) }
     }
 
     static func localPort(_ fd: Int32) -> UInt16? {
@@ -478,25 +473,23 @@ public final class DashboardLocalHTTPServer {
         lastActive = active
         let before = (addresses, failedAddresses, networkFailure)
         let wanted = policy.authorizedAddresses(from: active, hasValidKey: hasKey)
-        let plan = DashboardNetworkSettings.rebind(from: Set(sources.keys), to: wanted)
-        for address in plan.close {
-            sources.removeValue(forKey: address)?.cancel()
-        }
-        // Wait for cancellation to close old fds before binding rotated addresses.
-        if !plan.close.isEmpty { queue.sync {} }
+        let plan = DashboardNetworkSettings.rebind(from: listening.addresses, to: wanted)
+        // Returns once the old descriptors are closed, before binding rotated
+        // addresses (or the same ones again, after a revoke and a new key).
+        listening.stop(plan.close)
         networkFailure = nil
         failedAddresses = []
         for address in plan.open.sorted() {
             networkBindAttempts += 1
             if let (fd, _) = openSocket(address, port: port) {
-                sources[address] = makeSource(fd, address: address)
+                watch(fd, address: address)
             } else {
                 let code = errno
                 failedAddresses.insert(address)
                 networkFailure = ListenerSocket.failure(address: address, port: port, code: code)
             }
         }
-        addresses = sources.keys.filter { DashboardNetworkScope.classify($0) != .loopback }.sorted()
+        addresses = listening.addresses.filter { DashboardNetworkScope.classify($0) != .loopback }.sorted()
         let changed = before.0 != addresses || before.1 != failedAddresses || before.2 != networkFailure
         if !reportOnlyChanges || changed || !plan.close.isEmpty { onAddressesChanged() }
     }

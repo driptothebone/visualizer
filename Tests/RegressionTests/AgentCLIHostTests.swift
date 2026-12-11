@@ -11,6 +11,10 @@ import ClaudeVisualizerCore
 ///   2-second tick tries a refused address again. Before, revoking the last
 ///   dashboard key and creating a new one right away left Tailscale closed
 ///   until an interface changed — the very incident flow.
+/// * Their `stop()` returns only once their sockets are closed (#54): it
+///   used to wait on the accept queue, which the cancel handler that closes
+///   a socket may reach only later, so the rebind above sometimes found the
+///   listener's own old socket and read "in use by another program".
 /// * They never take a port over from another program (wave 4): on 0.0.0.0,
 ///   on [::], or on the very same address, listening or only bound, the
 ///   start fails as "in use". Since wave 5 binds alone decide that, never a
@@ -29,6 +33,7 @@ import ClaudeVisualizerCore
 /// other program holding a port is an Apple-signed python3 that never
 /// answers (`HostPortHolder`).
 func runAgentCLIHostTests() {
+    testListenersCloseTheirPortBeforeStopReturns()
     testListenersRebindAPortTheyJustServedOn()
     testListenersNeverTakeOverAPortAnotherProgramHolds()
     testListenersDecideAHeldPortByBindingOnly()
@@ -106,6 +111,38 @@ private func hostRequest(port: UInt16, path: String) -> String {
     return String(decoding: answer, as: UTF8.self)
 }
 
+/// Binds 127.0.0.1:port or [::1]:port WITHOUT SO_REUSEADDR and closes it
+/// again: 0 when nothing holds the port there any more, else the errno.
+private func hostPlainBindError(_ address: String, port: UInt16) -> Int32 {
+    let ipv6 = address.contains(":")
+    let fd = socket(ipv6 ? AF_INET6 : AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return errno }
+    defer { close(fd) }
+    let bound: Int32
+    if ipv6 {
+        var one: Int32 = 1
+        _ = setsockopt(fd, Int32(IPPROTO_IPV6), IPV6_V6ONLY, &one, socklen_t(MemoryLayout<Int32>.size))
+        var target = sockaddr_in6()
+        target.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+        target.sin6_family = sa_family_t(AF_INET6)
+        target.sin6_port = port.bigEndian
+        target.sin6_addr = in6addr_loopback
+        bound = withUnsafePointer(to: &target) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in6>.size)) }
+        }
+    } else {
+        var target = sockaddr_in()
+        target.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        target.sin_family = sa_family_t(AF_INET)
+        target.sin_port = port.bigEndian
+        target.sin_addr.s_addr = inet_addr("127.0.0.1")
+        bound = withUnsafePointer(to: &target) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+    }
+    return bound == 0 ? 0 : errno
+}
+
 /// The agent-cli checks end by looking for temp entries they left behind
 /// (`runAgentCLITests`). The focused run returns before
 /// `RegressionTempSweep.finish()`, so a check that forgets its folder — or a
@@ -164,6 +201,68 @@ final class AgentCLITemporaryEntries {
 }
 
 // MARK: - Listeners
+
+/// #54: `stop()` returns only once the listener's sockets are closed. Start
+/// on a kernel-chosen loopback port, stop, and at once bind that port
+/// WITHOUT SO_REUSEADDR on 127.0.0.1 and on ::1: nothing may hold it any
+/// more, in any round. Before, `stop()` waited with an empty `sync` on the
+/// accept queue, and the cancel handler that closes a socket may run after
+/// it, so switching a listener on again right away sometimes found its own
+/// old socket still listening: "Port … is in use by another program" (a
+/// flaky CI run of the rebind check below). No request is served here, so
+/// no connection waits in TIME_WAIT and a plain bind decides.
+private func testListenersCloseTheirPortBeforeStopReturns() {
+    let root = hostScratch()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = AccessKeyStore(directory: root.appendingPathComponent("keys", isDirectory: true))
+    let log = ServerAccessLog(url: root.appendingPathComponent("access-log/events.json"))
+    defer { log.clear() }
+    let owner = DispatchQueue(label: "visualizer.agentcli.host-stop-closes")
+    let rounds = 300
+
+    /// The binds that found the port still held, as "address:port errno".
+    func held(_ port: UInt16) -> [String] {
+        ["127.0.0.1", "::1"].compactMap { address in
+            let code = hostPlainBindError(address, port: port)
+            return code == 0 ? nil : "\(address):\(port) errno \(code)"
+        }
+    }
+
+    var dashboardHeld: [String] = []
+    for _ in 0..<rounds {
+        let dashboard = DashboardLocalHTTPServer(port: 0, keyStore: store,
+                                                 statePath: root.appendingPathComponent("state.json"),
+                                                 usagePath: root.appendingPathComponent("usage-summary.json"),
+                                                 historyPath: root.appendingPathComponent("usage-history.json"),
+                                                 accessLog: log, interfaceAddresses: { [] }, ownerQueue: owner)
+        owner.sync {
+            hostExpect(dashboard.start() == .ready, "the dashboard starts on a kernel-chosen loopback port")
+            let port = dashboard.boundPort ?? 0
+            hostExpect(port != 0, "and reports the port")
+            dashboard.stop()
+            dashboardHeld += held(port)
+        }
+    }
+    hostExpect(dashboardHeld.isEmpty, "the dashboard's stop() returns with its port closed "
+               + "(\(dashboardHeld.count) of \(rounds * 2) binds found it held: \(dashboardHeld.prefix(3)))")
+
+    var peerHeld: [String] = []
+    for _ in 0..<rounds {
+        let peer = PeerStateHTTPServer(port: 0, statePath: root.appendingPathComponent("state.json"), keyStore: store,
+                                       accessLog: log, interfaceAddresses: { [] }, ownerQueue: owner)
+        owner.sync {
+            var ready = false
+            peer.start(network: PeerNetworkSettings(), onReady: { ready = true }, onFailure: { _ in })
+            hostExpect(ready, "the Other Mac listener starts on a kernel-chosen loopback port")
+            let port = peer.boundPort ?? 0
+            hostExpect(port != 0, "and reports the port")
+            peer.stop()
+            peerHeld += held(port)
+        }
+    }
+    hostExpect(peerHeld.isEmpty, "the Other Mac listener's stop() returns with its port closed "
+               + "(\(peerHeld.count) of \(rounds * 2) binds found it held: \(peerHeld.prefix(3)))")
+}
 
 /// Serve a request, switch the listener off, switch it on again on the same
 /// port: the closed connection still holds the address and port in
