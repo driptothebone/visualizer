@@ -960,10 +960,13 @@ public enum CLILedgerPlanner {
         lane: CLILedgerLane,
         model: String,
         delta: CLILedgerBucketDelta,
-        pricing: UsageLedgerPricingSnapshot
+        pricing: UsageLedgerPricingSnapshot,
+        on date: UsagePricingDate = .current
     ) -> MicroUSD? {
+        // `date` is the bucket's day: a dated change (#6) prices each day at
+        // its own rate.
         guard model != CLILedgerDimensions.unspecifiedModel,
-              let row = pricing.entry(provider: lane.pricingProvider, model: model) else { return nil }
+              let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date) else { return nil }
         var components: [UsageLedgerMoneyMath.Component] = []
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
             guard tokens > 0, let rate else { return }
@@ -1019,7 +1022,8 @@ public enum CLILedgerPlanner {
                 totalTokens: delta.totalTokens, inputTokens: delta.input, cacheReadTokens: delta.cacheRead,
                 cacheWriteTokens: delta.cacheWrite, outputTokens: delta.output, apiCallCount: delta.apiCalls
             )
-            let weight = apiEquivalent(lane: lane, model: key.bucket.model, delta: delta, pricing: pricing)?.value
+            let weight = apiEquivalent(lane: lane, model: key.bucket.model, delta: delta, pricing: pricing,
+                                       on: .day(key.bucket.dayKey))?.value
                 ?? delta.totalTokens
             splits[UsageLedgerHourly.factKey(measurementSource: lane.measurementSource, sourceEventID: eventID),
                    default: []].append(UsageLedgerHourly.Split(utcHour: key.utcHour, counts: counts, weight: weight))
@@ -1070,7 +1074,8 @@ public enum CLILedgerPlanner {
             )
             var money: [UsageLedgerMoneyAmount] = []
             let oldAmount = stored?.money.first { $0.kind == .subscriptionAPIEquivalent }?.amount.value ?? 0
-            let newAmount = apiEquivalent(lane: lane, model: key.model, delta: delta, pricing: pricing)?.value ?? 0
+            let newAmount = apiEquivalent(lane: lane, model: key.model, delta: delta, pricing: pricing,
+                                          on: .day(key.dayKey))?.value ?? 0
             if oldAmount + newAmount > 0 {
                 money = [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(oldAmount + newAmount))]
             }

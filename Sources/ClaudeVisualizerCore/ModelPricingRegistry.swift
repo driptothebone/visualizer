@@ -27,6 +27,13 @@ public struct ModelPricingRegistryEntry: Sendable {
     public let sourceURL: String
     public let lastVerifiedDate: String
     public let promotion: ModelPricingPromotion?
+    /// A dated rate (#6): the first accounting-calendar day (`YYYY-MM-DD`) it
+    /// applies to, and the first day it no longer applies to (exclusive).
+    /// Undated entries (both nil) apply on every day. Entries sharing a
+    /// matcher and carrying windows are one dated change: the ledger picks
+    /// the one whose window holds the usage's day, never a broader matcher.
+    public let effectiveFromDay: String?
+    public let effectiveUntilDay: String?
 
     public init(
         provider: ModelPricingProvider,
@@ -36,7 +43,9 @@ public struct ModelPricingRegistryEntry: Sendable {
         contextWindowLimit: Int? = nil,
         sourceURL: String,
         lastVerifiedDate: String,
-        promotion: ModelPricingPromotion? = nil
+        promotion: ModelPricingPromotion? = nil,
+        effectiveFromDay: String? = nil,
+        effectiveUntilDay: String? = nil
     ) {
         self.provider = provider
         self.modelMatchers = modelMatchers
@@ -46,6 +55,17 @@ public struct ModelPricingRegistryEntry: Sendable {
         self.sourceURL = sourceURL
         self.lastVerifiedDate = lastVerifiedDate
         self.promotion = promotion
+        self.effectiveFromDay = effectiveFromDay
+        self.effectiveUntilDay = effectiveUntilDay
+    }
+
+    /// Whether this entry prices usage on `day` (nil = today's published
+    /// rate, i.e. the entry with no end). Undated entries price every day.
+    public func applies(onDay day: String?) -> Bool {
+        guard let day else { return effectiveUntilDay == nil }
+        if let from = effectiveFromDay, day < from { return false }
+        if let until = effectiveUntilDay, day >= until { return false }
+        return true
     }
 
     func matches(_ normalizedModel: String) -> Bool {
@@ -104,12 +124,21 @@ public enum ModelPricingRegistry {
         label: "Promotional pricing guaranteed at least through November 21, 2026",
         guaranteedThroughDate: "2026-11-21"
     )
+    /// #6: OpenAI's pricing page said GPT-5.6 Sol's promotional pricing was
+    /// "available until November 30, 2026" and listed the list rates from
+    /// 1 December 2026. Promotional rows end before this accounting day; list
+    /// rows start on it. Stored day facts are priced by their own day.
+    public static let gpt56SolListPricingFromDay = "2026-12-01"
+    public static let gpt56SolPricingSourceURL = "https://developers.openai.com/api/docs/pricing"
+    public static let decemberPricingVerifiedDate = "2026-12-10"
+    public static let claudeMythos52SourceURL = "https://platform.claude.com/docs/en/models/mythos-5-2/overview"
 
     /// Only verified full model identifiers earn these tiers/promotion.
     /// A provider namespace is harmless, but an unknown suffix is not evidence.
     static func matches(model: String, matcher: String) -> Bool {
         switch matcher {
-        case "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest":
+        case "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest",
+             "claude-mythos-5-2", "kimi-k3.1-pro", "glm-5.3-flashx", "glm-5.4":
             return model.split(separator: "/").last.map(String.init) == matcher
         default:
             return model.contains(matcher)
@@ -184,6 +213,18 @@ public enum ModelPricingRegistry {
             contextWindowLimit: 1_000_000,
             sourceURL: anthropicPricingSourceURL,
             lastVerifiedDate: claudeS125VerifiedDate
+        ),
+        // Mythos 5.2 (#6): $8/$40, 5m write $10, 1h write $16, cache read
+        // 0.025x input ($0.20); before this entry the "mythos" matcher priced
+        // it as Mythos 5. Exact identifier, like Fable 5.2 (the same model).
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["claude-mythos-5-2"],
+            claudePricing: ModelPricing(inputPerMTok: 8, cacheWritePerMTok: 10, cacheReadPerMTok: 0.20,
+                                        outputPerMTok: 40, cacheWriteOneHourPerMTok: 16),
+            contextWindowLimit: 1_000_000,
+            sourceURL: claudeMythos52SourceURL,
+            lastVerifiedDate: decemberPricingVerifiedDate
         ),
         ModelPricingRegistryEntry(
             provider: .claude,
@@ -421,6 +462,22 @@ public enum ModelPricingRegistry {
             sourceURL: openAICorrectionsSourceURL,
             lastVerifiedDate: pricingCorrectionsVerifiedDate
         ),
+        // GPT-5.6 Sol is one dated change (#6): list rates from 1 December
+        // 2026, the promotional rates before it. The list entry comes first,
+        // so undated lookups (live readouts) get today's list price.
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-sol"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
+                cacheWritePerMTok: 6.25,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: gpt56SolPricingSourceURL,
+            lastVerifiedDate: decemberPricingVerifiedDate,
+            effectiveFromDay: gpt56SolListPricingFromDay
+        ),
         ModelPricingRegistryEntry(
             provider: .openAI,
             modelMatchers: ["gpt-5.6-sol"],
@@ -432,7 +489,8 @@ public enum ModelPricingRegistry {
             contextWindowLimit: 1_050_000,
             sourceURL: openAICorrectionsSourceURL,
             lastVerifiedDate: pricingCorrectionsVerifiedDate,
-            promotion: gpt56SolPromotion
+            promotion: gpt56SolPromotion,
+            effectiveUntilDay: gpt56SolListPricingFromDay
         ),
         ModelPricingRegistryEntry(
             provider: .openAI,
@@ -504,6 +562,21 @@ public enum ModelPricingRegistry {
             lastVerifiedDate: lastVerifiedDate
         ),
         // Official alias mapping + underlying snapshot rates checked together.
+        // The alias still maps to `gpt-5.6-sol` (re-checked 2026-12-10), so it
+        // follows the same dated change.
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-daybreak-blue-latest"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
+                cacheWritePerMTok: 6.25,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: daybreakBluePricingSourceURL,
+            lastVerifiedDate: decemberPricingVerifiedDate,
+            effectiveFromDay: gpt56SolListPricingFromDay
+        ),
         ModelPricingRegistryEntry(
             provider: .openAI,
             modelMatchers: ["gpt-daybreak-blue-latest"],
@@ -515,7 +588,8 @@ public enum ModelPricingRegistry {
             contextWindowLimit: 1_050_000,
             sourceURL: daybreakBluePricingSourceURL,
             lastVerifiedDate: daybreakBlueVerifiedDate,
-            promotion: gpt56SolPromotion
+            promotion: gpt56SolPromotion,
+            effectiveUntilDay: gpt56SolListPricingFromDay
         ),
         // Standard pricing. The per-request price threshold is not a Codex
         // or Hermes route capacity; leave live context resolution untouched.
@@ -590,6 +664,18 @@ public enum ModelPricingRegistry {
             inputPerMTok: 0.60, cacheReadPerMTok: 0.11, cacheWritePerMTok: 0.60, outputPerMTok: 2.20,
             contextWindowLimit: 200_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: "2026-10-02"
         ),
+        // #6, official page checked 2026-12-10. Exact identifiers, listed
+        // before the "glm-5.3-flash" matcher that used to catch FlashX.
+        ModelPricingAPIEquivalentEntry(
+            lane: "zai", entryID: "zai.glm-5.4", modelMatchers: ["glm-5.4"],
+            inputPerMTok: 1.40, cacheReadPerMTok: 0.26, cacheWritePerMTok: 1.40, outputPerMTok: 4.40,
+            contextWindowLimit: 1_000_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: decemberPricingVerifiedDate
+        ),
+        ModelPricingAPIEquivalentEntry(
+            lane: "zai", entryID: "zai.glm-5.3-flashx", modelMatchers: ["glm-5.3-flashx"],
+            inputPerMTok: 0.37, cacheReadPerMTok: 0.075, cacheWritePerMTok: 0.37, outputPerMTok: 1.25,
+            contextWindowLimit: 1_000_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: decemberPricingVerifiedDate
+        ),
         ModelPricingAPIEquivalentEntry(
             lane: "zai", entryID: "zai.glm-5.3-flash", modelMatchers: ["glm-5.3-flash"],
             inputPerMTok: 0.15, cacheReadPerMTok: 0.03, cacheWritePerMTok: 0.15, outputPerMTok: 0.50,
@@ -599,6 +685,13 @@ public enum ModelPricingRegistry {
             lane: "zai", entryID: "zai.glm-5.3", modelMatchers: ["glm-5.3"],
             inputPerMTok: 1.40, cacheReadPerMTok: 0.26, cacheWritePerMTok: 1.40, outputPerMTok: 4.40,
             contextWindowLimit: 1_000_000, sourceURL: zaiPricingSourceURL, lastVerifiedDate: apiEquivalentVerifiedDate
+        ),
+        // #6: K3.1 Pro, exact identifier before the "kimi-k3"/"k3" matchers
+        // that used to price it as K3. 5-minute write = input, as for K3.
+        ModelPricingAPIEquivalentEntry(
+            lane: "moonshot", entryID: "moonshot.kimi-k3.1-pro", modelMatchers: ["kimi-k3.1-pro"],
+            inputPerMTok: 2.00, cacheReadPerMTok: 0.20, cacheWritePerMTok: 2.00, outputPerMTok: 10.00,
+            contextWindowLimit: 1_048_576, sourceURL: kimiPricingSourceURL, lastVerifiedDate: decemberPricingVerifiedDate
         ),
         ModelPricingAPIEquivalentEntry(
             lane: "moonshot", entryID: "moonshot.kimi-k3", modelMatchers: ["kimi-k3", "k3"],
@@ -634,10 +727,18 @@ public enum ModelPricingRegistry {
         claudeEntry(forModel: model).claudePricing ?? claudeFallback.claudePricing!
     }
 
+    /// The latest published rate (a dated change's open-ended entry, #6).
     public static func knownCodexPricing(forModel model: String) -> CodexModelPricing? {
+        knownCodexPricing(forModel: model, onDay: nil)
+    }
+
+    /// `day` is the usage's accounting-calendar day (`YYYY-MM-DD`): a dated
+    /// change (#6) prices it with the entry whose window holds it. Nil means
+    /// the latest published rate.
+    public static func knownCodexPricing(forModel model: String, onDay day: String?) -> CodexModelPricing? {
         let name = model.lowercased().split(separator: "/").last.map(String.init) ?? ""
         return codexEntries.first {
-            $0.modelMatchers != codexFallback.modelMatchers && $0.modelMatchers.contains(name)
+            $0.modelMatchers != codexFallback.modelMatchers && $0.modelMatchers.contains(name) && $0.applies(onDay: day)
         }?.codexPricing
     }
 
@@ -654,7 +755,7 @@ public enum ModelPricingRegistry {
             entry.modelMatchers.contains { matcher in
                 guard matcher != "default" else { return false }
                 // Exact model rows must not lend context metadata to lookalikes.
-                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra"].contains(matcher) {
+                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "claude-mythos-5-2", "gpt-6.2-sol", "gpt-6.2-astra"].contains(matcher) {
                     return matches(model: normalized, matcher: matcher)
                 }
                 return normalized.contains(matcher)
