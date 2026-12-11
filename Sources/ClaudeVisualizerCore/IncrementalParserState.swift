@@ -64,6 +64,13 @@ public final class IncrementalParserState {
     public var goalActive: Bool = false
     public var goalObjective: String?
 
+    // MARK: - Subprocess child (#15)
+    /// The Claude Code session that started this one as a subprocess, from
+    /// the newest `derived-from` record (`SubprocessChildRules`). Survives
+    /// `/clear` (it is about how the process started), re-derived on a full
+    /// re-parse (`reset()`).
+    public var subprocessParentSessionId: String?
+
     // MARK: - Background processes (Claude run_in_background shells + Monitors)
     /// Background-task id → kind ("shell"|"monitor"), open until a completion
     /// task-notification closes it. Counts drive the row's "shell N"/"monitor N"
@@ -285,6 +292,7 @@ public final class IncrementalParserState {
         agentCompletionDates = [:]
         goalActive = false
         goalObjective = nil
+        subprocessParentSessionId = nil
         openBackgroundTasks = [:]
         openBackgroundTaskDetails = [:]
         pendingBackgroundToolUses = [:]
