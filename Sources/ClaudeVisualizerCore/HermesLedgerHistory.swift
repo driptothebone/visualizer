@@ -478,7 +478,7 @@ public enum HermesLedgerHistoryPlanner {
     static func sourceMoney(ofLegacyFact fact: UsageLedgerFact, pricing: UsageLedgerPricingSnapshot) -> [UsageLedgerMoneyAmount] {
         guard let snapshot = fact.pricingSnapshotID else { return fact.money }
         let estimateKind = snapshot == pricing.snapshotID
-            ? UsageRouteMoney.estimateKind(billingClass: fact.billingClass)
+            ? UsageRouteMoney.estimateKind(billingClass: fact.billingClass, providerID: fact.provider)
             : .estimatedAPI
         return fact.money.filter { $0.kind != estimateKind }
     }

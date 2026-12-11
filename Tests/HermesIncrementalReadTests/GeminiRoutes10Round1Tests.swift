@@ -74,11 +74,13 @@ final class GeminiRoutes10Round1Tests: XCTestCase {
 
     func testAPlanSignInOnTheSharedGeminiHostIsNeverPayPerUse() throws {
         // Control: Hermes' Gemini API-key profile on the same host is the
-        // paid AI Studio route, priced from the list (proves facts are planned).
-        let paid = try hermesFacts(provider: "gemini", baseURL: Self.studioHost, billingMode: "official_docs_snapshot")
-        XCTAssertFalse(paid.isEmpty)
-        XCTAssertTrue(paid.allSatisfy { $0.billingClass == .meteredAPI })
-        XCTAssertEqual(spend(paid).map(\.amount.value).reduce(0, +), 18_000_000)
+        // AI Studio route, priced from the list as an API-price equivalent
+        // (review 2: never spend; proves facts are planned).
+        let keyed = try hermesFacts(provider: "gemini", baseURL: Self.studioHost, billingMode: "official_docs_snapshot")
+        XCTAssertFalse(keyed.isEmpty)
+        XCTAssertTrue(keyed.allSatisfy { $0.billingClass == .meteredAPI })
+        XCTAssertEqual(spend(keyed), [])
+        XCTAssertEqual(keyed.flatMap(\.money).map(\.amount.value).reduce(0, +), 18_000_000)
 
         // Hermes' Google AI Ultra plan (stock plugin id and its aliases), the
         // in-tree `solstice` plan, and a custom provider on the same host.
@@ -152,18 +154,13 @@ final class GeminiRoutes10Round1Tests: XCTestCase {
         let store = try UsageLedgerStore(path: root.appendingPathComponent("usage-ledger.db").path)
         defer { store.close() }
         _ = try store.adoptLocalInstallation(proposedInstallationID: "local", machineID: "machine", createdAtMs: 1)
-        // Control: a fresh host-proven AI Studio fact as this head records it.
-        let studioRoute = UsageBillingRouteRules.route(provider: "gemini", baseURL: Self.studioHost)
-        var control = releaseFact(provider: studioRoute.providerID)
-        control.sourceEventID = "fresh-studio"
-        _ = try store.apply(facts: Self.releaseProviders.map(releaseFact(provider:)) + [control])
+        _ = try store.apply(facts: Self.releaseProviders.map(releaseFact(provider:)))
 
         let filter = UsageLedgerFilter(periodFrom: "2026-12-01", periodTo: "2026-12-01",
                                        measurementSources: [HermesLedgerMeasurementSource.sessionModelUsage])
         let rows = try store.query(filter, grouping: [.provider], limit: 100).aggregates
         var byProvider: [String: UsageLedgerAggregate] = [:]
         for row in rows { byProvider[(row.groupKey.first ?? nil) ?? ""] = row }
-        XCTAssertEqual(byProvider[studioRoute.providerID]?.money.estimatedAPI.value, 18_000_000, "control: AI Studio is priced")
         for provider in Self.releaseProviders {
             XCTAssertEqual(byProvider[provider]?.factCount, 1, provider)
             XCTAssertEqual(byProvider[provider]?.money.estimatedAPI.value, 0, provider)

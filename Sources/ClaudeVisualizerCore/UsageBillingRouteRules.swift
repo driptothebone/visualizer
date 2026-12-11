@@ -72,38 +72,29 @@ public enum UsageBillingRouteRules {
         "openai-api": (.meteredAPI, "openai"),
         // The rule's own ids, so a stored route id classifies to itself.
         "self-hosted": (.localSelfHosted, "self-hosted"),
-        // Issue #10: Google routes are decided by their HOST (`googleHostRoute`).
-        // A Google provider id alone (`google`, `gemini`, `vertex`, ...) proves
-        // neither the endpoint nor a paid tier, so it is deliberately absent
-        // and stays `unknown`, as it did before. Only the two stored route ids
-        // below, which no tool and no earlier release ever wrote, classify to
-        // themselves.
-        googleAIStudioRouteID: (.meteredAPI, googleAIStudioRouteID),
-        googleVertexRouteID: (.meteredAPI, googleVertexRouteID),
     ]
 
-    /// Issue #10: the stored route id of a Gemini API-key call on Google's
-    /// Gemini API host (AI Studio, Standard paid tier, priced on the `google`
-    /// lane). New on purpose: a release before #10 stored the bare provider id
-    /// (`gemini`, `google-ai-studio`, ...) for AI Studio AND Vertex Express
-    /// calls alike, so only this id proves the AI Studio route.
-    public static let googleAIStudioRouteID = "google-ai-studio-api"
-    /// Issue #10: the stored route id of a call to Vertex AI's host. Metered,
-    /// with no price list (Vertex rates were not verified).
-    public static let googleVertexRouteID = "google-vertex-api"
+    /// Issue #10: Hermes' Gemini API-key provider and its aliases (the stock
+    /// `gemini` profile). These ids are kept exactly as earlier releases
+    /// stored them, so a budget saved on the route keeps matching.
+    static let geminiAPIKeyProviders: Set<String> = ["gemini", "google", "google-gemini", "google-ai-studio"]
 
-    /// Hermes' Gemini API-key provider and its aliases (stock `gemini`
-    /// profile). That profile refuses a free-tier key at setup, so on Google's
-    /// Gemini API host it is the paid AI Studio route. The same host also
-    /// serves plan sign-ins (Google AI Ultra: `google-ai-ultra`, `solstice`),
-    /// which are not this route.
-    static let geminiAPIKeyProviders: Set<String> = [
-        "gemini", "google", "google-gemini", "google-ai-studio", googleAIStudioRouteID,
-    ]
-    /// Hermes' Vertex provider and its aliases.
-    static let vertexProviders: Set<String> = [
-        "vertex", "google-vertex", "vertex-ai", "gcp-vertex", "vertexai", googleVertexRouteID,
-    ]
+    /// The Google price-list lane. It answers only for Hermes' Gemini API-key
+    /// profile on Google's Gemini API host, and its amounts are always an
+    /// API-price equivalent, never spend.
+    public static let googlePricingLane = "google"
+
+    /// Issue #10: a metered Gemini API-key route on which the Visualizer's own
+    /// list-price estimate is an API-price equivalent, never pay-per-use
+    /// spend. The key's tier is unknowable here (a free-tier key runs on the
+    /// same host and profile), so the Visualizer never turns a list price into
+    /// spend. An amount the tool itself reported keeps the meaning earlier
+    /// releases gave it, so budgets saved on this route read what they read
+    /// before. The route id and billing class stay as earlier releases stored
+    /// them.
+    public static func isEquivalentOnly(billingClass: BillingClass, providerID: String) -> Bool {
+        billingClass == .meteredAPI && geminiAPIKeyProviders.contains(providerID)
+    }
 
     /// Readable names for the stable route ids. Surfaces show these; the id is
     /// what is stored and what budgets key on.
@@ -119,8 +110,6 @@ public enum UsageBillingRouteRules {
         "nous-portal": "Nous Portal",
         "openrouter": "OpenRouter",
         "xai": "xAI API",
-        googleAIStudioRouteID: "Google AI Studio API",
-        googleVertexRouteID: "Google Vertex AI",
         "self-hosted": "Self-hosted",
         "unknown": "Unknown route",
     ]
@@ -209,29 +198,23 @@ public enum UsageBillingRouteRules {
 
     /// Issue #10: Google serves its Gemini API-key path, its plan sign-ins
     /// (Google AI Ultra) and anything a custom provider points there from the
-    /// SAME Gemini API host. The host proves Google; only the provider id
-    /// proves which account paid. So the provider id is honoured before the
-    /// host: Hermes' Gemini API-key profile is the paid AI Studio route; any
-    /// other id (a plan, a custom provider, an unknown one) stays `unknown`
-    /// with no price lane, never pay-per-use spend. Vertex AI's host is
-    /// metered with no lane for Hermes' Vertex and Gemini (Vertex Express)
-    /// profiles and custom providers; any other id stays `unknown` too.
+    /// SAME Gemini API host. The host proves Google; only the provider id says
+    /// which profile called it. Hermes' Gemini API-key profile keeps its own
+    /// route id (as earlier releases stored it) and takes the Google price
+    /// lane, whose amounts are an API-price equivalent only
+    /// (`isEquivalentOnly`). Any other id there (a plan, a custom provider, an
+    /// unknown one) stays `unknown` with no price lane. Every other Google host
+    /// (Vertex AI) keeps the general public-host rule: metered, no price lane.
     static func googleHostRoute(host: String, providerID: String, matches: (String) -> Bool) -> UsageBillingRoute? {
-        let unproven = UsageBillingRoute(
+        guard matches("generativelanguage.googleapis.com") else { return nil }
+        if geminiAPIKeyProviders.contains(providerID) {
+            return UsageBillingRoute(billingClass: .meteredAPI, providerID: providerID, pricingLane: googlePricingLane)
+        }
+        return UsageBillingRoute(
             billingClass: .unknown,
             providerID: nonEvidenceProviders.contains(providerID) ? host : providerID,
             pricingLane: nil
         )
-        if matches("generativelanguage.googleapis.com") {
-            return geminiAPIKeyProviders.contains(providerID) ? make(.meteredAPI, googleAIStudioRouteID) : unproven
-        }
-        if matches("aiplatform.googleapis.com") || host.hasSuffix("-aiplatform.googleapis.com") {
-            // Vertex AI, global or regional (`<region>-aiplatform...`).
-            let known = vertexProviders.contains(providerID) || geminiAPIKeyProviders.contains(providerID)
-                || nonEvidenceProviders.contains(providerID)
-            return known ? make(.meteredAPI, googleVertexRouteID) : unproven
-        }
-        return nil
     }
 
     static func isPrivateHost(_ host: String) -> Bool {
@@ -264,7 +247,6 @@ public enum UsageBillingRouteRules {
         case "kimi-code-plan-global", "moonshot": return "moonshot"
         case "deepseek": return "deepseek"
         case "xai": return "xai"
-        case googleAIStudioRouteID: return "google"
         default: return nil
         }
     }
@@ -328,7 +310,9 @@ public enum UsageBillingRouteRules {
 /// subscription or local route's amount is only what the usage WOULD cost on
 /// the API (`subscriptionAPIEquivalent`, never spend — the billing class says
 /// whether it was subscription or local). An unknown route keeps its source
-/// semantics.
+/// semantics. On a Gemini API-key route (`UsageBillingRouteRules.isEquivalentOnly`)
+/// the Visualizer's own list-price estimate is an API-price equivalent, never
+/// spend; an amount the tool reported keeps the metered meaning above.
 public enum UsageRouteMoney {
     public static func reportedKind(billingClass: BillingClass, sourceKind: MoneyKind) -> MoneyKind {
         switch billingClass {
@@ -339,7 +323,10 @@ public enum UsageRouteMoney {
     }
 
     /// The kind the Visualizer's own list-price estimate takes on a route.
-    public static func estimateKind(billingClass: BillingClass) -> MoneyKind {
+    public static func estimateKind(billingClass: BillingClass, providerID: String = "") -> MoneyKind {
+        if UsageBillingRouteRules.isEquivalentOnly(billingClass: billingClass, providerID: providerID) {
+            return .subscriptionAPIEquivalent
+        }
         switch billingClass {
         case .subscriptionIncluded, .localSelfHosted: return .subscriptionAPIEquivalent
         case .meteredAPI, .unknown: return .estimatedAPI
@@ -348,7 +335,10 @@ public enum UsageRouteMoney {
 
     /// One money row per kind. Source amounts of a kind ADD; the Visualizer's
     /// estimate fills its kind only when no source amount already owns it (the
-    /// source's own number wins). Zero and non-attachable amounts are dropped.
+    /// source's own number wins). An API-price-equivalent estimate is also
+    /// skipped when the source already reported the fact's API price (actual or
+    /// estimated API): one fact carries one price (issue #10, a Gemini API-key
+    /// route). Zero and non-attachable amounts are dropped.
     public static func combine(
         source: [UsageLedgerMoneyAmount],
         estimate: UsageLedgerMoneyAmount?
@@ -359,8 +349,10 @@ public enum UsageRouteMoney {
             byKind[row.kind] = overflow ? byKind[row.kind, default: 0] : sum
         }
         var applied = false
+        let sourcePriced = byKind[.actualAPI] != nil || byKind[.estimatedAPI] != nil
         if let estimate, byKind[estimate.kind] == nil, estimate.amount.value > 0,
-           MoneyKind.factAttachableKinds.contains(estimate.kind) {
+           MoneyKind.factAttachableKinds.contains(estimate.kind),
+           !(estimate.kind == .subscriptionAPIEquivalent && sourcePriced) {
             byKind[estimate.kind] = estimate.amount.value
             applied = true
         }
@@ -443,7 +435,7 @@ public enum UsageRouteMoney {
         guard !components.isEmpty,
               let amount = try? UsageLedgerMoneyMath.amount(components: components),
               amount.value > 0 else { return nil }
-        return UsageLedgerMoneyAmount(kind: estimateKind(billingClass: route.billingClass), amount: amount)
+        return UsageLedgerMoneyAmount(kind: estimateKind(billingClass: route.billingClass, providerID: route.providerID), amount: amount)
     }
 
     static func usesLongContext(row: UsageLedgerPricingRow, counts: UsageLedgerCounts) -> Bool {
