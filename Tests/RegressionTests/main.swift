@@ -32695,6 +32695,7 @@ private struct RecentSessionEventStoreSelfTest {
         runRetroHeadingFontTests()
         await runRetroBackdropScaleTests()
         runS127UsageReportsUITests()
+        runUsageMoneyBasisTests()
         testS127ClaudeTranscriptsDedupeStreamedResponsesAndAccrueAcrossReads()
         testS127CodexRolloutsCountCumulativeDeltasLongContextAndParents()
         testRound4TranscriptHoursAddUpToTheDayFacts()

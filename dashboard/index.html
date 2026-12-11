@@ -1650,6 +1650,22 @@ function usageQualityCount(totals, quality) {
 function usageMoneyLabel(kind, fallback) {
   return USAGE_MONEY_LABELS[kind] || String(fallback || "").trim() || String(kind || "Unknown money kind");
 }
+// Issue #32 (`UsageMoneyBasis`): Hermes' Gemini API-key route ids
+// (`UsageBillingRouteRules.geminiAPIKeyProviders`). On those provider rows an
+// estimate is the amount the tool reported at its own rates, and an API-price
+// equivalent is Visualizer's list price. Their sum is the Gemini API-key part
+// of the period's estimate and equivalent; any other row can mix routes.
+const USAGE_GEMINI_API_KEY_ROUTES = ["gemini", "google", "google-gemini", "google-ai-studio"];
+function usageGoogleAPIKeySplit(entry) {
+  const split = {toolReportedMicroUSD: 0, visualizerListPriceMicroUSD: 0};
+  for (const row of usageRowsOf(usageSection(entry, "provider"))) {
+    if (!USAGE_GEMINI_API_KEY_ROUTES.includes(String(row.key || "").toLowerCase())) continue;
+    const totals = object(row.totals);
+    split.toolReportedMicroUSD += integer(object(usageMoneyRow(totals, "estimatedAPI")).microUSD) || 0;
+    split.visualizerListPriceMicroUSD += integer(object(usageMoneyRow(totals, "subscriptionAPIEquivalent")).microUSD) || 0;
+  }
+  return split;
+}
 // An unknown quality is never upgraded: a surface that does not recognise a
 // quality string says `Unavailable` rather than claiming a stronger one.
 function usageQualityLabel(quality) {
@@ -2437,15 +2453,21 @@ function renderUsageControls(summary, grain, scope, entry) {
 }
 // All five money labels are always printed, in the plan's own words: a kind the
 // payload does not carry reads `Unavailable` — never `$0.00`.
-function renderUsageMoney(totals) {
+function renderUsageMoney(totals, entry = null) {
   const rows = USAGE_MONEY_ORDER.map(kind => {
     const item = usageMoneyRow(totals, kind);
     const value = usageMoneyValue(item);
     const isCharge = object(item).isCharge === true;
     return `<div class="usage-money-row" title="${escapeHTML(COST_ESTIMATE_HELP)}" data-kind="${escapeHTML(kind)}" data-charge="${isCharge ? "true" : "false"}"><span class="usage-money-label">${escapeHTML(usageMoneyLabel(kind, item && item.label))}</span><span class="usage-money-value">${value == null ? "Unavailable" : escapeHTML(value)}</span></div>`;
   }).join("");
+  const split = usageGoogleAPIKeySplit(entry);
+  const basisLine = (basis, label, microUSD) => microUSD > 0
+    ? `<div class="usage-money-row usage-money-basis" title="${escapeHTML(COST_ESTIMATE_HELP)}" data-basis="${basis}" data-charge="false"><span class="usage-money-label">${escapeHTML(label)}</span><span class="usage-money-value">${escapeHTML((microUSD / 1e6).toFixed(6))} · not a charge</span></div>`
+    : "";
+  const basis = basisLine("toolReported", "of which Gemini API key, reported by the tool (its own rates)", split.toolReportedMicroUSD)
+    + basisLine("visualizerListPrice", "of which Gemini API key, API-price equivalent (Visualizer list price)", split.visualizerListPriceMicroUSD);
   const quality = USAGE_QUALITY_ORDER.map(key => `${escapeHTML(usageQualityLabel(key))} ${usageQualityCount(totals, key)}`).join(" · ");
-  return `<div class="usage-block" data-block="money"><div class="section-title"><strong>Money (labelled)</strong><span>kinds never merge unlabelled</span></div>${rows}<div class="usage-quality" data-block-quality="${escapeHTML(usageWorstQuality(totals))}"><span class="usage-quality-label">Quality by contributing facts</span><span>${quality}</span></div></div>`;
+  return `<div class="usage-block" data-block="money"><div class="section-title"><strong>Money (labelled)</strong><span>kinds never merge unlabelled</span></div>${rows}${basis}<div class="usage-quality" data-block-quality="${escapeHTML(usageWorstQuality(totals))}"><span class="usage-quality-label">Quality by contributing facts</span><span>${quality}</span></div></div>`;
 }
 function renderUsageBilling(entry, scope) {
   const classes = usageScopedClasses(scope);
@@ -2653,7 +2675,7 @@ function renderUsagePeriod(entry) {
   const days = usagePeriodDayKeys(String(period.key || ""), grain);
   const dayCount = integer(period.dayCount) ?? days.length;
   const meta = `<div class="usage-block" data-block="period"><div class="section-title"><strong>${escapeHTML(USAGE_GRAIN_LABELS[grain] || grain)} ${escapeHTML(String(period.key || "—"))}</strong><span>${escapeHTML(usageLedgerGrain(grain))} ledger grain</span></div><div class="usage-meta"><span>Key <strong>${escapeHTML(String(period.key || "—"))}</strong></span><span>${escapeHTML(String(dayCount))} accounting day${dayCount === 1 ? "" : "s"}</span><span>First day ${escapeHTML(String(period.startDayKey || "—"))} · last day ${escapeHTML(String(period.lastDayKey || "—"))}</span><span>Completeness ${escapeHTML(String(object(object(entry).coverage).completenessLabel || object(entry).completeness || "unavailable"))}</span><span>Authority ${escapeHTML(String(filters.measurementAuthority || "—"))}</span><span>Sources ${escapeHTML(array(filters.measurementSources).map(String).join(" · ") || "—")}</span></div></div>`;
-  return `${meta}${renderUsageMoney(usageDocTotals(entry))}${renderUsageBilling(entry, usageBillingScope)}${renderUsageUnknownBucket(entry)}${renderUsageDrilldown(entry)}${renderUsageSeparate(entry)}${renderUsageReconciliation(entry)}${renderUsageCapacityBlock(entry)}${renderUsageCoverage(entry)}`;
+  return `${meta}${renderUsageMoney(usageDocTotals(entry), entry)}${renderUsageBilling(entry, usageBillingScope)}${renderUsageUnknownBucket(entry)}${renderUsageDrilldown(entry)}${renderUsageSeparate(entry)}${renderUsageReconciliation(entry)}${renderUsageCapacityBlock(entry)}${renderUsageCoverage(entry)}`;
 }
 function renderUsage() {
   const container = $("usage");
