@@ -575,6 +575,7 @@ return {
   weeklyRecord, weeklyMachineSummary,
   usageShiftKey, usagePeriodDayKeys, usageLedgerGrain, usageKeyForDay, usageScopedTokens,
   usageBillingRows, usageUnknownRows, usageRemainder, usageRemainderText, usageMoneyLabel,
+  usageGoogleAPIKeySplit, USAGE_GEMINI_API_KEY_ROUTES,
   usageMoneyValue, usageQualityLabel, usageWorstQuality, usageDefaultKey, usagePeriodFor,
   usageBillingClasses: usageScopedClasses, usageTotalTokens, usageSection, usageRowsOf,
   USAGE_MONEY_LABELS, USAGE_QUALITY_LABELS, USAGE_MONEY_ORDER, USAGE_QUALITY_ORDER,
@@ -1029,6 +1030,35 @@ const actualRow = usageHTML.slice(usageHTML.indexOf('data-kind="actualAPI"'), us
 assert.match(actualRow, /<span class="usage-money-label">Actual API spend<\/span><span class="usage-money-value">\$3\.500000<\/span>/, "a producer-confirmed charge keeps its $ sign");
 assert.match(actualRow, /data-charge="true"/);
 console.log("dashboard usage money and quality vocabulary tests passed");
+
+/* --- 5b. Issue #32: who priced a Gemini API-key amount ------------------------ */
+
+assert.deepEqual(usage.USAGE_GEMINI_API_KEY_ROUTES, ["gemini", "google", "google-gemini", "google-ai-studio"],
+  "the page's Gemini API-key routes are Core's `UsageBillingRouteRules.geminiAPIKeyProviders`");
+// A mixed Carbon period: one call Hermes priced at its own (older) rates, one
+// call priced at Visualizer's list price, next to another provider's estimate.
+const geminiRow = (key, money) => ({key, label: key, totals: {totalTokens: 10, factCount: 2, money, quality: []}, measurementSources: ["hermes"]});
+const mixedGeminiSections = () => usageSections().map(section => section.dimension !== "provider" ? section : {...section, rows: [
+  geminiRow("gemini", [moneyRow("estimatedAPI", "0.020000"), moneyRow("subscriptionAPIEquivalent", "0.040000", {isEquivalent: true})]),
+  geminiRow("openrouter", [moneyRow("estimatedAPI", "0.500000")]),
+]});
+assert.deepEqual(usage.usageGoogleAPIKeySplit({sections: mixedGeminiSections()}), {toolReportedMicroUSD: 20000, visualizerListPriceMicroUSD: 40000},
+  "only the Gemini API-key provider row counts; another provider's estimate is Visualizer's own");
+assert.deepEqual(usage.usageGoogleAPIKeySplit({sections: usageSections()}), {toolReportedMicroUSD: 0, visualizerListPriceMicroUSD: 0});
+assert.doesNotMatch(usageHTML, /usage-money-basis/, "a period without Gemini API-key calls keeps its money block unchanged");
+const geminiDash = loadDashboard({fetch: url => Promise.resolve({
+  ok: true,
+  status: 200,
+  json: () => Promise.resolve(String(url).includes("/api/usage")
+    ? usageDocument([usagePeriodDoc({sections: mixedGeminiSections()})])
+    : {generatedAt: "g", machines: []}),
+})});
+await geminiDash.fetchUsage();
+await settle();
+const geminiHTML = geminiDash.html("usage");
+assert.match(geminiHTML, /data-basis="toolReported" data-charge="false"><span class="usage-money-label">of which Gemini API key, reported by the tool \(its own rates\)<\/span><span class="usage-money-value">0\.020000 · not a charge<\/span>/);
+assert.match(geminiHTML, /data-basis="visualizerListPrice" data-charge="false"><span class="usage-money-label">of which Gemini API key, API-price equivalent \(Visualizer list price\)<\/span><span class="usage-money-value">0\.040000 · not a charge<\/span>/);
+console.log("dashboard Gemini API-key basis tests passed");
 
 /* --- 6. The shared capacity vector, driven through the real renderer ---------- */
 

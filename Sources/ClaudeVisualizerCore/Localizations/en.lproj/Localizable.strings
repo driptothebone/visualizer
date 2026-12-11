@@ -498,7 +498,7 @@
 "Estimated API cost" = "Estimated API cost";
 "Estimated API spend" = "Estimated API spend";
 "Estimated API spend: %@ (%@%%), shown separately and not added to actual." = "Estimated API spend: %@ (%@%%), shown separately and not added to actual.";
-"Estimated by Visualizer where nothing was recorded: " = "Estimated by Visualizer where nothing was recorded: ";
+"Estimated where nothing was charged (by the tool or by Visualizer): " = "Estimated where nothing was charged (by the tool or by Visualizer): ";
 "Every 100K tokens after 200K" = "Every 100K tokens after 200K";
 "Exact" = "Exact";
 "Expand" = "Expand";
@@ -900,7 +900,7 @@
 "Recent events" = "Recent events";
 "Reconciliation fallback (session totals)" = "Reconciliation fallback (session totals)";
 "Reconstructed" = "Reconstructed";
-"Recorded (API charges + subscription usage at API prices): " = "Recorded (API charges + subscription usage at API prices): ";
+"API charges + usage at API prices: " = "API charges + usage at API prices: ";
 "Refresh" = "Refresh";
 "Refreshing…" = "Refreshing…";
 "Refused" = "Refused";
@@ -1461,3 +1461,8 @@
 "Daily" = "Daily";
 "Full re-check" = "Full re-check";
 "Finished days are reused for the usage shared with other machines. A full re-check rebuilds it from the whole history and logs any difference." = "Finished days are reused for the usage shared with other machines. A full re-check rebuilds it from the whole history and logs any difference.";
+/* Issue #32: who priced a Gemini API-key amount. */
+"reported by the tool" = "reported by the tool";
+"Visualizer list price" = "Visualizer list price";
+"of which Gemini API key, reported by the tool (its own rates)" = "of which Gemini API key, reported by the tool (its own rates)";
+"of which Gemini API key, API-price equivalent (Visualizer list price)" = "of which Gemini API key, API-price equivalent (Visualizer list price)";
