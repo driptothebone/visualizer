@@ -20,6 +20,16 @@ public enum UsagePricingResolution {
             }
         }
         public var metric: String { "pricingGap_" + rawValue }
+
+        /// The explanation shown beside one model's gap (#31). A model the
+        /// price list leaves unpriced on purpose adds the catalogue's reason
+        /// (`ModelPricingRegistry.googleUnpricedReason`); the gap itself, and
+        /// every other model's text, is unchanged.
+        public func explanation(forModel model: String) -> String {
+            guard self == .rateMissing,
+                  let reason = ModelPricingRegistry.googleUnpricedReason(forModel: model) else { return explanation }
+            return explanation + " — " + reason
+        }
     }
 
     /// Only an explicitly imported owner mapping can resolve historical aliases.
