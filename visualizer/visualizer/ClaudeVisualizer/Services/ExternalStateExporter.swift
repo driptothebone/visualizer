@@ -57,7 +57,7 @@ final class ExternalStateExporter {
         let quotaHistory: [QuotaHistoryPresentation]
         let codexAccounts: [QuotaAccountProjection.Value]
         let weekly: [String: WeeklyExport]
-        let sessions: [ExportSession]
+        var sessions: [ExportSession]
         /// Plan 6 — capacity-connector observations. Additive under
         /// `schemaVersion: 1`. Optional so a build with no active connector
         /// publishes no block at all rather than an empty one.
@@ -233,11 +233,25 @@ final class ExternalStateExporter {
         let activeSeconds: Double?
         let currentTaskSeconds: Double?
         let timestamps: Timestamps
-        let children: [ExportSession]
+        var children: [ExportSession]
         /// Open background shells/monitors with process metering (s125,
         /// additive). Deliberately NOT `children`: they are not agents, and
         /// flattened counts must not treat a side script as a working session.
-        let backgroundTasks: [ExportBackgroundTask]
+        var backgroundTasks: [ExportBackgroundTask]
+
+        /// This row as the shared `state.json` carries it (#25). A separately
+        /// installed older dashboard service serves that file as-is, and an
+        /// app update does not replace it, so the file holds background tasks
+        /// only in the shape the peer projection sends: an opaque id, the
+        /// kind, a fixed label, the process state and the meters. No raw task
+        /// id, no task PID, no start time. Blob World's own snapshot and the
+        /// in-memory publication keep the full rows.
+        func forSharedFile() -> ExportSession {
+            var copy = self
+            copy.backgroundTasks = backgroundTasks.map { $0.forSharedFile() }
+            copy.children = children.map { $0.forSharedFile() }
+            return copy
+        }
     }
 
     private struct ExportRouting: Encodable {
@@ -277,6 +291,15 @@ final class ExternalStateExporter {
         let pid: Int?
         let cpuPercent: Double?
         let memoryBytes: UInt64?
+
+        func forSharedFile() -> ExportBackgroundTask {
+            ExportBackgroundTask(
+                id: NetworkStateProjection.opaqueBackgroundTaskID(id), kind: kind,
+                label: kind == "shell" ? "Background shell" : "Monitor",
+                startedAt: nil, process: process, pid: nil,
+                cpuPercent: cpuPercent, memoryBytes: memoryBytes
+            )
+        }
     }
 
     private struct TokenTotals: Encodable {
@@ -373,6 +396,9 @@ final class ExternalStateExporter {
         // its export to 100 (`exportSession` fills it in).
         var runningChildren: [String: Int] = [:]
         var projectedRoster: ExternalStateRules.RosterPublication<ExportSession>?
+        // The bytes for the shared `state.json` (see `forSharedFile`), built
+        // with the full export below.
+        var sharedFileData: Data?
 
         // Row projection and JSON encoding: the expensive part. It runs only
         // for an export the pipeline admits (#127), after the input
@@ -445,8 +471,12 @@ final class ExternalStateExporter {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             encoder.dateEncodingStrategy = .iso8601
-            guard let data = try? encoder.encode(state) else { return nil }
+            var shared = state
+            shared.sessions = state.sessions.map { $0.forSharedFile() }
+            guard let data = try? encoder.encode(state),
+                  let sharedData = try? encoder.encode(shared) else { return nil }
             projectedRoster = publication
+            sharedFileData = sharedData
             return data
         }
 
@@ -478,7 +508,7 @@ final class ExternalStateExporter {
         } else {
             built = build()
         }
-        guard let data = built, let publication = projectedRoster else { return }
+        guard let data = built, let publication = projectedRoster, let sharedData = sharedFileData else { return }
         // The API consumes this already-built snapshot in memory. It never
         // reopens the dashboard file or its source stores.
         let byProvider = Dictionary(grouping: claudeSessions + codexSessions + hermesSessions + opencodeSessions, by: \.provider)
@@ -504,8 +534,11 @@ final class ExternalStateExporter {
             guard title != nil || fallback != nil || hermes != nil || !children.isEmpty else { return nil }
             return .init(provider: row.provider, id: row.id, title: title, ordinary: fallback, children: children, scope: hermes)
         }
-        let companion = T3DashboardTitles(state: data, titles: titles)
-        let namedData = companion.applying(to: data) ?? data
+        // Two generations of the same titles: the file companion matches the
+        // shared `state.json` bytes its readers hold; the named view is built
+        // on the full export.
+        let companion = T3DashboardTitles(state: sharedData, titles: titles)
+        let namedData = T3DashboardTitles(state: data, titles: titles).applying(to: data) ?? data
         let displayed = displayedCapacity(
             claude: displayedClaudeRateLimits, codex: displayedCodexRateLimits, now: now,
             codexSource: codexWeeklyQuotaSource, codexFailure: codexQuotaFailure
@@ -534,7 +567,7 @@ final class ExternalStateExporter {
         } else if let folder = try? SecureDirectory(t3TitlesURL.deletingLastPathComponent()) {
             try? folder.remove(t3TitlesURL.lastPathComponent)
         }
-        try? SecureAtomicFileWriter.write(data, to: outputURL, createPrivateParent: true)
+        try? SecureAtomicFileWriter.write(sharedData, to: outputURL, createPrivateParent: true)
         if let blobWorldOutputURL {
             try? SecureAtomicFileWriter.write(namedData, to: blobWorldOutputURL)
             // #135: after the write, so the page's fetch reads this snapshot.

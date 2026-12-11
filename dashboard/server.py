@@ -33,6 +33,7 @@ import math
 import os
 import plistlib
 import re
+import secrets
 import socket
 import stat
 import threading
@@ -381,8 +382,87 @@ def _hide_peer_session_names(state):
         hide(row)
 
 
+# Per-process salt for served background-task ids, like the Swift peer
+# projection's: stable while this server runs, so a Blob World robot keeps its
+# body between polls, and never derivable back to the raw task id.
+_TASK_ID_SALT = secrets.token_hex(16)
+MAX_SERVED_BACKGROUND_TASKS = 64
+_SERVED_TASK_KINDS = {"shell": "Background shell", "monitor": "Monitor"}
+_SERVED_TASK_PROCESS_STATES = ("running", "exited", "unobserved")
+
+
+def _served_task_id(raw_id):
+    digest = hashlib.sha256((_TASK_ID_SALT + raw_id).encode("utf-8", "surrogatepass")).hexdigest()
+    return "work-" + digest[:32]
+
+
+def _project_served_background_task(task):
+    """One background task as NetworkStateProjection sends it, or None.
+
+    A current app already writes tasks in this shape, but an older app's
+    export and an older peer's service still carry the raw task id and the
+    process PID. Every route here can reach an allowed remote client,
+    so only the kind, a fixed label, the process state and the meter readings
+    leave this process.
+    """
+    if not isinstance(task, dict):
+        return None
+    kind, process, raw_id = task.get("kind"), task.get("process"), task.get("id")
+    if kind not in _SERVED_TASK_KINDS or process not in _SERVED_TASK_PROCESS_STATES:
+        return None
+    if not isinstance(raw_id, str) or len(raw_id.encode("utf-8", "surrogatepass")) > MAX_PEER_STRING_BYTES:
+        return None
+    item = {"id": _served_task_id(raw_id), "kind": kind, "label": _SERVED_TASK_KINDS[kind], "process": process}
+    cpu = task.get("cpuPercent")
+    if isinstance(cpu, (int, float)) and not isinstance(cpu, bool) and math.isfinite(cpu) and 0 <= cpu <= 100_000:
+        item["cpuPercent"] = cpu
+    memory = task.get("memoryBytes")
+    if type(memory) is int and 0 <= memory <= 1_000_000_000_000:
+        item["memoryBytes"] = memory
+    return item
+
+
+def _project_served_telemetry(state):
+    """Strip process identity from every row a state route serves.
+
+    Applies to the local export and to a fetched peer document alike: session
+    and child PIDs are dropped, and background tasks are reduced to the Swift
+    peer projection's shape (salted id, fixed label, no PID, no start time,
+    at most 64). Returns True when anything changed.
+    """
+    changed = False
+
+    def project(row, depth=0):
+        nonlocal changed
+        if not isinstance(row, dict) or depth > MAX_PEER_NESTING_DEPTH:
+            return
+        if "pid" in row:
+            del row["pid"]
+            changed = True
+        if "backgroundTasks" in row:
+            raw = row["backgroundTasks"]
+            tasks = raw[:MAX_SERVED_BACKGROUND_TASKS] if isinstance(raw, list) else []
+            row["backgroundTasks"] = [item for item in map(_project_served_background_task, tasks) if item is not None]
+            changed = True
+        children = row.get("children")
+        if isinstance(children, list):
+            for child in children:
+                project(child, depth + 1)
+
+    sessions = state.get("sessions") if isinstance(state, dict) else None
+    if isinstance(sessions, list):
+        for row in sessions:
+            project(row)
+    return changed
+
+
 def _read_local_state(path=None, *, with_local_titles=False):
-    """Read one local export generation without unbounded allocation."""
+    """Read one local export generation without unbounded allocation.
+
+    The result is what a remote client may see: process identity is projected
+    away (see `_project_served_telemetry`) after the title companion is matched
+    against the exact bytes on disk.
+    """
     source = Path(STATE_PATH if path is None else path)
     size = source.stat().st_size
     if size > MAX_PEER_STATE_BYTES:
@@ -396,6 +476,7 @@ def _read_local_state(path=None, *, with_local_titles=False):
     changed = _clamp_local_sessions(clamped) or changed
     if with_local_titles:
         _with_t3_titles(source, data, _validate_peer_state(clamped))
+    changed = _project_served_telemetry(clamped) or changed
     if changed:
         data = json.dumps(clamped, separators=(",", ":")).encode("utf-8")
     return data, _validate_peer_state(clamped)
@@ -803,6 +884,9 @@ def build_dashboard_payload(
                     if not isinstance(remote_state, dict):
                         raise ValueError("peer state must be an object")
                     _validate_peer_state(remote_state)
+                    # An older peer's Python service may still send raw task
+                    # ids and PIDs; this dashboard never passes them on.
+                    _project_served_telemetry(remote_state)
                     memo.succeeded()
                     peer["status"] = freshness_tracker.observe(address, remote_state)
                     if peer["status"] == "live":

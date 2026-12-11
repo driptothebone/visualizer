@@ -1106,6 +1106,110 @@ class BlobWorldEmbedTests(_LoopbackHandlerTestCase):
         self.assertEqual(self.get("/state")[0], 404)
 
 
+class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
+    """No state route serves raw task ids, task labels or process PIDs.
+
+    The export keeps them for the app's own loopback Blob World. This server
+    can answer allowed remote clients, so every route projects them the way
+    NetworkStateProjection does: salted ids, fixed labels, no PID, no start
+    time, at most 64 tasks per row, regardless of the session-name opt-in.
+    """
+
+    RAW_TASK_IDS = ("synthetic-child-task-42", "synthetic-root-task-7")
+
+    def fixture_state(self):
+        child_task = dict(id="synthetic-child-task-42", kind="shell", label="npm run build --prefix /opt/acme",
+                          startedAt="2026-12-11T10:00:00Z", process="running", pid=4242,
+                          cpuPercent=37.5, memoryBytes=1_048_576)
+        root_task = dict(id="synthetic-root-task-7", kind="monitor", label="tail -f /opt/acme/log",
+                         startedAt="2026-12-11T10:00:01Z", process="unobserved", pid=4243)
+        junk = [dict(id="odd-kind", kind="daemon", process="running", pid=1),
+                dict(id="odd-process", kind="shell", process="zombie", pid=2),
+                dict(kind="shell", process="running", pid=3),
+                dict(id="bad-meter", kind="shell", process="exited", cpuPercent=True, memoryBytes=-1)]
+        child = dict(id="child-1", provider="claude", role="agent", status="available", pid=6161,
+                     displayName="Claude session")
+        root = dict(id="12345678-abcd-4234-8234-123456789001", provider="claude", role="session",
+                    status="available", operationalState="agentsWorking", pid=5151, shellCount=1, monitorCount=1,
+                    displayName="Claude session", children=[child], backgroundTasks=[child_task, root_task, *junk])
+        return {"schemaVersion": 1, "machineName": "Office Mac", "generatedAt": "2999-01-01T00:00:00Z",
+                "sessions": [root]}
+
+    def served_roots(self, path):
+        status, headers, body = self.get(path)
+        self.assertEqual(status, 200, path)
+        self.assertEqual(int(headers["content-length"]), len(body))
+        decoded = json.loads(body)
+        if path == "/api/dashboard-state":
+            decoded = next(machine["state"] for machine in decoded["machines"] if machine["origin"] == "local")
+        return body, decoded["sessions"]
+
+    def assert_projected(self, body, roots):
+        for raw in (*self.RAW_TASK_IDS, "npm run build", "tail -f", "/opt/acme", "startedAt", '"pid"'):
+            self.assertNotIn(raw.encode(), body)
+        root = roots[0]
+        self.assertNotIn("pid", root)
+        self.assertNotIn("pid", root["children"][0])
+        tasks = root["backgroundTasks"]
+        self.assertEqual([(t["kind"], t["label"], t["process"]) for t in tasks],
+                         [("shell", "Background shell", "running"), ("monitor", "Monitor", "unobserved"),
+                          ("shell", "Background shell", "exited")])
+        for task in tasks:
+            self.assertRegex(task["id"], r"^work-[0-9a-f]{32}$")
+            self.assertLessEqual(set(task), {"id", "kind", "label", "process", "cpuPercent", "memoryBytes"})
+        self.assertEqual((tasks[0]["cpuPercent"], tasks[0]["memoryBytes"]), (37.5, 1_048_576))
+        self.assertNotIn("cpuPercent", tasks[2])
+        self.assertNotIn("memoryBytes", tasks[2])
+        # The badge inputs the dashboard and Blob World read stay as exported.
+        self.assertEqual((root["operationalState"], root["shellCount"], root["monitorCount"]), ("agentsWorking", 1, 1))
+        return [task["id"] for task in tasks]
+
+    def test_every_state_route_projects_task_ids_and_pids(self):
+        self.write_state(self.fixture_state())
+        ids = None
+        for sharing in (False, True):
+            with patch.object(server, "_peer_share_session_names", return_value=sharing):
+                for path in ("/api/state", "/api/dashboard-state", "/state"):
+                    with self.subTest(path=path, sharing=sharing):
+                        served = self.assert_projected(*self.served_roots(path))
+                        # Stable across routes and polls, so a robot keeps its body.
+                        ids = ids or served
+                        self.assertEqual(served, ids)
+                for path in ("/api/state", "/state"):
+                    status, headers, body = self.head(path)
+                    self.assertEqual((status, body), (200, b""))
+                    self.assertEqual(headers["content-length"], str(len(self.get(path)[2])))
+
+    def test_served_tasks_are_capped_at_the_peer_bound(self):
+        state = self.fixture_state()
+        state["sessions"][0]["backgroundTasks"] = [
+            dict(id=f"synthetic-task-{i}", kind="shell", process="running", pid=7000 + i) for i in range(100)]
+        self.write_state(state)
+        for path in ("/api/state", "/api/dashboard-state", "/state"):
+            with self.subTest(path=path):
+                body, roots = self.served_roots(path)
+                # NetworkStateProjection's prefix(64).
+                self.assertEqual(len(roots[0]["backgroundTasks"]), 64)
+                self.assertNotIn(b"synthetic-task-", body)
+                self.assertNotIn(b'"pid"', body)
+
+    def test_peer_document_is_projected_before_it_is_served(self):
+        # An older peer's Python service still forwards its raw export.
+        remote = self.fixture_state()
+        remote["machineName"] = "Parent"
+        local = {"schemaVersion": 1, "generatedAt": "2999-01-01T00:00:00Z", "sessions": []}
+        combined = server.build_dashboard_payload(
+            local,
+            {"enabled": True, "address": "100.64.0.42"},
+            fetcher=lambda _url: remote,
+            freshness_tracker=server.SnapshotFreshness(),
+            local_freshness_tracker=server.SnapshotFreshness(),
+            fetch_memo=server.PeerFetchMemo(),
+        )
+        peer = next(machine["state"] for machine in combined["machines"] if machine["origin"] == "peer")
+        self.assert_projected(json.dumps(peer).encode(), peer["sessions"])
+
+
 class PwaInstallFileTests(_LoopbackHandlerTestCase):
     """Home-screen install files: only the fixed manifest and icons."""
 

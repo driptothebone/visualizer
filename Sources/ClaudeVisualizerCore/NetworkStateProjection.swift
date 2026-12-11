@@ -39,6 +39,14 @@ public enum NetworkStateProjection {
     }
     private static let taskSalt = UUID().uuidString
 
+    /// The opaque id a background task carries outside this process: a salted
+    /// hash, stable while the process runs (a Blob World robot keeps its body
+    /// between polls) and never derivable back to the raw task id. The peer
+    /// projection and the shared `state.json` both use it (#25).
+    public static func opaqueBackgroundTaskID(_ rawID: String) -> String {
+        "work-" + SHA256.hash(data: Data((taskSalt + rawID).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
+    }
+
     /// The platform this process serves from, stamped on the document as the
     /// additive top-level `platform` (P6). Only the Linux collector sends one;
     /// on a Mac it is nil, so a Mac's document is unchanged.
@@ -310,7 +318,7 @@ public enum NetworkStateProjection {
                     guard let kind = task["kind"] as? String, ["shell", "monitor"].contains(kind),
                           let process = task["process"] as? String, ["running", "exited", "unobserved"].contains(process),
                           let id = task["id"] as? String, id.utf8.count <= 4096 else { return nil }
-                    var item: [String: Any] = ["id": "work-" + SHA256.hash(data: Data((taskSalt + id).utf8)).prefix(16).map { String(format: "%02x", $0) }.joined(), "kind": kind, "label": kind == "shell" ? "Background shell" : "Monitor", "process": process]
+                    var item: [String: Any] = ["id": opaqueBackgroundTaskID(id), "kind": kind, "label": kind == "shell" ? "Background shell" : "Monitor", "process": process]
                     if let cpu = task["cpuPercent"] as? Double, cpu.isFinite, (0...100_000).contains(cpu) { item["cpuPercent"] = cpu }
                     if let memory = task["memoryBytes"] as? UInt64, memory <= 1_000_000_000_000 { item["memoryBytes"] = memory }
                     return item

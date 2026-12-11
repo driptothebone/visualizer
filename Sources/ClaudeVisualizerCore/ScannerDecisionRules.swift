@@ -262,6 +262,68 @@ public enum ScannerDecisionRules {
                                          activeAgentCount: max(0, activeAgentCount))
     }
 
+    /// The open background shells and monitors of a headless child that its
+    /// root's background-work badge carries (#25).
+    ///
+    /// A subprocess child is a full session: its tasks were already kept or
+    /// dropped against its own activity (`BackgroundProcessRules.shouldKeep`),
+    /// as a root's are, and they stay visible on the root it is listed under.
+    /// An idle root is then not free while a child's background build runs.
+    /// On the root they stay badge-only, as on any session: they are not part
+    /// of `OperationalRules.hasActiveWork`, so they start no main turn, no run
+    /// timer and no Active Tasks entry. A same-folder child carries none
+    /// (unchanged).
+    public static func foldedClaudeChildBackgroundTasks(
+        kind: FoldedClaudeChild,
+        childTasks: [BackgroundTaskInfo]
+    ) -> [BackgroundTaskInfo] {
+        switch kind {
+        case .sameFolder: return []
+        case .subprocess: return childTasks
+        }
+    }
+
+    /// A root's turn history after a headless child is listed under it.
+    public struct FoldedClaudeTurns: Equatable {
+        /// The turns the root's Turns section shows (Last, Best, Avg).
+        public let history: [TurnInfo]
+        /// Turns of listed children kept out of `history`. They still count
+        /// wherever the child's usage already counts in the root's totals
+        /// (the week's turn count, tokens per turn).
+        public let foldedTurnCount: Int
+
+        public init(history: [TurnInfo], foldedTurnCount: Int) {
+            self.history = history
+            self.foldedTurnCount = foldedTurnCount
+        }
+
+        /// Every turn the root's totals cover: its history plus listed
+        /// children's turns.
+        public var turnCount: Int { history.count + foldedTurnCount }
+    }
+
+    /// How a headless child's turns fold into its root's (#25). A subprocess
+    /// child keeps its own history: the root's stays the root's alone, so
+    /// its Last is never an older child turn shown after a newer root turn.
+    /// The child's turns are counted in `foldedTurnCount`. A same-folder
+    /// child's turns join the root's history (unchanged).
+    public static func foldedClaudeChildTurns(
+        kind: FoldedClaudeChild,
+        root: FoldedClaudeTurns,
+        childHistory: [TurnInfo],
+        childFoldedTurnCount: Int
+    ) -> FoldedClaudeTurns {
+        let childFolded = max(0, childFoldedTurnCount)
+        switch kind {
+        case .sameFolder:
+            return FoldedClaudeTurns(history: root.history + childHistory,
+                                     foldedTurnCount: root.foldedTurnCount + childFolded)
+        case .subprocess:
+            return FoldedClaudeTurns(history: root.history,
+                                     foldedTurnCount: root.foldedTurnCount + childHistory.count + childFolded)
+        }
+    }
+
     /// Claude SDK calls can create one-shot sessions under macOS temp dirs.
     /// They are implementation details of a parent app, not user-facing roots;
     /// while live, the scanner attaches them as process agents.
