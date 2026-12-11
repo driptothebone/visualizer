@@ -3790,8 +3790,9 @@ private func testCurrentModelPricingAndLongContextPremiums() {
     expect(mythos.claudePricing?.inputPerMTok == 10, "Mythos 5 must not fall through to Sonnet pricing")
     expect(mythos.claudePricing?.outputPerMTok == 50, "Mythos 5 output pricing should be explicit")
 
+    // #6: list rate since 1 December 2026 (the promotion ended 30 November).
     let sol = CodexModelPricing.forModel("gpt-5.6-sol")
-    expect(sol.inputPerMTok == 4 && sol.cachedInputPerMTok == 0.4 && sol.outputPerMTok == 20,
+    expect(sol.inputPerMTok == 5 && sol.cachedInputPerMTok == 0.5 && sol.outputPerMTok == 30,
            "GPT-5.6 Sol should not fall through to GPT-5.4 pricing")
     expect(ModelPricingRegistry.contextWindowLimit(forModel: "gpt-5.6-sol") == 1_050_000,
            "GPT-5.6 models should carry the published 1.05M context limit")
@@ -3844,8 +3845,10 @@ private func testCurrentModelPricingAndLongContextPremiums() {
 
     let standardCost = sol.cost(inputTokens: 272_000, cachedInputTokens: 200_000, outputTokens: 10_000)
     let longCost = sol.cost(inputTokens: 300_000, cachedInputTokens: 200_000, outputTokens: 10_000)
-    expect(abs(standardCost - 0.568) < 0.000_001, "272K input should remain at standard GPT-5.6 rates")
-    expect(abs(longCost - 1.26) < 0.000_001, "input above 272K should apply 2x input and 1.5x output rates")
+    // List rates (#6): 72K × 5 + 200K × 0.50 + 10K × 30 = $0.76;
+    // (100K × 5 + 200K × 0.50) × 2 + 10K × 30 × 1.5 = $1.65.
+    expect(abs(standardCost - 0.76) < 0.000_001, "272K input should remain at standard GPT-5.6 rates")
+    expect(abs(longCost - 1.65) < 0.000_001, "input above 272K should apply 2x input and 1.5x output rates")
 }
 
 private func testCacheMetricsUseAllInputCategories() {
@@ -3974,7 +3977,7 @@ private func testPricingHealthFlagsUnpricedModelsAndCatalogDrift() {
        "claude-opus-7":{"cost":{"input":6,"output":30,"cache_read":0.6},"release_date":"2026-09-20"},
        "claude-2":{"cost":{"input":8,"output":24},"release_date":"2023-07-11"}}},
      "openai":{"models":{
-       "gpt-5.6-sol":{"cost":{"input":4,"output":20,"cache_read":0.4},"release_date":"2026-07-09"},
+       "gpt-5.6-sol":{"cost":{"input":5,"output":30,"cache_read":0.5},"release_date":"2026-07-09"},
        "gpt-image-3":{"cost":{"input":5,"output":40},"release_date":"2026-09-01"},
        "gpt-6-sol":{"cost":{"input":2,"output":10,"cache_read":0.2},"release_date":"2026-09-22"}}},
      "zai":{"models":{"glm-9":{"cost":{"input":1,"output":2}}}}}
@@ -3983,7 +3986,7 @@ private func testPricingHealthFlagsUnpricedModelsAndCatalogDrift() {
     expect(models.count == 5, "anthropic + openai chat models only (image model and other providers skipped)")
     let issues = P.catalogIssues(catalog: models, now: Date(timeIntervalSince1970: 1_790_150_400))
     expect(!issues.contains { $0.kind == .catalogPriceMismatch && $0.model == "gpt-5.6-sol" },
-           "the catalogue matches the source-backed GPT-5.6 Sol promotion")
+           "the catalogue matches the source-backed GPT-5.6 Sol list rate")
     expect(!issues.contains { $0.model == "opus-5-5" || $0.model == "gpt-6-sol" }, "matching prices raise nothing")
     expect(issues.contains { $0.kind == .catalogNewModel && $0.model == "opus-7" }, "a recent model with no entry is flagged")
     expect(!issues.contains { $0.model == "2" || $0.model == "claude-2" }, "old catalogue models are not flagged")
@@ -7856,6 +7859,7 @@ private func testSettingsSurfaceSourceInvariants() {
         ("Codex", "codexProviderVisibility"),
         ("Hermes", "hermesProviderVisibility"),
         ("OpenCode", "openCodeProviderVisibility"),
+        ("Antigravity", "antigravityProviderVisibility"),
     ] {
         expect(displayModel.contains("return \(property)") && displayModel.contains("\(property) = mode"),
                "\(label) has an independent Auto/Show/Hide visibility choice")
@@ -10019,6 +10023,16 @@ private func testModelPricingRegistryTablesAreWellFormedAndReachable() {
         return parts.count == 3 && parts[0].count == 4 && parts[1].count == 2
             && parts[2].count == 2 && parts.joined().allSatisfy(\.isNumber)
     }
+    // The accounting day before `day` (`YYYY-MM-DD`): the last day an ended
+    // dated row (#6) still applies to.
+    func dayBefore(_ day: String) -> String? {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "UTC")
+        formatter.dateFormat = "yyyy-MM-dd"
+        guard let date = formatter.date(from: day) else { return nil }
+        return formatter.string(from: date.addingTimeInterval(-86_400))
+    }
 
     for entry in ModelPricingRegistry.claudeEntries {
         expect(entry.provider == .claude, "claude table rows carry the Claude provider (\(entry.modelMatchers))")
@@ -10073,11 +10087,34 @@ private func testModelPricingRegistryTablesAreWellFormedAndReachable() {
                "pricing provenance needs a source URL (\(entry.modelMatchers))")
         expect(isISODate(entry.lastVerifiedDate),
                "pricing provenance needs a YYYY-MM-DD verification date (\(entry.modelMatchers))")
-        for matcher in entry.modelMatchers {
-            let resolved = ModelPricingRegistry.codexPricing(forModel: matcher)
-            expect(resolved.inputPerMTok == pricing.inputPerMTok
-                    && resolved.outputPerMTok == pricing.outputPerMTok,
-                   "codex matcher \(matcher) is shadowed by an earlier row with different rates")
+        // A dated change (#6) shares one matcher across rows with day windows:
+        // the ended row is reached by a lookup on a day inside its window, the
+        // open-ended row by the undated lookup. Either way the matcher must
+        // resolve to this row's rates, never an earlier shadowing row.
+        if entry.effectiveUntilDay == nil {
+            for matcher in entry.modelMatchers {
+                let resolved = ModelPricingRegistry.codexPricing(forModel: matcher)
+                expect(resolved.inputPerMTok == pricing.inputPerMTok
+                        && resolved.outputPerMTok == pricing.outputPerMTok,
+                       "codex matcher \(matcher) is shadowed by an earlier row with different rates")
+            }
+        }
+        if entry.effectiveFromDay != nil || entry.effectiveUntilDay != nil {
+            expect(entry.effectiveFromDay.map(isISODate) ?? true,
+                   "a dated row's first day is YYYY-MM-DD (\(entry.modelMatchers))")
+            expect(entry.effectiveUntilDay.map(isISODate) ?? true,
+                   "a dated row's end day is YYYY-MM-DD (\(entry.modelMatchers))")
+            guard let day = entry.effectiveFromDay ?? entry.effectiveUntilDay.flatMap(dayBefore) else {
+                expect(false, "dated codex row \(entry.modelMatchers) has no day inside its window")
+                continue
+            }
+            expect(entry.applies(onDay: day), "\(day) is inside the window of \(entry.modelMatchers)")
+            for matcher in entry.modelMatchers {
+                let resolved = ModelPricingRegistry.knownCodexPricing(forModel: matcher, onDay: day)
+                expect(resolved?.inputPerMTok == pricing.inputPerMTok
+                        && resolved?.outputPerMTok == pricing.outputPerMTok,
+                       "codex matcher \(matcher) on \(day) is shadowed by another row with different rates")
+            }
         }
     }
 
@@ -12765,7 +12802,7 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
     // 1. Peer mark: a peer OpenCode row must not borrow the Claude mark.
     expect(peerRows.contains("case \"opencode\": style = (\"O\", openCodeMark)"),
            "an OpenCode peer row renders its own mark instead of falling through to Claude")
-    for declared in ["claude", "codex", "hermes", "opencode"] {
+    for declared in ["claude", "codex", "hermes", "opencode", "antigravity"] {
         expect(peerRows.contains("case \"\(declared)\": style = "),
                "the peer mark switch names every provider explicitly (\(declared))")
     }
@@ -12821,7 +12858,7 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
         .components(separatedBy: "\n}").first ?? ""
     let declaredProviders = enumBody.components(separatedBy: "case ").dropFirst()
         .compactMap { $0.components(separatedBy: CharacterSet.whitespacesAndNewlines).first }
-    expect(declaredProviders == ["claude", "codex", "hermes", "opencode"],
+    expect(declaredProviders == ["claude", "codex", "hermes", "opencode", "antigravity"],
            "the provider enum is the roster of record (found: \(declaredProviders.joined(separator: ", ")))")
 
     let trackedLine = webClient.components(separatedBy: "\n")
@@ -14356,10 +14393,13 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
     )
 
     // A silent drop must fail here, not merely move both derived sides together.
-    expect(ModelPricingRegistry.claudeEntries.count == 18, "claudeEntries holds eighteen published entries including Fable 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 20, "codexEntries holds twenty published entries including GPT-6.2 Sol and Astra")
-    expect(claudeRows.count == 24, "the Claude lane materializes 24 matcher rows (\(claudeRows.count))")
-    expect(codexRows.count == 24, "the Codex lane materializes 24 matcher rows (\(codexRows.count))")
+    // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
+    // and Daybreak Blue (Codex).
+    expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
+    expect(ModelPricingRegistry.codexEntries.count == 22,
+           "codexEntries holds twenty-two published entries including GPT-6.2 Sol and Astra and both dated GPT-5.6 Sol changes")
+    expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
+    expect(codexRows.count == 26, "the Codex lane materializes 26 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
         "the registry's own Claude fallback keeps its published matcher"
@@ -32682,6 +32722,7 @@ private struct RecentSessionEventStoreSelfTest {
         runBlobWorldFreeze135Tests()
         runBlobFlicker137Tests()
         runHelperEvents157Tests()
+        runSubprocessChildren15Tests()
         runDockMenuBarPresenceTests()
         runBlobWorldRound2Tests()
         runS127WebFeedbackTests()

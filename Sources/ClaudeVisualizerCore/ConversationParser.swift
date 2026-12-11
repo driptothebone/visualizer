@@ -276,6 +276,12 @@ public enum ConversationParser {
         }
 
         let type = json["type"] as? String ?? ""
+        // #15: which Claude Code session started this one as a subprocess.
+        // The newest record holds the whole list, so it replaces the last.
+        if type == SubprocessChildRules.recordType {
+            state.subprocessParentSessionId = SubprocessChildRules.parentSessionId(derivedFrom: json)
+            return
+        }
         let isAutomatedUser = type == "user" && ClaudeJSONLHeuristics.isAutomatedUserEntry(json)
         let isContinuationUser = type == "user" && ClaudeJSONLHeuristics.isContinuationUserEntry(json)
         let timestamp = json["timestamp"] as? String

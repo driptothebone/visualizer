@@ -114,6 +114,9 @@ final class DisplayPreferences {
     var codexProviderVisibility: ActivitySourceVisibilityMode { didSet { persist() } }
     var hermesProviderVisibility: ActivitySourceVisibilityMode { didSet { persist() } }
     var openCodeProviderVisibility: ActivitySourceVisibilityMode { didSet { persist() } }
+    /// #5 design check 3: the Antigravity section's Show / Auto / Hide. A
+    /// new optional key: absent (any older file) reads as Auto.
+    var antigravityProviderVisibility: ActivitySourceVisibilityMode { didSet { persist() } }
 
     var showClaudeProvider: Bool {
         get { claudeProviderVisibility != .hide }
@@ -153,6 +156,7 @@ final class DisplayPreferences {
         case .otherPlans: return otherPlansVisibility
         case .hermes: return hermesProviderVisibility
         case .opencode: return openCodeProviderVisibility
+        case .antigravity: return antigravityProviderVisibility
         case .blobWorld: return blobWorldVisibility
         case .analytics: return analyticsVisibility
         case .usageReports: return usageReportsVisibility
@@ -167,6 +171,7 @@ final class DisplayPreferences {
         case .otherPlans: otherPlansVisibility = mode
         case .hermes: hermesProviderVisibility = mode
         case .opencode: openCodeProviderVisibility = mode
+        case .antigravity: antigravityProviderVisibility = mode
         case .blobWorld: blobWorldVisibility = mode
         case .analytics: analyticsVisibility = mode
         case .usageReports: usageReportsVisibility = mode
@@ -189,6 +194,7 @@ final class DisplayPreferences {
         codexProviderVisibility = stored.codexProviderVisibility
         hermesProviderVisibility = stored.hermesProviderVisibility
         openCodeProviderVisibility = stored.openCodeProviderVisibility
+        antigravityProviderVisibility = stored.antigravityProviderVisibility
         // A file written before #72 has no section order: the old provider
         // order carries over (Overview first, the rest after the providers).
         sectionOrder = DashboardSectionOrder.resolved(
@@ -224,6 +230,7 @@ final class DisplayPreferences {
             && codexProviderVisibility == Stored.defaults.codexProviderVisibility
             && hermesProviderVisibility == Stored.defaults.hermesProviderVisibility
             && openCodeProviderVisibility == Stored.defaults.openCodeProviderVisibility
+            && antigravityProviderVisibility == Stored.defaults.antigravityProviderVisibility
             && sectionOrder.isDefault
             && overviewVisibility == Stored.defaults.overviewVisibility
             && otherPlansVisibility == Stored.defaults.otherPlansVisibility
@@ -248,6 +255,7 @@ final class DisplayPreferences {
         codexProviderVisibility = defaults.codexProviderVisibility
         hermesProviderVisibility = defaults.hermesProviderVisibility
         openCodeProviderVisibility = defaults.openCodeProviderVisibility
+        antigravityProviderVisibility = defaults.antigravityProviderVisibility
         sectionOrder = .standard
         overviewVisibility = defaults.overviewVisibility
         otherPlansVisibility = defaults.otherPlansVisibility
@@ -271,6 +279,7 @@ final class DisplayPreferences {
         var codexProviderVisibility: ActivitySourceVisibilityMode
         var hermesProviderVisibility: ActivitySourceVisibilityMode
         var openCodeProviderVisibility: ActivitySourceVisibilityMode
+        var antigravityProviderVisibility: ActivitySourceVisibilityMode
         /// nil only in a file written before #72 (migrated on load).
         var sectionOrder: String?
         var overviewVisibility: ActivitySourceVisibilityMode
@@ -294,6 +303,7 @@ final class DisplayPreferences {
             codexProviderVisibility: .auto,
             hermesProviderVisibility: .auto,
             openCodeProviderVisibility: .auto,
+            antigravityProviderVisibility: .auto,
             // nil, not the standard order: a Mac with no settings file yet may
             // still have a provider order saved, and that must carry over.
             sectionOrder: nil,
@@ -314,6 +324,7 @@ final class DisplayPreferences {
             codexProviderVisibility: ActivitySourceVisibilityMode = .auto,
             hermesProviderVisibility: ActivitySourceVisibilityMode = .auto,
             openCodeProviderVisibility: ActivitySourceVisibilityMode = .auto,
+            antigravityProviderVisibility: ActivitySourceVisibilityMode = .auto,
             sectionOrder: String? = nil,
             overviewVisibility: ActivitySourceVisibilityMode = .auto,
             otherPlansVisibility: ActivitySourceVisibilityMode = .auto,
@@ -335,6 +346,7 @@ final class DisplayPreferences {
             self.codexProviderVisibility = codexProviderVisibility
             self.hermesProviderVisibility = hermesProviderVisibility
             self.openCodeProviderVisibility = openCodeProviderVisibility
+            self.antigravityProviderVisibility = antigravityProviderVisibility
             self.sectionOrder = sectionOrder
             self.overviewVisibility = overviewVisibility
             self.otherPlansVisibility = otherPlansVisibility
@@ -358,6 +370,7 @@ final class DisplayPreferences {
             case codexProviderVisibility
             case hermesProviderVisibility
             case openCodeProviderVisibility
+            case antigravityProviderVisibility
             case sectionOrder
             case overviewVisibility
             case otherPlansVisibility
@@ -413,6 +426,12 @@ final class DisplayPreferences {
                 ActivitySourceVisibilityMode.self,
                 forKey: .openCodeProviderVisibility
             ) ?? .auto
+            // #11: a file from before the Antigravity section (or one an older
+            // build re-saved) has no key: Auto, like OpenCode's first build. An
+            // unreadable value reads as Auto too, and never costs the rest of
+            // the file (`try?`: this key alone falls back).
+            antigravityProviderVisibility = (try? container.decodeIfPresent(
+                ActivitySourceVisibilityMode.self, forKey: .antigravityProviderVisibility)) ?? .auto
             // #72 additions: absent keys mean "as before" — the order comes
             // from the old provider order, every new mode is Auto.
             sectionOrder = try container.decodeIfPresent(String.self, forKey: .sectionOrder)
@@ -478,6 +497,7 @@ final class DisplayPreferences {
             try container.encode(codexProviderVisibility, forKey: .codexProviderVisibility)
             try container.encode(hermesProviderVisibility, forKey: .hermesProviderVisibility)
             try container.encode(openCodeProviderVisibility, forKey: .openCodeProviderVisibility)
+            try container.encode(antigravityProviderVisibility, forKey: .antigravityProviderVisibility)
             try container.encodeIfPresent(sectionOrder, forKey: .sectionOrder)
             try container.encode(overviewVisibility, forKey: .overviewVisibility)
             try container.encode(otherPlansVisibility, forKey: .otherPlansVisibility)
@@ -517,6 +537,7 @@ final class DisplayPreferences {
             codexProviderVisibility: codexProviderVisibility,
             hermesProviderVisibility: hermesProviderVisibility,
             openCodeProviderVisibility: openCodeProviderVisibility,
+            antigravityProviderVisibility: antigravityProviderVisibility,
             sectionOrder: sectionOrder.rawValue,
             overviewVisibility: overviewVisibility,
             otherPlansVisibility: otherPlansVisibility,

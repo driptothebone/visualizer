@@ -62,7 +62,9 @@ public final class T3ThreadTitles: @unchecked Sendable {
         }
     }
 
-    private struct FileStamp: Equatable {
+    // FileStamp, FileState and Generation are module-internal so the T3
+    // Antigravity lifecycle reader (#11) brackets its reads the same way.
+    struct FileStamp: Equatable {
         let device: dev_t
         let inode: ino_t
         let size: off_t
@@ -82,7 +84,7 @@ public final class T3ThreadTitles: @unchecked Sendable {
         }
     }
 
-    private enum FileState: Equatable {
+    enum FileState: Equatable {
         case absent, unreadable, regular(FileStamp)
 
         init(_ path: String) {
@@ -103,7 +105,7 @@ public final class T3ThreadTitles: @unchecked Sendable {
         }
     }
 
-    private struct Generation: Equatable {
+    struct Generation: Equatable {
         let database: FileState
         let wal: FileState
         let shm: Presence

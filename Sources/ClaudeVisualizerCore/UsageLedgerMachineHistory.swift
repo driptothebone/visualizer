@@ -566,7 +566,8 @@ extension UsageLedgerMachineHistory {
                     delta.cacheRead = share(lifetime.cacheRead, part, whole, correction.cacheRead)
                     delta.cacheWrite = share(lifetime.cacheWrite, part, whole, correction.cacheWrite)
                     guard delta.totalTokens > 0 else { continue }
-                    let amount = CLILedgerPlanner.apiEquivalent(lane: .claudeCode, model: model, delta: delta, pricing: pricing)
+                    let amount = CLILedgerPlanner.apiEquivalent(lane: .claudeCode, model: model, delta: delta, pricing: pricing,
+                                                                on: .day(day))
                     let money = amount.map { [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: $0)] } ?? []
                     let fact = UsageLedgerFact(
                         installationID: installationID,

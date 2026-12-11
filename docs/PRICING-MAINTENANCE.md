@@ -21,9 +21,43 @@ Do not turn a short promotion into a permanent list-price change. Do not guess a
 
 ## How missing prices are filled
 
-Analytics totals are **estimated from local session logs; your provider bill is authoritative**. A cost the source recorded always wins, including a recorded zero. When no amount was recorded, the current price list supplies an estimate at read time; stored usage, source revisions and imported history are never rewritten, so a newly added price can fill older gaps the next time history is published. Reports carry the price-list digest (`pricing.digest`) they used.
+Analytics totals are **estimated from local session logs; your provider bill is authoritative**. A cost the source recorded always wins, including a recorded zero. When no amount was recorded, the current price list supplies an estimate at read time, using the rate that applied on the usage's own day when a price changed on a known date; stored usage, source revisions and imported history are never rewritten, so a newly added price can fill older gaps the next time history is published. Reports carry the price-list digest (`pricing.digest`) they used.
 
 Every model stays its own series, including models with no price. A model that cannot be priced keeps its tokens and shows a named reason instead of an amount: missing model or route, ambiguous historical alias, no API equivalent, no verified rate, no billable token breakdown, or a request pricing tier that cannot be proven. Tool fees, priority tiers, regional premiums, discounts and provider billing adjustments are not reconstructed from token totals. A provider prefix in a model name does not prove which account paid; Nous Portal and OpenRouter routes keep their source-reported amounts and never borrow a direct-vendor price.
+
+## 10 December 2026: GPT-5.6 Sol promotion end and four models
+
+All rates checked on 10 December 2026 on the provider's official page; models.dev was used only as a cross-check and agreed wherever it lists the model. USD per million tokens.
+
+### GPT-5.6 Sol and Daybreak Blue: a dated change
+
+The [OpenAI pricing page](https://developers.openai.com/api/docs/pricing) said "GPT-5.6 Sol's promotional pricing is available until November 30, 2026" from at least 20 November 2026 until the morning (UTC) of 1 December 2026, when the Standard table switched to the list rates below. The archived copies of that page from 30 November and 1 December 2026 show the change; the current page and the [GPT-5.6 Sol model page](https://developers.openai.com/api/docs/models/gpt-5.6-sol) show the list rates. The [Daybreak Blue page](https://developers.openai.com/api/docs/models/gpt-daybreak-blue-latest) still maps `gpt-daybreak-blue-latest` to `gpt-5.6-sol`.
+
+| `gpt-5.6-sol` and `gpt-daybreak-blue-latest` | Input | Cached input | Cache write (30 minutes) | Output |
+| --- | ---: | ---: | ---: | ---: |
+| Promotional, through 30 November 2026, ≤272,000 | 4 | 0.40 | 5 | 20 |
+| Promotional, through 30 November 2026, >272,000 | 8 | 0.80 | 10 | 30 |
+| List, from 1 December 2026, ≤272,000 | **5** | **0.50** | **6.25** | **30** |
+| List, from 1 December 2026, >272,000 | **10** | **1.00** | **12.50** | **45** |
+
+This is not an overwrite. Each price-list row may now carry a window of accounting-calendar days (`effectiveFromMs` / `effectiveUntilMs`, each the UTC midnight that stands for a day key; the end is exclusive). Usage is priced with the row whose window holds its own day in the app's accounting calendar, so 30 November keeps the promotional rate and 1 December gets the list rate, in every time zone setting. The promotional rows keep their identities (`openAI.gpt-5.6-sol.promotion-guaranteed-through-2026-11-21` and the Daybreak Blue snapshot identity) and now end on 1 December; the list rows are new identities starting that day. Undated lookups (live readouts, today's usage) use the list rate.
+
+A model with dated rows is never priced by a broader matcher or a catch-all. When the day cannot be proven (no day, or a weekly total for the week of 30 November to 6 December that spans both rates) the usage stays unpriced with its tokens, as with any other unproven rate. Recorded amounts still win, and gateways (Nous Portal, OpenRouter) still never borrow a vendor price.
+
+### Four models that were priced by the wrong entry or not at all
+
+| Exact model | Input | Cache read | Cache write | Output | Context | Official source | Before |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `claude-mythos-5-2` | 8 | 0.20 | 10 (5 minutes); 16 (1 hour) | 40 | 1M | [Mythos 5.2 overview](https://platform.claude.com/docs/en/models/mythos-5-2/overview), [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) | Mythos 5 rates (10 / 1.00 / 12.50 / 50) |
+| `kimi-k3.1-pro` | 2.00 | 0.20 | 2.00 (5 minutes) | 10.00 | 1,048,576 | [Kimi pricing](https://platform.kimi.ai/docs/pricing/chat) | Kimi K3 rates (3 / 0.30 / 3 / 15) |
+| `glm-5.4` | 1.40 | 0.26 | input rate | 4.40 | 1M | [Z.ai pricing](https://docs.z.ai/guides/overview/pricing) | unpriced |
+| `glm-5.3-flashx` | 0.37 | 0.075 | input rate | 1.25 | 1M | [Z.ai pricing](https://docs.z.ai/guides/overview/pricing) | GLM-5.3-Flash rates |
+
+Each is an exact identifier (optionally provider-namespaced, case-insensitive) placed before the broader matcher that used to catch it; lookalikes and unknown suffixes keep their old entries. Mythos 5.2's cache reads are 0.025× input, like Fable 5.2. Z.ai lists cache storage as limited-time free; cache writes are priced at the input rate, as for the other GLM entries. Kimi and GLM are API-price equivalents, as before.
+
+### Known limitation: estimates already stored
+
+The app stores its own list-price estimate when it reads usage, and it keeps that number. This change prices everything read after the upgrade correctly, but it does not rewrite estimates already stored. Days stored before the upgrade keep the rate they were stored with: GPT-5.6 Sol and Daybreak Blue days from 1 December stay at the promotional rate (about 20-33% low), and Mythos 5.2, Kimi K3.1 Pro and GLM-5.3-FlashX days keep their sibling model's rate. Correcting stored history is tracked separately.
 
 ## 29 October 2026: GPT-6.1 Terra and unpriced models
 
@@ -52,6 +86,7 @@ The [snapshot model page](https://developers.openai.com/api/docs/models/gpt-5.6-
 input **4**, cached input **0.40**, scalar cache writes **5**, output **20**.
 Prompts strictly above **272,000** tokens use input/cache rates times two and output times 1.5.
 The snapshot's promotional price is guaranteed at least through **21 November 2026**, not scheduled to expire then.
+(Update: the promotion ended on 30 November 2026; see 10 December 2026 above.)
 
 The alias has its own dated, snapshot-specific provenance identity; it does not
 rename source model IDs, relabel older snapshot identities or rewrite stored money.
@@ -78,6 +113,8 @@ Sonnet 5.5's published 1-hour write rate remains **4**. Haiku 5.5's explicit 1-h
 OpenAI cache-write rates added: GPT-6 Astra **12.50**, GPT-6 Sol **2.50**, GPT-6 Luna **0.125**, GPT-5.6 Terra **2.50**, GPT-5.6 Luna **0.25**. Their existing >272,000 prompt rules remain input/cache ×2, output ×1.5. GPT-6.1 Sol's **2.50** write rate is unchanged. Exact full GPT-5.4 and GPT-5.5 now carry the same >272,000 multipliers; mini/nano, unknown suffixes and arbitrary fallbacks do not acquire those tiers.
 
 ### Sol promotion is not an expiration schedule
+
+Update, 10 December 2026: OpenAI then published an end date (30 November 2026). The promotional row now ends on that day and list rates apply from 1 December 2026; see the section at the top. The rest of this subsection is the record of 15 October 2026.
 
 OpenAI guarantees GPT-5.6 Sol promotional pricing **at least through 21 November 2026**. This is not a known end date. Registry promotion metadata records that minimum guarantee; the provenance identity is `openAI.gpt-5.6-sol.promotion-guaranteed-through-2026-11-21`. `effectiveUntilMs` stays nil. There is no automatic reversion after that date: a future change requires a new verified source. Only the exact `gpt-5.6-sol` identifier (optionally provider-namespaced) receives this promotion; the previous `gpt-5.6-codex` and `gpt-5.6` alias mapping retains **5 / 0.50 / 30**, with no verified write rate. Historical snapshots with the old entry identity are not relabelled promotional.
 
