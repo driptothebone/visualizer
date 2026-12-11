@@ -30,6 +30,10 @@ public struct ConversationStats {
     public let weeklyToolCounts: [String: Int]
     public let weeklyCompactionCount: Int
     public let weeklySubagentsSpawned: Int
+
+    /// Codex only: `estimatedCostUSD` by line, each event priced at its own
+    /// model and day (#22). Zero for Claude.
+    public var codexCostParts = CodexCostParts()
 }
 
 /// Parses Claude Code JSONL conversation logs to extract token usage, timing, and task state
