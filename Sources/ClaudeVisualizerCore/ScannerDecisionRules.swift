@@ -197,6 +197,71 @@ public enum ScannerDecisionRules {
         return true
     }
 
+    /// The kind of Claude session listed under a root as its `process`
+    /// agent (a headless child).
+    public enum FoldedClaudeChild: Equatable {
+        /// A newer session in the root's folder (same-folder grouping).
+        case sameFolder
+        /// A session the root started as a subprocess (#15,
+        /// `SubprocessChildRules`).
+        case subprocess
+    }
+
+    /// How a Claude session listed under a root as its `process` agent reads.
+    public struct FoldedClaudeChildActivity: Equatable {
+        /// The child's own turn is working.
+        public let turnIsWorking: Bool
+        /// Agents the child started that are still working.
+        public let activeAgentCount: Int
+
+        public init(turnIsWorking: Bool, activeAgentCount: Int) {
+            self.turnIsWorking = turnIsWorking
+            self.activeAgentCount = activeAgentCount
+        }
+
+        /// The `process` agent is working: its own turn or work it delegated
+        /// (`OperationalRules.hasActiveWork`, the rule a root follows).
+        public var isWorking: Bool {
+            OperationalRules.hasActiveWork(currentTaskIsActive: turnIsWorking,
+                                           activeChildAgentCount: activeAgentCount)
+        }
+    }
+
+    /// The one rule for a Claude headless child's activity, on the Mac and in
+    /// the Linux collector (#15 review pass 1). Listing a session under a root
+    /// must not lose work it shows as a root:
+    ///
+    /// - Its own turn: a same-folder child keeps the tight quiet cutoff
+    ///   (`claudeHeadlessChildIsWorking`). A subprocess child keeps the
+    ///   activity its session already resolved (`currentTaskIsActive`, from
+    ///   `claudeSessionIsWorking`: the live record, then the parser), the
+    ///   same answer it gives as a root. A first response or a thinking phase
+    ///   can stay quiet for longer than the cutoff while the live record
+    ///   still says busy.
+    /// - Its agents: an agent the child started (`activeAgentCount`, the
+    ///   child's own active agents) keeps the child working after its own
+    ///   turn ended, as it keeps a root out of bare Available.
+    public static func foldedClaudeChildActivity(
+        kind: FoldedClaudeChild,
+        currentTaskIsActive: Bool,
+        hasPendingToolCall: Bool,
+        jsonlFileAge: TimeInterval,
+        activeAgentCount: Int
+    ) -> FoldedClaudeChildActivity {
+        let turnIsWorking: Bool
+        switch kind {
+        case .sameFolder:
+            turnIsWorking = claudeHeadlessChildIsWorking(
+                currentTaskIsActive: currentTaskIsActive,
+                hasPendingToolCall: hasPendingToolCall,
+                jsonlFileAge: jsonlFileAge)
+        case .subprocess:
+            turnIsWorking = currentTaskIsActive
+        }
+        return FoldedClaudeChildActivity(turnIsWorking: turnIsWorking,
+                                         activeAgentCount: max(0, activeAgentCount))
+    }
+
     /// Claude SDK calls can create one-shot sessions under macOS temp dirs.
     /// They are implementation details of a parent app, not user-facing roots;
     /// while live, the scanner attaches them as process agents.

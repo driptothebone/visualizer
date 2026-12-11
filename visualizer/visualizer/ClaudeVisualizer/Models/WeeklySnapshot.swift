@@ -95,6 +95,21 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
 
     @MainActor
     static func fromLive(scanner: SessionScanner, provider: SessionProvider) -> WeeklySnapshot {
+        if provider == .antigravity {
+            // Issue #11: this Mac has no Antigravity lane of its own (its rows
+            // arrive from another machine), so its week is empty here and its
+            // cost is unknown, never a $0 reading or another lane's numbers.
+            let start = WeeklyAccumulator.currentWeekStart()
+            return WeeklySnapshot(
+                weekId: weekId(for: start), weekStart: start,
+                totalTokens: 0, totalActiveTime: 0, totalCost: 0, totalSessionCount: 0,
+                peakConcurrentSessions: 0, totalHookBlocks: 0, totalSubagentsSpawned: 0,
+                totalCacheCreation: 0, totalCacheRead: 0, totalCompactions: 0,
+                toolCountsAggregate: [:], sessionSummaries: [],
+                previousWeekTokens: nil, previousWeekActiveTime: nil, previousWeekCost: nil,
+                totalCostIsKnown: false
+            )
+        }
         if provider == .hermes {
             let acc = scanner.hermesWeeklyAccumulator
             let ledger = scanner.hermesWeeklyLedger
@@ -166,7 +181,8 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
                 scanner.opencodeWeeklyActiveTime,
                 scanner.opencodeWeeklyCost
             )
-        case .claude, .hermes:
+        // Antigravity returned its empty week above (#11).
+        case .claude, .hermes, .antigravity:
             genericLane = nil
         }
 

@@ -92,7 +92,11 @@ public enum CodexTokenCountReducer {
         let deltaCached = max(totals.cachedInputTokens - previousTotals.cachedInputTokens, 0)
         let deltaOutput = max(totals.outputTokens - previousTotals.outputTokens, 0)
         let deltaTotal = max(totals.totalTokens - previousTotals.totalTokens, 0)
-        let deltaCost = ModelPricingRegistry.knownCodexPricing(forModel: model)?.cost(
+        // The event's own accounting day picks a dated change's rate (#6);
+        // without a timestamp it is today's published rate.
+        let deltaCost = ModelPricingRegistry.knownCodexPricing(
+            forModel: model, onDay: observedAt.map { AccountingCalendar.dayKey(for: $0) }
+        )?.cost(
             inputTokens: deltaInput,
             cachedInputTokens: deltaCached,
             outputTokens: deltaOutput

@@ -413,26 +413,32 @@ public enum UsageRouteMoney {
     /// model has no published rate here. Reasoning is never priced (it is part
     /// of output). A local route never falls back to a lane's catch-all rate:
     /// an unrecognized local model stays unpriced rather than borrowing one.
+    /// `date` is the usage's day: it picks the rate of a dated change (#6).
+    /// `.current` (the default) is the latest published rate.
     public static func estimate(
         route: UsageBillingRoute,
         model: String,
         counts: UsageLedgerCounts,
-        snapshot: UsageLedgerPricingSnapshot = PricingProvenance.current
+        snapshot: UsageLedgerPricingSnapshot = PricingProvenance.current,
+        on date: UsagePricingDate = .current
     ) -> UsageLedgerMoneyAmount? {
-        estimate(route: route, model: model, counts: counts, snapshot: snapshot, publishedBaseRate: false)
+        estimate(route: route, model: model, counts: counts, snapshot: snapshot, date: date, publishedBaseRate: false)
     }
 
     /// Only the read-time nominal API-equivalent projection may use this.
     /// It is not ingestion, reported spend, or evidence of a short request.
-    static func publishedBaseEstimate(route: UsageBillingRoute, model: String, counts: UsageLedgerCounts) -> UsageLedgerMoneyAmount? {
-        estimate(route: route, model: model, counts: counts, snapshot: PricingProvenance.current, publishedBaseRate: true)
+    static func publishedBaseEstimate(route: UsageBillingRoute, model: String, counts: UsageLedgerCounts,
+                                      on date: UsagePricingDate = .current) -> UsageLedgerMoneyAmount? {
+        estimate(route: route, model: model, counts: counts, snapshot: PricingProvenance.current, date: date, publishedBaseRate: true)
     }
 
     private static func estimate(route: UsageBillingRoute, model: String, counts: UsageLedgerCounts,
-                                 snapshot: UsageLedgerPricingSnapshot, publishedBaseRate: Bool) -> UsageLedgerMoneyAmount? {
+                                 snapshot: UsageLedgerPricingSnapshot, date: UsagePricingDate,
+                                 publishedBaseRate: Bool) -> UsageLedgerMoneyAmount? {
         guard model != HermesLedgerDimensions.unspecifiedModel,
               let lane = pricingLane(route: route, model: model),
-              let row = (snapshot.isBuildCurrentTable ? PricingProvenance.currentEntry(provider: lane, model: model) : snapshot.entry(provider: lane, model: model)) else { return nil }
+              let row = (snapshot.isBuildCurrentTable ? PricingProvenance.currentEntry(provider: lane, model: model, on: date)
+                : snapshot.entry(provider: lane, model: model, on: date)) else { return nil }
         if lane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return nil }
         if (lane == "openAI" || route.billingClass == .localSelfHosted),
            row.entryID == PricingProvenance.fallbackEntryID(provider: lane) {

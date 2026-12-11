@@ -1546,10 +1546,12 @@ extension UsageLedgerStore {
     /// returned, exactly as `ModelPricingRegistry` does. SQL narrows candidates
     /// with bound values, then the shared matcher enforces exact identifiers;
     /// the caller's model text is never interpolated into a statement.
-    public func pricingEntry(provider: String, model: String) throws -> UsageLedgerPricingRow? {
+    /// Mirrors `UsageLedgerPricingSnapshot.entry(provider:model:on:)` over the
+    /// persisted rows, including the #6 dated-change rule.
+    public func pricingEntry(provider: String, model: String, on date: UsagePricingDate = .current) throws -> UsageLedgerPricingRow? {
         let version = try metadataValue(forKey: Self.pricingRegistryVersionKey)
-        if let matched = try pricingEntry(provider: provider, model: model, registryVersion: version) {
-            return matched
+        if let found = try pricingEntry(provider: provider, model: model, registryVersion: version) {
+            return PricingProvenance.dated(found.matched, among: found.candidates, on: date)
         }
         return try fallbackPricingEntry(provider: provider, registryVersion: version)
     }
@@ -1577,21 +1579,27 @@ extension UsageLedgerStore {
         provider: String,
         model: String,
         registryVersion: String?
-    ) throws -> UsageLedgerPricingRow? {
+    ) throws -> (matched: UsageLedgerPricingRow, candidates: [UsageLedgerPricingRow])? {
         try withStatement(
             Self.pricingEntrySelect + "AND instr(lower(?), lower(model_matcher)) > 0 "
                 + "ORDER BY entry_ordinal, matcher_ordinal;"
-        ) { statement -> UsageLedgerPricingRow? in
+        ) { statement -> (matched: UsageLedgerPricingRow, candidates: [UsageLedgerPricingRow])? in
             try self.bind(statement, 1, provider)
             try self.bind(statement, 2, registryVersion)
             try self.bind(statement, 3, model)
             let normalized = model.lowercased()
+            var matched: UsageLedgerPricingRow?
+            var candidates: [UsageLedgerPricingRow] = []
             while let row = try self.pricingRow(from: statement) {
-                if ModelPricingRegistry.matches(model: normalized, matcher: row.modelMatcher) {
-                    return row
+                guard ModelPricingRegistry.matches(model: normalized, matcher: row.modelMatcher) else { continue }
+                if matched == nil {
+                    matched = row
+                    // An undated first match is the answer, as before #6.
+                    if !row.isDated { return (row, [row]) }
                 }
+                candidates.append(row)
             }
-            return nil
+            return matched.map { ($0, candidates) }
         }
     }
 

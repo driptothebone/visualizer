@@ -31,8 +31,8 @@ func runDashboardSectionsTests() {
 private func testSectionOrderDefaultIsTodaysWindowAndDecodesTolerantly() {
     let standard = DashboardSectionOrder.standard
     sectionsExpect(standard.items == [.overview, .claude, .codex, .otherPlans, .hermes, .opencode,
-                                      .blobWorld, .analytics, .usageReports],
-                   "the default is the window as it was: Overview on top, Usage reports last")
+                                      .antigravity, .blobWorld, .analytics, .usageReports],
+                   "the default is the window as it was: Overview on top, Usage reports last, Antigravity (#11) after OpenCode")
     sectionsExpect(standard.isDefault && standard.providerOrder == .standard,
                    "the default's providers are the default provider order")
     sectionsExpect(DashboardSectionOrder(rawValue: standard.rawValue) == standard, "round trip")
@@ -42,7 +42,7 @@ private func testSectionOrderDefaultIsTodaysWindowAndDecodesTolerantly() {
     sectionsExpect(DashboardSectionOrder(rawValue: "analytics,overview")?.items.prefix(2) == [.analytics, .overview],
                    "a saved order is kept")
     sectionsExpect(DashboardSectionOrder(rawValue: "usageReports,overview")?.items
-                   == [.usageReports, .overview, .claude, .codex, .otherPlans, .hermes, .opencode, .blobWorld, .analytics],
+                   == [.usageReports, .overview, .claude, .codex, .otherPlans, .hermes, .opencode, .antigravity, .blobWorld, .analytics],
                    "a missing section comes back after its default neighbour")
     for section in DashboardSection.allCases {
         sectionsExpect(!section.title.isEmpty && section.detail.contains("Auto"),
@@ -61,7 +61,7 @@ private func testSectionOrderMigratesTheOldProviderOrder() {
     // Overview on top and Blob World, Analytics, Usage reports after it.
     let custom = ProviderOrder(rawValue: "codex,opencode,claude,otherPlans,hermes")!
     let migrated = DashboardSectionOrder.resolved(stored: nil, legacyProviderOrder: custom)
-    sectionsExpect(migrated.items == [.overview, .codex, .opencode, .claude, .otherPlans, .hermes,
+    sectionsExpect(migrated.items == [.overview, .codex, .opencode, .antigravity, .claude, .otherPlans, .hermes,
                                       .blobWorld, .analytics, .usageReports],
                    "the old provider order is kept exactly, inside today's window")
     sectionsExpect(migrated.providerOrder == custom, "the popover's order does not move on upgrade")
@@ -86,6 +86,11 @@ private func testSectionOrderMigratesTheOldProviderOrder() {
     for key in ["claudeProviderVisibility", "codexProviderVisibility", "hermesProviderVisibility", "openCodeProviderVisibility"] {
         sectionsExpect(model.contains("case \(key)\n"), "the old Tools choice \(key) keeps its key")
     }
+    // #5 design check 3: one new optional key, Auto when absent or unreadable,
+    // and an unreadable value never costs the rest of the file.
+    sectionsExpect(model.contains("case antigravityProviderVisibility\n")
+                   && model.contains("antigravityProviderVisibility = (try? container.decodeIfPresent(\n                ActivitySourceVisibilityMode.self, forKey: .antigravityProviderVisibility)) ?? .auto"),
+                   "the Antigravity section's mode is an optional key that reads as Auto")
     sectionsExpect(model.contains("sectionOrder = DashboardSectionOrder.resolved(\n            stored: stored.sectionOrder,\n            legacyProviderOrder: ProviderOrder.stored()\n        )"),
                    "a file without a section order takes the old provider order")
     sectionsExpect(model.contains("sectionOrder: nil,\n            codexCapacityConnectorEnabled: false,"),
@@ -107,7 +112,7 @@ private func testSectionOrderMovesAndKeepsTheProviderOrderInStep() {
                    == DashboardSectionOrder.standard.moving(.codex, by: -1), "drag and ↑ agree")
     // Moving a provider moves it in the provider order every other surface
     // reads; moving a non-provider section leaves that order alone.
-    sectionsExpect(down.providerOrder.items == [.codex, .otherPlans, .hermes, .claude, .opencode],
+    sectionsExpect(down.providerOrder.items == [.codex, .otherPlans, .hermes, .claude, .opencode, .antigravity],
                    "the provider order follows the section order")
     sectionsExpect(dragged.providerOrder == .standard, "moving Analytics does not touch the provider order")
     let model = sectionsSource("visualizer/visualizer/ClaudeVisualizer/Models/DisplaySettings.swift")
@@ -133,6 +138,14 @@ private func testSectionVisibilityShowAutoHide() {
     sectionsExpect(rule.contains("case .claude: return shouldShowClaudeProvider")
                    && rule.contains("case .hermes: return shouldShowHermesProvider"),
                    "the tools keep their evidence rules")
+    // #11: another machine's Antigravity rows get their own section in both
+    // layouts, kept by its own Show / Auto / Hide (Auto: while a row is listed).
+    // The listed rows include threads T3 reported ended (`listedSessions`).
+    sectionsExpect(rule.contains("case .antigravity: return shouldShowAntigravityProvider")
+                   && detail.contains("mode: prefs.antigravityProviderVisibility,\n            evidence: ActivitySourceEvidence(hasLiveActivity: !peerAntigravitySessions.isEmpty)")
+                   && detail.contains("if limitsOnTop { antigravityToolGroup } else { antigravitySection.hudBrackets() }")
+                   && detail.contains("PeerRules.sessions(peer.listedSessions, provider: .antigravity) + peers.additionalListedSessions(provider: .antigravity)"),
+                   "the Antigravity section lists every machine's Antigravity rows in both layouts")
     sectionsExpect(rule.contains("isVisible(mode, hasContent: showsConnectorLimits)"),
                    "Other plans: Auto follows a reading or balance, as before")
     sectionsExpect(rule.contains("isVisible(mode, hasContent: services.blobWorldEnabled)"),
@@ -154,7 +167,8 @@ private func testLayoutBlocksFollowTheOrderInBothLayouts() {
                    "by provider: one block per section, in order")
     sectionsExpect(DashboardSectionOrder.blocks(for: all, limitsOnTop: true)
                    == [.section(.overview), .limits, .section(.claude), .section(.codex), .section(.hermes),
-                       .section(.opencode), .section(.blobWorld), .section(.analytics), .section(.usageReports)],
+                       .section(.opencode), .section(.antigravity), .section(.blobWorld), .section(.analytics),
+                       .section(.usageReports)],
                    "limits on top: the limits block where the providers start, Other plans inside it")
     let analyticsFirst: [DashboardSection] = [.analytics, .hermes, .overview, .codex]
     sectionsExpect(DashboardSectionOrder.blocks(for: analyticsFirst, limitsOnTop: true)

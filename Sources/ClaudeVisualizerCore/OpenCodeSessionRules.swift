@@ -499,7 +499,7 @@ public enum OpenCodeSessionRules {
             switch provider {
             case .claude: return apiReportedCostLabel
             case .opencode: return openCodeReportedCostLabel
-            case .codex, .hermes: return visualizerEstimateLabel
+            case .codex, .hermes, .antigravity: return visualizerEstimateLabel
             }
         }
 

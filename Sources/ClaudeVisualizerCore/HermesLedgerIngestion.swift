@@ -2035,7 +2035,7 @@ public enum HermesLedgerIngestion {
                 billingClass: route.billingClass
             )
             let visualizer = lane == .sessionModelUsage
-                ? UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing)
+                ? UsageRouteMoney.estimate(route: route, model: model, counts: counts, snapshot: pricing, on: .day(share.dayKey))
                 : nil
             // The stored day's own Visualizer estimate is a function of the
             // stored counts, so it is DROPPED and recomputed from the accrued

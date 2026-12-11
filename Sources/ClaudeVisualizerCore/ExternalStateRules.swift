@@ -296,6 +296,24 @@ public enum ExternalStateRules {
         )
     }
 
+    /// Issue #11: live roots as above, then roots their own tool reported
+    /// ended (`SessionLifecycle.reportsEnded`, given newest first), so the
+    /// other machine can list them as Ended. Ended rows only take the budget
+    /// the live rows leave, at most `DomainTiming.Peer.displayCap` of them,
+    /// and they are never `counted`: totals stay the live rows' totals.
+    public static func rosterForPublication<Element>(
+        live: [Element],
+        reportedEnded: [Element],
+        budget: Int = DomainTiming.Peer.publishedSessionBudget
+    ) -> RosterPublication<Element> {
+        let sessions = clampedRoster(live: live, budget: budget)
+        let room = min(max(0, budget - sessions.count), DomainTiming.Peer.displayCap)
+        return RosterPublication(
+            sessions: sessions + reportedEnded.prefix(room),
+            counted: live
+        )
+    }
+
     /// Child export status: regular file-based children export only
     /// `"working"` or `"dead"`; live idle process/worktree-style children may
     /// export `"available"`. Completed children remain history, not root rows.

@@ -11,28 +11,46 @@ func runDaybreakPricingRegistryTests() {
     for name in [model, "openai/" + model, model.uppercased()] {
         let entry = ModelPricingRegistry.codexEntry(forModel: name)
         daybreakCheck(entry.modelMatchers == [model], "verified exact alias has its own entry")
+        // #6: the snapshot's promotion ended on 30 November 2026; today's
+        // (undated) rate is the list rate.
         let price = CodexModelPricing.forModel(name)
-        daybreakCheck(price.inputPerMTok == 4 && price.cachedInputPerMTok == 0.4
-            && price.outputPerMTok == 20 && price.cacheWritePerMTok == 5, "official snapshot rates")
+        daybreakCheck(price.inputPerMTok == 5 && price.cachedInputPerMTok == 0.5
+            && price.outputPerMTok == 30 && price.cacheWritePerMTok == 6.25, "official snapshot list rates")
+        let promotional = ModelPricingRegistry.knownCodexPricing(forModel: name, onDay: "2026-11-30")
+        daybreakCheck(promotional?.inputPerMTok == 4 && promotional?.cachedInputPerMTok == 0.4
+            && promotional?.outputPerMTok == 20 && promotional?.cacheWritePerMTok == 5,
+            "promotional snapshot rates through 30 November 2026")
         daybreakCheck(price.longContextThreshold == 272_000 && price.longContextInputMultiplier == 2
             && price.longContextOutputMultiplier == 1.5, "strict published prompt tier")
         guard let row = snapshot.entry(provider: "openAI", model: name) else {
             fatalError("Daybreak pricing provenance missing")
         }
-        daybreakCheck(row.modelMatcher == model && row.inputRate.microUSDPerMillionTokens == 4_000_000
-            && row.outputRate.microUSDPerMillionTokens == 20_000_000
-            && row.cacheReadRate?.microUSDPerMillionTokens == 400_000
-            && row.cacheWriteRate?.microUSDPerMillionTokens == 5_000_000, "integer/display parity")
-        daybreakCheck(row.sourceURL == entry.sourceURL && row.verifiedDate == "2026-10-26"
-            && row.promotion == entry.promotion && row.promotion?.guaranteedThroughDate == "2026-11-21",
-            "dated alias-to-snapshot provenance and non-expiring minimum promotion guarantee")
+        daybreakCheck(row.modelMatcher == model && row.inputRate.microUSDPerMillionTokens == 5_000_000
+            && row.outputRate.microUSDPerMillionTokens == 30_000_000
+            && row.cacheReadRate?.microUSDPerMillionTokens == 500_000
+            && row.cacheWriteRate?.microUSDPerMillionTokens == 6_250_000, "integer/display parity")
+        daybreakCheck(row.sourceURL == entry.sourceURL && row.verifiedDate == "2026-12-10"
+            && row.promotion == nil && row.effectiveFromDay == "2026-12-01" && row.effectiveUntilDay == nil,
+            "list rate from 1 December 2026, re-verified alias-to-snapshot provenance")
+        guard let promotionRow = snapshot.entry(provider: "openAI", model: name, on: .day("2026-11-30")) else {
+            fatalError("Daybreak promotional provenance missing")
+        }
+        daybreakCheck(promotionRow.entryID == PricingProvenance.daybreakBlueSnapshotEntryID
+            && promotionRow.inputRate.microUSDPerMillionTokens == 4_000_000
+            && promotionRow.outputRate.microUSDPerMillionTokens == 20_000_000
+            && promotionRow.cacheReadRate?.microUSDPerMillionTokens == 400_000
+            && promotionRow.cacheWriteRate?.microUSDPerMillionTokens == 5_000_000
+            && promotionRow.verifiedDate == "2026-10-26"
+            && promotionRow.promotion?.guaranteedThroughDate == "2026-11-21"
+            && promotionRow.effectiveUntilDay == "2026-12-01",
+            "the promotional snapshot identity keeps its rates and ends on 30 November 2026")
         daybreakCheck(row.entryID.contains("gpt-daybreak-blue-latest") && row.entryID.contains("gpt-5.6-sol"),
             "mutable alias has a separate snapshot-specific immutable pricing identity")
         for prompt in [271_999, 272_000, 272_001] {
             let inputMultiplier = prompt > 272_000 ? 2.0 : 1.0
             let outputMultiplier = prompt > 272_000 ? 1.5 : 1.0
-            let expected = (Double(prompt - 30_000) * 4 + 30_000 * 0.4) / 1_000_000 * inputMultiplier
-                + 101 * 20.0 / 1_000_000 * outputMultiplier
+            let expected = (Double(prompt - 30_000) * 5 + 30_000 * 0.5) / 1_000_000 * inputMultiplier
+                + 101 * 30.0 / 1_000_000 * outputMultiplier
             daybreakCheck(abs(price.cost(inputTokens: prompt, cachedInputTokens: 30_000, outputTokens: 101)
                 - expected) < 0.000_000_001, "cache accounting and strict >272K boundary at \(prompt)")
         }
@@ -83,6 +101,11 @@ func runDaybreakPricingStoreTests() {
             let actual: UsageLedgerPricingRow? = try reader.pricingEntry(provider: "openAI", model: model)
             let expected = PricingProvenance.current.entry(provider: "openAI", model: model)
             daybreakCheck(actual == expected, "persisted exact alias matching: \(model)")
+            for day in ["2026-11-30", "2026-12-01"] {
+                let datedActual: UsageLedgerPricingRow? = try reader.pricingEntry(provider: "openAI", model: model, on: .day(day))
+                let datedExpected = PricingProvenance.current.entry(provider: "openAI", model: model, on: .day(day))
+                daybreakCheck(datedActual == datedExpected, "persisted dated alias matching: \(model) on \(day)")
+            }
         }
         reader.close()
         let after = try Data(contentsOf: URL(fileURLWithPath: path))

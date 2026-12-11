@@ -285,6 +285,10 @@ public enum NotificationDecisionRules {
             // Durable database rows are published as idle, so there is no
             // working→idle transition here to announce.
             break
+        case .antigravity:
+            // Issue #11: no notification setting exists for Antigravity, and
+            // this PR adds none, so nothing is announced for it.
+            break
         }
 
         return candidates
@@ -453,6 +457,8 @@ public enum NotificationDecisionRules {
         case .codex: reason = .codexTaskCompletion
         case .hermes: reason = .hermesTaskCompletion
         case .opencode: reason = .opencodeTaskCompletion
+        // No setting and no reason exist for Antigravity (#11): never announced.
+        case .antigravity: return nil
         }
         return Candidate(
             id: "\(provider.rawValue)-task-done-\(session.id)-\(eventStamp)",
@@ -603,6 +609,7 @@ public enum NotificationDecisionRules {
         case .codex: return "Codex"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         }
     }
 

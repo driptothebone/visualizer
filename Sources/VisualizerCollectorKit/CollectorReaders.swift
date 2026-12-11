@@ -11,7 +11,7 @@ import Foundation
 /// is not installed simply has no files, so its reader reports no sessions.
 public enum CollectorReaders {
     /// The providers `standard` registers, in order.
-    public static let providers = ["claude", "codex", "hermes", "opencode"]
+    public static let providers = ["claude", "codex", "hermes", "opencode", "antigravity"]
 
     /// The home folder the tools themselves use: `$HOME` when it is an
     /// absolute path (Claude Code, Codex, Hermes and OpenCode all resolve
@@ -43,6 +43,8 @@ public enum CollectorReaders {
             HermesCollector(root: HermesCollector.defaultRoot(environment: environment, home: homeURL),
                             machineID: machineID),
             T3NamedCollector(base: OpenCodeCollector.standard(environment: environment, home: homeURL), titles: titles),
+            // Issue #11: T3 Code's Antigravity threads (their own titles).
+            AntigravityCollector.standard(home: homeURL),
         ]
     }
 }

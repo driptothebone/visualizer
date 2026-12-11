@@ -33,6 +33,7 @@ struct WeeklyDetailView: View {
         case .codex: return "Codex"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         }
     }
 
@@ -42,7 +43,7 @@ struct WeeklyDetailView: View {
         switch provider {
         case .claude: return String(localized: "API cost", bundle: VisualizerLocalization.bundle)
         case .opencode: return OpenCodeSessionRules.Money.displayLabel
-        case .codex, .hermes: return "est. cost"
+        case .codex, .hermes, .antigravity: return "est. cost"
         }
     }
 
@@ -52,6 +53,8 @@ struct WeeklyDetailView: View {
         case .codex: return scanner.codexSessions
         case .hermes: return scanner.hermesSessions
         case .opencode: return scanner.opencodeSessions
+        // Issue #11: no local Antigravity rows on the Mac.
+        case .antigravity: return []
         }
     }
 
@@ -499,6 +502,9 @@ struct WeeklyDetailView: View {
             ).map { $0 * 100 }
         case .claude, .codex:
             return session.cachedInputShare
+        // Issue #11: what its input count includes is not known: no share.
+        case .antigravity:
+            return nil
         }
     }
 

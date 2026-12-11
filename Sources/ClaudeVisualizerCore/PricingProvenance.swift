@@ -39,6 +39,11 @@ public struct UsageLedgerPricingRow: Equatable, Sendable {
     public let contextWindowLimitTokens: Int64?
     public let sourceURL: String
     public let verifiedDate: String
+    /// A dated row's window (#6). Each value is the UTC midnight of an
+    /// accounting-calendar DAY KEY, not an instant: the row applies from the
+    /// `effectiveFromMs` day and stops on the `effectiveUntilMs` day
+    /// (exclusive). Usage is matched by its own day key, so the boundary
+    /// follows the ledger's accounting calendar. Nil on undated rows.
     public let effectiveFromMs: Int64?
     public let effectiveUntilMs: Int64?
 
@@ -47,6 +52,29 @@ public struct UsageLedgerPricingRow: Equatable, Sendable {
     public var promotion: ModelPricingPromotion? {
         [PricingProvenance.gpt56SolPromotionEntryID, PricingProvenance.daybreakBlueSnapshotEntryID].contains(entryID)
             ? ModelPricingRegistry.gpt56SolPromotion : nil
+    }
+
+    /// True for a row that belongs to a dated change (it has a window).
+    public var isDated: Bool { effectiveFromMs != nil || effectiveUntilMs != nil }
+    /// The window as day keys (`YYYY-MM-DD`); see `effectiveFromMs`.
+    public var effectiveFromDay: String? { effectiveFromMs.map(PricingProvenance.dayKey(utcMidnightMs:)) }
+    public var effectiveUntilDay: String? { effectiveUntilMs.map(PricingProvenance.dayKey(utcMidnightMs:)) }
+
+    /// Whether this row prices usage on `date`. Undated rows price every day.
+    /// A dated row prices `.current` only when it has no end (the latest
+    /// published rate), and an unknown day never.
+    public func applies(on date: UsagePricingDate) -> Bool {
+        guard isDated else { return true }
+        switch date.resolved {
+        case .current:
+            return effectiveUntilMs == nil
+        case .unknown, .periodKey:
+            return false
+        case let .days(first, last):
+            if let from = effectiveFromDay, first < from { return false }
+            if let until = effectiveUntilDay, last >= until { return false }
+            return true
+        }
     }
 
     public init(
@@ -158,7 +186,11 @@ public struct UsageLedgerPricingRow: Equatable, Sendable {
             longContextOutputMultiplierMicroUnits.map { String($0) } ?? "-",
             contextWindowLimitTokens.map { String($0) } ?? "-",
         ]
-        return (identity + rates + context).joined(separator: "|")
+        // A window decides which rate prices a day, so it is part of the rate
+        // table. Undated rows keep their exact pre-#6 line.
+        let window: [String] = isDated
+            ? [effectiveFromMs.map(String.init) ?? "-", effectiveUntilMs.map(String.init) ?? "-"] : []
+        return (identity + rates + context + window).joined(separator: "|")
     }
 
     /// Full row line: everything persisted for the row, including provenance.
@@ -207,7 +239,23 @@ public struct UsageLedgerPricingSnapshot: Equatable, Sendable {
     /// when nothing matches. The snapshot preserves that shape — matcher rows
     /// are exactly the published matchers — and identifies the catch-all by the
     /// `<provider>.fallback` entry id, which the store resolves the same way.
+    ///
+    /// Without a date this is the latest published rate (`.current`). Pass the
+    /// usage's day for anything that prices recorded usage.
     public func entry(provider: String, model: String) -> UsageLedgerPricingRow? {
+        entry(provider: provider, model: model, on: .current)
+    }
+
+    /// #6: a matcher with dated rows owns its model on EVERY day. The row
+    /// whose window holds `date` prices it; when none does (an unknown day,
+    /// a week across the change) the model stays unpriced and never falls
+    /// through to a broader matcher or the lane's catch-all.
+    public func entry(provider: String, model: String, on date: UsagePricingDate) -> UsageLedgerPricingRow? {
+        matchedRow(provider: provider, model: model).flatMap { PricingProvenance.dated($0, among: rows, on: date) }
+    }
+
+    /// The first matching row (or the catch-all), before any date choice.
+    func matchedRow(provider: String, model: String) -> UsageLedgerPricingRow? {
         let normalized = model.lowercased()
         if let matched = rows.first(where: { $0.provider == provider && ModelPricingRegistry.matches(model: normalized, matcher: $0.modelMatcher)
             && ($0.entryID != "zai.glm-4.6" || normalized.split(separator: "/").last == "glm-4.6")
@@ -226,6 +274,49 @@ public struct UsageLedgerPricingSnapshot: Equatable, Sendable {
     }
 }
 
+/// Which day a price is looked up for (#6). Undated rows ignore it; it only
+/// chooses among the rows of a dated change (GPT-5.6 Sol's promotion end).
+public enum UsagePricingDate: Hashable, Sendable {
+    /// The latest published rate: live readouts that price "now".
+    case current
+    /// The accounting-calendar days (`YYYY-MM-DD`, inclusive) the usage
+    /// covers. A dated row prices it only when its window holds all of them.
+    case days(first: String, last: String)
+    /// The usage's day cannot be proven: no dated row prices it.
+    case unknown
+    /// A fact's raw period key (day or week key), parsed only when a dated
+    /// row has to be chosen: the SQL read path passes one for every fact,
+    /// and almost every model has no dated rows.
+    case periodKey(String)
+
+    /// `.periodKey` parsed as `.period(_:)`; every other case as is.
+    var resolved: UsagePricingDate {
+        if case let .periodKey(key) = self { return .period(key) }
+        return self
+    }
+
+    /// One accounting-calendar day.
+    public static func day(_ dayKey: String) -> UsagePricingDate {
+        AccountingCalendar.isValidDayKey(dayKey) ? .days(first: dayKey, last: dayKey) : .unknown
+    }
+
+    /// A fact's period key: its day key, or a week key covering Monday to
+    /// Sunday in the accounting calendar.
+    public static func period(_ key: String?) -> UsagePricingDate {
+        guard let key else { return .unknown }
+        if AccountingCalendar.isValidDayKey(key) { return .days(first: key, last: key) }
+        if AccountingCalendar.isValidWeekKey(key), let monday = AccountingCalendar.mondayStart(forWeekKey: key) {
+            let first = AccountingCalendar.dayKey(for: monday)
+            if let last = AccountingCalendar.dayKey(first, shiftedByDays: 6) { return .days(first: first, last: last) }
+        }
+        return .unknown
+    }
+
+    public static func fact(_ fact: UsageLedgerFact) -> UsagePricingDate {
+        period(fact.dayKey ?? fact.weekKey)
+    }
+}
+
 /// The pricing provenance table. Order is semantic: rows are digest inputs in
 /// array order, and first-match-wins resolution depends on that order, so
 /// reordering the table MUST change the digest.
@@ -235,8 +326,45 @@ public struct UsageLedgerPricingSnapshot: Equatable, Sendable {
 public enum PricingProvenance {
     public static let gpt56SolPromotionEntryID = "openAI.gpt-5.6-sol.promotion-guaranteed-through-2026-11-21"
     public static let daybreakBlueSnapshotEntryID = "openAI.gpt-daybreak-blue-latest.gpt-5.6-sol.verified-2026-10-26"
+    /// #6: the list-rate rows of the same dated change, from 1 December 2026.
+    public static let gpt56SolListEntryID = "openAI.gpt-5.6-sol.list-from-2026-12-01"
+    public static let daybreakBlueListEntryID = "openAI.gpt-daybreak-blue-latest.gpt-5.6-sol.list-from-2026-12-01"
     /// 1.0 as a micro-scaled multiplier.
     public static let multiplierOneMicroUnits: Int64 = 1_000_000
+
+    private static let utcCalendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        return calendar
+    }()
+
+    /// The UTC midnight that stands for `dayKey` in a row's window.
+    static func utcMidnightMs(ofDay dayKey: String) -> Int64 {
+        let parts = dayKey.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, AccountingCalendar.isValidDayKey(dayKey),
+              let date = utcCalendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else {
+            fatalError("invalid day key in the pricing provenance table: \(dayKey)")
+        }
+        return Int64(date.timeIntervalSince1970) * 1000
+    }
+
+    /// The day key a window value stands for (UTC calendar day of the value).
+    static func dayKey(utcMidnightMs ms: Int64) -> String {
+        let components = utcCalendar.dateComponents([.year, .month, .day],
+                                                    from: Date(timeIntervalSince1970: TimeInterval(ms) / 1000))
+        return String(format: "%04d-%02d-%02d", components.year ?? 0, components.month ?? 0, components.day ?? 0)
+    }
+
+    /// The row that prices `date` for `matched`'s model. An undated match is
+    /// returned as is; a dated one is replaced by the row of the same matcher
+    /// whose window holds `date`, or nil when there is none.
+    static func dated(_ matched: UsageLedgerPricingRow, among rows: [UsageLedgerPricingRow],
+                      on date: UsagePricingDate) -> UsageLedgerPricingRow? {
+        guard matched.isDated else { return matched }
+        return rows.first {
+            $0.provider == matched.provider && $0.modelMatcher == matched.modelMatcher && $0.isDated && $0.applies(on: date)
+        }
+    }
 
     /// Entry id for a provider's catch-all fallback entry. The fallback is what
     /// the registry returns when no matcher matches, so it is addressed by id
@@ -270,7 +398,9 @@ public enum PricingProvenance {
         longContextOutputMultiplierMicroUnits: Int64?,
         contextWindowLimitTokens: Int64?,
         sourceURL: String,
-        verifiedDate: String
+        verifiedDate: String,
+        effectiveFromDay: String? = nil,
+        effectiveUntilDay: String? = nil
     ) -> [UsageLedgerPricingRow] {
         matchers.enumerated().map { index, matcher in
             UsageLedgerPricingRow(
@@ -289,7 +419,9 @@ public enum PricingProvenance {
                 longContextOutputMultiplierMicroUnits: longContextOutputMultiplierMicroUnits,
                 contextWindowLimitTokens: contextWindowLimitTokens,
                 sourceURL: sourceURL,
-                verifiedDate: verifiedDate
+                verifiedDate: verifiedDate,
+                effectiveFromMs: effectiveFromDay.map { utcMidnightMs(ofDay: $0) },
+                effectiveUntilMs: effectiveUntilDay.map { utcMidnightMs(ofDay: $0) }
             )
         }
     }
@@ -315,8 +447,24 @@ public enum PricingProvenance {
         ),
         entry(
             provider: "claude",
-            entryID: "claude.mythos",
+            entryID: "claude.mythos-5-2",
             entryOrdinal: 1,
+            matchers: ["claude-mythos-5-2"],
+            inputMicroUSDPerMTok: r(8_000_000),  // $8/MTok
+            outputMicroUSDPerMTok: r(40_000_000),  // $40/MTok
+            cacheReadMicroUSDPerMTok: r(200_000),  // $0.20/MTok
+            cacheWriteMicroUSDPerMTok: r(10_000_000),  // $10/MTok (5m)
+            longContextThresholdTokens: nil,
+            longContextInputMultiplierMicroUnits: nil,
+            longContextOutputMultiplierMicroUnits: nil,
+            contextWindowLimitTokens: 1_000_000,
+            sourceURL: ModelPricingRegistry.claudeMythos52SourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate
+        ),
+        entry(
+            provider: "claude",
+            entryID: "claude.mythos",
+            entryOrdinal: 2,
             matchers: ["mythos", "mythos-5"],
             inputMicroUSDPerMTok: r(10_000_000),  // $10.0/MTok
             outputMicroUSDPerMTok: r(50_000_000),  // $50.0/MTok
@@ -332,7 +480,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.sonnet-5-5",
-            entryOrdinal: 2,
+            entryOrdinal: 3,
             matchers: ["sonnet-5-5"],
             inputMicroUSDPerMTok: r(2_000_000),  // $2.00/MTok
             outputMicroUSDPerMTok: r(10_000_000),  // $10.00/MTok
@@ -348,7 +496,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.sonnet-5",
-            entryOrdinal: 3,
+            entryOrdinal: 4,
             matchers: ["sonnet-5"],
             inputMicroUSDPerMTok: r(2_000_000),  // $2.0/MTok
             outputMicroUSDPerMTok: r(10_000_000),  // $10.0/MTok
@@ -364,7 +512,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.fable-5-1",
-            entryOrdinal: 4,
+            entryOrdinal: 5,
             matchers: ["fable-5-1"],
             inputMicroUSDPerMTok: r(10_000_000),  // $10.0/MTok
             outputMicroUSDPerMTok: r(50_000_000),  // $50.0/MTok
@@ -380,7 +528,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.fable-5-2",
-            entryOrdinal: 5,
+            entryOrdinal: 6,
             matchers: ["claude-fable-5-2"],
             inputMicroUSDPerMTok: r(8_000_000),
             outputMicroUSDPerMTok: r(40_000_000),
@@ -396,7 +544,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.fable",
-            entryOrdinal: 6,
+            entryOrdinal: 7,
             matchers: ["fable", "fable-5"],
             inputMicroUSDPerMTok: r(10_000_000),  // $10.0/MTok
             outputMicroUSDPerMTok: r(50_000_000),  // $50.0/MTok
@@ -412,7 +560,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-5-5",
-            entryOrdinal: 7,
+            entryOrdinal: 8,
             matchers: ["opus-5-5"],
             inputMicroUSDPerMTok: r(4_000_000),  // $4.0/MTok
             outputMicroUSDPerMTok: r(20_000_000),  // $20.0/MTok
@@ -428,7 +576,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-5",
-            entryOrdinal: 8,
+            entryOrdinal: 9,
             matchers: ["opus-5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
             outputMicroUSDPerMTok: r(25_000_000),  // $25.0/MTok
@@ -444,7 +592,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-4-8",
-            entryOrdinal: 9,
+            entryOrdinal: 10,
             matchers: ["opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
             outputMicroUSDPerMTok: r(25_000_000),  // $25.0/MTok
@@ -460,7 +608,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-4-1",
-            entryOrdinal: 10,
+            entryOrdinal: 11,
             matchers: ["opus-4-1", "opus-4"],
             inputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
             outputMicroUSDPerMTok: r(75_000_000),  // $75.0/MTok
@@ -476,7 +624,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus",
-            entryOrdinal: 11,
+            entryOrdinal: 12,
             matchers: ["opus"],
             inputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
             outputMicroUSDPerMTok: r(75_000_000),  // $75.0/MTok
@@ -492,7 +640,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.sonnet-4-6",
-            entryOrdinal: 12,
+            entryOrdinal: 13,
             matchers: ["sonnet-4-6"],
             inputMicroUSDPerMTok: r(3_000_000),  // $3.0/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
@@ -508,7 +656,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-5-5",
-            entryOrdinal: 13,
+            entryOrdinal: 14,
             matchers: ["haiku-5-5"],
             inputMicroUSDPerMTok: r(100_000),  // $0.10/MTok
             outputMicroUSDPerMTok: r(500_000),  // $0.50/MTok
@@ -524,7 +672,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-4-5",
-            entryOrdinal: 14,
+            entryOrdinal: 15,
             matchers: ["haiku-4-5"],
             inputMicroUSDPerMTok: r(1_000_000),  // $1.0/MTok
             outputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
@@ -540,7 +688,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-3-5",
-            entryOrdinal: 15,
+            entryOrdinal: 16,
             matchers: ["haiku-3-5"],
             inputMicroUSDPerMTok: r(800_000),  // $0.8/MTok
             outputMicroUSDPerMTok: r(4_000_000),  // $4.0/MTok
@@ -556,7 +704,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku",
-            entryOrdinal: 16,
+            entryOrdinal: 17,
             matchers: ["haiku"],
             inputMicroUSDPerMTok: r(250_000),  // $0.25/MTok
             outputMicroUSDPerMTok: r(1_250_000),  // $1.25/MTok
@@ -572,7 +720,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.fallback",
-            entryOrdinal: 17,
+            entryOrdinal: 18,
             matchers: ["sonnet"],
             inputMicroUSDPerMTok: r(3_000_000),  // $3.0/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
@@ -697,10 +845,29 @@ public enum PricingProvenance {
             sourceURL: ModelPricingRegistry.openAICorrectionsSourceURL,
             verifiedDate: ModelPricingRegistry.pricingCorrectionsVerifiedDate
         ),
+        // #6: one dated change. List rates from 1 December 2026 (accounting
+        // day), the promotional rates through 30 November 2026.
+        entry(
+            provider: "openAI",
+            entryID: gpt56SolListEntryID,
+            entryOrdinal: 7,
+            matchers: ["gpt-5.6-sol"],
+            inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
+            outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
+            cacheReadMicroUSDPerMTok: r(500_000),  // $0.50/MTok
+            cacheWriteMicroUSDPerMTok: r(6_250_000),  // $6.25/MTok (30 minutes)
+            longContextThresholdTokens: 272_000,
+            longContextInputMultiplierMicroUnits: 2_000_000,
+            longContextOutputMultiplierMicroUnits: 1_500_000,
+            contextWindowLimitTokens: 1_050_000,
+            sourceURL: ModelPricingRegistry.gpt56SolPricingSourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate,
+            effectiveFromDay: ModelPricingRegistry.gpt56SolListPricingFromDay
+        ),
         entry(
             provider: "openAI",
             entryID: gpt56SolPromotionEntryID,
-            entryOrdinal: 7,
+            entryOrdinal: 8,
             matchers: ["gpt-5.6-sol"],
             inputMicroUSDPerMTok: r(4_000_000),  // $4.00/MTok (promotional)
             outputMicroUSDPerMTok: r(20_000_000),  // $20.00/MTok (promotional)
@@ -711,12 +878,13 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: 1_050_000,
             sourceURL: ModelPricingRegistry.openAICorrectionsSourceURL,
-            verifiedDate: ModelPricingRegistry.pricingCorrectionsVerifiedDate
+            verifiedDate: ModelPricingRegistry.pricingCorrectionsVerifiedDate,
+            effectiveUntilDay: ModelPricingRegistry.gpt56SolListPricingFromDay
         ),
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.6-sol",
-            entryOrdinal: 8,
+            entryOrdinal: 9,
             matchers: ["gpt-5.6-codex", "gpt-5.6"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
             outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
@@ -732,7 +900,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.5",
-            entryOrdinal: 9,
+            entryOrdinal: 10,
             matchers: ["gpt-5.5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
             outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
@@ -748,7 +916,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4-mini",
-            entryOrdinal: 10,
+            entryOrdinal: 11,
             matchers: ["gpt-5.4-mini"],
             inputMicroUSDPerMTok: r(750_000),  // $0.75/MTok
             outputMicroUSDPerMTok: r(4_500_000),  // $4.50/MTok
@@ -764,7 +932,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4-nano",
-            entryOrdinal: 11,
+            entryOrdinal: 12,
             matchers: ["gpt-5.4-nano"],
             inputMicroUSDPerMTok: r(200_000),  // $0.20/MTok
             outputMicroUSDPerMTok: r(1_250_000),  // $1.25/MTok
@@ -780,7 +948,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4",
-            entryOrdinal: 12,
+            entryOrdinal: 13,
             matchers: ["gpt-5.4"],
             inputMicroUSDPerMTok: r(2_500_000),  // $2.50/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok
@@ -796,7 +964,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.2",
-            entryOrdinal: 13,
+            entryOrdinal: 14,
             matchers: ["gpt-5.2", "gpt-5.3-codex"],
             inputMicroUSDPerMTok: r(1_750_000),  // $1.75/MTok
             outputMicroUSDPerMTok: r(14_000_000),  // $14.00/MTok
@@ -812,7 +980,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5-mini",
-            entryOrdinal: 14,
+            entryOrdinal: 15,
             matchers: ["gpt-5-mini"],
             inputMicroUSDPerMTok: r(250_000),  // $0.25/MTok
             outputMicroUSDPerMTok: r(2_000_000),  // $2.00/MTok
@@ -828,7 +996,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5-nano",
-            entryOrdinal: 15,
+            entryOrdinal: 16,
             matchers: ["gpt-5-nano", "nano"],
             inputMicroUSDPerMTok: r(50_000),  // $0.05/MTok
             outputMicroUSDPerMTok: r(400_000),  // $0.40/MTok
@@ -843,8 +1011,25 @@ public enum PricingProvenance {
         ),
         entry(
             provider: "openAI",
+            entryID: daybreakBlueListEntryID,
+            entryOrdinal: 17,
+            matchers: ["gpt-daybreak-blue-latest"],
+            inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
+            outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
+            cacheReadMicroUSDPerMTok: r(500_000),  // $0.50/MTok
+            cacheWriteMicroUSDPerMTok: r(6_250_000),  // $6.25/MTok
+            longContextThresholdTokens: 272_000,
+            longContextInputMultiplierMicroUnits: 2_000_000,
+            longContextOutputMultiplierMicroUnits: 1_500_000,
+            contextWindowLimitTokens: 1_050_000,
+            sourceURL: ModelPricingRegistry.daybreakBluePricingSourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate,
+            effectiveFromDay: ModelPricingRegistry.gpt56SolListPricingFromDay
+        ),
+        entry(
+            provider: "openAI",
             entryID: daybreakBlueSnapshotEntryID,
-            entryOrdinal: 16,
+            entryOrdinal: 18,
             matchers: ["gpt-daybreak-blue-latest"],
             inputMicroUSDPerMTok: r(4_000_000),
             outputMicroUSDPerMTok: r(20_000_000),
@@ -855,12 +1040,13 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: 1_050_000,
             sourceURL: ModelPricingRegistry.daybreakBluePricingSourceURL,
-            verifiedDate: ModelPricingRegistry.daybreakBlueVerifiedDate
+            verifiedDate: ModelPricingRegistry.daybreakBlueVerifiedDate,
+            effectiveUntilDay: ModelPricingRegistry.gpt56SolListPricingFromDay
         ),
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-6.2-sol",
-            entryOrdinal: 17,
+            entryOrdinal: 19,
             matchers: ["gpt-6.2-sol"],
             inputMicroUSDPerMTok: r(2_000_000),
             outputMicroUSDPerMTok: r(10_000_000),
@@ -876,7 +1062,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-6.2-astra",
-            entryOrdinal: 18,
+            entryOrdinal: 20,
             matchers: ["gpt-6.2-astra"],
             inputMicroUSDPerMTok: r(8_000_000),
             outputMicroUSDPerMTok: r(40_000_000),
@@ -892,7 +1078,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.fallback",
-            entryOrdinal: 19,
+            entryOrdinal: 21,
             matchers: ["gpt-5.4", "default"],
             inputMicroUSDPerMTok: r(2_500_000),  // $2.50/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok
@@ -947,10 +1133,43 @@ public enum PricingProvenance {
         // s127: API-price equivalents (`ModelPricingRegistry.apiEquivalentEntries`),
         // one lane per provider, ordinals per lane, NO fallback row in any of
         // them — an unmatched model stays unpriced.
+        // #6: exact identifiers before the "glm-5.3-flash" matcher.
+        entry(
+            provider: "zai",
+            entryID: "zai.glm-5.4",
+            entryOrdinal: 1,
+            matchers: ["glm-5.4"],
+            inputMicroUSDPerMTok: r(1_400_000),  // $1.40/MTok
+            outputMicroUSDPerMTok: r(4_400_000),  // $4.40/MTok
+            cacheReadMicroUSDPerMTok: r(260_000),  // $0.26/MTok
+            cacheWriteMicroUSDPerMTok: r(1_400_000),  // billed as input
+            longContextThresholdTokens: nil,
+            longContextInputMultiplierMicroUnits: nil,
+            longContextOutputMultiplierMicroUnits: nil,
+            contextWindowLimitTokens: 1_000_000,
+            sourceURL: ModelPricingRegistry.zaiPricingSourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate
+        ),
+        entry(
+            provider: "zai",
+            entryID: "zai.glm-5.3-flashx",
+            entryOrdinal: 2,
+            matchers: ["glm-5.3-flashx"],
+            inputMicroUSDPerMTok: r(370_000),  // $0.37/MTok
+            outputMicroUSDPerMTok: r(1_250_000),  // $1.25/MTok
+            cacheReadMicroUSDPerMTok: r(75_000),  // $0.075/MTok
+            cacheWriteMicroUSDPerMTok: r(370_000),  // billed as input
+            longContextThresholdTokens: nil,
+            longContextInputMultiplierMicroUnits: nil,
+            longContextOutputMultiplierMicroUnits: nil,
+            contextWindowLimitTokens: 1_000_000,
+            sourceURL: ModelPricingRegistry.zaiPricingSourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate
+        ),
         entry(
             provider: "zai",
             entryID: "zai.glm-5.3-flash",
-            entryOrdinal: 1,
+            entryOrdinal: 3,
             matchers: ["glm-5.3-flash"],
             inputMicroUSDPerMTok: r(150_000),  // $0.15/MTok
             outputMicroUSDPerMTok: r(500_000),  // $0.50/MTok
@@ -966,7 +1185,7 @@ public enum PricingProvenance {
         entry(
             provider: "zai",
             entryID: "zai.glm-5.3",
-            entryOrdinal: 2,
+            entryOrdinal: 4,
             matchers: ["glm-5.3"],
             inputMicroUSDPerMTok: r(1_400_000),  // $1.40/MTok
             outputMicroUSDPerMTok: r(4_400_000),  // $4.40/MTok
@@ -979,10 +1198,27 @@ public enum PricingProvenance {
             sourceURL: ModelPricingRegistry.zaiPricingSourceURL,
             verifiedDate: ModelPricingRegistry.apiEquivalentVerifiedDate
         ),
+        // #6: exact identifier before the "kimi-k3"/"k3" matchers.
+        entry(
+            provider: "moonshot",
+            entryID: "moonshot.kimi-k3.1-pro",
+            entryOrdinal: 0,
+            matchers: ["kimi-k3.1-pro"],
+            inputMicroUSDPerMTok: r(2_000_000),  // $2.00/MTok
+            outputMicroUSDPerMTok: r(10_000_000),  // $10.00/MTok
+            cacheReadMicroUSDPerMTok: r(200_000),  // $0.20/MTok
+            cacheWriteMicroUSDPerMTok: r(2_000_000),  // $2.00/MTok (5-minute TTL)
+            longContextThresholdTokens: nil,
+            longContextInputMultiplierMicroUnits: nil,
+            longContextOutputMultiplierMicroUnits: nil,
+            contextWindowLimitTokens: 1_048_576,
+            sourceURL: ModelPricingRegistry.kimiPricingSourceURL,
+            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate
+        ),
         entry(
             provider: "moonshot",
             entryID: "moonshot.kimi-k3",
-            entryOrdinal: 0,
+            entryOrdinal: 1,
             matchers: ["kimi-k3", "k3"],
             inputMicroUSDPerMTok: r(3_000_000),  // $3.00/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok
@@ -1103,14 +1339,21 @@ public enum PricingProvenance {
     }
     private static let resolutionCache = ResolutionCache()
     /// Cache rate selection, never token-dependent amounts or preference data.
-    static func currentEntry(provider: String, model: String) -> UsageLedgerPricingRow? {
+    /// The cache keeps the matched row per model; a dated change's row for
+    /// the day is chosen after it (#6), so days never multiply the cache.
+    static func currentEntry(provider: String, model: String, on date: UsagePricingDate = .current) -> UsageLedgerPricingRow? {
         let key = [current.snapshotID, provider, model.lowercased()]
-        resolutionCache.lock.lock(); defer { resolutionCache.lock.unlock() }
-        if let result = resolutionCache.values[key] { return result }
-        SettledWork.shared.add(.pricingResolutions)
-        let result = current.entry(provider: provider, model: model)
-        if resolutionCache.values.count >= 2048 { resolutionCache.values.removeAll() }
-        resolutionCache.values[key] = .some(result)
-        return result
+        let matched: UsageLedgerPricingRow?
+        resolutionCache.lock.lock()
+        if let result = resolutionCache.values[key] {
+            matched = result
+        } else {
+            SettledWork.shared.add(.pricingResolutions)
+            matched = current.matchedRow(provider: provider, model: model)
+            if resolutionCache.values.count >= 2048 { resolutionCache.values.removeAll() }
+            resolutionCache.values[key] = .some(matched)
+        }
+        resolutionCache.lock.unlock()
+        return matched.flatMap { dated($0, among: current.rows, on: date) }
     }
 }
