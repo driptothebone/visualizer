@@ -55,7 +55,9 @@ public final class PeerStateHTTPServer {
     public let statePath: URL
     public let usageFactsPath: URL?
 
-    private var sources: [String: DispatchSourceRead] = [:]
+    /// Listening descriptors by literal address; stopping one returns once
+    /// it is closed.
+    private lazy var listening = ListenerDescriptors(queue: acceptQueue)
     private let policyLock = NSLock()
     private var network = PeerNetworkSettings()
     private var listeningPort: UInt16?
@@ -132,7 +134,7 @@ public final class PeerStateHTTPServer {
     /// change revokes old descriptors; request admission also rechecks the switch.
     public func start(network: PeerNetworkSettings, onReady: @escaping () -> Void,
                       onFailure: @escaping (Error) -> Void) {
-        guard sources.isEmpty else { return }
+        guard listening.isEmpty else { return }
         policyLock.lock(); self.network = network; policyLock.unlock()
         let attempts = port == 0 ? 5 : 1
         var bound = false
@@ -146,8 +148,8 @@ public final class PeerStateHTTPServer {
                 break
             }
             policyLock.lock(); listeningPort = chosen; policyLock.unlock()
-            sources["127.0.0.1"] = makeSource(v4, listener: "127.0.0.1")
-            sources["::1"] = makeSource(v6, listener: "::1")
+            watch(v4, listener: "127.0.0.1")
+            watch(v6, listener: "::1")
             bound = true
             break
         }
@@ -188,12 +190,9 @@ public final class PeerStateHTTPServer {
         if let keyObserver { keyStore.removeObserver(keyObserver) }
         keyObserver = nil
         addressTimer?.cancel(); addressTimer = nil
-        let hadDescriptors = !sources.isEmpty
-        for source in sources.values { source.cancel() }
-        sources.removeAll()
-        // Cancel handlers close the descriptors; nothing to wait for after an
-        // earlier stop (e.g. from deinit).
-        if hadDescriptors { acceptQueue.sync {} }
+        // Returns once every descriptor is closed, so starting again binds a
+        // port nothing of this listener holds any more (#54).
+        listening.stopAll()
         addresses = []
         lastActive = []
         failedAddresses = []
@@ -207,7 +206,7 @@ public final class PeerStateHTTPServer {
             network: scope, listenerRunning: running, wanted: policy.allows(scope),
             keyStoreAvailable: policy.permitsKeyless(scope) || keyStore.isAvailable,
             hasValidKey: policy.permitsKeyless(scope) || keyStore.hasValidKey(for: .peer),
-            activeAddresses: lastActive, boundAddresses: Set(sources.keys), failedAddresses: failedAddresses)
+            activeAddresses: lastActive, boundAddresses: listening.addresses, failedAddresses: failedAddresses)
     }
 
     /// A key-list change rebinds on the owner queue: at once when made there.
@@ -223,12 +222,8 @@ public final class PeerStateHTTPServer {
         ListenerSocket.open(address, port: port, backlog: 16)
     }
 
-    private func makeSource(_ fd: Int32, listener address: String) -> DispatchSourceRead {
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: acceptQueue)
-        source.setEventHandler { [weak self] in self?.acceptPending(fd, listener: address) }
-        source.setCancelHandler { close(fd) }
-        source.resume()
-        return source
+    private func watch(_ fd: Int32, listener address: String) {
+        listening.add(fd, address: address) { [weak self] in self?.acceptPending(fd, listener: address) }
     }
 
     /// How many times a network (non-loopback) address was tried, opened or
@@ -247,22 +242,23 @@ public final class PeerStateHTTPServer {
         let active = interfaceAddresses()
         lastActive = active
         let wanted = policy.authorizedAddresses(from: active, hasValidKey: keyStore.hasValidKey(for: .peer))
-        let closing = Set(sources.keys).subtracting(wanted)
-        for address in closing { sources.removeValue(forKey: address)?.cancel() }
-        acceptQueue.sync {}
+        let closing = listening.addresses.subtracting(wanted)
+        // Returns once those descriptors are closed, before any address is
+        // bound again (a revoke and a new key rebind the same one).
+        listening.stop(closing)
         networkFailure = nil
         failedAddresses = []
-        for address in wanted.subtracting(Set(sources.keys)).sorted() {
+        for address in wanted.subtracting(listening.addresses).sorted() {
             networkBindAttempts += 1
             if let (fd, _) = openSocket(address, port: port) {
-                sources[address] = makeSource(fd, listener: address)
+                watch(fd, listener: address)
             } else {
                 let code = errno
                 failedAddresses.insert(address)
                 networkFailure = ListenerSocket.failure(address: address, port: port, code: code)
             }
         }
-        let current = sources.keys.filter { DashboardNetworkScope.classify($0) != .loopback }.sorted()
+        let current = listening.addresses.filter { DashboardNetworkScope.classify($0) != .loopback }.sorted()
         let changed = current != addresses || previousFailure != networkFailure
         addresses = current
         // The 2-second tick runs this too; only a visible change is reported.
