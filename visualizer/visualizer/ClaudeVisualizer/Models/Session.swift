@@ -25,6 +25,7 @@ struct ClaudeSession: Identifiable, Equatable {
         && lhs.hookBlockCount == rhs.hookBlockCount
         && lhs.totalCacheCreation == rhs.totalCacheCreation
         && lhs.turns.count == rhs.turns.count
+        && lhs.foldedChildTurnCount == rhs.foldedChildTurnCount
         && lhs.activeTools == rhs.activeTools
         && lhs.runtimeModel == rhs.runtimeModel
         && lhs.runtimeProvider == rhs.runtimeProvider
@@ -85,6 +86,11 @@ struct ClaudeSession: Identifiable, Equatable {
     var hookBlocks: [HookBlockEntry]  // detailed hook block entries for this session
     var isAlive: Bool
     var turns: [TurnInfo]             // completed turns with durations
+    /// Turns of subprocess children listed under this row (#25). They are
+    /// not in `turns` (this row's own history: Turns, Last, Best, Avg), but
+    /// the children's usage counts in this row's totals, so they count in
+    /// `totalTurnCount`.
+    var foldedChildTurnCount: Int = 0
     var subagents: [SubagentInfo]     // active/recent subagents
     var toolCounts: [String: Int]     // tool call counts by name
     var compactionCount: Int          // number of context compactions
@@ -254,10 +260,15 @@ struct ClaudeSession: Identifiable, Equatable {
 
     typealias OperationalBadge = OperationalRules.Badge
 
-    /// Average tokens per completed turn
+    /// Every completed turn this row's totals cover: its own history plus
+    /// the turns of subprocess children listed under it (#25).
+    var totalTurnCount: Int { turns.count + foldedChildTurnCount }
+
+    /// Average tokens per completed turn (the totals include listed
+    /// children's usage, so their turns count too).
     var tokensPerTurn: Int? {
-        guard !turns.isEmpty, totalTokensConsumed > 0 else { return nil }
-        return totalTokensConsumed / turns.count
+        guard totalTurnCount > 0, totalTokensConsumed > 0 else { return nil }
+        return totalTokensConsumed / totalTurnCount
     }
 
     /// Display name: last path component of the working directory
@@ -417,6 +428,12 @@ struct ClaudeSession: Identifiable, Equatable {
     /// Events for a permanent background shell (the F-053 vector_09 allergy).
     var openBackgroundTaskCount: Int {
         shellCount + monitorCount
+    }
+
+    /// Keeps the badge counts equal to the open tasks in `backgroundTasks`.
+    mutating func alignBackgroundTaskCounts() {
+        shellCount = backgroundTasks.filter { $0.kind == "shell" }.count
+        monitorCount = backgroundTasks.filter { $0.kind == "monitor" }.count
     }
 
     var operationalBadge: OperationalBadge? {

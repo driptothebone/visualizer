@@ -62,7 +62,7 @@ private func testIdleAppIsWiredThroughTheGates() {
        let key = exporter.range(of: "let inputKey: () -> [UInt8]? = { [self] in"),
        let produce = exporter.range(of: "publicationPipeline?.produce(now: now, inputKey: inputKey, build: build)"),
        let post = exporter.range(of: "name: Self.didPublish, object: nil,"),
-       let write = exporter.range(of: "try? SecureAtomicFileWriter.write(data, to: outputURL, createPrivateParent: true)") {
+       let write = exporter.range(of: "try? SecureAtomicFileWriter.write(sharedData, to: outputURL, createPrivateParent: true)") {
         idleExpect(build.lowerBound < encoder.lowerBound && encoder.lowerBound < key.lowerBound,
                    "row projection and JSON encoding live inside the closure the pipeline admits")
         idleExpect(key.lowerBound < produce.lowerBound && produce.lowerBound < post.lowerBound && produce.lowerBound < write.lowerBound,
