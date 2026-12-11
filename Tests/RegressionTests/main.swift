@@ -32722,6 +32722,7 @@ private struct RecentSessionEventStoreSelfTest {
         runBlobWorldFreeze135Tests()
         runBlobFlicker137Tests()
         runHelperEvents157Tests()
+        runSubprocessChildren15Tests()
         runDockMenuBarPresenceTests()
         runBlobWorldRound2Tests()
         runS127WebFeedbackTests()
