@@ -158,16 +158,23 @@ public enum UsageReportDashboard {
         }
     }
 
-    /// The headline for a scope. Money is summed PER BILLING CLASS when the
-    /// details carry per-class totals, so an estimate on one class never hides
-    /// behind a recorded amount on another.
+    /// One class's headline API price: the per-fact pick the ledger summed
+    /// (#30) when the details carry it, else the pick over the class totals.
+    static func classAPIPrice(_ details: UsageReportDetails, _ billingClass: BillingClass) -> APIPrice {
+        if !details.classAPIPrice.isEmpty { return details.classAPIPrice[billingClass] ?? .zero }
+        return apiPrice(details.classTotals[billingClass] ?? .zero)
+    }
+
+    /// The headline for a scope. Money is picked PER FACT and summed per
+    /// billing class when the details carry it, so an estimate on one fact
+    /// never hides behind a recorded amount on another.
     public static func summary(model: UsageReportReadModel, details: UsageReportDetails?) -> Summary {
         let scopeClasses = model.billing.scope.includedBillingClasses
         let price: APIPrice
         var metered: UsageReportTotals?
         if let details, !details.classTotals.isEmpty {
             price = scopeClasses.reduce(APIPrice.zero) { sum, billingClass in
-                sum.adding(apiPrice(details.classTotals[billingClass] ?? .zero))
+                sum.adding(classAPIPrice(details, billingClass))
             }
             metered = scopeClasses.contains(.meteredAPI) ? details.classTotals[.meteredAPI] : nil
         } else {
@@ -196,7 +203,7 @@ public enum UsageReportDashboard {
         for billingClass in scope.includedBillingClasses {
             let classTotals = details.classTotals[billingClass] ?? .zero
             totals = totals.adding(classTotals)
-            price = price.adding(apiPrice(classTotals))
+            price = price.adding(classAPIPrice(details, billingClass))
         }
         return Summary(
             totalTokens: totals.totalTokens,
@@ -678,6 +685,11 @@ public struct UsageReportDetails: Equatable, Sendable {
     public var projectMixedTokenShare: [String: Double] = [:]
     public var ownWorkByProfile: [String: UsageReportTotals] = [:]
     public var classTotals: [BillingClass: UsageReportTotals]
+    /// Each class's API price, picked PER FACT before summing (#30), so one
+    /// fact's recorded amount never hides another fact's estimate. Empty when
+    /// the details were built without a ledger read; the headline then falls
+    /// back to `classTotals`.
+    public var classAPIPrice: [BillingClass: UsageReportDashboard.APIPrice] = [:]
     /// Distinct sessions in the scope (nil when no session identity exists).
     public var sessionCount: Int?
     public var sessionCountIsLowerBound: Bool
@@ -774,7 +786,7 @@ public struct UsageReportDetailSource: Sendable {
 
         let assignments = projectAssignments ?? UsageProjectAssignments.load()
         let groups = projectGroups ?? UsageProjectPreferences().groups
-        func filter(_ billingClass: BillingClass) -> UsageLedgerFilter {
+        func filter(_ billingClass: BillingClass?) -> UsageLedgerFilter {
             var result = UsageLedgerFilter(
                 grain: window.grain,
                 periodFrom: window.from,
@@ -792,6 +804,14 @@ public struct UsageReportDetailSource: Sendable {
             if let aggregate = result.aggregates.first, aggregate.factCount > 0 {
                 details.classTotals[billingClass] = UsageReportReadModelAssembler.totals(aggregate)
             }
+        }
+        let prices = try store.measureSums(filter(nil), grouping: .billingClass,
+                                           measures: [.reportRecorded, .reportEstimated, .reportReported])
+        for billingClass in details.classTotals.keys {
+            let sums = prices[billingClass.rawValue] ?? [0, 0, 0]
+            details.classAPIPrice[billingClass] = UsageReportDashboard.APIPrice(
+                recordedMicroUSD: sums[0], estimatedMicroUSD: sums[1], reportedMicroUSD: sums[2]
+            )
         }
 
         let scopeClasses = scope.includedBillingClasses.filter { details.classTotals[$0] != nil }
