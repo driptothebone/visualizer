@@ -32,6 +32,10 @@ The usage history publisher does not write `widget-snapshot.json`. The desktop w
 | Estimated API spend | Estimate, not a confirmed charge |
 | Subscription API-price equivalent | Comparison with API prices, not a subscription bill |
 | Unknown billing | Source did not establish how it was paid; kept separate |
+| Reported by the tool (its own rates) | Gemini API-key calls: the amount the tool itself logged, at the tool's own price list |
+| API-price equivalent (Visualizer list price) | Gemini API-key calls the tool did not price: Visualizer's current list price, not a charge |
+
+**Who priced a Gemini API-key call.** Two calls to the same Gemini model can show different prices. When the tool logged its own cost, that number is kept, at the tool's own rates, which can be older than Google's current list price (Hermes kept Gemini 4's introductory rates after Google doubled them on 1 December 2026). A call the tool did not price gets Visualizer's current list price. The Gemini API-key provider row names each basis, and the period's money detail lists the Gemini API-key part of its estimate and equivalent as "of which" lines. Rows that can mix providers, such as a model, a profile or the period total, keep the general labels.
 
 For **Total at API prices**, an aggregate with unknown per-request context tiers can still have a nominal comparison value at published base rates. Included estimates carry a separate context-tier-unknown count; they are **not a bill** and do not change Actual API spend or API spend (pay-per-use). Known single-request tiers and source-recorded amounts, including zero, retain precedence. In the browser history, **est.** identifies included tier estimates; **partial** or **Not priced** means some recorded usage is genuinely excluded from dollar valuation. Tokens/calls remain counted in either case. The hourly view does not invent request times for a day-only price correction.
 
