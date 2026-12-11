@@ -1110,6 +1110,27 @@ class PublicDocumentationTests(unittest.TestCase):
             self.assertIn(term, guide)
         self.assertIn('Agents/Tools', read('docs/CAPABILITY-MATRIX.md'))
 
+    def test_claude_subprocess_children_grouping_and_fallback_are_documented(self):
+        # The name the docs give is the one the Mac and the collector use.
+        self.assertIn('"Headless agent \\(', read('Sources/ClaudeVisualizerCore/SubprocessChildRules.swift'))
+        guide = read('docs/USER_GUIDE.md')
+        section = guide[guide.index('### Claude Code sessions started by another session'):]
+        section = section[:section.index('\n### ', 1)]
+        for term in ['subprocess', "under that session's row", '**Headless agent N**',
+                     "usage counts in the parent's totals", 'no longer a top-level row',
+                     'no Claude Code row or count', 'no recent event', 'no notification',
+                     'When the parent is not listed', 'stays a normal session row',
+                     'the folder it runs in never decides', 'Linux machine']:
+            self.assertIn(term, section)
+        matrix = read('docs/CAPABILITY-MATRIX.md')
+        row = next(line for line in matrix.splitlines()
+                   if line.startswith('| Context, activity, child sessions and costs |'))
+        for term in ['subprocess', "under that parent's row", 'Headless agent',
+                     "usage in the parent's totals", 'no top-level row', 'Claude Code count',
+                     'When the parent is not listed', 'stays a normal row', 'never the folder',
+                     'Linux collector']:
+            self.assertIn(term, row)
+
     def test_weekly_detail_scope_is_distinct_from_linked_mac_reports(self):
         guide = read('docs/USAGE-REPORTS.md')
         for term in ['**This Mac only**', 'this Mac', 'not a combined total',
