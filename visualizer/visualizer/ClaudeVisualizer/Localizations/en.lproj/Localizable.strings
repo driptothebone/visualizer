@@ -690,6 +690,7 @@
 "No Hermes sessions" = "No Hermes sessions";
 "No MCP, no remote queries, no writes and no second copy of your data." = "No MCP, no remote queries, no writes and no second copy of your data.";
 "No OpenCode sessions" = "No OpenCode sessions";
+"No Antigravity sessions" = "No Antigravity sessions";
 "No access events yet. Requests will appear here when a connection is used." = "No access events yet. Requests will appear here when a connection is used.";
 "No access yet" = "No access yet";
 "No active agents" = "No active agents";
@@ -803,6 +804,7 @@
 "Open the web dashboard on this Mac" = "Open the web dashboard on this Mac";
 "Open web dashboard" = "Open web dashboard";
 "OpenCode sessions. Auto shows it once OpenCode is used here." = "OpenCode sessions. Auto shows it once OpenCode is used here.";
+"Antigravity sessions run through T3 Code. Auto shows it while one is listed." = "Antigravity sessions run through T3 Code. Auto shows it while one is listed.";
 "OpenCode — no context window is recorded for stored sessions" = "OpenCode — no context window is recorded for stored sessions";
 "OpenCode's catalogue copy was not found on this Mac." = "OpenCode's catalogue copy was not found on this Mac.";
 "OpenCode's copy" = "OpenCode's copy";

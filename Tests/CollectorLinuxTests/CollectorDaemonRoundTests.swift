@@ -283,10 +283,10 @@ final class CollectorDaemonRoundTests: XCTestCase {
 
     // MARK: Registration
 
-    func testTheStandardReadersAreTheFourTools() {
+    func testTheStandardReadersAreTheFiveTools() {
         let readers = CollectorReaders.standard(environment: [:], homeURL: URL(fileURLWithPath: "/srv/accounts/nobody"),
                                                 machineID: Self.machineID)
-        XCTAssertEqual(readers.map(\.provider), ["claude", "codex", "hermes", "opencode"])
+        XCTAssertEqual(readers.map(\.provider), ["claude", "codex", "hermes", "opencode", "antigravity"])
         XCTAssertEqual(readers.map(\.provider), CollectorReaders.providers)
     }
 

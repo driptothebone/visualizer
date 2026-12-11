@@ -35,6 +35,17 @@ public enum PeerRules {
         case unavailable
     }
 
+    /// The label (a localization key) that replaces this row's plain
+    /// "Available" with the tool's own lifecycle, e.g. "Waiting for you" for
+    /// a T3 Antigravity thread on an approval and "Completed" once its run
+    /// finished (#11). nil keeps the usual label.
+    public static func lifecycleLabel(_ session: PeerSession) -> String? {
+        guard !session.isDead, operationalAvailability(session) == .available else { return nil }
+        return SessionLifecycle.availabilityLabel(status: session.status ?? "available",
+                                                  operationalState: session.operationalState,
+                                                  lifecycle: session.lifecycle)
+    }
+
     /// Interprets a peer's declared operational state without turning schema drift
     /// into a green "Available" row. Only an absent legacy field may fall back to
     /// the old status vocabulary; an explicit unknown value always fails closed.
@@ -183,6 +194,34 @@ public enum PeerRules {
             .map { $0 }
     }
 
+    /// Issue #11: the rows a provider section LISTS. `visibleSessions` first,
+    /// then root rows their own tool reported ended (a stopped T3 Antigravity
+    /// thread: status `dead`, lifecycle `ended`, see
+    /// `SessionLifecycle.reportsEnded`), newest first, in the room the cap
+    /// leaves. They read as Ended, and their `dead` status keeps them out of
+    /// every live count. Every other consumer (Overview, counts, Blob World,
+    /// notifications, the CLI) keeps reading `visibleSessions`, which still
+    /// drops every dead row.
+    public static func listedSessions(
+        _ sessions: [PeerSession],
+        cap: Int = DomainTiming.Peer.displayCap
+    ) -> [PeerSession] {
+        let live = visibleSessions(sessions, cap: cap)
+        var seen = Set(live.map(\.id))
+        let ended = sessions
+            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle?.rawValue) }
+            // Never ready or working in a header count, whatever else it says.
+            .filter { operationalAvailability($0) == .unavailable }
+            .filter { seen.insert($0.id).inserted }
+            .sorted { lhs, rhs in
+                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
+                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
+                if l != r { return l > r }
+                return lhs.id < rhs.id
+            }
+        return live + ended.prefix(max(0, cap - live.count))
+    }
+
     /// Keeps peer rows in the provider lane declared by the exporting machine.
     /// Provider-less rows predate the provider field and remain Claude-compatible;
     /// unknown named providers fail closed instead of being folded into Claude.
@@ -206,6 +245,9 @@ public enum PeerRules {
                 // OpenCode publishes these rows, and this Mac must accept them
                 // into the opencode lane instead of failing them closed.
                 return declared == SessionProvider.opencode.rawValue
+            case .antigravity:
+                // Issue #11: the Linux collector's T3 Antigravity threads.
+                return declared == SessionProvider.antigravity.rawValue
             }
         }
     }

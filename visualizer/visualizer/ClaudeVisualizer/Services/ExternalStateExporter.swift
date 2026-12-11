@@ -678,6 +678,7 @@ final class ExternalStateExporter {
         case "codex": "Codex session"
         case "hermes": "Hermes session"
         case "opencode": "OpenCode session"
+        case "antigravity": "Antigravity session"
         default: "Session"
         }
     }
