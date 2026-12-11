@@ -190,34 +190,109 @@ final class UsageRollupOracleTests: XCTestCase {
     /// built) was never caught up and every history read lifted the rest
     /// live. One ingest round now runs bounded transactions until no
     /// finished day is pending; every read still equals the oracle.
+    ///
+    /// The budget runs on the step clock (`Fixture.onStepClock`, as #206's
+    /// budget tests do): each build step costs 2 ms of the 10 ms production
+    /// slice, so what one transaction and one round build is the same on
+    /// every machine. On the wall clock a slow host spent the whole slice on
+    /// a one-fact step; after three such tries the day is read live by design
+    /// (`fallback.<day>`), and this test then counted it as pending (#29).
+    /// Real-time slices are `PollingBenchmarks rollup-budget`'s job.
     func testOneRoundDrainsABacklogOfFinishedDaysAtTheProductionBudget() throws {
+        let drain = try Self.drainBacklog { fixture in
+            var random = Fixture.Random(state: 0x233)
+            try Self.assertShapesEqualOracle(fixture, shapes: (0..<40).map { _ in Self.randomShape(&random, fixture) }, context: "drained backlog")
+        }
+        XCTAssertGreaterThan(drain.backlog, 20, "the fixture starts with every finished day unbuilt")
+        // The old round: ONE transaction at the production budget.
+        XCTAssertGreaterThan(drain.afterOneTransaction, 0, "one bounded transaction cannot build them all")
+        // The new round: bounded transactions until none is pending.
+        XCTAssertGreaterThan(drain.work, 0)
+        XCTAssertEqual(drain.readLive, 0, "no finished day was left to live reads")
+        XCTAssertEqual(drain.pending, 0, "one round builds every finished day")
+        // Idle afterwards: nothing pending means no transaction at all.
+        XCTAssertEqual(drain.idleWork, 0)
+    }
+
+    /// #29: a host too slow for the slice drains the backlog exactly as a
+    /// fast one. The first build steps each also take 15 ms of real time,
+    /// more than the whole 10 ms slice; on the wall clock this left days
+    /// read live and pending, the CI failure. The step clock does not see it.
+    func testABacklogDrainsTheSameWayOnAHostTooSlowForTheSlice() throws {
+        let fast = try Self.drainBacklog()
+        let slow = try Self.drainBacklog(slowedSteps: 24, realSecondsPerSlowedStep: 0.015)
+        XCTAssertEqual(slow.slowedSteps, 24, "control: the slow host really slowed 24 build steps")
+        XCTAssertEqual(fast.slowedSteps, 0)
+        XCTAssertEqual(slow.outcome, fast.outcome, "machine speed changes nothing the round builds")
+        XCTAssertEqual(slow.pending, 0)
+        XCTAssertEqual(slow.readLive, 0)
+    }
+
+    struct BacklogDrain {
+        struct Outcome: Equatable {
+            var backlog = 0, afterOneTransaction = 0, work = 0, pending = 0, readLive = 0, idleWork = 0
+        }
+        var outcome = Outcome()
+        var slowedSteps = 0
+        var backlog: Int { outcome.backlog }
+        var afterOneTransaction: Int { outcome.afterOneTransaction }
+        var work: Int { outcome.work }
+        var pending: Int { outcome.pending }
+        var readLive: Int { outcome.readLive }
+        var idleWork: Int { outcome.idleWork }
+    }
+
+    /// Counts build steps for the slow-host hook.
+    final class StepCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        func next() -> Int { lock.lock(); defer { lock.unlock() }; count += 1; return count - 1 }
+    }
+
+    /// #233's backlog (every finished day unbuilt), then one transaction at
+    /// the production budget, one round (`forAtMost:`) and an idle round,
+    /// all on the step clock. The first `slowedSteps` build steps also
+    /// sleep `realSecondsPerSlowedStep` of real time: a slow host.
+    /// `inspect` sees the drained fixture.
+    static func drainBacklog(slowedSteps: Int = 0, realSecondsPerSlowedStep: TimeInterval = 0,
+                             _ inspect: (Fixture) throws -> Void = { _ in }) throws -> BacklogDrain {
         let fixture = try Fixture(seed: 0x233, dayCount: 30, bigDayFacts: 80)
         defer { fixture.remove() }
-        Self.raw(fixture, "UPDATE usage_day_state SET built_rev = NULL, built_epoch = NULL")
-        let today = AccountingCalendar.dayKey(for: Fixture.now)
-        let pending = "SELECT count(*) FROM usage_day_state WHERE day_key < '\(today)' AND built_rev IS NOT rev"
-        let backlog = try Self.scalar(fixture, pending)
-        XCTAssertGreaterThan(backlog, 20, "the fixture starts with every finished day unbuilt")
-        // The old round: ONE transaction at the production budget.
-        try Self.within(fixture) {
-            let store = try fixture.writableStore(); defer { store.close() }
-            _ = try store.maintainRollups(now: Fixture.now)
+        let counter = StepCounter(), slowed = StepCounter()
+        let slowHost: @Sendable (String) throws -> Void = { _ in
+            if counter.next() < slowedSteps {
+                _ = slowed.next()
+                Thread.sleep(forTimeInterval: realSecondsPerSlowedStep)
+            }
         }
-        XCTAssertGreaterThan(try Self.scalar(fixture, pending), 0, "one bounded transaction cannot build them all")
-        // The new round: bounded transactions until none is pending.
-        let work = try Self.within(fixture) {
-            let store = try fixture.writableStore(); defer { store.close() }
-            return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
+        return try Control.$buildFault.withValue(slowHost) {
+            try Fixture.onStepClock {
+                raw(fixture, "UPDATE usage_day_state SET built_rev = NULL, built_epoch = NULL")
+                let today = AccountingCalendar.dayKey(for: Fixture.now)
+                let pending = "SELECT count(*) FROM usage_day_state WHERE day_key < '\(today)' AND built_rev IS NOT rev"
+                let readLive = "SELECT count(*) FROM rollup_state WHERE key LIKE 'fallback.%'"
+                var drain = BacklogDrain()
+                drain.outcome.backlog = try scalar(fixture, pending)
+                try within(fixture) {
+                    let store = try fixture.writableStore(); defer { store.close() }
+                    _ = try store.maintainRollups(now: Fixture.now)
+                }
+                drain.outcome.afterOneTransaction = try scalar(fixture, pending)
+                drain.outcome.work = try within(fixture) {
+                    let store = try fixture.writableStore(); defer { store.close() }
+                    return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
+                }
+                drain.outcome.pending = try scalar(fixture, pending)
+                drain.outcome.readLive = try scalar(fixture, readLive)
+                drain.outcome.idleWork = try within(fixture) {
+                    let store = try fixture.writableStore(); defer { store.close() }
+                    return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
+                }
+                drain.slowedSteps = slowed.next()
+                try inspect(fixture)
+                return drain
+            }
         }
-        XCTAssertGreaterThan(work, 0)
-        XCTAssertEqual(try Self.scalar(fixture, pending), 0, "one round builds every finished day")
-        // Idle afterwards: nothing pending means no transaction at all.
-        XCTAssertEqual(try Self.within(fixture) {
-            let store = try fixture.writableStore(); defer { store.close() }
-            return try store.maintainRollups(now: Fixture.now, forAtMost: 30)
-        }, 0)
-        var random = Fixture.Random(state: 0x233)
-        try Self.assertShapesEqualOracle(fixture, shapes: (0..<40).map { _ in Self.randomShape(&random, fixture) }, context: "drained backlog")
     }
 
     // MARK: - Helpers for writes
