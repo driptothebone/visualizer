@@ -1,6 +1,6 @@
 # Keep the price list accurate
 
-visualizer uses a built-in price list for Claude and OpenAI estimates and for supported API-price equivalents (Z.ai GLM, Kimi, DeepSeek, xAI Grok and local Qwen models). Hermes and OpenCode can supply their own cost estimates. A local model without a known API equivalent remains unpriced.
+visualizer uses a built-in price list for Claude and OpenAI estimates and for supported API-price equivalents (Z.ai GLM, Kimi, DeepSeek, xAI Grok, Google Gemini and local Qwen models). Hermes and OpenCode can supply their own cost estimates. A local model without a known API equivalent remains unpriced.
 
 ## For users
 
@@ -24,6 +24,31 @@ Do not turn a short promotion into a permanent list-price change. Do not guess a
 Analytics totals are **estimated from local session logs; your provider bill is authoritative**. A cost the source recorded always wins, including a recorded zero. When no amount was recorded, the current price list supplies an estimate at read time, using the rate that applied on the usage's own day when a price changed on a known date; stored usage, source revisions and imported history are never rewritten, so a newly added price can fill older gaps the next time history is published. Reports carry the price-list digest (`pricing.digest`) they used.
 
 Every model stays its own series, including models with no price. A model that cannot be priced keeps its tokens and shows a named reason instead of an amount: missing model or route, ambiguous historical alias, no API equivalent, no verified rate, no billable token breakdown, or a request pricing tier that cannot be proven. Tool fees, priority tiers, regional premiums, discounts and provider billing adjustments are not reconstructed from token totals. A provider prefix in a model name does not prove which account paid; Nous Portal and OpenRouter routes keep their source-reported amounts and never borrow a direct-vendor price.
+
+## 10 December 2026: Google Gemini
+
+Checked on 10 December 2026 against Google's official [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing) (it redirects to the AI Studio pricing page). Standard paid tier, USD per million tokens:
+
+| Exact model id | Input | Cached input | Output (incl. thinking) | Long context |
+| --- | ---: | ---: | ---: | --- |
+| `gemini-4-neon` | 3.00 | 0.15 | 15.00 | one rate across its 1,048,576-token context |
+| `gemini-4-carbon` | 4.00 | 0.20 | 20.00 | none |
+| `gemini-4-hydrogen` | 1.50 | 0.075 | 7.50 | none |
+| `gemini-4-argon` | 4.00 | 0.20 | 20.00 | none; deprecated, routed to Carbon at the same rates |
+| `gemini-3.1-pro-preview` | 2.00 | 0.20 | 12.00 | >200K prompt: 4.00 / 0.40 / 18.00 for the whole request |
+| `gemini-3.5-flash-lite` | 0.30 | 0.03 | 2.50 | none |
+| `gemini-3.1-flash-lite` | 0.25 | 0.025 | 1.50 | none |
+| `gemini-3-flash-preview` | 0.50 | 0.05 | 3.00 | none |
+| `gemini-2.5-flash-lite` | 0.10 | 0.01 | 0.40 | none |
+
+- Gemini 4 caches implicitly only: no storage fee and no write surcharge, so the cache-write rate is the input rate (the Z.ai and DeepSeek convention).
+- Not reconstructed: Batch, Flex and Priority tiers, explicit-cache storage, grounding fees, audio input rates and free-tier keys.
+- `gemini-3.8-flash` and `gemini-3.6-flash` stay **unpriced**: the page lists a promotional rate through 31 December 2026 and a different list rate from 1 January 2027. Add them at the 2027 rate in January.
+- Ids are exact. Antigravity's enumerated effort variants (`-extra-low`, `-low`, `-medium`, `-high`, `-tiered`) share their base model's price; any other suffix does not. Antigravity's routing ids (`gemini-pro-orchestrator-*`) stay unpriced: Google publishes no price or mapping for them.
+- **An API-price equivalent, never spend.** A Gemini API key can be on Google's free tier, and the Visualizer cannot tell a paid key from a free one. So a Gemini amount the Visualizer works out from this list is shown as an API-price equivalent, the way subscription usage is, and is never counted as pay-per-use spend or against a budget.
+- Routes: the host decides, together with the provider that called it and the endpoint path. Two API-key routes on the `generativelanguage.googleapis.com` host are priced from this list, as an equivalent: a Hermes Gemini API key (`gemini` and its aliases `google`, `google-gemini`, `google-ai-studio`), and any provider on Google's OpenAI-compatible path (`/v1beta/openai`, for example a Hermes custom provider). Both keep the billing and the route id earlier releases stored (the provider's id, or the host's name for a provider called `custom`), so a budget saved on the route keeps matching. An amount Hermes itself reports for such a call keeps the meaning it had before, and no list-price equivalent is added beside it. The same host also serves plan sign-ins such as the Google AI Ultra plan (`google-ai-ultra`); those, and any other provider on the native path, stay **unknown** with no amount, never pay-per-use. Vertex AI (`aiplatform.googleapis.com`) has **no** price list, so it stays unpriced. Nous Portal and OpenRouter keep their own amounts and never borrow a Google price.
+- A Google provider name with no host (OpenCode's `google`, a bare `gemini` or `vertex`) proves neither the endpoint nor the account, so it takes no Google price. Usage recorded before this change keeps its stored route and money; it is not repriced.
+- No Google plan route exists yet: a Google route name alone never proves plan usage, and how Antigravity calls are billed stays unknown, with no amount.
 
 ## 10 December 2026: GPT-5.6 Sol promotion end and four models
 

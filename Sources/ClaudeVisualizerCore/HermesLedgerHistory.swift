@@ -478,7 +478,7 @@ public enum HermesLedgerHistoryPlanner {
     static func sourceMoney(ofLegacyFact fact: UsageLedgerFact, pricing: UsageLedgerPricingSnapshot) -> [UsageLedgerMoneyAmount] {
         guard let snapshot = fact.pricingSnapshotID else { return fact.money }
         let estimateKind = snapshot == pricing.snapshotID
-            ? UsageRouteMoney.estimateKind(billingClass: fact.billingClass)
+            ? UsageRouteMoney.storedEstimateKind(billingClass: fact.billingClass, money: fact.money)
             : .estimatedAPI
         return fact.money.filter { $0.kind != estimateKind }
     }
@@ -788,8 +788,12 @@ public enum HermesLedgerHistoryPlanner {
         localInstallationID: String,
         pricing: UsageLedgerPricingSnapshot = PricingProvenance.current
     ) -> (fact: UsageLedgerFact?, deleted: UsageLedgerFactKey?) {
+        // Issue #10: a fact stored under the Gemini API host's own id keeps its
+        // class and money. Only the endpoint path tells that host's billing
+        // paths apart, and no path is stored.
         let route = UsageBillingRouteRules.route(provider: fact.provider, baseURL: nil)
-        var rewritten = reclassified(legacyFact: fact, route: route, pricing: pricing)
+        var rewritten = UsageBillingRouteRules.isGeminiAPIHostRouteID(fact.provider)
+            ? fact : reclassified(legacyFact: fact, route: route, pricing: pricing)
         if fact.installationID != localInstallationID {
             rewritten.installationID = localInstallationID
             rewritten.sourceRevision = 0

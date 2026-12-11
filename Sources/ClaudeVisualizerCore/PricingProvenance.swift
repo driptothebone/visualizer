@@ -1263,7 +1263,40 @@ public enum PricingProvenance {
             sourceURL: ModelPricingRegistry.deepSeekPricingSourceURL,
             verifiedDate: ModelPricingRegistry.apiEquivalentVerifiedDate
         ),
-    ]
+    ] + googleEntries
+
+    /// Issue #5: Google Gemini Developer API, Standard paid tier, checked
+    /// 2026-12-10. Implicit caching only (no write surcharge, so the write
+    /// rate is the input rate). No fallback row: an unmatched Gemini model
+    /// stays unpriced. Only 3.1 Pro publishes a >200K prompt tier.
+    private static let googleEntries: [[UsageLedgerPricingRow]] = {
+        func google(_ ordinal: Int, _ id: String, input: Int64, cacheRead: Int64, output: Int64,
+                    longContext: Bool = false, context: Int64? = nil) -> [UsageLedgerPricingRow] {
+            entry(
+                provider: "google", entryID: "google.\(id)", entryOrdinal: ordinal, matchers: [id],
+                inputMicroUSDPerMTok: r(input), outputMicroUSDPerMTok: r(output),
+                cacheReadMicroUSDPerMTok: r(cacheRead), cacheWriteMicroUSDPerMTok: r(input),
+                longContextThresholdTokens: longContext ? 200_000 : nil,
+                longContextInputMultiplierMicroUnits: longContext ? 2_000_000 : nil,
+                longContextOutputMultiplierMicroUnits: longContext ? 1_500_000 : nil,
+                contextWindowLimitTokens: context,
+                sourceURL: ModelPricingRegistry.googlePricingSourceURL,
+                verifiedDate: ModelPricingRegistry.googlePricingVerifiedDate
+            )
+        }
+        return [
+            google(0, "gemini-4-neon", input: 3_000_000, cacheRead: 150_000, output: 15_000_000, context: 1_048_576),
+            google(1, "gemini-4-carbon", input: 4_000_000, cacheRead: 200_000, output: 20_000_000),
+            google(2, "gemini-4-hydrogen", input: 1_500_000, cacheRead: 75_000, output: 7_500_000),
+            google(3, "gemini-4-argon", input: 4_000_000, cacheRead: 200_000, output: 20_000_000),
+            // $2.00 / $0.20 / $12.00; >200K prompt: $4.00 / $0.40 / $18.00.
+            google(4, "gemini-3.1-pro-preview", input: 2_000_000, cacheRead: 200_000, output: 12_000_000, longContext: true),
+            google(5, "gemini-3.5-flash-lite", input: 300_000, cacheRead: 30_000, output: 2_500_000),
+            google(6, "gemini-3.1-flash-lite", input: 250_000, cacheRead: 25_000, output: 1_500_000),
+            google(7, "gemini-3-flash-preview", input: 500_000, cacheRead: 50_000, output: 3_000_000),
+            google(8, "gemini-2.5-flash-lite", input: 100_000, cacheRead: 10_000, output: 400_000),
+        ]
+    }()
 
     /// The flattened, ordered rate table: one row per registry entry/matcher.
     public static let rows: [UsageLedgerPricingRow] = entries.flatMap { $0 }
