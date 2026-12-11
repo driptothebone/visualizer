@@ -82,7 +82,13 @@ public enum T3AntigravityLifecycle {
         public let model: String?
         public let sessionStatus: String?
         public let pendingRequests: Int
+        /// When the run was asked for: for a follow-up T3 queued behind
+        /// another run, when it was queued, not when it started.
         public let requestedAt: String?
+        /// When the run reached the provider (`payload_json.startedAt`), only
+        /// as text. T3 records it when the run starts running; until then
+        /// (queued, preparing, starting) it is absent.
+        public let startedAt: String?
         public let completedAt: String?
         public let updatedAt: String?
         /// The provider session's own last change: when T3 released it, for
@@ -149,6 +155,9 @@ public enum T3AntigravityLifecycle {
                p.updated_at AS updatedAt,
                r.status AS runStatus,
                r.requested_at AS requestedAt,
+               CASE WHEN json_valid(r.payload_json) THEN
+                    CASE WHEN json_type(r.payload_json, '$.startedAt') = 'text'
+                         THEN json_extract(r.payload_json, '$.startedAt') END END AS startedAt,
                r.completed_at AS completedAt,
                coalesce(CASE WHEN json_valid(r.payload_json) THEN
                              CASE WHEN json_type(r.payload_json, '$.modelSelection.model') = 'text'

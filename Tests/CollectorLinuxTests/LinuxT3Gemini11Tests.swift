@@ -232,11 +232,73 @@ final class LinuxT3Gemini11Tests: XCTestCase {
             XCTAssertEqual(rows[Self.native(n)]?.status, "working", "thread \(n)")
             XCTAssertEqual(rows[Self.native(n)]?.model, "gemini-4-neon", "thread \(n)")
             XCTAssertEqual(rows[Self.native(n)]?.timestamps?.currentTaskStartedAt,
-                           ISO8601DateFormatter().date(from: "2026-11-14T10:01:00Z"), "thread \(n)")
+                           ISO8601DateFormatter().date(from: "2026-11-14T10:01:05Z"), "thread \(n)")
         }
         XCTAssertEqual(rows[Self.native(6)]?.lifecycle, "idle", "a queued run is not work in progress")
         XCTAssertEqual(rows[Self.native(6)]?.status, "available")
         XCTAssertNil(rows[Self.native(6)]?.timestamps?.currentTaskStartedAt)
+    }
+
+    // MARK: The working timer starts when the run starts (issue #23)
+
+    /// A follow-up T3 queued behind a running run keeps its `requested_at`
+    /// from the moment it was queued; T3 records `payload_json.startedAt`
+    /// only when the run reaches the provider. The working timer counts from
+    /// that start, and shows nothing while T3 has not recorded one.
+    func testTheWorkingTimerCountsFromTheRunsStartNotFromWhenItWasQueued() throws {
+        let fixture = try home()
+        let file = try statev2(fixture, [
+            // 1: running since 10:01:05, a follow-up queued at 10:02:00.
+            Self.providerThread(1), Self.run(1, ordinal: 1, status: "running"),
+            Self.run(1, ordinal: 2, status: "queued", model: "gemini-4-later"), Self.session(1),
+            // 2: an active run T3 has not started yet (no `startedAt`).
+            Self.providerThread(2), Self.run(2, ordinal: 1, status: "starting", started: false), Self.session(2),
+            // 3: a start that is not an ISO text is no start.
+            Self.providerThread(3), Self.run(3, ordinal: 1, status: "running"), Self.session(3),
+            #"UPDATE orchestration_v2_projection_runs SET payload_json = '{"startedAt":5}' WHERE run_id = 'r3-1'"#,
+        ])
+        let collector = AntigravityCollector.standard(home: fixture.home)
+        func rows() throws -> [String: CollectorSession] {
+            let reading = try collector.collect(processes: bothProcesses, now: Self.t3Now)
+            return Dictionary(uniqueKeysWithValues: reading.sessions.map { ($0.id, $0) })
+        }
+        let iso = ISO8601DateFormatter()
+        var read = try rows()
+        XCTAssertEqual(read[Self.native(1)]?.timestamps?.currentTaskStartedAt, iso.date(from: "2026-11-14T10:01:05Z"),
+                       "the running run's own start, not its request")
+        XCTAssertEqual(read[Self.native(2)]?.status, "working")
+        XCTAssertNil(read[Self.native(2)]?.timestamps?.currentTaskStartedAt, "not started yet: no timer")
+        XCTAssertEqual(read[Self.native(3)]?.status, "working")
+        XCTAssertNil(read[Self.native(3)]?.timestamps?.currentTaskStartedAt, "an unreadable start: no timer")
+
+        // T3 settles the first run; the queued follow-up (requested at
+        // 10:02:00) reaches the provider at 10:29:55 and runs.
+        let writer = try FixtureDatabases.Writer(file)
+        defer { writer.close() }
+        try writer.execute([
+            "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = '2026-11-14T10:29:50Z' WHERE run_id = 'r1-1'",
+            """
+            UPDATE orchestration_v2_projection_runs SET status = 'running',
+                payload_json = '{"modelSelection":{"model":"gemini-4-later"},"startedAt":"2026-11-14T10:29:55.250Z"}'
+             WHERE run_id = 'r1-2'
+            """,
+        ])
+        let threads = try XCTUnwrap(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"]))
+        XCTAssertEqual(threads[Self.native(1)]?.state, .working)
+        XCTAssertEqual(threads[Self.native(1)]?.requestedAt, "2026-11-14T10:02:00Z", "still when it was queued")
+        read = try rows()
+        let working = try XCTUnwrap(read[Self.native(1)])
+        XCTAssertEqual(working.status, "working")
+        XCTAssertEqual(working.model, "gemini-4-later")
+        let started = try XCTUnwrap(working.timestamps?.currentTaskStartedAt)
+        XCTAssertEqual(started.timeIntervalSince1970, try XCTUnwrap(iso.date(from: "2026-11-14T10:29:55Z")).timeIntervalSince1970 + 0.25,
+                       accuracy: 0.001, "five seconds of work, not the 28 minutes since it was queued")
+        XCTAssertEqual(working.timestamps?.lastActiveAt, started, "the start is its latest activity")
+
+        // On the Mac, the timer is that start (the wire carries whole seconds).
+        let raw = try CollectorState(machineName: "Fixture", generatedAt: Self.t3Now, sessions: [working]).encoded()
+        let peer = try XCTUnwrap(PeerState.decode(NetworkStateProjection.encode(raw, keepDisplayNames: false, platform: "linux")).sessions.first)
+        XCTAssertEqual(try XCTUnwrap(peer.liveSnapshot.runTimerStart).timeIntervalSince1970, started.timeIntervalSince1970, accuracy: 1)
     }
 
     // MARK: Deleted threads (review 1, finding 2)
@@ -328,7 +390,8 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         XCTAssertEqual(first.model, "gemini-4-neon", "the raw model id until display names land")
         XCTAssertEqual(first.displayName, "Fixture thread title")
         XCTAssertEqual(first.displayNameSource, "t3")
-        XCTAssertEqual(first.timestamps?.currentTaskStartedAt, ISO8601DateFormatter().date(from: "2026-11-14T10:02:00Z"))
+        XCTAssertEqual(first.timestamps?.currentTaskStartedAt, ISO8601DateFormatter().date(from: "2026-11-14T10:02:05Z"),
+                       "the run's start, not its request")
         XCTAssertEqual(rows[Self.native(6)]?.model, "gemini-4-carbon")
         XCTAssertNil(rows[Self.native(3)]?.displayName, "no title stored: none shown")
         XCTAssertNil(rows[Self.native(4)]?.displayName, "a title with a control character is not used")

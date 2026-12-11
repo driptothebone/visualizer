@@ -19,6 +19,9 @@ import Foundation
 ///   (never live, never counted, on any build) with lifecycle `ended`, which
 ///   `CollectorState` still publishes and the Mac lists as Ended
 ///   (`SessionLifecycle.reportsEnded`).
+/// - A working row's timer (`currentTaskStartedAt`) is the run's own start
+///   as T3 records it (issue #23), never the time it was queued; none while
+///   T3 has not recorded a start.
 /// - `lifecycle` carries T3's state itself (`SessionLifecycle`), so the Mac
 ///   tells an approval prompt from a completed or failed run.
 /// - The row's name is T3's thread title, when it passes the dashboard's
@@ -74,11 +77,16 @@ public struct AntigravityCollector: SessionCollector {
             return Self.processNames.contains(URL(fileURLWithPath: path).lastPathComponent)
         }
         let sessions = threads.values.compactMap { thread -> CollectorSession? in
-            let started = Self.date(thread.requestedAt)
+            // The working timer counts from when the run reached the provider,
+            // never from when it was requested: a follow-up T3 queued behind
+            // another run keeps its queue time as `requested_at`. No start
+            // recorded yet is no timer.
+            let started = Self.date(thread.startedAt)
             // T3 releases a session without touching the thread row, so an
             // ended thread's last moment is its session's own change.
             let released = thread.state == .ended ? Self.date(thread.sessionUpdatedAt) : nil
-            let lastActive = [Self.date(thread.completedAt), Self.date(thread.updatedAt), started, released]
+            let lastActive = [Self.date(thread.completedAt), Self.date(thread.updatedAt), Self.date(thread.requestedAt),
+                              started, released]
                 .compactMap { $0 }.max()
             guard let lastActive, abs(now.timeIntervalSince(lastActive)) <= Self.rosterRecencyWindow else { return nil }
             let status = Self.status(thread.state, agentRunning: agentRunning, processTableRead: authoritative)
