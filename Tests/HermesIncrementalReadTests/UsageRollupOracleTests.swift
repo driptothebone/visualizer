@@ -168,6 +168,44 @@ final class UsageRollupOracleTests: XCTestCase {
         }
     }
 
+    /// #30: Usage reports' per-fact API price parts, summed per billing
+    /// class from built rollups (and from a TEMP lift), equal the pre-lift
+    /// engine's per-fact sums.
+    func testReportPricePartsOnBuiltRollupsEqualThePreLiftEngine() throws {
+        let fixture = try Fixture(seed: 0xC2_0030)
+        defer { fixture.remove() }
+        try Self.setProjects(fixture, assignments: Fixture.assignments, groups: Fixture.groups)
+        try Self.buildAll(fixture)
+        var random = Fixture.Random(state: 0x30)
+        // The filters a per-fact price read takes (as the history prices'
+        // oracle): no week composition, no member breakdown.
+        let shapes = (0..<120).map { _ -> Shape in
+            var shape = Self.randomShape(&random, fixture)
+            shape.filter.projectMemberBreakdown = false; shape.filter.projectMixedOnly = false
+            return shape
+        }.filter { $0.filter.uncoveredWeeks.isEmpty }
+        XCTAssertGreaterThan(shapes.count, 60)
+        let measures: [UsageLedgerMeasure] = [.reportRecorded, .reportEstimated, .reportReported]
+        try Self.within(fixture) {
+            let store = try fixture.readOnlyStore()
+            defer { store.close() }
+            func read(_ shape: Shape) -> OracleOutcome<[String?: [Int64]]> {
+                OracleOutcome { try store.measureSums(shape.filter, grouping: .billingClass, measures: measures) }
+            }
+            let old = onLegacyEngine { shapes.map(read) }
+            let new = shapes.map(read)
+            var answered = 0, sawMoney = false
+            for index in shapes.indices {
+                XCTAssertEqual(new[index], old[index], "shape \(index): \(shapes[index])")
+                guard case .value(let sums) = new[index] else { continue }
+                answered += 1
+                if sums.values.contains(where: { $0.contains { $0 > 0 } }) { sawMoney = true }
+            }
+            XCTAssertGreaterThan(answered, shapes.count / 2, "control: most shapes are answered, not refused")
+            XCTAssertTrue(sawMoney, "control: the fixture's shapes carry money")
+        }
+    }
+
     /// `VZ_ROLLUP_FIXTURE_OUT=<absolute path>`: leaves a copy of the seeded
     /// fixture ledger there (no rollups built), so the `rollups` benchmark
     /// mode can be smoke-run without any real ledger. Skipped otherwise.

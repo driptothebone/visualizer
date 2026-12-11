@@ -39,7 +39,8 @@ enum UsageLedgerRollups {
     /// checks they exist, `rollupsInPlace`).
     // v3 versions allocation-page continuations as well as cleanup/discovery.
     // No older writer may interpret a partial projection as a complete fact.
-    static let liftVersion = 5
+    // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
+    static let liftVersion = 6
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -72,7 +73,7 @@ enum UsageLedgerRollups {
     static let measureColumns: [String] = ["n"] + counters.flatMap { ["s_\($0)", "c_\($0)"] } + ["t_min", "t_max"]
         + UsageLedgerLift.moneyKinds.flatMap { ["mo_\($0.rawValue)", "mf_\($0.rawValue)"] }
         + UsagePricingResolution.Gap.allCases.map { "g_\($0.rawValue)" }
-        + ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk"]
+        + ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu"]
 
     /// The key columns every fold row offers the engine's predicates and
     /// groupings, in column order.
@@ -173,6 +174,8 @@ enum UsageLedgerRollups {
             "\(V.userPrice.column) up", "\(allocated(V.noPriceTokens.column)) npt", "\(allocated(V.apiPrice.column)) ap",
             "\(allocated(V.payPerUse.column)) ppu", "\(allocated(V.payPerUseEstimated.column)) ppue",
             "\(V.contextTier.column) ctx", "\(V.unknownPrice.column) unk",
+            "\(allocated(V.reportRecorded.column)) rpr", "\(allocated(V.reportEstimated.column)) rpe",
+            "\(allocated(V.reportReported.column)) rpu",
         ]
         return parts.joined(separator: ", ")
     }

@@ -1668,19 +1668,51 @@ extension UsageLedgerStore {
             weekKeyedDays: !filter.uncoveredWeeks.isEmpty
         )
         try filter.validate()
-        // #177 C2: a lone day-grain read on a snapshot of its own (a
-        // read-only store, or the caller's transaction) folds the rollups of
-        // its clean days and lifts only the rest.
+        return try withRollupWindow(filter) {
+            try UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain).run(grouping: grouping, limit: limit)
+        }
+    }
+
+    /// #177 C2: a lone day-grain read on a snapshot of its own (a read-only
+    /// store, or the caller's transaction) folds the rollups of its clean
+    /// days and lifts only the rest.
+    private func withRollupWindow<T>(_ filter: UsageLedgerFilter, _ body: () throws -> T) throws -> T {
         if activeLiftWindow == nil, filter.grain == .day, !UsageLedgerFoldOracle.usesLegacyEngine,
            !UsageLedgerRollupControl.readsDisabled, isReadOnly || !isAutocommitting,
            let from = filter.periodFrom, let to = filter.periodTo, rollupsReadable(),
            let window = UsageLedgerLift.Window(dayFrom: from, dayTo: to) {
-            return try withLiftedWindow(window) {
-                try UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain).run(grouping: grouping, limit: limit)
-            }
+            return try withLiftedWindow(window) { try body() }
         }
-        let engine = UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain)
-        return try engine.run(grouping: grouping, limit: limit)
+        return try body()
+    }
+
+    /// Sums of per-fact `measures` over the facts `filter` selects, one row
+    /// per value of `grouping` (bounded like `query`; a missing sum is 0).
+    /// Same predicates, fold and rollups as `query`, so the sums join onto
+    /// its aggregates.
+    func measureSums(
+        _ filter: UsageLedgerFilter,
+        grouping: UsageLedgerGrouping,
+        measures: [UsageLedgerMeasure]
+    ) throws -> [String?: [Int64]] {
+        try Self.validate(grouping: [grouping], grain: filter.grain, limit: 1)
+        try filter.validate()
+        return try withRollupWindow(filter) {
+            let engine = UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain)
+            let context = engine.withSQL(grouping: [grouping]), predicates = engine.predicateSQL()
+            let group = engine.groupExpression(grouping)
+            let sums = measures.map { "coalesce(\(engine.measure($0)), 0)" }.joined(separator: ", ")
+            let sql = "\(context.sql)SELECT \(group), \(sums) FROM \(context.source) f \(predicates.sql) GROUP BY \(group) LIMIT ?;"
+            let bindings = context.bindings + predicates.bindings + [.int64(Int64(UsageLedgerQueryLimits.maximumLimit))]
+            var result: [String?: [Int64]] = [:]
+            try withStatement(sql) { statement in
+                try bindAll(statement, bindings)
+                while try stepRow(statement) {
+                    result[columnText(statement, 0)] = measures.indices.map { columnInt64(statement, Int32($0 + 1)) ?? 0 }
+                }
+            }
+            return result
+        }
     }
 
     /// Runs several differently-grained queries and returns one labelled
