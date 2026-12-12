@@ -17,7 +17,7 @@ public enum SubscriptionCapacityRules {
 }
 public enum SubscriptionConnectorProviderID: String { case glm, kimi }
 public enum HermesCodexQuotaFailure: String { case unavailable }
-public enum SessionProvider: String { case claude, codex, hermes, opencode }
+public enum SessionProvider: String { case claude, codex, hermes, opencode, antigravity }
 public enum SessionHealthPhase: String { case fresh = "Fresh", warm = "Warm", heavy = "Heavy", critical = "Critical" }
 public enum ContextCapacitySource: String, Codable, Sendable { case unknown }
 public enum HermesRosterRules {

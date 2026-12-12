@@ -109,6 +109,18 @@ class PeerAuthRecoveryWiringTests(unittest.TestCase):
         self.assertEqual({}, {name: types for name, types in clashes.items() if types},
                          'remove these stubs from Tests/PeerAuthRecovery/FixtureDependencies.swift')
 
+    def test_fixture_session_provider_cases_match_core(self):
+        # PeerRules switches over the stub. Check the roster even when the Mac fixture isn't built.
+        def provider_cases(path):
+            enum = re.search(r'\benum\s+SessionProvider\b[^{]*\{([^{}]*)\}', swift_code(path))
+            self.assertIsNotNone(enum, f'Cannot find SessionProvider in {path.name}')
+            # Both separate case declarations and comma-separated names are valid.
+            cases = set(re.findall(r'(?:\bcase\s+|,\s*)(\w+)', enum[1]))
+            self.assertTrue(cases, f'No SessionProvider cases found in {path.name}')
+            return cases
+
+        self.assertEqual(provider_cases(CORE / 'SessionPrimitives.swift'), provider_cases(STUBS))
+
     def test_stale_fixture_list_is_reported(self):
         module, others = runner_sources(source(RUNNER))
         for dropped, type_name in [('NousUsageWindow.swift', 'NousUsageWindowObservation'),
