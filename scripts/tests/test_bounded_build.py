@@ -1,4 +1,5 @@
 """Real sandbox Git/build subprocess tests; never builds/installs a product."""
+import ast
 import contextlib
 import importlib.util
 import io
@@ -19,6 +20,23 @@ m = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(m)
 
 
+SPOTLIGHT_EXCLUDED_SUFFIX = '.noindex'
+
+
+def fixture_folder():
+    """A private temporary folder that macOS Spotlight never indexes.
+
+    The real-lsof cases close their own handle and then expect lsof to find
+    no holder. On macOS, Spotlight (`mdworker_`) opens fresh files in the
+    temporary folder to index them, so an artifact built in a plain temp
+    folder can be held by mdworker at that instant and `Manager.idle`
+    correctly refuses it. Spotlight skips every folder whose name ends in
+    `.noindex` and everything below it, so no outside indexer opens these
+    files. bounded_build's refusal itself stays unchanged.
+    """
+    return tempfile.TemporaryDirectory(prefix='bounded-build-', suffix=SPOTLIGHT_EXCLUDED_SUFFIX)
+
+
 _LSOF_WARNING = []
 
 
@@ -35,7 +53,7 @@ def real_lsof_warning():
     if not _LSOF_WARNING:
         warning = None
         if shutil.which('lsof'):
-            with tempfile.TemporaryDirectory() as folder:
+            with fixture_folder() as folder:
                 quiet = Path(folder) / 'closed'
                 quiet.write_text('')  # closed again: no process has it open
                 found = subprocess.run(['lsof', '-nP', '--', str(quiet)], capture_output=True, text=True)
@@ -55,7 +73,7 @@ class BoundedBuildTests(unittest.TestCase):
                           "covers that refusal), so a real-lsof retirement cannot succeed here")
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = fixture_folder()
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name).resolve()
         self.repo = self.base / 'repo'
@@ -816,6 +834,50 @@ class BoundedBuildTests(unittest.TestCase):
             env = self.manager.environment()
             self.assertNotIn('GH_TOKEN', env); self.assertNotIn('GITHUB_TOKEN', env)
             self.assertNotIn('UNDECLARED_BUILD_FLAG', env)
+
+
+def spotlight_excluded(path):
+    """True when Spotlight skips `path`: it or a folder above it ends in `.noindex`."""
+    path = Path(path)
+    return any(folder.name.endswith(SPOTLIGHT_EXCLUDED_SUFFIX) for folder in (path, *path.parents))
+
+
+class FixtureIsolationTests(unittest.TestCase):
+    """The real-lsof cases need files no outside process (e.g. Spotlight) may open."""
+
+    def test_every_fixture_file_lives_where_spotlight_does_not_index(self):
+        case = BoundedBuildTests('test_credentials_not_in_child_environment')
+        case.setUp()
+        self.addCleanup(case.doCleanups)
+        self.assertTrue(spotlight_excluded(case.base), case.base)
+        with case.locked() as b:
+            built = b.build()
+            self.assertTrue(spotlight_excluded(built['path']), built['path'])
+            self.assertTrue(spotlight_excluded(b.store), b.store)
+            with case.retirement_inspection():
+                promoted = b.promote(built['fingerprint'])
+            self.assertTrue(spotlight_excluded(promoted['path']), promoted['path'])
+
+    def test_temporary_folders_come_only_from_the_spotlight_excluded_helper(self):
+        """A new plain temp folder here would race with Spotlight again on macOS."""
+        tree = ast.parse(Path(__file__).read_text())
+        makers = {'TemporaryDirectory', 'mkdtemp', 'NamedTemporaryFile', 'TemporaryFile',
+                  'SpooledTemporaryFile', 'mkstemp', 'gettempdir'}
+        allowed = {node for function in ast.walk(tree)
+                   if isinstance(function, ast.FunctionDef) and function.name == 'fixture_folder'
+                   for node in ast.walk(function)}
+        stray = [node.lineno for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                 and node.func.attr in makers and node not in allowed]
+        self.assertEqual(stray, [], 'create temporary folders with fixture_folder()')
+        with fixture_folder() as folder:
+            self.assertTrue(Path(folder).name.endswith(SPOTLIGHT_EXCLUDED_SUFFIX), folder)
+
+    def test_spotlight_excluded_checks_every_ancestor(self):
+        self.assertTrue(spotlight_excluded('/tmp/bounded-build-x.noindex/repo/out/artifact'))
+        self.assertTrue(spotlight_excluded('/tmp/bounded-build-x.noindex'))
+        self.assertFalse(spotlight_excluded('/tmp/bounded-build-x/repo/out/artifact'))
+        self.assertFalse(spotlight_excluded('/tmp/noindex/artifact.noindexed'))
 
 
 class HeadroomTests(unittest.TestCase):
