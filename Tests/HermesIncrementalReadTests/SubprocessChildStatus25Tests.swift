@@ -34,8 +34,6 @@ final class SubprocessChildStatus25Tests: XCTestCase {
         let build = Self.shell("bshell25", startedMinutesAgo: 2)
         let carried = ScannerDecisionRules.foldedClaudeChildBackgroundTasks(kind: .subprocess, childTasks: [build])
         XCTAssertEqual(carried, [build], "a subprocess child's open background task stays visible on its root")
-        XCTAssertEqual(ScannerDecisionRules.foldedClaudeChildBackgroundTasks(kind: .sameFolder, childTasks: [build]),
-                       [], "a same-folder child carries none (unchanged)")
 
         // The idle root with no agent of its own, as the Mac row and the
         // export read it once the child's task is on it.
@@ -75,6 +73,23 @@ final class SubprocessChildStatus25Tests: XCTestCase {
                        "control: the idle parent's activity would drop it")
     }
 
+    func testSameFolderChildCarriesKeptShellAndMonitorWithoutStartingATurn() {
+        let build = Self.shell("bshell42", startedMinutesAgo: 15)
+        let monitor = BackgroundTaskInfo(id: "m42", kind: "monitor", label: "watch", description: nil,
+                                         startedAt: Self.now, processState: .running)
+        let kept = [build, monitor].filter {
+            BackgroundProcessRules.shouldKeep($0, sessionWorking: true, now: Self.now)
+        }
+        let child = ScannerDecisionRules.foldedClaudeChildActivity(
+            kind: .sameFolder, currentTaskIsActive: true, hasPendingToolCall: false,
+            jsonlFileAge: 8, activeAgentCount: 0)
+        XCTAssertFalse(child.isWorking, "the quiet cutoff still applies to the process row")
+        let carried = ScannerDecisionRules.foldedClaudeChildBackgroundTasks(kind: .sameFolder, childTasks: kept)
+        XCTAssertEqual(carried, [build, monitor])
+        XCTAssertEqual(OperationalRules.badge(isAlive: true, currentTaskIsActive: false, activeChildAgentCount: 0,
+                                              openBackgroundTaskCount: carried.count), .availableWorkersWorking)
+    }
+
     // MARK: Turn history
 
     /// Review 2 of #21, finding 2: the parent finished a newer turn (5 s)
@@ -92,12 +107,12 @@ final class SubprocessChildStatus25Tests: XCTestCase {
         XCTAssertEqual(folded.foldedTurnCount, 1, "the child's turn still counts where its usage counts")
         XCTAssertEqual(folded.turnCount, 3)
 
-        // Control: main's merge appended the child's turns after the
-        // parent's, so Last read the older child turn.
-        XCTAssertEqual((parent.history + childTurns).last?.durationSeconds, 2)
+        let sameFolder = ScannerDecisionRules.foldedClaudeChildTurns(
+            kind: .sameFolder, root: parent, childHistory: childTurns, childFoldedTurnCount: 0)
+        XCTAssertEqual(sameFolder, folded, "both kinds keep the newer parent turn last and count the child once")
     }
 
-    func testSeveralChildrenAreCountedAndASameFolderChildIsUnchanged() {
+    func testSeveralChildrenAreCountedAcrossBothKindsOfGrouping() {
         var root = ScannerDecisionRules.FoldedClaudeTurns(history: [Self.turn(0, lasting: 4)], foldedTurnCount: 0)
         for n in 1...3 {
             root = ScannerDecisionRules.foldedClaudeChildTurns(
@@ -113,9 +128,10 @@ final class SubprocessChildStatus25Tests: XCTestCase {
         XCTAssertEqual(negative.foldedTurnCount, root.foldedTurnCount, "a count never goes down")
 
         let sameFolder = ScannerDecisionRules.foldedClaudeChildTurns(
-            kind: .sameFolder, root: .init(history: [Self.turn(0, lasting: 4)], foldedTurnCount: 0),
-            childHistory: [Self.turn(10, lasting: 1)], childFoldedTurnCount: 0)
-        XCTAssertEqual(sameFolder.history.map(\.durationSeconds), [4, 1], "a same-folder child's turns join (unchanged)")
-        XCTAssertEqual(sameFolder.foldedTurnCount, 0)
+            kind: .sameFolder, root: root,
+            childHistory: [Self.turn(10, lasting: 1)], childFoldedTurnCount: 2)
+        XCTAssertEqual(sameFolder.history, root.history)
+        XCTAssertEqual(sameFolder.foldedTurnCount, 9)
+        XCTAssertEqual(sameFolder.turnCount, 10)
     }
 }
