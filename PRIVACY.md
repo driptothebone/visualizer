@@ -36,6 +36,14 @@ private session data as the original database. It stays on this Mac, is removed
 after the read, and is never an archive or network payload. Source changes or
 appearing journals discard the result; the original database is not modified.
 
+For Antigravity usage, visualizer reads generation and step metadata from
+UUID-named conversation databases in the standalone CLI and T3 Code profiles.
+It checks conversation identity and extracts call times, model names, token
+counts and response identifiers for deduplication. The usage reader leaves
+step payloads, sign-in settings, credentials and prompt history alone.
+Shared usage includes the origin, model, time, counts and any list-price
+equivalent. Session and event identifiers are pseudonymized on the wire.
+
 For T3 Code V2 session labels, visualizer reads only matching metadata and thread
 titles from the same user's local T3 database. It does not read T3 messages or
 prompts or write to the database or its sidecars. If T3 has cleanly closed its

@@ -5,7 +5,8 @@ import Foundation
 public enum UsageLedgerMeasurementSources {
     public static let supported = (CLILedgerMeasurementSource.all + HermesLedgerMeasurementSource.all
         + OpenCodeLedgerMeasurementSource.all + MachineHistoryMeasurementSource.all
-        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)).sorted()
+        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)
+        + AntigravityRoots.measurementSources).sorted()
 }
 
 extension UsageLedgerStore {
@@ -71,7 +72,11 @@ public enum UsageLedgerGrouping: String, CaseIterable, Sendable {
         case .model: return UsagePricingResolution.modelSQL
         case .billingClass: return "f.billing_class"
         case .quality: return "f.quality"
-        case .hour: return "CASE WHEN f.measurement_source = '\(OpenCodeLedgerMeasurementSource.messageUsage)' THEN vis_accounting_hour(f.source_at_ms) END"
+        case .hour:
+            // Shared by live queries and the closed-day rollup. Only the
+            // fixed call sources carry an instant that identifies the hour.
+            let calls = UsageHistoryHours.factSources.map { "'\($0)'" }.joined(separator: ",")
+            return "CASE WHEN f.measurement_source IN (\(calls)) THEN vis_accounting_hour(f.source_at_ms) END"
         }
     }
 }

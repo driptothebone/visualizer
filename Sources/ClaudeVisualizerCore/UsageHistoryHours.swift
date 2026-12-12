@@ -13,12 +13,14 @@ import Foundation
 ///   recorded by hour in the separate `usage_hour` table
 ///   (`UsageLedgerHourly`), from the moment a ledger first opened with it —
 ///   "only starting now": earlier usage keeps no hour.
-/// - Legacy imports and another Mac's history are day or week totals.
+/// - Antigravity conversations also record individual calls, including
+///   those received from a peer. An undated call has no ledger day or hour.
+/// - Legacy imports are day or week totals.
 /// Usage with no hour stays in the day's total and is named "not by the
 /// hour", never drawn as an empty hour.
 public enum UsageHistoryHours {
     /// The sources whose facts are one call each, stamped with that call's time.
-    public static let factSources: [String] = [OpenCodeLedgerMeasurementSource.messageUsage]
+    public static let factSources = [OpenCodeLedgerMeasurementSource.messageUsage] + AntigravityRoots.measurementSources
     /// Every source that can be placed in an hour: one-call facts, plus the
     /// lanes recorded in the hourly table.
     public static let measurementSources: [String] = factSources + UsageLedgerHourly.measurementSources

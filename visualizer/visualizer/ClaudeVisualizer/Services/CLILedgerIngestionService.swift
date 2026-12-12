@@ -24,6 +24,7 @@ import ClaudeVisualizerCore
 actor CLILedgerIngestionService {
     private var loop: Task<Void, Never>?
     private var importer: CLILedgerImporter?
+    private let antigravityImporter = AntigravityLedgerIngestion()
     private var registered = false
     private var legacyWeeksImported = false
     private var machineImportsDone = false
@@ -132,6 +133,14 @@ actor CLILedgerIngestionService {
                     legacyWeeksImported = true
                 }
                 let outcome = importer.runRound(store: store, nowMs: nowMs) { Task.isCancelled }
+                // Read this Mac's Antigravity conversations before comparing
+                // incoming calls from other machines against the local ledger.
+                if !Task.isCancelled,
+                   let antigravity = try? antigravityImporter.run(
+                       home: registry.homeURL, store: store, installationID: local, isCancelled: { Task.isCancelled }
+                   ) {
+                    committed = committed || antigravity.committed
+                }
                 if !machineImportsDone {
                     // Once per launch, after this lane's first round. A folder
                     // that fails is retried on the next launch, not every round.

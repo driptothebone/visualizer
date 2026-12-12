@@ -22,7 +22,7 @@ import SQLite3
 /// Mac's data"):
 ///
 /// * **Day facts from the folder's own usage ledger** (`usage-ledger.db`) for
-///   the transcript/message/Hermes lanes. The Claude Code transcript lane has
+///   the transcript, message, Hermes and Antigravity lanes. The Claude Code transcript lane has
 ///   counted each response once (`message.id`) since it was built, so those
 ///   facts need no correction. Only the ledger's PINNED local installation is
 ///   read (an older ledger without one may hold host-name duplicates and is
@@ -104,9 +104,9 @@ public enum UsageLedgerMachineImport {
 
     /// The measurement sources whose DAY facts are copied from the other
     /// ledger.
-    public static let copiedDaySources: Set<String> = Set(
-        CLILedgerMeasurementSource.all + OpenCodeLedgerMeasurementSource.all + HermesLedgerMeasurementSource.all
-    )
+    private static let sessionSources = CLILedgerMeasurementSource.all + OpenCodeLedgerMeasurementSource.all
+        + HermesLedgerMeasurementSource.all
+    public static let copiedDaySources = Set(sessionSources + AntigravityRoots.measurementSources)
 
     static func receiptIdentity(installationID: String) -> String {
         "\(receiptSourceKind):\(installationID)"
@@ -214,7 +214,7 @@ public enum UsageLedgerMachineImport {
 
         // Sessions this Mac's own ledger already holds (per source): a fact of
         // one of them is this Mac's usage echoed back, never the other Mac's.
-        let localSessions = try store.localChildSessions(measurementSources: Array(copiedDaySources))
+        let localSessions = try store.localChildSessions(measurementSources: sessionSources)
         let knownSnapshots = try store.pricingSnapshotIDs()
 
         // Week facts re-derived from the archives, per lane, in the source
@@ -268,10 +268,17 @@ public enum UsageLedgerMachineImport {
 
         // Day facts (and archive-less legacy weeks) copied from the ledger.
         if let ledger {
-            facts += copiedLedgerFacts(
+            let localCalls = try localAntigravityEvents(store, incoming: ledger.facts, wire: false)
+            let copied = copiedLedgerFacts(
                 ledger.facts, installationID: installationID, archivedWeeks: archivedWeeks,
-                localSessions: localSessions, knownSnapshots: knownSnapshots, summary: &summary
+                localSessions: localSessions, localCalls: localCalls, knownSnapshots: knownSnapshots, summary: &summary
             )
+            facts += copied
+            // A previously imported call can now be present locally.
+            // Include this selection in the folder receipt.
+            if ledger.facts.contains(where: { $0.harness == .antigravity }) {
+                digestParts += copied.filter { $0.harness == .antigravity }.map(\.sourceEventID).sorted()
+            }
             summary.notes += ledger.notes
         }
 
@@ -308,6 +315,31 @@ public enum UsageLedgerMachineImport {
         return copy
     }
 
+    /// Antigravity's event digest already binds conversation UUID and
+    /// response key. A session match alone would drop different responses,
+    /// and matching the origin would miss the same call in a second root.
+    /// Compare only against our own events, in the sender's identity form.
+    private static func localAntigravityEvents(_ store: UsageLedgerStore, incoming: [UsageLedgerFact],
+                                               wire: Bool) throws -> Set<String> {
+        guard incoming.contains(where: { $0.harness == .antigravity }),
+              let local = try store.metadataValue(forKey: UsageLedgerStore.localInstallationKey) else { return [] }
+        return try store.withStatement("""
+            SELECT source_event_id FROM usage_fact WHERE installation_id=? AND harness='antigravity'
+              AND measurement_source IN (?,?) AND period_grain='day' AND source_event_id GLOB 'agy-*'
+            """) { statement in
+            try store.bind(statement, 1, local)
+            try store.bind(statement, 2, AntigravityRoots.t3MeasurementSource)
+            try store.bind(statement, 3, AntigravityRoots.cliMeasurementSource)
+            var ids = Set<String>()
+            while try store.stepRow(statement) {
+                if let id = store.columnText(statement, 0) {
+                    ids.insert(wire ? PeerUsageExchange.pseudonym("event", id) : id)
+                }
+            }
+            return ids
+        }
+    }
+
     /// The other ledger's facts this Mac takes, rekeyed — the rules shared by a
     /// dropped folder and the live link: never a fact that ledger imported
     /// itself, day facts only from the copied sources and never of a session
@@ -319,6 +351,7 @@ public enum UsageLedgerMachineImport {
         installationID: String,
         archivedWeeks: Set<String>,
         localSessions: [String: Set<String>],
+        localCalls: Set<String>,
         knownSnapshots: Set<String>,
         summary: inout Summary
     ) -> [UsageLedgerFact] {
@@ -334,6 +367,10 @@ public enum UsageLedgerMachineImport {
             case .day:
                 guard copiedDaySources.contains(fact.measurementSource) else {
                     summary.skippedFacts["source_not_imported", default: 0] += 1
+                    continue
+                }
+                if fact.harness == .antigravity, localCalls.contains(fact.sourceEventID) {
+                    summary.skippedFacts["call_known_to_this_mac", default: 0] += 1
                     continue
                 }
                 if let session = fact.childSessionID,
@@ -391,7 +428,7 @@ public enum UsageLedgerMachineImport {
         let installation = known.map { $0.0 }.first { PeerUsageExchange.pseudonym("installation", $0) == document.installationID } ?? document.installationID
         let machine = try store.installationMachineID(installation) ?? document.machineID
         var summary = Summary()
-        let localSessions = try store.localChildSessions(measurementSources: Array(copiedDaySources))
+        let localSessions = try store.localChildSessions(measurementSources: sessionSources)
             .mapValues { Set($0.flatMap { [$0, PeerUsageExchange.pseudonym("session", $0)] }) }
         var facts = copiedLedgerFacts(
             document.facts.map { source in
@@ -404,7 +441,8 @@ public enum UsageLedgerMachineImport {
                     ?? (source.projectID == nil ? nil : "Other Mac project")
                 return fact
             }, installationID: installation, archivedWeeks: [],
-            localSessions: localSessions, knownSnapshots: try store.pricingSnapshotIDs(), summary: &summary
+            localSessions: localSessions, localCalls: try localAntigravityEvents(store, incoming: document.facts, wire: true),
+            knownSnapshots: try store.pricingSnapshotIDs(), summary: &summary
         )
         if document.skippedFacts > 0 {
             summary.skippedFacts["unreadable_on_the_wire", default: 0] += document.skippedFacts

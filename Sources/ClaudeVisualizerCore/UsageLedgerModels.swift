@@ -15,6 +15,7 @@ public enum UsageHarness: String, CaseIterable, Sendable {
     case opencode
     case codexCLI
     case claudeCode
+    case antigravity
     case unknown
 }
 
