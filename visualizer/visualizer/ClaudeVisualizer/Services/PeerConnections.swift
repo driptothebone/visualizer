@@ -216,18 +216,18 @@ final class PeerConnections {
         primary.enabled || additional.contains { $0.client.enabled }
     }
 
-    /// The additional machines' live rows for one tool, each marked with the
-    /// machine it came from. The first machine's rows stay unmarked.
-    func additionalSessions(provider: SessionProvider) -> [PeerSession] {
-        additional.flatMap { connection in
-            PeerConnectionList.tagged(PeerRules.sessions(connection.client.visibleSessions, provider: provider),
+    /// Cap this tool independently on each machine. Only additional
+    /// machines need a tag, even when two machines send the same row id.
+    func liveSessions(provider: SessionProvider) -> [PeerSession] {
+        primary.liveSessions(provider: provider) + additional.flatMap { connection in
+            PeerConnectionList.tagged(connection.client.liveSessions(provider: provider),
                                       connectionID: connection.id)
         }
     }
 
     /// #11: the additional machines' listed rows for one tool (live rows plus
     /// rows their tool reported ended, `PeerStateClient.listedSessions`),
-    /// marked like `additionalSessions(provider:)`.
+    /// marked like `liveSessions(provider:)`.
     func additionalListedSessions(provider: SessionProvider) -> [PeerSession] {
         additional.flatMap { connection in
             PeerConnectionList.tagged(PeerRules.sessions(connection.client.listedSessions, provider: provider),

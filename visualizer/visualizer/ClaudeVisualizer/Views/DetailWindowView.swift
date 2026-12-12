@@ -2468,19 +2468,19 @@ struct DetailWindowView: View {
     // Each tool's remote rows: the first machine's (unmarked), then each other
     // machine's (#94), marked so every row keeps its own machine tag.
     private var peerClaudeSessions: [PeerSession] {
-        PeerRules.sessions(peer.visibleSessions, provider: .claude) + peers.additionalSessions(provider: .claude)
+        peers.liveSessions(provider: .claude)
     }
 
     private var peerCodexSessions: [PeerSession] {
-        PeerRules.sessions(peer.visibleSessions, provider: .codex) + peers.additionalSessions(provider: .codex)
+        peers.liveSessions(provider: .codex)
     }
 
     private var peerHermesSessions: [PeerSession] {
-        PeerRules.sessions(peer.visibleSessions, provider: .hermes) + peers.additionalSessions(provider: .hermes)
+        peers.liveSessions(provider: .hermes)
     }
 
     private var peerOpenCodeSessions: [PeerSession] {
-        PeerRules.sessions(peer.visibleSessions, provider: .opencode) + peers.additionalSessions(provider: .opencode)
+        peers.liveSessions(provider: .opencode)
     }
 
     /// #11: the LISTED rows (`PeerRules.listedSessions`): the live ones plus
