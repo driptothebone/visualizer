@@ -175,14 +175,19 @@ public enum PeerRules {
     /// dropped for the same reason (see `reportsObservedState`). Duplicate ids are
     /// collapsed because SwiftUI's `ForEach` requires uniqueness and the payload is
     /// remote. The list is capped so a peer sending an absurd number of rows cannot
-    /// stall the UI.
+    /// stall the UI. A tool section gets its own cap (#47). Overview, the
+    /// global summary and Blob World keep one combined list per machine.
     public static func visibleSessions(
         _ sessions: [PeerSession],
+        provider: SessionProvider? = nil,
         cap: Int = DomainTiming.Peer.displayCap
     ) -> [PeerSession] {
         var seen = Set<String>()
         let unique = sessions.filter { seen.insert($0.id).inserted }
-        return ExternalStateRules.liveRows(unique, status: { $0.status })
+        // Keep the first occurrence of an id across the whole snapshot, then
+        // select the tool before sorting and limiting its live rows.
+        let rows = provider.map { Self.sessions(unique, provider: $0) } ?? unique
+        return ExternalStateRules.liveRows(rows, status: { $0.status })
             .filter(reportsObservedState)
             .sorted { lhs, rhs in
                 let l = lhs.timestamps?.lastActiveAt ?? lhs.timestamps?.startedAt ?? .distantPast

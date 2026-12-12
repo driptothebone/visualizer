@@ -27,6 +27,10 @@ Routine usage status and the port sit in collapsed **Connection details**. **Sha
 
 ## Read remote session details
 
+Each tool section on the desktop dashboard selects up to 24 of that tool’s most recently active sessions from each remote machine. For example, even if a machine has 24 newer Claude sessions, its older Codex sessions still appear under Codex. Antigravity also shows **Ended** threads if there’s room after the live sessions.
+
+Overview, the overall ready and working counts, and Blob World use the 24 most recently active live sessions across all tools on each remote machine. On a busy machine, the tool sections can therefore show more sessions in total than the overall counts suggest.
+
 In the desktop dashboard, expand a machine-tagged session, then open **Agents** or **Tools** as needed. These independent sections start closed; opening the parent does not unfold both lists. Child rows show the model, tokens and tool-call counts only when the source Mac supplied them. Older payloads and detail not recorded by the tool stay absent, not invented as zero. Tools lists the available per-tool counts.
 
 The Agents heading counts active agents and agents **shown**, not a lifetime total. The source Mac can limit inactive agent history; a retained inactive row is not proof that a process has terminated. This display does not increase the retention bound or share additional session names.

@@ -196,7 +196,7 @@ final class MultiPeerConnectionTests: XCTestCase {
         primary.fetchNow()
         try await waitUntil { primary.freshness == .live && linuxPeer.client.freshness == .live }
 
-        let rows = PeerRules.sessions(primary.visibleSessions, provider: .claude) + peers.additionalSessions(provider: .claude)
+        let rows = peers.liveSessions(provider: .claude)
         XCTAssertEqual(rows.count, 2)
         let groups = PeerConnectionList.groups(rows)
         XCTAssertEqual(groups.map(\.id), [PeerConnectionList.primaryID, linuxPeer.id])
@@ -233,6 +233,47 @@ final class MultiPeerConnectionTests: XCTestCase {
         XCTAssertTrue(requests.filter { $0.host == laptopAddress }.allSatisfy { $0.token == nil })
     }
 
+    @MainActor
+    func testEachToolGetsItsOwnCapOnEveryMachine() async throws {
+        let cap = DomainTiming.Peer.displayCap
+        let formatter = ISO8601DateFormatter()
+        let now = formatter.string(from: Date())
+        let earlier = formatter.string(from: Date().addingTimeInterval(-60))
+        var rows: [[String: Any]] = []
+        for n in 0...cap {
+            rows.append(["id": "recent-\(n)", "provider": "claude", "status": "working",
+                         "timestamps": ["lastActiveAt": now]])
+            rows.append(["id": "older-\(n)", "provider": "codex", "status": "working",
+                         "timestamps": ["lastActiveAt": earlier]])
+        }
+        rows.append(["id": "ended", "provider": "hermes", "status": "dead", "lifecycle": "ended"])
+        rows.append(["id": "stopped", "provider": "antigravity", "status": "dead", "lifecycle": "ended"])
+        let export: [String: Any] = ["schemaVersion": 1, "generatedAt": now, "sessions": rows]
+        let wire = try NetworkStateProjection.encode(JSONSerialization.data(withJSONObject: export), platform: "linux")
+        MultiPeerFixtureProtocol.documents = [laptopAddress: wire, gxAddress: wire]
+        let (_, primary, peers) = makePeers("multi-peer-section-caps")
+        let added = try XCTUnwrap(peers.addMachine())
+        added.client.setAddress(gxAddress)
+        primary.fetchNow()
+        try await waitUntil { primary.freshness == .live && added.client.freshness == .live }
+
+        for tool in ["claude", "codex"] {
+            let provider = try XCTUnwrap(SessionProvider(rawValue: tool))
+            let groups = PeerConnectionList.groups(peers.liveSessions(provider: provider))
+            XCTAssertEqual(groups.map(\.id), [PeerConnectionList.primaryID, added.id])
+            XCTAssertEqual(groups.map { $0.sessions.count }, [cap, cap])
+            XCTAssertTrue(groups.flatMap(\.sessions).allSatisfy { $0.provider == tool })
+        }
+        let hermes = try XCTUnwrap(SessionProvider(rawValue: "hermes"))
+        XCTAssertTrue(peers.liveSessions(provider: hermes).isEmpty)
+        let ended = PeerRules.sessions(primary.listedSessions, provider: .antigravity)
+            + peers.additionalListedSessions(provider: .antigravity)
+        XCTAssertEqual(ended.map(\.lifecycle), [.ended, .ended])
+        let global = primary.visibleSessions + peers.additionalVisibleSessions
+        XCTAssertEqual(global.count, 2 * cap)
+        XCTAssertTrue(global.allSatisfy { $0.provider == "claude" && !$0.isDead })
+    }
+
     // MARK: - One machine down
 
     @MainActor
@@ -247,7 +288,7 @@ final class MultiPeerConnectionTests: XCTestCase {
 
         XCTAssertEqual(primary.freshness, .unreachable)
         XCTAssertTrue(primary.visibleSessions.isEmpty)
-        XCTAssertEqual(peers.additionalSessions(provider: .claude).count, 1, "the Linux machine's row is still shown")
+        XCTAssertEqual(peers.liveSessions(provider: .claude).count, 1, "the Linux machine's row is still shown")
         XCTAssertEqual(peers.additionalVisibleSessions.map { peers.displayLabel(for: $0) }, ["linux-fixture"])
         XCTAssertEqual(primary.dashboardSnapshot.status, "unreachable")
         XCTAssertEqual(linuxPeer.client.dashboardSnapshot.status, "live")
@@ -330,7 +371,7 @@ final class MultiPeerConnectionTests: XCTestCase {
 
         // Every answering machine under its own name, with its own rows.
         let tool = try XCTUnwrap(SessionProvider(rawValue: "claude"))
-        let rows = PeerRules.sessions(primary.visibleSessions, provider: tool) + peers.additionalSessions(provider: tool)
+        let rows = peers.liveSessions(provider: tool)
         XCTAssertEqual(rows.count, 5, "the first machine's row and one from each answering added machine")
         let groups = PeerConnectionList.groups(rows)
         XCTAssertEqual(groups.map(\.id), [PeerConnectionList.primaryID] + answering.map(\.id))

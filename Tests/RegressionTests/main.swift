@@ -7919,15 +7919,18 @@ private func testSettingsSurfaceSourceInvariants() {
         detail.contains("compactRateLimitLine(label: \"Fable 5\", window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly)"),
         "compact mode must render the authoritative Fable 5 quota window"
     )
-    expect(detail.contains("PeerRules.sessions(peer.visibleSessions, provider: .hermes)"),
-           "remote Hermes sessions must have their own peer lane")
+    for tool in ["claude", "codex", "hermes", "opencode"] {
+        expect(detail.contains("peers.liveSessions(provider: .\(tool))"),
+               "the \(tool) section must get live peer rows capped independently per machine")
+    }
     expect(peerRows.components(separatedBy: "PeerRules.operationalAvailability(session)").count - 1 >= 2,
            "both detailed and compact peer rows must use fail-closed operational availability")
     expect(!peerRows.contains("default: return session.isDead ? \"Dead\" : \"Available\""),
            "unrecognized peer states must not be labeled Available")
     expect(!peerRows.contains("default: return session.isDead ? deadTint : ClaudeSession.OperationalBadge.available.tint"),
            "unrecognized peer states must not receive the green available tint")
-    expect(detail.contains("SessionAvailabilityRules.globalSummary"),
+    expect(detail.contains("SessionAvailabilityRules.globalSummary")
+            && detail.contains("let remote = peer.visibleSessions + peers.additionalVisibleSessions"),
            "the dashboard global summary must format only observed availability")
     expect(!popover.contains("SessionAvailabilityRules.globalSummary"),
            "the weekly-first popover must not show a Hermes-inclusive global session summary")
@@ -12816,7 +12819,7 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
            "the local compact row and the peer row share that one constant")
 
     // 2. Detail window: the peer roster, the section gate, the peer weekly line.
-    expect(detail.contains("PeerRules.sessions(peer.visibleSessions, provider: .opencode)"),
+    expect(detail.contains("peers.liveSessions(provider: .opencode)"),
            "the detail window accepts the peer's declared OpenCode rows")
     expect(detail.contains("!scanner.opencodeSessions.isEmpty || !peerOpenCodeSessions.isEmpty"),
            "the OpenCode section is presence-gated on LOCAL OR PEER rows")

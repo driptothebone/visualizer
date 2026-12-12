@@ -284,16 +284,20 @@ final class PeerStateClient: NSObject {
         state != nil && lastSeenGeneratedAt == nil
     }
 
-    /// Root rows to render, or [] when the peer is not live. A frozen snapshot
-    /// must never be shown as though it were current.
+    /// Combined live rows for Overview and the global summary.
     var visibleSessions: [PeerSession] {
         guard freshness == .live, let state else { return [] }
         return PeerRules.visibleSessions(state.sessions)
     }
 
-    /// #11: the rows a provider section lists: `visibleSessions` plus rows
-    /// their own tool reported ended (`PeerRules.listedSessions`). Counts and
-    /// every other consumer keep reading `visibleSessions`.
+    /// A live-only section starts from the full, fresh snapshot so another
+    /// tool cannot use up its display cap.
+    func liveSessions(provider: SessionProvider) -> [PeerSession] {
+        guard freshness == .live, let state else { return [] }
+        return PeerRules.visibleSessions(state.sessions, provider: provider)
+    }
+
+    /// Antigravity also lists threads T3 reported ended (#11).
     var listedSessions: [PeerSession] {
         guard freshness == .live, let state else { return [] }
         return PeerRules.listedSessions(state.sessions)
