@@ -1630,9 +1630,9 @@ class SessionScanner {
 
         // Meter the process trees behind open background shells/monitors
         // (no-op unless a session has one). Display-only: Blob World robots.
-        // #25: done for every session BEFORE grouping, so a subprocess
-        // child's tasks are metered under its own pid and kept or dropped
-        // against its own activity, exactly as they would be as a root.
+        // Meter and filter before grouping. Each headless child keeps its
+        // own pid and resolved activity here, before the same-folder quiet
+        // cutoff applies to its process row (#25, #42).
         activeSessions = backgroundTaskMeter.annotate(activeSessions)
         let taskNow = Date()
         for index in activeSessions.indices {
@@ -1657,7 +1657,7 @@ class SessionScanner {
         let subprocessChildren = activeSessions.filter { subprocessOwners[$0.id] != nil }
 
         // Group same-cwd sessions: oldest = parent, newer = child subagents
-        activeSessions = groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
+        activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
         activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)
 
         // Same-CWD grouping folds real headless children into their root,
@@ -1986,7 +1986,7 @@ class SessionScanner {
 
     /// Sessions sharing the same cwd: oldest = parent, newer = child subagent processes.
     /// Children are converted to SubagentInfo and merged into parent.
-    private func groupSameCwdSessions(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+    static func groupSameCwdSessions(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         var byCwd: [String: [ClaudeSession]] = [:]
         for s in sessions { byCwd[s.cwd, default: []].append(s) }
 
@@ -2020,7 +2020,7 @@ class SessionScanner {
 
     /// A headless child session as its root's `process` agent: a same-cwd
     /// session (`groupSameCwdSessions`) or a subprocess child (#15).
-    private func headlessChildAgent(
+    private static func headlessChildAgent(
         from child: ClaudeSession,
         kind: ScannerDecisionRules.FoldedClaudeChild,
         displayName: String
@@ -2112,8 +2112,8 @@ class SessionScanner {
                 after: existing
             )
             for child in group.sorted(by: { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }) {
-                mergeSessionMetrics(from: child, kind: .subprocess, into: &result[index])
-                result[index].subagents.append(headlessChildAgent(
+                Self.mergeSessionMetrics(from: child, kind: .subprocess, into: &result[index])
+                result[index].subagents.append(Self.headlessChildAgent(
                     from: child, kind: .subprocess, displayName: names[child.id] ?? "Headless agent"))
             }
         }
@@ -2259,13 +2259,10 @@ class SessionScanner {
         agent.subagentType == "process" && agent.displayName.hasPrefix("SDK agent ")
     }
 
-    /// A headless child's share of its root: its usage counts in the root's
-    /// totals. #25: a subprocess child is a full session listed under the
-    /// root, so its turns stay out of the root's turn history (only counted)
-    /// and its open background tasks, already kept against its own activity,
-    /// stay on the root's background-work badge. One Core rule each with the
-    /// Linux collector.
-    private func mergeSessionMetrics(
+    /// Both kinds of headless child contribute usage and a turn count,
+    /// while the root keeps its own history. Already-filtered background
+    /// tasks contribute only to its background-work badge (#25, #42).
+    private static func mergeSessionMetrics(
         from child: ClaudeSession,
         kind: ScannerDecisionRules.FoldedClaudeChild,
         into parent: inout ClaudeSession

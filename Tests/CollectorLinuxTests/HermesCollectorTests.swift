@@ -426,6 +426,44 @@ final class HermesCollectorTests: XCTestCase {
         XCTAssertEqual(blind.liveBackgroundProcesses([], processes: table).map(\.id), [])
     }
 
+    /// #42 review 1: a conversation busy only with a background command reads
+    /// `agentsWorking` for its badge. This machine sends the shell count so
+    /// the Mac can tell that from agent work, and the Mac counts no task.
+    func testABackgroundCommandSendsItsCountAndIsNoActiveTaskOnTheMac() throws {
+        try routedChat(lockStartTime: gatewayTicks)
+        let gateway = CollectorProcess(pid: 4242, startedAt: gatewayStart, executablePath: "/usr/bin/python3.12")
+        let command = CollectorProcess(pid: 5151, startedAt: gatewayStart, executablePath: "/usr/bin/sleep")
+        let entries = "[{\"session_id\": \"proc_fixture1\", \"pid\": 5151, \"command\": \"sleep 600\", "
+            + "\"owner_task_id\": \"k-chat\", \"host_start_time\": \(gatewayTicks)}]"
+        try Data(entries.utf8).write(to: root.appendingPathComponent("processes.json"))
+        let collector = HermesCollector(root: root, machineID: "linux-fixture", bootReference: { self.bootReference })
+
+        func read(_ table: ProcessTable) throws -> (row: CollectorSession, peer: PeerSession) {
+            let state = CollectorState.collect(machineName: "linux-fixture", now: now,
+                                               collectors: [collector], processes: table)
+            let row = try XCTUnwrap(state.sessions.first)
+            let peer = try PeerState.decode(try NetworkStateProjection.encode(try state.encoded()))
+            return (row, try XCTUnwrap(peer.sessions.first))
+        }
+        let busy = try read(processes([gateway, command]))
+        XCTAssertEqual(busy.row.status, "available")
+        XCTAssertEqual(busy.row.operationalState, "agentsWorking", "the badge")
+        XCTAssertEqual(busy.row.shellCount, 1)
+        XCTAssertEqual(busy.row.monitorCount, 0)
+        XCTAssertEqual(busy.peer.operationalState, "agentsWorking")
+        XCTAssertEqual(busy.peer.shellCount, 1)
+        XCTAssertFalse(PeerRules.hasActiveWork(busy.peer), "background work alone is no Active Tasks entry")
+        XCTAssertNil(busy.peer.runTimerStart)
+
+        // The command ends: no count is sent and the row is free.
+        let done = try read(processes([gateway]))
+        XCTAssertEqual(done.row.operationalState, "free")
+        XCTAssertNil(done.row.shellCount)
+        XCTAssertNil(try json(done.row)["shellCount"])
+        XCTAssertNil(done.peer.shellCount)
+        XCTAssertFalse(PeerRules.hasActiveWork(done.peer))
+    }
+
     func testSystemBootReferenceReadsTheRunningMachine() throws {
         let reference = try XCTUnwrap(HermesCollector.systemBootReference())
         XCTAssertLessThan(reference.bootTime, Date())

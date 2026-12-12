@@ -102,9 +102,9 @@ struct DashboardOverviewActivity {
                 hasPeer = true
                 let availability = PeerRules.operationalAvailability(session)
                 let count = availability == .unavailable ? 0 : (session.children ?? []).filter(\.isWorking).count
-                let declaredAgents = session.operationalState?
-                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "agentsworking"
-                let working = availability != .unavailable && (availability == .working || count > 0 || declaredAgents)
+                // Background shells or monitors alone keep the badge but are
+                // no task, as on local rows (#42).
+                let working = PeerRules.hasActiveWork(session)
                 result.append(Entry(id: id, name: Self.name(session.name, id: session.id,
                     metadata: session.hermesConversation), machineLabel: machine.label,
                     hasActiveWork: working, availabilityLabel: session.liveSnapshot.availabilityLabel, activeAgents: count,

@@ -433,6 +433,8 @@ enum HermesRowMapping {
                 kind: .conversation, ordinal: row.displayOrdinal, title: row.title),
             children: children
         )
+        // As on the Mac, every open background process is a shell (#42).
+        .withBackgroundCounts(shells: backgroundCount, monitors: 0)
     }
 
     /// The conversation's delegated agents (the Mac's `childSubagents` +
