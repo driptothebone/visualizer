@@ -189,15 +189,17 @@ final class LinuxQuotaDeadlineTests: XCTestCase {
     func testCalendarResetLabelSleepsToTomorrowThenTodayAcrossDST() throws {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
-        let reset = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 30, hour: 12)))
-        let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 26, hour: 12)))
+        // New York springs forward on March 8, 2026, the day before the reset.
+        let reset = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 9, hour: 12)))
+        let before = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 3, day: 5, hour: 12)))
         let tomorrow = try XCTUnwrap(QuotaLabelClockPlan.nextCalendarLabelBoundary(reset: reset, after: before, calendar: calendar))
-        XCTAssertEqual(calendar.component(.day, from: tomorrow), 29)
+        XCTAssertEqual(calendar.component(.day, from: tomorrow), 8)
         XCTAssertEqual(calendar.component(.hour, from: tomorrow), 0)
         let today = try XCTUnwrap(QuotaLabelClockPlan.nextCalendarLabelBoundary(reset: reset, after: tomorrow, calendar: calendar))
+        XCTAssertEqual(today, calendar.startOfDay(for: reset))
         XCTAssertEqual(today.timeIntervalSince(tomorrow), 23 * 3_600, "local midnight, not a fixed 24h timer")
         let fixed = try XCTUnwrap(QuotaLabelClockPlan.nextCalendarLabelBoundary(reset: reset, after: today, calendar: calendar))
-        XCTAssertEqual(calendar.component(.day, from: fixed), 31)
+        XCTAssertEqual(calendar.component(.day, from: fixed), 10)
         XCTAssertNil(QuotaLabelClockPlan.nextCalendarLabelBoundary(reset: reset, after: fixed, calendar: calendar))
     }
 
