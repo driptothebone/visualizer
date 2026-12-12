@@ -42,7 +42,7 @@ This describes Visualizer **1.5.38**.
 | GLM and Kimi plan readers | disabled by default | Optional OpenCode credentials; GLM's endpoint is experimental. |
 | DeepSeek/OpenRouter balances and Nous Portal | optional connection | Nous usage-window allowances in native/web limits when supplied by Hermes; credits-only fallback otherwise. Optional safe peer fields; existing CLI remains balance-focused. See [Provider setup](API-KEYS.md), including existing Hermes credential reads. |
 | Desktop widget | not shipped | Target exists but is not shipped. |
-| Linux machine as the other machine | optional source build | The headless collector serves read-only sessions on port 8078 by default. It is built separately, not included in the macOS DMG, and has no graphical app or web dashboard. See [Other machines](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine). |
+| Linux machine as the other machine | optional source build | The headless collector serves read-only sessions on port 8078 by default. It can restart on the same port immediately after serving a request. It is built separately, not included in the macOS DMG, and has no graphical app or web dashboard. See [Other machines](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine). |
 | Linux app, public relay, remote control or MCP server | unsupported | The shipped app is for macOS. Its agent interfaces are the command-line tool on this Mac and read-only HTTP; no setting can be changed from another device. |
 | Automatic price updates | unsupported | Checks flag differences; maintainers review changes. |
 | Developer ID / notarization | included in the release | The app and DMG are Developer ID signed, notarized by Apple and stapled. Source builds are ad-hoc signed by default. |
