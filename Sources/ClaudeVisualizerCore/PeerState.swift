@@ -180,6 +180,17 @@ public struct PeerState: Decodable, Equatable, Sendable {
     /// absent means unknown, never "a Mac". Values outside
     /// `knownPlatforms` read as absent.
     public let platform: String?
+    /// Linux session readers that failed in this snapshot. An older peer
+    /// reports no failures. This says nothing about network reachability.
+    public let unreadProviders: [String]
+
+    /// Apply the same allowlist on send and receive. Keep valid siblings
+    /// when a newer peer adds a tool, and never retain arbitrary labels.
+    static func linuxUnreadProviders<Element>(_ values: [Element], platform: String?,
+                                             id: (Element) -> String?) -> [String] {
+        guard platform == "linux", values.count <= DomainTiming.Peer.maxDecodedProviderEntries else { return [] }
+        return Set(values.compactMap(id).compactMap { SessionProvider(rawValue: $0)?.rawValue }).sorted()
+    }
 
     /// Platforms a peer may name. Anything else is unknown.
     public static let knownPlatforms: Set<String> = ["linux", "macos"]
@@ -194,7 +205,8 @@ public struct PeerState: Decodable, Equatable, Sendable {
         capacity: [String: PeerCapacity]? = nil,
         balances: [String: PeerBalance]? = nil,
         nousUsageWindow: NousUsageWindowObservation? = nil,
-        platform: String? = nil
+        platform: String? = nil,
+        unreadProviders: [String] = []
     ) {
         self.schemaVersion = schemaVersion
         self.machineName = machineName
@@ -206,6 +218,7 @@ public struct PeerState: Decodable, Equatable, Sendable {
         self.balances = balances
         self.nousUsageWindow = nousUsageWindow
         self.platform = platform.flatMap { Self.knownPlatforms.contains($0) ? $0 : nil }
+        self.unreadProviders = Self.linuxUnreadProviders(unreadProviders, platform: self.platform) { $0 }
     }
 
     /// The peer's own machine name, when this Mac may show it: only a Linux
@@ -244,6 +257,8 @@ public struct PeerState: Decodable, Equatable, Sendable {
         // reason to lose the snapshot.
         platform = (try? c.decodeIfPresent(String.self, forKey: .platform))
             .flatMap { Self.knownPlatforms.contains($0) ? $0 : nil }
+        let unread = try? c.decode([FailableDecodable<String>].self, forKey: .unreadProviders)
+        unreadProviders = Self.linuxUnreadProviders(unread ?? [], platform: platform, id: \.value)
         // An over-long machine name is a row LABEL, not a reason to lose the
         // snapshot — treat it as absent and let callers fall back, exactly as
         // they already do for a peer too old to send one.
@@ -331,7 +346,7 @@ public struct PeerState: Decodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, machineName, generatedAt, sessions, rateLimits, weekly, capacity, balances, nousUsageWindow
-        case platform
+        case platform, unreadProviders
     }
 
     /// A JSON decoder configured for this app's export format.

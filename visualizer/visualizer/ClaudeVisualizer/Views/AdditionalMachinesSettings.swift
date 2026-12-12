@@ -79,6 +79,7 @@ struct AdditionalMachinesSettings: View {
             SettingsSwitchRow(title: String(localized: "View this machine", bundle: VisualizerLocalization.bundle),
                               status: status(connection), icon: "server.rack",
                               isOn: Binding(get: { client.enabled }, set: { _ in client.toggle() }))
+            PeerReadWarning(client: client)
             SettingsRowDivider()
             SettingsControlRow(title: String(localized: "Name for this machine", bundle: VisualizerLocalization.bundle)) {
                 TextField(String(localized: "e.g. Linux server", bundle: VisualizerLocalization.bundle),
@@ -165,6 +166,21 @@ struct AdditionalMachinesSettings: View {
             guard client.hasFinishedRound else { return SettingsStatus(text: String(localized: "Checking…", bundle: VisualizerLocalization.bundle), tone: .warning) }
             return SettingsStatus(text: String(localized: "Can't reach", bundle: VisualizerLocalization.bundle), tone: .warning, help: client.lastError ?? client.activeAddress)
         }
+    }
+}
+
+/// A live machine can still be missing sessions. Keep this beside its
+/// connection status even when there are no session rows to show.
+struct PeerReadWarning: View {
+    let client: PeerStateClient
+
+    @MainActor
+    var message: String? {
+        client.state?.sessionCoverageWarning(freshness: client.freshness)
+    }
+
+    var body: some View {
+        if let message { SettingsNote(message, tint: .orange).padding(.bottom, 7) }
     }
 }
 

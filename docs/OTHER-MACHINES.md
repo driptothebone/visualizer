@@ -37,6 +37,8 @@ An expanded row from a Linux machine (below) also shows **Route** and **Provider
 
 ### A Linux machine as the other machine
 
+**Missing sessions.** If a Linux collector cannot read a tool, **Other machines** names that tool under the affected machine’s connection status. The machine stays **Connected** while its snapshots are fresh. Sessions from other tools stay visible. A successful scan clears the warning even if it finds no sessions. Older collectors do not report these failures.
+
 A Linux machine can be the first machine or an added one. The headless collector is built separately from the macOS app. On Linux, with Swift and the SQLite and zlib development headers installed (`libsqlite3-dev` and `zlib1g-dev` on Debian/Ubuntu), build both products from the repository root:
 
 ```sh

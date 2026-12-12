@@ -210,19 +210,50 @@ final class CollectorContractTests: XCTestCase {
         }
     }
 
-    private func collected(_ readers: [Reader]) throws -> (state: CollectorState, document: [String: Any]) {
+    private func collected(_ readers: [Reader]) throws -> (state: CollectorState, document: NSDictionary, peer: PeerState) {
         let state = CollectorState.collect(machineName: "linux-fixture", now: Self.date("2026-11-12T08:00:00Z"),
                                            collectors: readers, processes: FixedProcessTable([]))
-        let projected = try NetworkStateProjection.encode(try state.encoded())
-        _ = try PeerState.decode(projected)  // still readable by the Mac
-        let document = try XCTUnwrap(try LinuxFixtures.jsonObject(try state.encoded()) as? [String: Any])
-        return (state, document)
+        let encoded = try state.encoded()
+        let projected = try NetworkStateProjection.encode(encoded)
+        let wire = try LinuxFixtures.jsonObject(projected)
+        XCTAssertEqual(wire["unreadProviders"] as? [String], state.unreadProviders.isEmpty ? nil : state.unreadProviders)
+        if !state.unreadProviders.isEmpty {
+            XCTAssertNil((wire["counts"] as? [String: Int])?["total"])
+        }
+        return (state, try LinuxFixtures.jsonObject(encoded), try PeerState.decode(projected))
+    }
+
+    func testFailedReadAndEmptyRecoveryDifferEvenAtTheSameTimestamp() throws {
+        let failed = try collected([Reader(provider: "codex", rows: [], fails: true)]).peer
+        let recovered = try collected([Reader(provider: "codex", rows: [], fails: false)]).peer
+        XCTAssertEqual(failed.generatedAt, recovered.generatedAt)
+        XCTAssertEqual(failed.sessions, recovered.sessions)
+        XCTAssertNotEqual(failed, recovered)
+        XCTAssertEqual(failed.unreadProviders, ["codex"])
+        XCTAssertTrue(recovered.unreadProviders.isEmpty)
+        XCTAssertEqual(failed.sessionCoverageWarning(freshness: .live),
+                       VisualizerLocalization.format("Session data unavailable for %@.", "Codex"))
+        XCTAssertNil(failed.sessionCoverageWarning(freshness: .stale))
+        XCTAssertNil(failed.sessionCoverageWarning(freshness: .unreachable))
+        XCTAssertNil(recovered.sessionCoverageWarning(freshness: .live))
+    }
+
+    func testAllRegisteredReadersCanReportFailure() throws {
+        let readers = CollectorReaders.providers.map { Reader(provider: $0, rows: [], fails: true) }
+        let peer = try collected(readers).peer
+        XCTAssertEqual(peer.unreadProviders, CollectorReaders.providers.sorted())
+        XCTAssertEqual(peer.sessionCoverageWarning(freshness: .live),
+                       VisualizerLocalization.format("Session data unavailable for %@.", "Claude, Codex, Hermes, OpenCode, Antigravity"))
     }
 
     func testAllReadersFailingPublishesNoCountsAndNamesWhoFailed() throws {
-        let (state, document) = try collected([Reader(provider: "claude", rows: [], fails: true),
-                                               Reader(provider: "codex", rows: [], fails: true)])
+        let (state, document, peer) = try collected([
+            Reader(provider: "claude", rows: [], fails: true),
+            Reader(provider: "codex", rows: [], fails: true),
+        ])
         XCTAssertEqual(state.unreadProviders, ["claude", "codex"])
+        XCTAssertEqual(peer.unreadProviders, ["claude", "codex"])
+        XCTAssertTrue(peer.sessions.isEmpty)
         XCTAssertNil(document["counts"], "unknown is absent, not 0")
         XCTAssertEqual((document["providerCounts"] as? [String: Any])?.count, 0)
         XCTAssertEqual(document["unreadProviders"] as? [String], ["claude", "codex"])
@@ -233,11 +264,13 @@ final class CollectorContractTests: XCTestCase {
     }
 
     func testPartialFailureWithholdsTotalsButKeepsWhatWasRead() throws {
-        let (state, document) = try collected([
+        let (state, document, peer) = try collected([
             Reader(provider: "hermes", rows: [Self.golden.sessions[0]], fails: false),
             Reader(provider: "codex", rows: [], fails: true),
         ])
         XCTAssertEqual(state.unreadProviders, ["codex"])
+        XCTAssertEqual(peer.unreadProviders, ["codex"])
+        XCTAssertEqual(peer.sessions.map(\.provider), ["hermes"])
         XCTAssertNil(document["counts"], "a total missing a tool's rows is not published as a total")
         XCTAssertEqual(document["unreadProviders"] as? [String], ["codex"])
         let byTool = try XCTUnwrap(document["providerCounts"] as? [String: [String: Int]])
@@ -248,19 +281,21 @@ final class CollectorContractTests: XCTestCase {
 
     /// Control: a reader that succeeds and finds nothing IS a known zero.
     func testSuccessfulEmptyReadingIsAKnownZero() throws {
-        let (state, document) = try collected([Reader(provider: "hermes", rows: [], fails: false)])
+        let (state, document, peer) = try collected([Reader(provider: "hermes", rows: [], fails: false)])
         XCTAssertEqual(state.unreadProviders, [])
+        XCTAssertTrue(peer.unreadProviders.isEmpty)
         XCTAssertNil(document["unreadProviders"])
         XCTAssertEqual(document["counts"] as? [String: Int], ["total": 0, "active": 0, "available": 0, "dead": 0])
     }
 
     /// Control: a fully successful non-empty pass publishes counts, no failure.
     func testSuccessfulNonEmptyReadingPublishesCounts() throws {
-        let (state, document) = try collected([
+        let (state, document, peer) = try collected([
             Reader(provider: "hermes", rows: [Self.golden.sessions[0]], fails: false),
             Reader(provider: "opencode", rows: [Self.golden.sessions[1]], fails: false),
         ])
         XCTAssertEqual(state.unreadProviders, [])
+        XCTAssertTrue(peer.unreadProviders.isEmpty)
         XCTAssertNil(document["unreadProviders"])
         XCTAssertEqual(document["counts"] as? [String: Int], ["total": 2, "active": 1, "available": 1, "dead": 0])
     }

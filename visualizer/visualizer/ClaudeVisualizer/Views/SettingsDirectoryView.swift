@@ -703,6 +703,7 @@ struct SettingsDirectoryView: View {
             SettingsControlRow(title: String(localized: "Receiving", bundle: VisualizerLocalization.bundle)) {
                 SettingsStatusLine(status: peerStatus)
             }
+            PeerReadWarning(client: peer)
             SettingsRowDivider()
             SettingsControlRow(title: String(localized: "Name for this machine", bundle: VisualizerLocalization.bundle)) {
                 TextField(String(localized: "e.g. Office Mac", bundle: VisualizerLocalization.bundle),
