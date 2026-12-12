@@ -11,6 +11,7 @@ visualizer is a macOS menu-bar app. The desktop panel, dashboard and settings ru
 | Codex local rollouts and goal state | Activity, context and usage |
 | Hermes local state | Profiles, activity and usage |
 | OpenCode local database | Sessions, model/provider route and usage |
+| Antigravity CLI and T3 Code Antigravity conversation metadata | Usage by call, model and hour |
 | visualizer's own ledger and archives | Analytics, weekly views and reports |
 
 The app reads tool activity incrementally. It also provisions its own Claude status-line script and adds a setting only if no custom status line exists. Account readers can contact providers; see [Privacy](../PRIVACY.md) and [Provider setup](API-KEYS.md).
@@ -23,7 +24,7 @@ App-owned files live under `~/Library/Application Support/visualizer/`. Older da
 
 App-owned `QuotaCoordinator` and `BalanceRefreshCoordinator` clocks start in `App.swift`, not a window or session scan. Quota sources own independent caches and failure states. `QuotaAccountProjection` selects account/window values by observation/reset/age and explicit validity; a newly polled old window cannot supersede a known newer window. Missing readings do not become 0%.
 
-`RegistryLedgerIngestion` reads Hermes/OpenCode history independently of visible rows; CLI ingestion reads discovered Claude/Codex homes and Codex archived rollouts. `UsageReportLedgerSource` supplies manual reports; current ledger schema is 7. Profile/project assignment, groups, archives and per-session repository attribution feed report/Analytics projections without changing accounting totals. A source failure is not authority to zero another source.
+`RegistryLedgerIngestion` reads Hermes/OpenCode history independently of visible rows; CLI ingestion reads discovered Claude/Codex homes and Codex archived rollouts. `AntigravityLedgerIngestion` reads T3 and standalone CLI conversation metadata. `UsageReportLedgerSource` supplies manual reports from ledger schema 8. Profile/project assignment, groups, archives and per-session repository attribution feed report/Analytics projections without changing accounting totals. A source failure is not authority to zero another source.
 
 Live Hermes conversation presentation is separate: empty context-free roots are excluded; unrouted available workers expire after one hour of inactivity; routed resumable chats follow their gateway. Chat reset changes the visible root immediately; proved continuations retain identity. Detail history is conversation-scoped and disclosed newest first. Recent events store twenty, display six, protect present conversations from time expiry and expire gone conversations after one hour. Source observations keep their own timestamps.
 

@@ -10,6 +10,7 @@ public final class UsageHistoryPublication: @unchecked Sendable {
     public static let sources = HermesLedgerMeasurementSource.all + OpenCodeLedgerMeasurementSource.all
         + CLILedgerMeasurementSource.all + MachineHistoryMeasurementSource.all
         + UsageLedgerLegacyLane.allCases.map(\.measurementSource)
+        + AntigravityRoots.measurementSources
     public let ledgerURL: URL
     public let fileURL: URL
     public private(set) var lastFailure: String?

@@ -4,7 +4,7 @@ import SQLite3
 /// Bounded, in-process equivalent of sqlite3 -readonly -json. Never uses
 /// immutable against a live source (it would ignore committed WAL frames).
 public enum ReadOnlySQLiteQuery {
-    private final class Deadline {
+    final class Deadline {
         let end = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
         var expired: Bool { Task.isCancelled || DispatchTime.now().uptimeNanoseconds >= end }
     }
