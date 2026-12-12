@@ -789,6 +789,8 @@ struct ClaudeRow {
             role: "session",
             status: snapshot.status,
             operationalState: snapshot.operationalState,
+            shellCount: transcriptWasRead ? backgroundTasks.lazy.filter { $0.kind == "shell" }.count : nil,
+            monitorCount: transcriptWasRead ? backgroundTasks.lazy.filter { $0.kind == "monitor" }.count : nil,
             model: model,
             contextUsed: usage?.contextWindowUsed,
             contextLimit: contextLimit,

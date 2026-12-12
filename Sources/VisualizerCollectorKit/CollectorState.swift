@@ -118,6 +118,10 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var status: String?
     /// `working`, `agentsWorking`, `free` or `dead`, when it was read.
     public var operationalState: String?
+    /// Open background work on a Claude Code root, including grouped
+    /// subprocesses. Only the totals leave the collector.
+    public var shellCount: Int?
+    public var monitorCount: Int?
     /// The tool's own lifecycle where its source records one (a
     /// `SessionLifecycle` raw value; #11: T3's Antigravity threads). `status`
     /// stays the roster value older readers use.
@@ -149,6 +153,8 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         role: String? = nil,
         status: String? = nil,
         operationalState: String? = nil,
+        shellCount: Int? = nil,
+        monitorCount: Int? = nil,
         model: String? = nil,
         backendProvider: String? = nil,
         route: String? = nil,
@@ -168,6 +174,8 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         self.role = role
         self.status = status
         self.operationalState = operationalState
+        self.shellCount = shellCount
+        self.monitorCount = monitorCount
         self.model = model
         self.backendProvider = backendProvider
         self.route = route
@@ -184,6 +192,7 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, provider, displayName, displayNameSource, role, status, operationalState, lifecycle, model, backendProvider, route
+        case shellCount, monitorCount
         case contextUsed, contextLimit, contextFraction, contextCapacitySource
         case tokens, costs, timestamps, children
         case conversationScope = "hermesConversation"
@@ -198,6 +207,8 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(role, forKey: .role)
         try container.encodeIfPresent(status, forKey: .status)
         try container.encodeIfPresent(operationalState, forKey: .operationalState)
+        try container.encodeIfPresent(shellCount, forKey: .shellCount)
+        try container.encodeIfPresent(monitorCount, forKey: .monitorCount)
         try container.encodeIfPresent(lifecycle, forKey: .lifecycle)
         try container.encodeIfPresent(model, forKey: .model)
         try container.encodeIfPresent(backendProvider, forKey: .backendProvider)

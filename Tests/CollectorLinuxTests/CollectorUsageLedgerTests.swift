@@ -1,4 +1,4 @@
-import ClaudeVisualizerCore
+@testable import ClaudeVisualizerCore
 import Foundation
 import Glibc
 import SQLite3
@@ -942,6 +942,9 @@ final class CollectorUsageLedgerTests: XCTestCase {
         // The same document again: nothing written.
         XCTAssertEqual(PeerUsageExchange.importDocument(body: first, store: mac, localMachineID: macMachine, nowMs: 3_000),
                        .unchanged(label: label), file: file, line: line)
+        let repeated = try importedTotals()
+        XCTAssertEqual(repeated.facts, firstDocument.facts.count, file: file, line: line)
+        XCTAssertEqual(repeated.tokens, tokens(firstDocument), file: file, line: line)
         // The newer document replaces the first import as a whole.
         XCTAssertEqual(PeerUsageExchange.importDocument(body: second, store: mac, localMachineID: macMachine, nowMs: 4_000),
                        .imported(factCount: secondDocument.facts.count, label: label), file: file, line: line)
@@ -957,39 +960,86 @@ final class CollectorUsageLedgerTests: XCTestCase {
 
     static var fixtureFolder: URL { LinuxFixtures.root.appendingPathComponent("collector-usage", isDirectory: true) }
 
-    /// `peer-usage-v1.bin` and `peer-usage-v2.bin` (v2 = v1 plus one Claude
-    /// response) for the Mac import check. Regenerated only on request:
-    /// `VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES=1 swift test --filter testCommittedCollectorUsageFixtures`.
+    private func committedUsageFixture(_ version: Int) throws -> Data {
+        let url = Self.fixtureFolder.appendingPathComponent("peer-usage-v\(version).bin")
+        return try XCTUnwrap(FileManager.default.contents(atPath: url.path),
+                             "Missing \(url.lastPathComponent). Regenerate with VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES=1")
+    }
+
+    /// Regenerate with `VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES=1 swift test --filter testCommittedCollectorUsageFixtures`.
+    /// Today's publisher includes a zone, so omit it to retain the legacy wire format.
+    private func writeLegacyUsageFixtures() throws {
+        // Explicit noon in Zurich avoids caching the test's zone in UsageFixtureHome.defaultNow.
+        let midnight = try XCTUnwrap(AccountingCalendar.date(fromDayKey: "2026-11-14"))
+        let fixture = try fullHome(now: midnight.addingTimeInterval(12 * 3600))
+        let linux = ledger(fixture)
+        func legacyBody(at now: Date) throws -> Data {
+            _ = entityTag(linux.runRound(now: now).publication)
+            let body = try Data(contentsOf: linux.usageFactsURL)
+            let json = try PeerUsageExchange.inflateForTesting(body, limit: 1 << 20)
+            var wire = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+            wire.removeValue(forKey: "accountingZone")
+            let legacy = try JSONSerialization.data(withJSONObject: wire, options: [.sortedKeys])
+            return try PeerUsageExchange.deflateForTesting(legacy)
+        }
+        let first = try legacyBody(at: fixture.now)
+        try fixture.writeClaude(extraOutput: 77)
+        let second = try legacyBody(at: fixture.now.addingTimeInterval(60))
+        try FileManager.default.createDirectory(at: Self.fixtureFolder, withIntermediateDirectories: true)
+        try first.write(to: Self.fixtureFolder.appendingPathComponent("peer-usage-v1.bin"))
+        try second.write(to: Self.fixtureFolder.appendingPathComponent("peer-usage-v2.bin"))
+    }
+
+    /// The legacy headers omit the accounting zone. Claude and Codex label
+    /// 23:00 UTC on November 13 as November 14 (midnight in Zurich).
     func testCommittedCollectorUsageFixturesDecodeAndReplace() throws {
-        if ProcessInfo.processInfo.environment["VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES"] == "1" {
-            let fixture = try fullHome()
-            let linux = ledger(fixture)
-            _ = entityTag(linux.runRound(now: fixture.now).publication)
-            let first = try Data(contentsOf: linux.usageFactsURL)
-            try fixture.writeClaude(extraOutput: 77)
-            _ = entityTag(linux.runRound(now: fixture.now.addingTimeInterval(60)).publication)
-            let second = try Data(contentsOf: linux.usageFactsURL)
-            try FileManager.default.createDirectory(at: Self.fixtureFolder, withIntermediateDirectories: true)
-            try first.write(to: Self.fixtureFolder.appendingPathComponent("peer-usage-v1.bin"))
-            try second.write(to: Self.fixtureFolder.appendingPathComponent("peer-usage-v2.bin"))
+        let zurich = try XCTUnwrap(TimeZone(identifier: "Europe/Zurich"))
+        try AccountingCalendar.$isolatedConfiguration.withValue(.init(machineZone: zurich)) {
+            if ProcessInfo.processInfo.environment["VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES"] == "1" {
+                try writeLegacyUsageFixtures()
+            }
+            let first = try committedUsageFixture(1)
+            let second = try committedUsageFixture(2)
+            for body in [first, second] {
+                let document = try PeerUsageExchange.decode(body)
+                XCTAssertNil(document.accountingZone)
+                XCTAssertEqual(document.skippedFacts, 0)
+                XCTAssertEqual(document.facts.count, 7)
+                XCTAssertEqual(Set(document.facts.map(\.sourceEventID)).count, 7)
+                XCTAssertEqual(document.installationID, PeerUsageExchange.pseudonym("installation", Self.installationID))
+                XCTAssertEqual(Set(document.facts.map(\.harness)), [agentHarness, .opencode, .codexCLI, claudeHarness])
+                XCTAssertEqual(try PeerUsageExchange.projectedWire(body), body)
+            }
+            let folder = try LinuxFixtures.temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            try assertMacImportReplaces(first: first, second: second, folder: folder)
         }
-        guard let first = FileManager.default.contents(atPath: Self.fixtureFolder.appendingPathComponent("peer-usage-v1.bin").path),
-              let second = FileManager.default.contents(atPath: Self.fixtureFolder.appendingPathComponent("peer-usage-v2.bin").path) else {
-            return XCTFail("Tests/Fixtures/linux-collector/collector-usage/peer-usage-v{1,2}.bin are missing; regenerate them with VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES=1")
+    }
+
+    /// Without a sender zone the receiver checks each day in its own
+    /// calendar. UTC must report the two mismatches and import the other five.
+    func testLegacyCollectorUsageFixturesReportSkippedFactsInUTC() throws {
+        let utc = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        try AccountingCalendar.$isolatedConfiguration.withValue(.init(machineZone: utc)) {
+            let folder = try LinuxFixtures.temporaryFolder()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            for version in [1, 2] {
+                let body = try committedUsageFixture(version)
+                let document = try PeerUsageExchange.decode(body)
+                XCTAssertNil(document.accountingZone)
+                XCTAssertEqual(document.skippedFacts, 2)
+                XCTAssertEqual(document.facts.count, 5)
+                XCTAssertEqual(Set(document.facts.map(\.harness)), [agentHarness, .opencode])
+
+                let store = try UsageLedgerStore(path: folder.appendingPathComponent("receiver-\(version).db").path)
+                defer { store.close() }
+                let result = PeerUsageExchange.importDocument(body: body, store: store, localMachineID: "fixture-mac", nowMs: 2_000)
+                XCTAssertEqual(result, .imported(factCount: 5, label: UsageLedgerMachineImport.liveDefaultLabel, skippedFacts: 2))
+                let stored = try store.allFacts(installationID: document.installationID, limit: 10)
+                XCTAssertEqual(stored.count, 5)
+                XCTAssertEqual(Set(stored.map(\.harness)), [agentHarness, .opencode])
+            }
         }
-        let v1 = try PeerUsageExchange.decode(first)
-        let v2 = try PeerUsageExchange.decode(second)
-        XCTAssertEqual(v1.skippedFacts, 0)
-        XCTAssertEqual(v2.skippedFacts, 0)
-        XCTAssertEqual(v1.facts.count, 7)
-        XCTAssertEqual(v2.facts.count, 7, "v2 grows one day fact; it adds no fact")
-        XCTAssertEqual(v1.installationID, PeerUsageExchange.pseudonym("installation", Self.installationID))
-        XCTAssertEqual(Set(v1.facts.map(\.harness)), [agentHarness, .opencode, .codexCLI, claudeHarness])
-        XCTAssertEqual(try PeerUsageExchange.projectedWire(first), first)
-        XCTAssertEqual(try PeerUsageExchange.projectedWire(second), second)
-        let fixture = try UsageFixtureHome()
-        fixtures.append(fixture)
-        try assertMacImportReplaces(first: first, second: second, folder: fixture.root)
     }
 }
 

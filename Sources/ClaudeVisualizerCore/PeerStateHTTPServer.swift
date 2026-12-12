@@ -624,7 +624,7 @@ private extension Data {
 /// How the two keyed listeners (the web dashboard and the Other Mac
 /// listener) bind one literal address.
 ///
-/// The first bind runs WITHOUT SO_REUSEADDR. On macOS that option lets a bind
+/// On macOS the first bind runs WITHOUT SO_REUSEADDR. That option lets a bind
 /// to 127.0.0.1:P succeed while another program listens on 0.0.0.0:P, and the
 /// more specific socket then takes that program's connections — the app's
 /// dashboard would quietly take over the port of a dashboard service already
@@ -650,6 +650,12 @@ public enum ListenerSocket {
     /// 0), or nil with `errno` set — EADDRINUSE when another program holds
     /// the port. The caller owns the descriptor and closes it.
     public static func open(_ address: String, port: UInt16, backlog: Int32) -> (Int32, UInt16)? {
+        #if os(Linux)
+        // Linux needs SO_REUSEADDR on both the socket that served the
+        // connection now in TIME_WAIT and its replacement (#55). A live
+        // TCP listener still blocks an overlapping bind, including a wildcard.
+        return bindAndListen(address, port: port, backlog: backlog, reuseAddress: true)
+        #else
         if let opened = bindAndListen(address, port: port, backlog: backlog, reuseAddress: false) { return opened }
         let code = errno
         guard code == EADDRINUSE, port != 0 else { errno = code; return nil }
@@ -659,6 +665,7 @@ public enum ListenerSocket {
             return nil
         }
         return bindAndListen(address, port: port, backlog: backlog, reuseAddress: true)
+        #endif
     }
 
     /// The sentence for a network address that could not be opened.
