@@ -95,8 +95,8 @@ public enum UsageReportDashboard {
         return .zero
     }
 
-    /// Real pay-per-use spend: the recorded API charge, or — when the source
-    /// recorded none — Visualizer's estimate, labelled as such.
+    /// Each metered fact contributes its charge or, if absent, its estimate.
+    /// Any estimated portion makes the whole spend an estimate.
     public struct Spend: Equatable, Sendable {
         public let microUSD: Int64
         public let isEstimate: Bool
@@ -108,13 +108,8 @@ public enum UsageReportDashboard {
         }
     }
 
-    public static func payPerUseSpend(_ meteredTotals: UsageReportTotals?) -> Spend? {
-        guard let meteredTotals, meteredTotals.factCount > 0 else { return nil }
-        let actual = meteredTotals.amount(.actualAPI).value
-        if actual > 0 { return Spend(microUSD: actual, isEstimate: false) }
-        let estimated = meteredTotals.amount(.estimatedAPI).value
-        if estimated > 0 { return Spend(microUSD: estimated, isEstimate: true) }
-        return nil
+    private static func payPerUseSpend(_ details: UsageReportDetails?, scope: UsageBillingScope) -> Spend? {
+        scope.includedBillingClasses.contains(.meteredAPI) ? details?.payPerUse : nil
     }
 
     // MARK: Summary
@@ -171,22 +166,19 @@ public enum UsageReportDashboard {
     public static func summary(model: UsageReportReadModel, details: UsageReportDetails?) -> Summary {
         let scopeClasses = model.billing.scope.includedBillingClasses
         let price: APIPrice
-        var metered: UsageReportTotals?
         if let details, !details.classTotals.isEmpty {
             price = scopeClasses.reduce(APIPrice.zero) { sum, billingClass in
                 sum.adding(classAPIPrice(details, billingClass))
             }
-            metered = scopeClasses.contains(.meteredAPI) ? details.classTotals[.meteredAPI] : nil
         } else {
             price = apiPrice(model.overall)
-            metered = nil
         }
         let sessionSection = model.sections.first { $0.dimension == .childSession }
         let sessionKeys = Set((sessionSection?.rows ?? []).compactMap(\.key))
         return Summary(
             totalTokens: model.overall.totalTokens,
             apiPrice: price,
-            payPerUse: payPerUseSpend(metered),
+            payPerUse: payPerUseSpend(details, scope: model.billing.scope),
             calls: model.overall.apiCalls,
             toolCalls: model.overall.toolCalls,
             sessions: sessionSection == nil ? nil : sessionKeys.count,
@@ -208,8 +200,7 @@ public enum UsageReportDashboard {
         return Summary(
             totalTokens: totals.totalTokens,
             apiPrice: price,
-            payPerUse: scope.includedBillingClasses.contains(.meteredAPI)
-                ? payPerUseSpend(details.classTotals[.meteredAPI]) : nil,
+            payPerUse: payPerUseSpend(details, scope: scope),
             calls: totals.apiCalls,
             toolCalls: totals.toolCalls,
             sessions: details.sessionCount,
@@ -690,6 +681,9 @@ public struct UsageReportDetails: Equatable, Sendable {
     /// the details were built without a ledger read; the headline then falls
     /// back to `classTotals`.
     public var classAPIPrice: [BillingClass: UsageReportDashboard.APIPrice] = [:]
+    /// The ledger picks once per metered fact. Class totals lose the overlap
+    /// between charges and estimates, so cannot reconstruct this amount.
+    public var payPerUse: UsageReportDashboard.Spend?
     /// Distinct sessions in the scope (nil when no session identity exists).
     public var sessionCount: Int?
     public var sessionCountIsLowerBound: Bool
@@ -705,6 +699,7 @@ public struct UsageReportDetails: Equatable, Sendable {
 
     public init(
         classTotals: [BillingClass: UsageReportTotals] = [:],
+        payPerUse: UsageReportDashboard.Spend? = nil,
         sessionCount: Int? = nil,
         sessionCountIsLowerBound: Bool = false,
         innerShares: [UsageReportDimension: [String: [Share]]] = [:],
@@ -713,6 +708,7 @@ public struct UsageReportDetails: Equatable, Sendable {
         unknownShares: [UsageReportDimension: [Share]] = [:]
     ) {
         self.classTotals = classTotals
+        self.payPerUse = payPerUse
         self.sessionCount = sessionCount
         self.sessionCountIsLowerBound = sessionCountIsLowerBound
         self.innerShares = innerShares
@@ -805,13 +801,22 @@ public struct UsageReportDetailSource: Sendable {
                 details.classTotals[billingClass] = UsageReportReadModelAssembler.totals(aggregate)
             }
         }
-        let prices = try store.measureSums(filter(nil), grouping: .billingClass,
-                                           measures: [.reportRecorded, .reportEstimated, .reportReported])
+        let prices = try store.measureSums(
+            filter(nil), grouping: .billingClass,
+            measures: [.reportRecorded, .reportEstimated, .reportReported, .payPerUse, .payPerUseEstimated]
+        )
         for billingClass in details.classTotals.keys {
-            let sums = prices[billingClass.rawValue] ?? [0, 0, 0]
+            guard let sums = prices[billingClass.rawValue] else {
+                details.classAPIPrice[billingClass] = .zero
+                continue
+            }
             details.classAPIPrice[billingClass] = UsageReportDashboard.APIPrice(
                 recordedMicroUSD: sums[0], estimatedMicroUSD: sums[1], reportedMicroUSD: sums[2]
             )
+            if billingClass == .meteredAPI, sums[3] > 0 {
+                // The estimated portion is already included in the total.
+                details.payPerUse = .init(microUSD: sums[3], isEstimate: sums[4] > 0)
+            }
         }
 
         let scopeClasses = scope.includedBillingClasses.filter { details.classTotals[$0] != nil }
