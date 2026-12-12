@@ -551,7 +551,7 @@ struct UsageReportsView: View {
                 + UsageReportsPresentation.displayUSD(microUSD(price.recordedMicroUSD)))
         }
         if price.estimatedMicroUSD > 0 {
-            lines.append(String(localized: "Estimated where nothing was charged (by the tool or by Visualizer): ", bundle: VisualizerLocalization.bundle)
+            lines.append(String(localized: "Estimated where no charge was recorded (by the tool or by visualizer): ", bundle: VisualizerLocalization.bundle)
                 + UsageReportsPresentation.displayUSD(microUSD(price.estimatedMicroUSD)))
         }
         if price.reportedMicroUSD > 0 {
@@ -988,6 +988,7 @@ struct UsageReportsView: View {
     /// and the models (or, for a model, the providers) inside it.
     private func rowDetail(_ row: UsageReportDashboard.TableRow, dimension: UsageReportDimension) -> some View {
         let totals = row.totals
+        let money = UsageReportsPresentation.moneyRows(for: totals).filter { $0.isPresent && $0.kind != nil }
         let inner = UsageReportDetails.innerDimension(for: dimension)
         let shares = Array((details?.innerShares[dimension]?[row.key ?? ""] ?? []).prefix(4))
         return VStack(alignment: .leading, spacing: 4) {
@@ -1036,9 +1037,13 @@ struct UsageReportsView: View {
                         value: ClaudeSession.formatDuration(Double(totals.activeMilliseconds) / 1000)
                     )
                 }
-                ForEach(Self.moneyParts(totals, dimension: dimension, key: row.key), id: \.label) { part in
-                    ReportDetailStat(label: part.label, value: part.value)
+                ForEach(money.filter { $0.parts.isEmpty }, id: \.kind) { item in
+                    ReportDetailStat(label: Self.shortMoneyLabel(item), value: Self.cellUSD(item.microUSD))
                 }
+            }
+            // Long source labels need the full width, especially in French.
+            ForEach(money.flatMap(\.parts), id: \.basis) { part in
+                priceSourceLine(part, subtotal: false)
             }
             if !shares.isEmpty {
                 innerShareList(
@@ -1255,26 +1260,13 @@ struct UsageReportsView: View {
         return "\(Int(value.rounded()))%"
     }
 
-    private struct MoneyPart {
-        let label: String
-        let value: String
-    }
-
-    /// One row's money, kind by kind, in plain words. Never merged. On a
-    /// Gemini API-key provider row the estimate and the equivalent say who
-    /// priced them (issue #32, `UsageMoneyBasis`).
-    private static func moneyParts(_ totals: UsageReportTotals, dimension: UsageReportDimension, key: String?) -> [MoneyPart] {
-        [
-            (MoneyKind.actualAPI, String(localized: "API spend", bundle: VisualizerLocalization.bundle)),
-            (.estimatedAPI, String(localized: "est. API cost", bundle: VisualizerLocalization.bundle)),
-            (.subscriptionAPIEquivalent, String(localized: "subscription value", bundle: VisualizerLocalization.bundle)),
-            (.sourceReportedUnknown, String(localized: "reported cost", bundle: VisualizerLocalization.bundle)),
-        ].map { kind, label in
-            (kind, UsageMoneyBasis.basis(of: kind, dimension: dimension, key: key).map(basisShortLabel) ?? label)
-        }.compactMap { kind, label in
-            let amount = totals.amount(kind)
-            guard amount.value > 0 else { return nil }
-            return MoneyPart(label: label, value: cellUSD(amount.value))
+    private static func shortMoneyLabel(_ row: UsageReportsPresentation.MoneyRow) -> String {
+        switch row.kind {
+        case .actualAPI: return String(localized: "API spend", bundle: VisualizerLocalization.bundle)
+        case .estimatedAPI: return String(localized: "est. API cost", bundle: VisualizerLocalization.bundle)
+        case .subscriptionAPIEquivalent: return String(localized: "subscription value", bundle: VisualizerLocalization.bundle)
+        case .sourceReportedUnknown: return String(localized: "reported cost", bundle: VisualizerLocalization.bundle)
+        default: return row.label
         }
     }
 
@@ -1387,7 +1379,7 @@ struct UsageReportsView: View {
                 Text(
                     String(localized: "“At API prices” is what this usage would cost if every token were billed at the provider's ", bundle: VisualizerLocalization.bundle)
                         + String(localized: "API price. Subscription usage counts at its API-price equivalent; pay-per-use counts ", bundle: VisualizerLocalization.bundle)
-                        + String(localized: "what was actually charged, or Visualizer's estimate when nothing was recorded. ", bundle: VisualizerLocalization.bundle)
+                        + String(localized: "recorded charges or, where no charge was recorded, estimates from the tool or visualizer. ", bundle: VisualizerLocalization.bundle)
                         + String(localized: "Local models are free and count at their API-price equivalent. ", bundle: VisualizerLocalization.bundle)
                         + String(localized: "Include: API = pay-per-use keys only, Subscription = plans like ", bundle: VisualizerLocalization.bundle)
                         + String(localized: "Claude Max or Codex, Both = everything, local models included.", bundle: VisualizerLocalization.bundle)
@@ -1443,7 +1435,6 @@ struct UsageReportsView: View {
 
     private func moneyBlock(_ model: UsageReportReadModel) -> some View {
         let rows = UsageReportsPresentation.moneyRows(for: model.overall).filter(\.isPresent)
-        let googleSplit = UsageMoneyBasis.googleAPIKeySplit(sections: model.sections)
         return VStack(alignment: .leading, spacing: 3) {
             Text(String(localized: "Costs by kind", bundle: VisualizerLocalization.bundle))
                 .themedText(.heading, standard: .panelTitle)
@@ -1480,51 +1471,30 @@ struct UsageReportsView: View {
                     "\(row.label): \(row.displayUSD), "
                         + (row.isCharge ? String(localized: "a charge", bundle: VisualizerLocalization.bundle) : (row.isEquivalent ? String(localized: "an equivalent, not a charge", bundle: VisualizerLocalization.bundle) : String(localized: "not a charge", bundle: VisualizerLocalization.bundle)))
                 )
-            }
-            // Issue #32: the Gemini API-key part of the lines above, by who
-            // priced it (the tool at its own rates, or Visualizer's list price).
-            ForEach(Self.googleSplitLines(googleSplit), id: \.label) { line in
-                HStack(spacing: 6) {
-                    Text(line.value)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .frame(width: 74, alignment: .trailing)
-                    Text(line.label)
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Spacer()
+                ForEach(row.parts, id: \.basis) { part in
+                    priceSourceLine(part, subtotal: true)
                 }
-                .foregroundStyle(.secondary)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(line.label): \(line.value)")
             }
         }
     }
 
-    private static func basisShortLabel(_ basis: UsageMoneyBasis.Basis) -> String {
-        switch basis {
-        case .toolReported: return String(localized: "reported by the tool", bundle: VisualizerLocalization.bundle)
-        case .visualizerListPrice: return String(localized: "Visualizer list price", bundle: VisualizerLocalization.bundle)
+    private func priceSourceLine(_ part: UsageMoneyBasis.Part, subtotal: Bool) -> some View {
+        let label = VisualizerLocalization.text(part.basis.label)
+        let value = part.microUSD < 10_000 ? Self.cellUSD(part.microUSD)
+            : UsageReportsPresentation.displayUSD(Self.microUSD(part.microUSD))
+        return HStack(spacing: 6) {
+            Text(value)
+                .monospacedDigit()
+                .fixedSize()
+                .frame(minWidth: 74, alignment: .trailing)
+            Text(subtotal ? VisualizerLocalization.format("of which %@", VisualizerLocalization.argument(label)) : label)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
         }
-    }
-
-    private static func googleSplitLines(_ split: UsageMoneyBasis.GoogleAPIKeySplit) -> [MoneyPart] {
-        var lines: [MoneyPart] = []
-        if split.toolReportedMicroUSD > 0 {
-            lines.append(MoneyPart(
-                label: String(localized: "of which Gemini API key, reported by the tool (its own rates)", bundle: VisualizerLocalization.bundle),
-                value: UsageReportsPresentation.displayUSD(microUSD(split.toolReportedMicroUSD))
-            ))
-        }
-        if split.visualizerListPriceMicroUSD > 0 {
-            lines.append(MoneyPart(
-                label: String(localized: "of which Gemini API key, API-price equivalent (Visualizer list price)", bundle: VisualizerLocalization.bundle),
-                value: UsageReportsPresentation.displayUSD(microUSD(split.visualizerListPriceMicroUSD))
-            ))
-        }
-        return lines
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(String(localized: "not a charge", bundle: VisualizerLocalization.bundle))
     }
 
     /// Plain-language money labels. Core's exact label is the tooltip.
@@ -1532,7 +1502,9 @@ struct UsageReportsView: View {
         switch row.kind {
         case .actualAPI: return String(localized: "API spend", bundle: VisualizerLocalization.bundle)
         case .estimatedAPI: return String(localized: "Estimated API cost", bundle: VisualizerLocalization.bundle)
-        case .subscriptionAPIEquivalent: return String(localized: "Subscription value at API prices", bundle: VisualizerLocalization.bundle)
+        case .subscriptionAPIEquivalent:
+            return row.parts.isEmpty ? String(localized: "Subscription value at API prices", bundle: VisualizerLocalization.bundle)
+                : String(localized: "API-price equivalent", bundle: VisualizerLocalization.bundle)
         case .sourceReportedUnknown: return String(localized: "Reported cost", bundle: VisualizerLocalization.bundle)
         case .fixedSubscriptionFee: return String(localized: "Subscription fee", bundle: VisualizerLocalization.bundle)
         case nil: return String(localized: "Total at API prices", bundle: VisualizerLocalization.bundle)

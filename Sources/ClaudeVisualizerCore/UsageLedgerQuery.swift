@@ -281,6 +281,7 @@ public struct UsageLedgerAggregate: Equatable, Sendable {
     public let money: UsageLedgerMoneyTotals
     public let qualityCounts: [MeasurementQuality: Int]
     public var pricingGaps: [String: Int] = [:]
+    public var moneyBasis = UsageMoneyBasis()
     public var userPricedFacts: Int64 = 0
     public var noPriceTokens: Int64 = 0
     public let measurementSources: [String]
@@ -385,6 +386,10 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .reportRecorded: return UsagePricingResolution.reportRecordedSQL
         case .reportEstimated: return UsagePricingResolution.reportEstimatedSQL
         case .reportReported: return UsagePricingResolution.reportReportedSQL
+        case .toolEstimate: return UsagePricingResolution.toolEstimateSQL
+        case .visualizerEstimate: return UsagePricingResolution.visualizerEstimateSQL
+        case .visualizerEquivalent: return UsagePricingResolution.visualizerEquivalentSQL
+        case .unattributedEquivalent: return UsagePricingResolution.unattributedEquivalentSQL
         }
     }
 
@@ -727,6 +732,10 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         }
         parts.append("sum(f.up)")
         parts.append("sum(f.npt)")
+        parts.append("sum(f.tool_estimate)")
+        parts.append("sum(f.visualizer_estimate)")
+        parts.append("sum(f.visualizer_equivalent)")
+        parts.append("sum(f.unattributed_equivalent)")
         // The pre-C1 engine read these in a second statement over the same
         // rows, grouped by (groups, source); one fold gives the same set.
         parts.append("json_group_array(DISTINCT f.measurement_source)")
@@ -776,6 +785,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                 latestSourceAtMs: row.latestSourceAtMs
             )
             aggregate.pricingGaps = row.pricingGaps
+            aggregate.moneyBasis = row.moneyBasis
             aggregate.userPricedFacts = row.userPricedFacts
             aggregate.noPriceTokens = row.noPriceTokens
             return aggregate
@@ -796,6 +806,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         let money: UsageLedgerMoneyTotals
         let qualityCounts: [MeasurementQuality: Int]
         let pricingGaps: [String: Int]
+        let moneyBasis: UsageMoneyBasis
         let userPricedFacts: Int64
         let noPriceTokens: Int64
         let earliestSourceAtMs: Int64?
@@ -879,7 +890,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                 }
                 let userPriced = store.columnInt64(statement, index) ?? 0
                 let noPriceTokens = store.columnInt64(statement, index + 1) ?? 0
-                let sources = Self.sources(store.columnText(statement, index + 2))
+                let sources = Self.sources(store.columnText(statement, index + 6))
                 rows.append(
                     AggregateRow(
                         groupKey: key,
@@ -905,6 +916,12 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                         ),
                         qualityCounts: qualityCounts,
                         pricingGaps: pricingGaps,
+                        moneyBasis: UsageMoneyBasis(
+                            toolEstimate: micro(store.columnInt64(statement, index + 2)),
+                            visualizerEstimate: micro(store.columnInt64(statement, index + 3)),
+                            visualizerEquivalent: micro(store.columnInt64(statement, index + 4)),
+                            unattributedEquivalent: micro(store.columnInt64(statement, index + 5))
+                        ),
                         userPricedFacts: userPriced,
                         noPriceTokens: noPriceTokens,
                         earliestSourceAtMs: earliest,

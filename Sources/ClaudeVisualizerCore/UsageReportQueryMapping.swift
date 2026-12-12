@@ -73,6 +73,7 @@ public enum UsageReportReadModelAssembler {
             activeMilliseconds: Int(aggregate.counters.activeMilliseconds ?? 0),
             factCount: aggregate.factCount,
             moneyByKind: money,
+            moneyBasis: aggregate.moneyBasis,
             qualityCounts: aggregate.qualityCounts,
             counterCoverage: aggregate.counterCoverage,
             userPricedFacts: aggregate.userPricedFacts, noPriceTokens: aggregate.noPriceTokens
