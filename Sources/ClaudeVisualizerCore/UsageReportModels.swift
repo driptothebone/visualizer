@@ -246,11 +246,11 @@ public enum UsageMoneyLabel {
     /// Account-scoped only. A fixed subscription fee never appears on a profile.
     public static let fixedSubscriptionFee = "Fixed subscription fee (account only)"
 
-    public static func label(for kind: MoneyKind) -> String? {
+    public static func label(for kind: MoneyKind, hasBreakdown: Bool = false) -> String? {
         switch kind {
         case .actualAPI: return actualAPI
         case .estimatedAPI: return estimatedAPI
-        case .subscriptionAPIEquivalent: return subscriptionAPIEquivalent
+        case .subscriptionAPIEquivalent: return hasBreakdown ? "API-price equivalent" : subscriptionAPIEquivalent
         case .sourceReportedUnknown: return sourceReportedUnknown
         case .fixedSubscriptionFee: return fixedSubscriptionFee
         case .unsupported: return nil
@@ -362,6 +362,7 @@ public struct UsageReportTotals: Sendable, Equatable {
     public var factCount: Int
     /// Fact-attachable money kinds only.
     public var moneyByKind: [MoneyKind: MicroUSD]
+    public var moneyBasis: UsageMoneyBasis
     public var qualityCounts: [MeasurementQuality: Int]
     /// How many contributing facts actually reported each counter.
     public var counterCoverage: [String: Int]
@@ -385,6 +386,7 @@ public struct UsageReportTotals: Sendable, Equatable {
         activeMilliseconds: Int = 0,
         factCount: Int = 0,
         moneyByKind: [MoneyKind: MicroUSD] = [:],
+        moneyBasis: UsageMoneyBasis = .init(),
         qualityCounts: [MeasurementQuality: Int] = [:],
         counterCoverage: [String: Int] = [:], userPricedFacts: Int64 = 0, noPriceTokens: Int64 = 0
     ) {
@@ -399,6 +401,7 @@ public struct UsageReportTotals: Sendable, Equatable {
         self.activeMilliseconds = activeMilliseconds
         self.factCount = factCount
         self.moneyByKind = moneyByKind
+        self.moneyBasis = moneyBasis
         self.qualityCounts = qualityCounts
         self.counterCoverage = counterCoverage
         self.userPricedFacts = userPricedFacts
@@ -443,6 +446,7 @@ public struct UsageReportTotals: Sendable, Equatable {
             activeMilliseconds: activeMilliseconds + other.activeMilliseconds,
             factCount: factCount + other.factCount,
             moneyByKind: money,
+            moneyBasis: moneyBasis.adding(other.moneyBasis),
             qualityCounts: qualities,
             counterCoverage: coverage,
             userPricedFacts: userPricedFacts + other.userPricedFacts,
@@ -1000,7 +1004,7 @@ public enum UsageReportDigest {
 
 public enum UsageReportGenerator {
     /// Bumped whenever the rendered JSON/Markdown/HTML contract changes shape.
-    public static let version = 2
+    public static let version = 3
     public static let schemaVersion = 1
     public static let name = "visualizer.usage-report"
     public static var accountingZone: String { AccountingCalendar.identifier }

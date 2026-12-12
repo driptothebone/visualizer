@@ -137,6 +137,28 @@ public enum UsagePricingResolution {
     static let reportReportedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 OR COALESCE(\(moneySQL(.estimatedAPI)), 0) > 0 THEN 0 "
         + "WHEN COALESCE(\(moneySQL(.sourceReportedUnknown)), 0) > 0 THEN \(moneySQL(.sourceReportedUnknown)) ELSE 0 END"
 
+    // #63. Hermes and OpenCode attach a pricing snapshot only when
+    // UsageRouteMoney.combine applied our price. A read-time fill is ours
+    // too. Imports can strip snapshots, so their absence there proves
+    // nothing. Neither a provider name nor the model is route evidence.
+    private static let localToolSQL = (HermesLedgerMeasurementSource.all + OpenCodeLedgerMeasurementSource.all)
+        .map { "'\($0)'" }.joined(separator: ",")
+    private static let notImportedSQL = UsageLedgerMachineImport.importedEventIDPrefixes
+        .map { "f.source_event_id NOT GLOB '\($0)*'" }.joined(separator: " AND ")
+    static let toolEstimateSQL = "CASE WHEN f.billing_class = 'meteredAPI' AND f.pricing_snapshot_id IS NULL "
+        + "AND f.measurement_source IN (\(localToolSQL)) AND \(notImportedSQL) "
+        + "THEN COALESCE(\(storedMoneySQL(.estimatedAPI)), 0) ELSE 0 END"
+    static let visualizerEstimateSQL = "CASE WHEN f.billing_class = 'meteredAPI' AND (NOT \(hasMoneySQL) "
+        + "OR (f.pricing_snapshot_id IS NOT NULL AND \(storedMoneySQL(.subscriptionAPIEquivalent)) IS NULL)) "
+        + "THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
+    // A snapshot belongs to a fact, not a money row. If both candidate
+    // kinds coexist, do not guess which one the snapshot priced.
+    private static let pricedEquivalentSQL = "(f.pricing_snapshot_id IS NOT NULL AND \(storedMoneySQL(.estimatedAPI)) IS NULL)"
+    static let visualizerEquivalentSQL = "CASE WHEN f.billing_class = 'meteredAPI' AND \(pricedEquivalentSQL) "
+        + "THEN COALESCE(\(storedMoneySQL(.subscriptionAPIEquivalent)), 0) ELSE 0 END"
+    static let unattributedEquivalentSQL = "CASE WHEN f.billing_class = 'meteredAPI' AND NOT \(pricedEquivalentSQL) "
+        + "THEN COALESCE(\(storedMoneySQL(.subscriptionAPIEquivalent)), 0) ELSE 0 END"
+
     /// The fact's stored amount of one money kind (NULL when it has none).
     static func storedMoneySQL(_ kind: MoneyKind) -> String {
         "(SELECT m.amount_micro_usd FROM usage_money m WHERE m.fact_id = f.fact_id AND m.kind = '\(kind.rawValue)')"

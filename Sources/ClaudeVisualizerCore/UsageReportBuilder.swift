@@ -77,6 +77,8 @@ public struct UsagePeriodDocument: Sendable, Equatable, Codable {
         public let usd: String
         public let isCharge: Bool
         public let isEquivalent: Bool
+        /// A partition of this amount, absent on older documents.
+        public var parts: [UsageMoneyBasis.Part]? = nil
     }
 
     public struct Quality: Sendable, Equatable, Codable {
@@ -347,16 +349,18 @@ public enum UsageReportBuilder {
         var money: [UsagePeriodDocument.Money] = []
         for kind in MoneyKind.factAttachableKinds {
             let amount = totals.amount(kind)
+            let parts = totals.moneyBasis.parts(for: kind, amount: amount)
             money.append(
                 UsagePeriodDocument.Money(
                     kind: kind.rawValue,
-                    label: UsageMoneyLabel.label(for: kind) ?? "",
+                    label: UsageMoneyLabel.label(for: kind, hasBreakdown: !parts.isEmpty) ?? "",
                     microUSD: amount.value,
                     usd: usdString(amount),
                     // An estimate is never a charge; only a metered API amount
                     // the source itself recorded is labelled spend.
                     isCharge: kind == .actualAPI,
-                    isEquivalent: kind != .actualAPI
+                    isEquivalent: kind != .actualAPI,
+                    parts: parts.isEmpty ? nil : parts
                 )
             )
         }
@@ -397,9 +401,19 @@ public enum UsageReportBuilder {
     }
 
     static func usdString(_ amount: MicroUSD) -> String {
-        let dollars = amount.value / 1_000_000
-        let micros = amount.value % 1_000_000
+        usdString(amount.value)
+    }
+
+    private static func usdString(_ microUSD: Int64) -> String {
+        let dollars = microUSD / 1_000_000
+        let micros = microUSD % 1_000_000
         return String(format: "%lld.%06lld", dollars, micros)
+    }
+
+    private static func priceSources(_ totals: UsagePeriodDocument.Totals) -> [String] {
+        totals.money.flatMap { money in
+            (money.parts ?? []).map { "\($0.basis.label) · \(usdString($0.microUSD)) USD" }
+        }
     }
 
     // MARK: Markdown
@@ -434,6 +448,9 @@ public enum UsageReportBuilder {
         lines.append("| --- | --- | --- | --- |")
         for money in period.totals.money {
             lines.append("| \(money.label) | \(money.usd) | \(money.kind) | \(money.isCharge ? "yes" : "no") |")
+            for part in money.parts ?? [] {
+                lines.append("| of which \(part.basis.label) | \(usdString(part.microUSD)) | \(money.kind) | no |")
+            }
         }
         lines.append("")
         if let unknown = period.unknownBucket, unknown.factCount > 0 {
@@ -465,11 +482,13 @@ public enum UsageReportBuilder {
         for section in period.sections {
             lines.append("## \(section.dimensionLabel)")
             lines.append("")
-            lines.append("| Label | Tokens | Facts | Quality | Sources |")
-            lines.append("| --- | --- | --- | --- | --- |")
+            let showPrices = section.rows.contains { $0.totals.money.contains { $0.parts != nil } }
+            lines.append("| Label | Tokens | Facts | Quality | Sources |" + (showPrices ? " Price sources (non-charges) |" : ""))
+            lines.append("| --- | --- | --- | --- | --- |" + (showPrices ? " --- |" : ""))
             for row in section.rows {
                 let rowsQuality = qualityLabel(for: row.totals)
-                lines.append("| \(row.label) | \(row.totals.totalTokens) | \(row.totals.factCount) | \(rowsQuality) | \(row.measurementSources.joined(separator: " ")) |")
+                let prices = showPrices ? " " + priceSources(row.totals).joined(separator: ", ") + " |" : ""
+                lines.append("| \(row.label) | \(row.totals.totalTokens) | \(row.totals.factCount) | \(rowsQuality) | \(row.measurementSources.joined(separator: " ")) |" + prices)
             }
             if section.truncated {
                 lines.append("")
@@ -556,6 +575,9 @@ public enum UsageReportBuilder {
                 "<tr class=\"\(kindClass)\"><td>\(escape(money.label))</td><td>\(escape(money.usd))</td>"
                     + "<td>\(money.isCharge ? "yes" : "no")</td></tr>"
             )
+            for part in money.parts ?? [] {
+                body.append("<tr class=\"equivalent\"><td>of which \(escape(part.basis.label))</td><td>\(usdString(part.microUSD))</td><td>no</td></tr>")
+            }
         }
         body.append("</tbody></table>")
         body.append("<h2>Totals</h2>")
@@ -570,11 +592,14 @@ public enum UsageReportBuilder {
         }
         for section in period.sections {
             body.append("<h2>\(escape(section.dimensionLabel))</h2>")
-            body.append("<table><thead><tr><th>Label</th><th>Tokens</th><th>Quality</th></tr></thead><tbody>")
+            let showPrices = section.rows.contains { $0.totals.money.contains { $0.parts != nil } }
+            let header = showPrices ? "<th>Price sources (non-charges)</th>" : ""
+            body.append("<table><thead><tr><th>Label</th><th>Tokens</th><th>Quality</th>" + header + "</tr></thead><tbody>")
             for row in section.rows {
+                let prices = showPrices ? "<td>" + priceSources(row.totals).map(escape).joined(separator: "<br>") + "</td>" : ""
                 body.append(
                     "<tr><td>\(escape(row.label))</td><td>\(row.totals.totalTokens)</td>"
-                        + "<td>\(escape(qualityLabel(for: row.totals)))</td></tr>"
+                        + "<td>\(escape(qualityLabel(for: row.totals)))</td>" + prices + "</tr>"
                 )
             }
             body.append("</tbody></table>")
