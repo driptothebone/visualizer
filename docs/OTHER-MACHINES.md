@@ -57,6 +57,7 @@ Use `visualizer network other-machines lan on --yes` instead for a trusted LAN. 
 - **Where it ran.** Every machine, the first included, is shown by one rule: the name you gave it on this Mac; without one, a Linux machine shows the hostname it reports, and a Mac shows **Other machine** until you name it, because a Mac never sends its own name. The native rows, the browser dashboard and Blob World served by this Mac all use that name.
 - **Platform.** The Settings list shows **macOS** or **Linux** next to each machine's name once it has answered; before that, the platform is not shown.
 - **Tool, model and backend** are separate values, as above. Unknown values stay unknown.
+- **Claude Code background work.** The session row counts open shells and monitors, including those started by grouped subprocesses. Background work alone starts no turn timer and adds no session. Linux shares only the counts. If a transcript needed for the total is missing, the count stays unknown.
 - **Older Macs** reading a Linux machine ignore the additions: they show their own older label and no Provider line, and the rest of each row reads as before.
 
 ### Read more than one other machine
