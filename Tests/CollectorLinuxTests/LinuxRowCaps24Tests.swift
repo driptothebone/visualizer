@@ -136,6 +136,57 @@ final class LinuxRowCaps24Tests: XCTestCase {
         return try PeerState.decode(wire).sessions
     }
 
+    func testLiveSectionsCapEachToolWhileCombinedConsumersKeepTheirOwnLimits() throws {
+        let cap = DomainTiming.Peer.displayCap
+        let tools = ["claude", "codex", "hermes", "opencode"]
+        for busy in tools {
+            // Send oldest first so taking a prefix before sorting would drop the newest row.
+            let recent = (0...cap).map {
+                Self.live("busy-\($0)", provider: busy, at: Self.now.addingTimeInterval(Double($0)))
+            }
+            let older = tools.filter { $0 != busy }.map {
+                Self.live("older-\($0)", provider: $0, at: Self.now.addingTimeInterval(-60))
+            }
+            let ended = (tools + ["antigravity"]).map { tool in
+                var row = CollectorSession(id: "ended-\(tool)", provider: tool, role: "session", status: "dead")
+                row.lifecycle = "ended"
+                return row
+            }
+            let rows = try received(older + recent + ended)
+            XCTAssertEqual(rows.filter(\.isDead).count, ended.count)
+            let newest = recent.dropFirst().reversed().map(\.timestamps?.lastActiveAt)
+            for tool in tools {
+                let provider = try XCTUnwrap(SessionProvider(rawValue: tool))
+                let section = PeerRules.visibleSessions(rows, provider: provider)
+                XCTAssertEqual(section.count, tool == busy ? cap : 1, "\(tool) with \(busy) busy")
+                XCTAssertTrue(section.allSatisfy { $0.provider == tool && !$0.isDead })
+                if tool == busy { XCTAssertEqual(section.map(\.timestamps?.lastActiveAt), newest) }
+            }
+            let listed = PeerRules.sessions(PeerRules.listedSessions(rows), provider: .antigravity)
+            XCTAssertEqual(listed.map(\.lifecycle), [.ended])
+
+            let combined = PeerRules.visibleSessions(rows)
+            XCTAssertEqual(combined.map(\.timestamps?.lastActiveAt), newest)
+            XCTAssertTrue(combined.allSatisfy { $0.provider == busy })
+            XCTAssertEqual(PeerBlobFeed.sessions(from: PeerState(sessions: rows)).map(\.id),
+                           combined.map { PeerBlobFeed.idPrefix + $0.id })
+            XCTAssertEqual(AppControlSessions.peerSessionsForCLI(rows, includeEnded: false).count, recent.count + older.count)
+        }
+    }
+
+    func testLiveSectionsKeepLegacyRoutingObservedStateAndSnapshotWideDeduplication() {
+        let rows = [
+            PeerSession(id: "legacy", status: "working"),
+            PeerSession(id: "legacy", provider: "codex", status: "working"),
+            PeerSession(id: "future", provider: "new-tool", status: "working"),
+            PeerSession(id: "empty", provider: "hermes", status: "unknown"),
+            PeerSession(id: "real", provider: " HERMES ", status: "unknown", model: "fixture"),
+        ]
+        XCTAssertEqual(PeerRules.visibleSessions(rows, provider: Self.toolClaude).map(\.id), ["legacy"])
+        XCTAssertTrue(PeerRules.visibleSessions(rows, provider: Self.toolCodex).isEmpty)
+        XCTAssertEqual(PeerRules.visibleSessions(rows, provider: Self.toolHermes).map(\.id), ["real"])
+    }
+
     func testOtherToolsLiveRowsNeverUseUpTheAntigravitySectionsRoom() throws {
         let fixture = try statev2(T3.lifecycleRows)
         let antigravity = try AntigravityCollector.standard(home: fixture.home).collect(processes: Self.processes, now: Self.now)
