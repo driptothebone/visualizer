@@ -93,6 +93,10 @@ enum UsageLedgerLift {
         case reportRecorded = "lift_report_recorded"
         case reportEstimated = "lift_report_estimated"
         case reportReported = "lift_report_reported"
+        case toolEstimate = "lift_tool_estimate"
+        case visualizerEstimate = "lift_visualizer_estimate"
+        case visualizerEquivalent = "lift_visualizer_equivalent"
+        case unattributedEquivalent = "lift_unattributed_equivalent"
 
         var column: String { "f." + rawValue }
     }
@@ -155,6 +159,10 @@ enum UsageLedgerLift {
             (5, Value.reportRecorded.rawValue, P.reportRecordedSQL),
             (5, Value.reportEstimated.rawValue, P.reportEstimatedSQL),
             (5, Value.reportReported.rawValue, P.reportReportedSQL),
+            (5, Value.toolEstimate.rawValue, P.toolEstimateSQL),
+            (5, Value.visualizerEstimate.rawValue, P.visualizerEstimateSQL),
+            (5, Value.visualizerEquivalent.rawValue, P.visualizerEquivalentSQL),
+            (5, Value.unattributedEquivalent.rawValue, P.unattributedEquivalentSQL),
         ]
         return columns.map { ($0.0, $0.1, rewrite($0.2, before: $0.0)) }
     }()
@@ -176,6 +184,7 @@ enum UsageLedgerLift {
     static func ctes(where whereSQL: String, projects: Bool, extraColumns: [String] = []) -> [String] {
         typealias P = UsagePricingResolution
         var first = rawColumns.map { "f.\($0)" } + extraColumns
+        first.append("f.pricing_snapshot_id")
         first.append("(SELECT i.machine_id FROM installation i WHERE i.installation_id = f.installation_id) \(Value.machine.rawValue)")
         first.append("\(P.hostSQL) lift_host")
         first.append("\(P.peerSQL) lift_peer")

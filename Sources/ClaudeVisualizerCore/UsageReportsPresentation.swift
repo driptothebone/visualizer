@@ -375,13 +375,15 @@ public enum UsageReportsPresentation {
         /// True for an API-price equivalent, which is never a charge.
         public let isEquivalent: Bool
         public let isPresent: Bool
+        public var parts: [UsageMoneyBasis.Part] = []
     }
 
     public static func moneyRows(for totals: UsageReportTotals) -> [MoneyRow] {
         var rows: [MoneyRow] = []
         for kind in MoneyKind.factAttachableKinds {
             let amount = totals.amount(kind)
-            guard let label = UsageMoneyLabel.label(for: kind) else { continue }
+            let parts = totals.moneyBasis.parts(for: kind, amount: amount)
+            guard let label = UsageMoneyLabel.label(for: kind, hasBreakdown: !parts.isEmpty) else { continue }
             rows.append(
                 MoneyRow(
                     kind: kind,
@@ -390,7 +392,8 @@ public enum UsageReportsPresentation {
                     displayUSD: displayUSD(amount),
                     isCharge: kind == .actualAPI,
                     isEquivalent: kind == .subscriptionAPIEquivalent,
-                    isPresent: amount.value != 0
+                    isPresent: amount.value != 0,
+                    parts: parts
                 )
             )
         }

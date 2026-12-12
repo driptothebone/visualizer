@@ -40,7 +40,8 @@ enum UsageLedgerRollups {
     // v3 versions allocation-page continuations as well as cleanup/discovery.
     // No older writer may interpret a partial projection as a complete fact.
     // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
-    static let liftVersion = 6
+    // v7 splits metered estimates and equivalents by price source (#63).
+    static let liftVersion = 7
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -74,6 +75,7 @@ enum UsageLedgerRollups {
         + UsageLedgerLift.moneyKinds.flatMap { ["mo_\($0.rawValue)", "mf_\($0.rawValue)"] }
         + UsagePricingResolution.Gap.allCases.map { "g_\($0.rawValue)" }
         + ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu"]
+        + ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent"]
 
     /// The key columns every fold row offers the engine's predicates and
     /// groupings, in column order.
@@ -176,6 +178,10 @@ enum UsageLedgerRollups {
             "\(V.contextTier.column) ctx", "\(V.unknownPrice.column) unk",
             "\(allocated(V.reportRecorded.column)) rpr", "\(allocated(V.reportEstimated.column)) rpe",
             "\(allocated(V.reportReported.column)) rpu",
+            "\(allocated(V.toolEstimate.column)) tool_estimate",
+            "\(allocated(V.visualizerEstimate.column)) visualizer_estimate",
+            "\(allocated(V.visualizerEquivalent.column)) visualizer_equivalent",
+            "\(allocated(V.unattributedEquivalent.column)) unattributed_equivalent",
         ]
         return parts.joined(separator: ", ")
     }

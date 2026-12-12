@@ -242,11 +242,11 @@
   "normal": {
     "GET /": {
       "body": {
-        "bytes": 246059,
-        "sha256Base64": "Rng0SIOHZRZgM9DqnmeSFTwB\n2PFbp1XyzHPWMADIs/s="
+        "bytes": 246664,
+        "sha256Base64": "7sCUy1gl/oYKV/cnIhf87Fof\nlviQ4xsjY2Wwr18aUqQ="
       },
       "headers": {
-        "Content-Length": "246059"
+        "Content-Length": "246664"
       },
       "status": 200
     },
@@ -353,11 +353,11 @@
     },
     "GET /index.html": {
       "body": {
-        "bytes": 246059,
-        "sha256Base64": "Rng0SIOHZRZgM9DqnmeSFTwB\n2PFbp1XyzHPWMADIs/s="
+        "bytes": 246664,
+        "sha256Base64": "7sCUy1gl/oYKV/cnIhf87Fof\nlviQ4xsjY2Wwr18aUqQ="
       },
       "headers": {
-        "Content-Length": "246059"
+        "Content-Length": "246664"
       },
       "status": 200
     },
@@ -380,7 +380,7 @@
     "HEAD /": {
       "body": "none",
       "headers": {
-        "Content-Length": "246059"
+        "Content-Length": "246664"
       },
       "status": 200
     },
@@ -446,7 +446,7 @@
     "HEAD /index.html": {
       "body": "none",
       "headers": {
-        "Content-Length": "246059"
+        "Content-Length": "246664"
       },
       "status": 200
     },
