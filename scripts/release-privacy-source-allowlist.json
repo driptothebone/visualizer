@@ -4362,6 +4362,14 @@
       "reason": "Reviewed #235: the Hermes provider enum case passed to OperationalRules.healthPhase; not a private profile path.",
       "reviewer": "maintainer",
       "reviewedAt": "2026-11-19"
+    },
+    {
+      "path": "Tests/Fixtures/usage-backup/v7-release.visualizerbackup",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "#12: the public Anthropic pricing-page host inside the pricing snapshot that the 1.5.38 release writes into every usage backup; the fixture is that release's untouched output from synthetic usage. Not a private profile path.",
+      "reviewer": "builder",
+      "reviewedAt": "2026-12-12"
     }
   ]
 }

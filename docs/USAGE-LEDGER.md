@@ -10,6 +10,12 @@ visualizer keeps a local usage ledger so reports can compare tools, providers, m
 | Codex CLI | Local rollout logs | `codex-cli.rollout_usage.v1` |
 | Hermes | Per-session/model counters | `hermes.session_model_usage.v1` |
 | OpenCode | Local message database | `opencode.message_usage.v1` |
+| Antigravity in T3 Code | Conversation databases in T3's Antigravity profiles | `antigravity-t3-v1` |
+| Antigravity CLI | Standalone conversation databases | `antigravity-cli-v1` |
+
+Antigravity usage comes from recorded model calls. A conversation UUID and response identifier identify one call across both folders. Without a response identifier, generation and retry positions distinguish calls. A repeated step does not add another copy. Only calls with a recorded time can enter a day and hour. An unreadable or changing file leaves the last confirmed usage in place.
+
+For Antigravity, **Google** identifies a Gemini model's provider. Billing stays **Unknown**. Where the recorded model and tokens match a verified Google rate, the ledger carries a list-price equivalent. It never counts toward pay-per-use spend or budgets. A retry with an unidentified model stays unpriced.
 
 Hermes session totals (`hermes.sessions.v1`) are a reconciliation fallback, not another amount to add on top of its model counters. Older weekly archives can supplement weeks without detailed transcript facts. A weekly total is not added again when the same machine/tool week has day facts.
 
@@ -53,12 +59,12 @@ Some local gateways report a generic alias instead of the model they ran. On an 
 
 ## Storage and migrations
 
-The current ledger schema is **7**, as declared by `UsageLedgerSchema.version`. Version 7 creates the weekly-state table if needed and clears its derived state so it can be rebuilt; it does not clear usage facts. Project attribution is read/rebuilt by the source adapters, not fabricated by the schema migration. Each migration runs in one transaction, with its version recorded last. Failure rolls back that step. A newer, unsupported schema is refused without a downgrade attempt. Back up before an upgrade; replacing the app alone does not undo a data migration.
+The current ledger schema is **8**, as declared by `UsageLedgerSchema.version`. Version 8 adds Antigravity to the allowed tools. It rebuilds the fact table with the existing IDs, values, digests, indexes and dependent schema, preserving money and weekly state. It checks row counts, foreign keys and database integrity before committing. Project attribution is read/rebuilt by the source adapters, not fabricated by the schema migration. Each migration runs in one transaction, with its version recorded last. Failure rolls back that step. A newer, unsupported schema is refused without a downgrade attempt. Back up before an upgrade; replacing the app alone does not undo a data migration.
 
 History clearing is an explicit Storage action with a backup. Source logs are separate and may still exist. See [Migration and rollback](MIGRATION-AND-ROLLBACK.md) and [Privacy](../PRIVACY.md) for retention and other stores.
 
 ## Contributor reference
 
-`UsageLedgerSchema.swift` defines migrations. `UsageLedgerStore.swift` owns reads/writes, `UsageLedgerQuery.swift` bounds queries, and `PricingProvenance.swift` pins money assumptions. `CLILedgerIngestion.swift`, `HermesLedgerIngestion.swift` and `OpenCodeLedgerIngestion.swift` own their source adapters. `SourceRegistry.swift` resolves tool homes; `RegistryLedgerIngestion.swift` sweeps Hermes/OpenCode stores independently of visible sessions. CLI ingestion includes Codex active and archived rollouts; histories retain their source-owned identities. `UsageLedgerMachineImport.swift` owns folder imports. These files live in `Sources/ClaudeVisualizerCore/`.
+`UsageLedgerSchema.swift` defines migrations. `UsageLedgerStore.swift` owns reads/writes, `UsageLedgerQuery.swift` bounds queries, and `PricingProvenance.swift` pins money assumptions. `CLILedgerIngestion.swift`, `HermesLedgerIngestion.swift`, `AntigravityLedgerIngestion.swift` and `OpenCodeLedgerIngestion.swift` own their source adapters. `SourceRegistry.swift` resolves tool homes; `RegistryLedgerIngestion.swift` sweeps Hermes/OpenCode stores independently of visible sessions. CLI ingestion includes Codex active and archived rollouts; histories retain their source-owned identities. `UsageLedgerMachineImport.swift` owns folder imports. These files live in `Sources/ClaudeVisualizerCore/`.
 
 Preserve idempotent ingestion, source read positions, per-machine identity, integer micro-USD and missing-value semantics. Never add competing measurement authorities together. See [reports](USAGE-REPORTS.md) and [pricing maintenance](PRICING-MAINTENANCE.md).

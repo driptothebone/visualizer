@@ -437,6 +437,7 @@ public enum UsageReportDashboard {
         case .opencode: return "OpenCode"
         case .codexCLI: return "Codex CLI"
         case .claudeCode: return "Claude Code"
+        case .antigravity: return "Antigravity"
         case .unknown: return "Unknown tool"
         case nil: return key
         }

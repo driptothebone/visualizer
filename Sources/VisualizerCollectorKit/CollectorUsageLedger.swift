@@ -141,6 +141,10 @@ public final class CollectorUsageLedger {
         /// without touching their folder (see `CollectorLedgerDatabaseMirror`).
         public var deferredSources: Set<String> = []
         public var cliFailedFiles = 0
+        /// Antigravity conversation files (T3 Code or the CLI) that
+        /// could not be read safely this round; their usage stays unknown
+        /// until a later round reads them.
+        public var antigravityUnreadableFiles = 0
         /// Set when the ledger itself could not be opened or written.
         public var ledgerFailure: String?
         public var publication: Publication = .notPublished("not_run")
@@ -160,6 +164,7 @@ public final class CollectorUsageLedger {
         fileURL: configuration.dataDirectory.appendingPathComponent(UsageHistoryDocument.fileName),
         localMachineID: configuration.machineID)
     private var importer: CLILedgerImporter?
+    private let antigravityImporter = AntigravityLedgerIngestion()
     private var registered = false
 
     /// The Core price list without its catch-all rows. The Mac prices a Claude
@@ -269,6 +274,16 @@ public final class CollectorUsageLedger {
                 outcome.committed = outcome.committed || round.filesCommitted > 0
                 outcome.hasBacklog = round.hasBacklog
                 outcome.cliFailedFiles = round.failedFiles
+            }
+
+            // Antigravity conversations (T3 Code's profiles and the
+            // CLI's own folder), read in place without creating sidecars.
+            if !isCancelled() {
+                let agy = try antigravityImporter.run(
+                    home: configuration.homeURL, store: store, installationID: local, isCancelled: isCancelled
+                )
+                outcome.committed = outcome.committed || agy.committed
+                outcome.antigravityUnreadableFiles = agy.filesUnreadable
             }
         } catch {
             outcome.ledgerFailure = "ledger_round_failed"
