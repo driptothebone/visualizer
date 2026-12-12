@@ -53,9 +53,13 @@ func runRound3AnalyticsTests() {
     // --- 1. Which sources know the hour, and the document's hours ------------
     // Round 4: OpenCode's per-message facts carry a call's own time; Claude
     // Code, Codex CLI and Hermes are placed in hours by the hourly table.
-    round3Expect(UsageHistoryHours.factSources == [OpenCodeLedgerMeasurementSource.messageUsage]
+    // Issue #5: Antigravity (T3 and CLI) also writes one fact per model call
+    // at that call's time.
+    round3Expect(UsageHistoryHours.factSources == [OpenCodeLedgerMeasurementSource.messageUsage,
+                                                   AntigravityRoots.t3MeasurementSource,
+                                                   AntigravityRoots.cliMeasurementSource]
                  && UsageHistoryHours.measurementSources == UsageHistoryHours.factSources + UsageLedgerHourly.measurementSources,
-                 "OpenCode facts plus the hourly table's sources are hour-capable")
+                 "OpenCode and Antigravity facts plus the hourly table's sources are hour-capable")
     round3Expect(UsageHistoryHours.hourKey(utcHour: 1_790_199_000 / 3600) == "2026-09-23T17",
                  "a UTC hour maps to its accounting hour (EDT, −4)")
     round3Expect(UsageHistoryHours.hourKey(utcHour: Int64(AccountingCalendar.date(fromDayKey: "2026-01-15")!
@@ -108,7 +112,7 @@ func runRound3AnalyticsTests() {
     let entries = hours?["entries"] as? [[String: Any]] ?? []
     round3Expect(hours?["days"] as? [String] == ["2026-09-22", "2026-09-23"], "the hours cover Yesterday and Today")
     round3Expect((hours?["tools"] as? [[String: Any]])?.compactMap { $0["label"] as? String }
-                 == ["Claude Code", "Codex CLI", "Hermes", "OpenCode"],
+                 == ["Antigravity", "Claude Code", "Codex CLI", "Hermes", "OpenCode"],
                  "the document names the tools placed by hour")
     round3Expect(entries.compactMap { $0["hour"] as? String } == ["2026-09-23T09", "2026-09-23T14"],
                  "OpenCode's messages land in their own hours: \(entries.compactMap { $0["hour"] as? String })")

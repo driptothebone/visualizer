@@ -342,9 +342,12 @@ Examples:
 ```sh
 visualizer usage --grain day --from 2026-09-01 --to 2026-09-07 --source claude-code.transcript_usage.v1 --group model
 visualizer series --grain day --last 7 --group provider
+visualizer series --grain day --last 7 --harness antigravity --group model
 visualizer reports list --page-size 20
 visualizer access-log --listener dashboard --limit 20
 ```
+
+Use `--source antigravity-t3-v1` for T3 Code calls or `--source antigravity-cli-v1` for standalone calls. Both use `--harness antigravity` and `--billing unknown`. Any Gemini list-price amount is an API-price equivalent only.
 
 ### Settings
 
