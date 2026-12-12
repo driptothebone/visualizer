@@ -557,6 +557,100 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
     }
 
     /// The parent's row as the Mac reads it from this machine.
+    /// #64: the collector and the Mac both see one root, with counts only.
+    private func assertBackgroundCounts(_ state: CollectorState, shells: Int?, monitors: Int?,
+                                        file: StaticString = #filePath, line: UInt = #line) throws {
+        let encoded = try state.encoded()
+        let projected = try NetworkStateProjection.encode(encoded)
+        for data in [encoded, projected] {
+            let rows = try XCTUnwrap(try LinuxFixtures.jsonObject(data)["sessions"] as? [[String: Any]])
+            XCTAssertEqual(rows.count, 1, file: file, line: line)
+            let root = try XCTUnwrap(rows.first)
+            XCTAssertEqual(root["shellCount"] as? Int, shells, file: file, line: line)
+            XCTAssertEqual(root["monitorCount"] as? Int, monitors, file: file, line: line)
+            let children = try XCTUnwrap(root["children"] as? [[String: Any]])
+            for child in children {
+                XCTAssertNil(child["shellCount"], file: file, line: line)
+                XCTAssertNil(child["monitorCount"], file: file, line: line)
+            }
+            for row in [root] + children {
+                XCTAssertTrue((row["backgroundTasks"] as? [Any] ?? []).isEmpty, file: file, line: line)
+                for key in ["pid", "parentPid", "cwd", "command", "label", "description"] {
+                    XCTAssertNil(row[key], file: file, line: line)
+                }
+            }
+            let text = String(decoding: data, as: UTF8.self)
+            for marker in ["bshell25", "bshell64", "make build", "bmonitor64", "watchfixture", "fixture.log", "sample alerts"] {
+                XCTAssertFalse(text.contains(marker), file: file, line: line)
+            }
+        }
+        let peer = try PeerState.decode(projected)
+        let root = try XCTUnwrap(peer.sessions.first)
+        XCTAssertEqual(root.shellCount, shells, file: file, line: line)
+        XCTAssertEqual(root.monitorCount, monitors, file: file, line: line)
+        XCTAssertNil(root.timestamps?.currentTaskStartedAt, file: file, line: line)
+    }
+
+    func testBackgroundCountsFollowChildExitAndRestart() throws {
+        let folders = try buildIdleParentWithOneChild()
+        let collector = home.collectorForClaude()
+        func scan(_ table: FixedProcessTable) -> CollectorState {
+            CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                   collectors: [collector], processes: table)
+        }
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        try assertBackgroundCounts(scan(childTable(parentAlive: false)), shells: 1, monitors: 0)
+        try assertBackgroundCounts(scan(childTable(parentAlive: true)), shells: 1, monitors: 0)
+        let parentOnly = FixedProcessTable([Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z")])
+        try assertBackgroundCounts(scan(parentOnly), shells: 0, monitors: 0)
+        try assertBackgroundCounts(scan(childTable(parentAlive: true)), shells: 1, monitors: 0)
+    }
+
+    func testRootMonitorAndSubprocessShellCountSeparatelyUntilCompletionOrExpiry() throws {
+        let folders = try buildIdleParentWithOneChild()
+        let start = #"{"type":"assistant","timestamp":"2026-09-22T10:28:02.000Z","message":{"id":"msg_mon","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_mon","name":"Monitor","input":{"command":"watchfixture fixture.log","description":"sample alerts"}}]}}"#
+        let started = #"{"type":"user","timestamp":"2026-09-22T10:28:03.000Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_mon","content":"Monitor started (task bmonitor64, timeout 900000ms)."}]}}"#
+        let parentShell = Self.backgroundStarted.replacingOccurrences(of: "bshell25", with: "bshell64")
+        let lines = [Self.user, Self.backgroundStart, parentShell, start, started, Self.answer("parent")]
+        try writeTranscript(cwd: folders.parent, sessionId: Self.parentId, lines,
+                            modified: ToolHome.date("2026-09-22T10:28:40Z"))
+        let collector = home.collectorForClaude()
+        func scan(at now: Date = ToolHome.now) -> CollectorState {
+            CollectorState.collect(machineName: "linux-fixture", now: now, collectors: [collector],
+                                   processes: childTable(parentAlive: true))
+        }
+        try assertBackgroundCounts(scan(), shells: 1, monitors: 1)
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        try assertBackgroundCounts(scan(), shells: 2, monitors: 1)
+        try writeChildWithBackgroundShell(folders.child, completed: true)
+        try assertBackgroundCounts(scan(), shells: 1, monitors: 1)
+        let parentDone = Self.backgroundDone.replacingOccurrences(of: "bshell25", with: "bshell64")
+        try writeTranscript(cwd: folders.parent, sessionId: Self.parentId, lines + [parentDone],
+                            modified: ToolHome.date("2026-09-22T10:29:30Z"))
+        try assertBackgroundCounts(scan(), shells: 0, monitors: 1)
+
+        // The idle session's unobserved monitor ages out of the filtered list.
+        let expired = scan(at: ToolHome.now.addingTimeInterval(600))
+        try assertBackgroundCounts(expired, shells: 0, monitors: 0)
+        XCTAssertEqual(try peerParent(expired)?.operationalState, "free")
+    }
+
+    func testMissingTranscriptLeavesBackgroundCountsUnknownEvenAfterAGoodRead() throws {
+        let folders = try buildIdleParentWithOneChild()
+        try writeChildWithBackgroundShell(folders.child, completed: false)
+        let collector = home.collectorForClaude()
+        func scan(parentAlive: Bool) -> CollectorState {
+            CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now, collectors: [collector],
+                                   processes: childTable(parentAlive: parentAlive))
+        }
+        try assertBackgroundCounts(scan(parentAlive: true), shells: 1, monitors: 0)
+        // The child's shell is known, but it cannot supply a complete total for the missing parent.
+        try FileManager.default.removeItem(at: home.transcriptFile(cwd: folders.parent, sessionId: Self.parentId))
+        try assertBackgroundCounts(scan(parentAlive: true), shells: nil, monitors: nil)
+        try FileManager.default.removeItem(at: home.transcriptFile(cwd: folders.child, sessionId: Self.childId(1)))
+        try assertBackgroundCounts(scan(parentAlive: false), shells: nil, monitors: nil)
+    }
+
     private func peerParent(_ state: CollectorState) throws -> PeerSession? {
         let peer = try PeerState.decode(try NetworkStateProjection.encode(try state.encoded()))
         return PeerRules.sessions(PeerRules.visibleSessions(peer.sessions),
