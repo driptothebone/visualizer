@@ -365,6 +365,8 @@ public struct UsageReportTotals: Sendable, Equatable {
     public var qualityCounts: [MeasurementQuality: Int]
     /// How many contributing facts actually reported each counter.
     public var counterCoverage: [String: Int]
+    /// Records without a verified rate. The same model may also have priced records.
+    public var rateMissingFacts: Int
     public var userPricedFacts: Int64 = 0
     public var noPriceTokens: Int64 = 0
     public var selfHostedPriceLabel: String? {
@@ -386,7 +388,9 @@ public struct UsageReportTotals: Sendable, Equatable {
         factCount: Int = 0,
         moneyByKind: [MoneyKind: MicroUSD] = [:],
         qualityCounts: [MeasurementQuality: Int] = [:],
-        counterCoverage: [String: Int] = [:], userPricedFacts: Int64 = 0, noPriceTokens: Int64 = 0
+        counterCoverage: [String: Int] = [:],
+        rateMissingFacts: Int = 0,
+        userPricedFacts: Int64 = 0, noPriceTokens: Int64 = 0
     ) {
         self.totalTokens = totalTokens
         self.inputTokens = inputTokens
@@ -401,6 +405,7 @@ public struct UsageReportTotals: Sendable, Equatable {
         self.moneyByKind = moneyByKind
         self.qualityCounts = qualityCounts
         self.counterCoverage = counterCoverage
+        self.rateMissingFacts = rateMissingFacts
         self.userPricedFacts = userPricedFacts
         self.noPriceTokens = noPriceTokens
     }
@@ -445,6 +450,7 @@ public struct UsageReportTotals: Sendable, Equatable {
             moneyByKind: money,
             qualityCounts: qualities,
             counterCoverage: coverage,
+            rateMissingFacts: rateMissingFacts + other.rateMissingFacts,
             userPricedFacts: userPricedFacts + other.userPricedFacts,
             noPriceTokens: noPriceTokens + other.noPriceTokens
         )

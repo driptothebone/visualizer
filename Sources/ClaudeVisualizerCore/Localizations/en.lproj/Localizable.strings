@@ -1466,3 +1466,9 @@
 "Visualizer list price" = "Visualizer list price";
 "of which Gemini API key, reported by the tool (its own rates)" = "of which Gemini API key, reported by the tool (its own rates)";
 "of which Gemini API key, API-price equivalent (Visualizer list price)" = "of which Gemini API key, API-price equivalent (Visualizer list price)";
+/* Missing rates on model rows in Usage reports. */
+"No verified price for this model on this route" = "No verified price for this model on this route";
+"List price changes on 2027-01-01" = "List price changes on 2027-01-01";
+"Antigravity routing model: Google publishes no price for it" = "Antigravity routing model: Google publishes no price for it";
+"%@ — %@. %@ record excluded from priced totals." = "%@ — %@. %@ record excluded from priced totals.";
+"%@ — %@. %@ records excluded from priced totals." = "%@ — %@. %@ records excluded from priced totals.";
