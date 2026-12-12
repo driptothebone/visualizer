@@ -447,7 +447,7 @@ struct UsageReportsView: View {
                 value: Self.cellUSD(spend.microUSD),
                 label: spend.isEstimate ? String(localized: "est. API spend", bundle: VisualizerLocalization.bundle) : String(localized: "API spend", bundle: VisualizerLocalization.bundle),
                 help: (spend.isEstimate
-                    ? String(localized: "Pay-per-use usage, estimated at API prices (the source recorded no charge).", bundle: VisualizerLocalization.bundle)
+                    ? String(localized: "Includes estimates for metered calls without a recorded charge.", bundle: VisualizerLocalization.bundle)
                     : String(localized: "Pay-per-use charges recorded in local logs.", bundle: VisualizerLocalization.bundle)) + " " + CostEstimateCopy.help
             ))
         }

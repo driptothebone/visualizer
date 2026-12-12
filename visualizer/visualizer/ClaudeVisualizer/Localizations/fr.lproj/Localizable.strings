@@ -850,7 +850,7 @@
 "Paste an OpenRouter management key in Settings › Appearance to see the account balance" = "Collez une clé de gestion OpenRouter dans Réglages › Fournisseurs pour voir le solde du compte";
 "Paste the key" = "Collez la clé";
 "Pay-per-use charges recorded in local logs." = "Montants à l’usage enregistrés dans les journaux locaux.";
-"Pay-per-use usage, estimated at API prices (the source recorded no charge)." = "Usage à la demande, estimé aux tarifs API (aucun montant enregistré).";
+"Includes estimates for metered calls without a recorded charge." = "Inclut des estimations pour les appels à l’usage sans montant enregistré.";
 "Peer payload too large" = "Réponse de l’autre machine trop volumineuse";
 "Per model: %@ · per session: " = "Par modèle : %@ · par session : ";
 "Per-key spend is read with the key already in each Hermes profile's .env (%@). Those keys are never copied or stored." = "Les dépenses sont lues avec la clé déjà dans le .env de chaque profil Hermes (%@). Ces clés ne sont ni copiées ni stockées.";
