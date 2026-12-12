@@ -37,6 +37,9 @@ public final class UsageLedgerStore {
     /// proven. Production callers never pass it.
     public enum MigrationFaultInjection: Equatable, Sendable {
         case fail(version: Int)
+        /// Fails step `version` INSIDE its transaction, after its statements
+        /// ran and before the version is mirrored, so the rollback path runs.
+        case failBeforeCommit(version: Int)
     }
 
     private var handle: OpaquePointer?
@@ -466,26 +469,36 @@ public final class UsageLedgerStore {
                 )
             }
             do {
-                try inTransaction {
-                    for statement in migration.statements {
-                        try execute(statement)
+                let mirror: () throws -> Void = {
+                    if case .failBeforeCommit(let version) = faultInjection, version == migration.version {
+                        throw UsageLedgerError.invalidArgument(Self.injectedMigrationFailureReason)
                     }
-                    if migration.version == 5 { try migrateProjectAttribution() }
-                    if migration.version == 6 { try migrateNonProjectAttribution() }
                     var metadata = migration.mirroredMetadata
                     if migration.version == 1 {
                         metadata.append((UsageLedgerSchema.accountingZoneKey, configuration.machineZone.identifier))
                     }
                     for entry in metadata {
-                        try withStatement(
+                        try self.withStatement(
                             "INSERT OR REPLACE INTO ledger_metadata (key, value) VALUES (?, ?);"
                         ) { statement in
                             try self.bind(statement, 1, entry.key)
                             try self.bind(statement, 2, entry.value)
-                            try stepToCompletion(statement)
+                            try self.stepToCompletion(statement)
                         }
                     }
-                    try setUserVersion(migration.version)
+                    try self.setUserVersion(migration.version)
+                }
+                if migration.rebuildsFactTable {
+                    try rebuildFactTable(mirror: mirror)
+                } else {
+                    try inTransaction {
+                        for statement in migration.statements {
+                            try execute(statement)
+                        }
+                        if migration.version == 5 { try migrateProjectAttribution() }
+                        if migration.version == 6 { try migrateNonProjectAttribution() }
+                        try mirror()
+                    }
                 }
                 // After the first schema transaction commits, before any
                 // subsequent migration or derived rollup can use the zone.
@@ -495,6 +508,78 @@ public final class UsageLedgerStore {
             } catch {
                 throw UsageLedgerError.migrationFailed(version: migration.version, reason: "\(error)")
             }
+        }
+    }
+
+    /// v8 (#12): rebuilds `usage_fact` (`UsageLedgerSchema.factTableRebuildStatements`).
+    ///
+    /// `foreign_keys` goes OFF before BEGIN, because the pragma is a no-op
+    /// inside a transaction and dropping the old table with it on would
+    /// cascade-delete every `usage_money` row. It goes back ON after COMMIT
+    /// and after ROLLBACK, and is read back both times. Inside the one
+    /// transaction, before the version is mirrored: the fact and money row
+    /// counts must be unchanged, `foreign_key_check` must be empty and the
+    /// rebuilt table must pass `integrity_check`. Any failure rolls the whole
+    /// step back, so the file stays at v7 with every row.
+    private func rebuildFactTable(mirror: () throws -> Void) throws {
+        let database = try requireOpen()
+        guard sqlite3_get_autocommit(database) != 0 else {
+            throw UsageLedgerError.invalidArgument("the usage_fact rebuild must start outside a transaction")
+        }
+        try execute("PRAGMA foreign_keys=OFF;")
+        let outcome = Result<Void, Error> {
+            guard try queryText("PRAGMA foreign_keys;") == "0" else {
+                throw UsageLedgerError.invalidArgument("foreign keys did not turn off for the usage_fact rebuild")
+            }
+            try inTransaction {
+                let temporary = try schemaObjects(UsageLedgerSchema.temporaryObjectsQuery)
+                guard !temporary.contains(where: { UsageLedgerSchema.namesFactTable($0.sql) }) else {
+                    throw UsageLedgerError.invalidArgument("a temporary object names usage_fact")
+                }
+                let counts = "SELECT (SELECT count(*) FROM usage_fact) || '|' || (SELECT count(*) FROM usage_money) "
+                    + "|| '|' || (SELECT total(amount_micro_usd) FROM usage_money);"
+                let before = try queryText(counts)
+                let schema = try schemaObjects(UsageLedgerSchema.schemaObjectsQuery)
+                for statement in try UsageLedgerSchema.factTableRebuildStatements(schema: schema) {
+                    try execute(statement)
+                }
+                guard try queryText(counts) == before else {
+                    throw UsageLedgerError.invalidArgument("the usage_fact rebuild changed the row counts")
+                }
+                guard try queryText("PRAGMA foreign_key_check;") == nil else {
+                    throw UsageLedgerError.invalidArgument("the usage_fact rebuild left a broken reference")
+                }
+                guard try queryText("PRAGMA integrity_check(usage_fact);") == "ok" else {
+                    throw UsageLedgerError.invalidArgument("the rebuilt usage_fact failed its integrity check")
+                }
+                try mirror()
+            }
+        }
+        let restored = Result<Void, Error> {
+            try execute("PRAGMA foreign_keys=ON;")
+            guard try queryText("PRAGMA foreign_keys;") == "1" else {
+                throw UsageLedgerError.invalidArgument("foreign keys did not turn back on after the usage_fact rebuild")
+            }
+        }
+        Self.factRebuildEnded?((try? queryText("PRAGMA foreign_keys;")) ?? nil)
+        try outcome.get()
+        try restored.get()
+    }
+
+    /// Test seam (#12): told the `foreign_keys` value read back once the v8
+    /// rebuild has ended, committed or rolled back. Nil in production.
+    @TaskLocal static var factRebuildEnded: (@Sendable (String?) -> Void)?
+
+    /// `sqlite_master` rows for the v8 rebuild.
+    private func schemaObjects(_ sql: String) throws -> [UsageLedgerSchema.SchemaObject] {
+        try withStatement(sql) { statement -> [UsageLedgerSchema.SchemaObject] in
+            var objects: [UsageLedgerSchema.SchemaObject] = []
+            while try stepRow(statement) {
+                objects.append(UsageLedgerSchema.SchemaObject(
+                    type: columnText(statement, 0) ?? "", name: columnText(statement, 1) ?? "",
+                    tableName: columnText(statement, 2) ?? "", sql: columnText(statement, 3)))
+            }
+            return objects
         }
     }
 

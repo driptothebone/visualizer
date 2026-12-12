@@ -9,7 +9,7 @@ import Foundation
 /// rolls the whole step back — there is no half-migrated state.
 enum UsageLedgerSchema {
     /// Schema version this build writes and understands.
-    static let version = 7
+    static let version = 8
 
     static let accountingZoneKey = "accounting_zone"
     static let schemaVersionKey = "schema_version"
@@ -18,6 +18,12 @@ enum UsageLedgerSchema {
         let version: Int
         let statements: [String]
         let metadata: [(key: String, value: String)]
+        /// v8 (#12): this step rebuilds `usage_fact` (`factTableRebuildStatements`).
+        /// The statements depend on the file's own schema (every trigger and
+        /// view that names the table), so they are computed at run time, and
+        /// the store runs the step with `foreign_keys` off outside the
+        /// transaction. Plain steps leave this false.
+        var rebuildsFactTable = false
 
         /// What this step mirrors into `ledger_metadata`: its OWN version plus
         /// the step's other contract entries. The version entry is DERIVED from
@@ -55,8 +61,155 @@ enum UsageLedgerSchema {
             "CREATE INDEX usage_fact_project ON usage_fact(project_id COLLATE NOCASE);",
         ], metadata: []),
         Migration(version: 6, statements: [], metadata: []),
-        Migration(version: 7, statements: UsageLedgerStore.weeklyStatements + ["DELETE FROM weekly_state"], metadata: [])
+        Migration(version: 7, statements: UsageLedgerStore.weeklyStatements + ["DELETE FROM weekly_state"], metadata: []),
+        Migration(version: 8, statements: [], metadata: [], rebuildsFactTable: true)
     ]
+
+    // MARK: - v8: the usage_fact rebuild (#12)
+
+    /// One row of `sqlite_master`.
+    struct SchemaObject: Equatable {
+        let type: String
+        let name: String
+        let tableName: String
+        let sql: String?
+    }
+
+    /// `sqlite_master` in creation order. `rowid` order is the order the
+    /// objects were created in, so recreated triggers keep their firing order.
+    static let schemaObjectsQuery = "SELECT type, name, tbl_name, sql FROM main.sqlite_master ORDER BY rowid"
+    /// The connection's TEMP schema, which must not name `usage_fact` while
+    /// the table is rebuilt (the store creates its TEMP triggers only after
+    /// migrating).
+    static let temporaryObjectsQuery = "SELECT type, name, tbl_name, sql FROM temp.sqlite_master ORDER BY rowid"
+
+    static let factTableName = "usage_fact"
+    static let rebuiltFactTableName = "usage_fact_v8"
+
+    /// Every `usage_fact` column in table order: the v1 columns, then v5's
+    /// `project_id`. The copy names them all, so a column added or removed
+    /// without updating the rebuild fails the step instead of shifting data.
+    static let factColumns = [
+        "fact_id", "installation_id", "measurement_source", "source_event_id", "source_revision",
+        "content_digest", "period_grain", "day_key", "week_key", "harness", "profile_id",
+        "parent_session_id", "child_session_id", "provider", "model", "billing_class", "quality",
+        "total_tokens", "input_tokens", "cache_read_tokens", "cache_write_tokens", "output_tokens",
+        "reasoning_tokens", "api_call_count", "tool_call_count", "active_milliseconds",
+        "source_at_ms", "observed_at_ms", "pricing_snapshot_id", "project_id",
+    ]
+
+    /// The `harness` values v8 accepts. Forward-only: a later tool value
+    /// needs its own rebuild step.
+    static let version8Harnesses = ["hermes", "opencode", "codexCLI", "claudeCode", "antigravity", "unknown"]
+
+    /// v1's `usage_fact` plus v5's `project_id`, with `'antigravity'` added to
+    /// the harness CHECK. Nothing else changes: same columns in the same
+    /// order, same types, constraints, keys and references.
+    static let version8FactTable = """
+        CREATE TABLE \(rebuiltFactTableName) (
+            fact_id INTEGER PRIMARY KEY,
+            installation_id TEXT NOT NULL REFERENCES installation(installation_id),
+            measurement_source TEXT NOT NULL,
+            source_event_id TEXT NOT NULL,
+            source_revision INTEGER NOT NULL CHECK (source_revision >= 0),
+            content_digest TEXT NOT NULL,
+            period_grain TEXT NOT NULL CHECK (period_grain IN ('day','week')),
+            day_key TEXT,
+            week_key TEXT,
+            harness TEXT NOT NULL CHECK (harness IN (\(version8Harnesses.map { "'\($0)'" }.joined(separator: ",")))),
+            profile_id TEXT,
+            parent_session_id TEXT,
+            child_session_id TEXT,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            billing_class TEXT NOT NULL
+                CHECK (billing_class IN ('meteredAPI','subscriptionIncluded','localSelfHosted','unknown')),
+            quality TEXT NOT NULL
+                CHECK (quality IN ('exactSourceRecorded','reconstructed','estimated','lowerBound','unavailable')),
+            total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
+            input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+            cache_read_tokens INTEGER CHECK (cache_read_tokens IS NULL OR cache_read_tokens >= 0),
+            cache_write_tokens INTEGER CHECK (cache_write_tokens IS NULL OR cache_write_tokens >= 0),
+            output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+            reasoning_tokens INTEGER CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+            api_call_count INTEGER CHECK (api_call_count IS NULL OR api_call_count >= 0),
+            tool_call_count INTEGER CHECK (tool_call_count IS NULL OR tool_call_count >= 0),
+            active_milliseconds INTEGER CHECK (active_milliseconds IS NULL OR active_milliseconds >= 0),
+            source_at_ms INTEGER NOT NULL CHECK (source_at_ms >= 0),
+            observed_at_ms INTEGER NOT NULL CHECK (observed_at_ms >= 0),
+            pricing_snapshot_id TEXT REFERENCES pricing_snapshot_header(snapshot_id),
+            project_id TEXT,
+            UNIQUE (installation_id, measurement_source, source_event_id, period_grain),
+            CHECK (
+                (period_grain = 'day' AND day_key IS NOT NULL AND week_key IS NULL)
+                OR (period_grain = 'week' AND week_key IS NOT NULL AND day_key IS NULL)
+            )
+        );
+        """
+
+    /// True when an object's SQL names `usage_fact` (any case). Over-matching
+    /// is harmless: such an object is dropped and recreated from its own text.
+    static func namesFactTable(_ sql: String?) -> Bool {
+        sql?.lowercased().contains(factTableName) == true
+    }
+
+    /// The v8 rebuild, computed from the file's own schema (design check 2 on
+    /// #5). Runs inside ONE transaction with `foreign_keys` OFF:
+    ///
+    /// 1. create the new table and copy every row and column, `fact_id`
+    ///    included, while no trigger exists on it (nothing fires);
+    /// 2. drop every trigger and view whose SQL names `usage_fact`, found in
+    ///    `sqlite_master`, not from a hand-written list (a v7 ledger has the
+    ///    three `weekly_metadata_*` triggers on `ledger_metadata`);
+    /// 3. drop the old table (its indexes and own triggers go with it; with
+    ///    foreign keys off this does not cascade into `usage_money`), rename
+    ///    the new one;
+    /// 4. recreate the indexes, then the triggers and views, from the text
+    ///    the file held, in their original order.
+    ///
+    /// The caller checks counts and references and only then mirrors the
+    /// version (that write fires the `ledger_metadata` triggers, which must
+    /// exist again by then).
+    static func factTableRebuildStatements(schema: [SchemaObject]) throws -> [String] {
+        guard schema.contains(where: { $0.type == "table" && $0.name == factTableName }) else {
+            throw UsageLedgerError.invalidArgument("usage_fact is missing")
+        }
+        guard !schema.contains(where: { $0.name == rebuiltFactTableName }) else {
+            throw UsageLedgerError.invalidArgument("usage_fact_v8 already exists")
+        }
+        let indexes = schema.filter { $0.type == "index" && $0.tableName == factTableName && $0.sql != nil }
+        let dependents = schema.filter { ($0.type == "trigger" || $0.type == "view") && namesFactTable($0.sql) }
+        let columns = factColumns.joined(separator: ", ")
+        var statements = [
+            version8FactTable,
+            "INSERT INTO \(rebuiltFactTableName) (\(columns)) SELECT \(columns) FROM \(factTableName) ORDER BY fact_id;",
+        ]
+        statements += dependents.map { "DROP \($0.type.uppercased()) \(quoted($0.name));" }
+        statements += [
+            "DROP TABLE \(factTableName);",
+            "ALTER TABLE \(rebuiltFactTableName) RENAME TO \(factTableName);",
+        ]
+        statements += indexes.compactMap(\.sql)
+        statements += dependents.compactMap(\.sql)
+        return statements
+    }
+
+    static func quoted(_ name: String) -> String {
+        "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    /// Replays every step's SCHEMA on an empty reference database (no data,
+    /// no metadata, no version), the way the store applies them. The backup
+    /// check and the schema tests build their reference with this, so a
+    /// rebuild step is reproduced exactly as a real file gets it.
+    static func replaySchema(execute: (String) throws -> Void, schemaObjects: () throws -> [SchemaObject]) throws {
+        for migration in migrations {
+            for statement in migration.statements { try execute(statement) }
+            if migration.rebuildsFactTable {
+                for statement in try factTableRebuildStatements(schema: schemaObjects()) { try execute(statement) }
+            }
+        }
+    }
 
     /// v4 — REVIEWED migration for the s127 Claude Code / Codex CLI transcript
     /// lanes (`CLILedgerIngestion`).

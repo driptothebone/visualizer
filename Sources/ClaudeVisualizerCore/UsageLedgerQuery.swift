@@ -5,7 +5,8 @@ import Foundation
 public enum UsageLedgerMeasurementSources {
     public static let supported = (CLILedgerMeasurementSource.all + HermesLedgerMeasurementSource.all
         + OpenCodeLedgerMeasurementSource.all + MachineHistoryMeasurementSource.all
-        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)).sorted()
+        + UsageLedgerLegacyLane.allCases.map(\.measurementSource)
+        + AntigravityRoots.measurementSources).sorted()
 }
 
 extension UsageLedgerStore {
@@ -55,6 +56,12 @@ public enum UsageLedgerGrouping: String, CaseIterable, Sendable {
         }
     }
 
+    /// The hour of a one-call fact, NULL for every other source. The source
+    /// names are compiled constants (no input reaches this text).
+    static let hourSQL = "CASE WHEN f.measurement_source IN ("
+        + UsageHistoryHours.factSources.map { "'\($0)'" }.joined(separator: ", ")
+        + ") THEN vis_accounting_hour(f.source_at_ms) END"
+
     /// Static, ordered SQL projection for this dimension.
     var sqlExpression: String {
         switch self {
@@ -71,7 +78,10 @@ public enum UsageLedgerGrouping: String, CaseIterable, Sendable {
         case .model: return UsagePricingResolution.modelSQL
         case .billingClass: return "f.billing_class"
         case .quality: return "f.quality"
-        case .hour: return "CASE WHEN f.measurement_source = '\(OpenCodeLedgerMeasurementSource.messageUsage)' THEN vis_accounting_hour(f.source_at_ms) END"
+        // Every one-call source (`UsageHistoryHours.factSources`): OpenCode's
+        // messages and, since #12, Antigravity's calls. A source missing here
+        // would be opted in by the history but land in no hour.
+        case .hour: return Self.hourSQL
         }
     }
 }

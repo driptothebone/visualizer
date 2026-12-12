@@ -18,7 +18,10 @@ import Foundation
 /// hour", never drawn as an empty hour.
 public enum UsageHistoryHours {
     /// The sources whose facts are one call each, stamped with that call's time.
-    public static let factSources: [String] = [OpenCodeLedgerMeasurementSource.messageUsage]
+    /// Antigravity (issue #12) writes one fact per model call, at its time.
+    public static let factSources: [String] = [OpenCodeLedgerMeasurementSource.messageUsage,
+                                               AntigravityRoots.t3MeasurementSource,
+                                               AntigravityRoots.cliMeasurementSource]
     /// Every source that can be placed in an hour: one-call facts, plus the
     /// lanes recorded in the hourly table.
     public static let measurementSources: [String] = factSources + UsageLedgerHourly.measurementSources

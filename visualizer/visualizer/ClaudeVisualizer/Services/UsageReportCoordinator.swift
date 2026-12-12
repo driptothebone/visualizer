@@ -76,6 +76,8 @@ final class UsageReportCoordinator {
         + CLILedgerMeasurementSource.all
         + MachineHistoryMeasurementSource.all
         + UsageLedgerLegacyLane.allCases.map(\.measurementSource)
+        // Issue #12: Antigravity calls, this Mac's own and another machine's.
+        + AntigravityRoots.measurementSources
 
     /// The ledger's machine key for THIS Mac — the same stable digest the
     /// ledger lanes register (s127: of the hardware platform UUID, never the

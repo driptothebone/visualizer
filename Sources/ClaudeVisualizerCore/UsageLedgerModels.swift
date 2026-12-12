@@ -15,6 +15,12 @@ public enum UsageHarness: String, CaseIterable, Sendable {
     case opencode
     case codexCLI
     case claudeCode
+    /// Issue #12: Antigravity (`agy`) conversations, run from T3 Code or the
+    /// Antigravity CLI. Which of the two ran it is the fact's measurement
+    /// source; the provider (Google), the model and the route stay separate.
+    /// An older build's ledger reads this raw value as `unknown`, and its
+    /// lenient peer import skips such facts (never the whole document).
+    case antigravity
     case unknown
 }
 

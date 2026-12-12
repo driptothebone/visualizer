@@ -141,6 +141,13 @@ public final class CollectorUsageLedger {
         /// without touching their folder (see `CollectorLedgerDatabaseMirror`).
         public var deferredSources: Set<String> = []
         public var cliFailedFiles = 0
+        /// Issue #12: Antigravity conversation files (T3 Code or the CLI) that
+        /// could not be read safely this round; their usage stays unknown
+        /// until a later round reads them.
+        public var antigravityUnreadableFiles = 0
+        /// Issue #12: Antigravity calls with no recorded time, left out (they
+        /// never borrow another call's day or hour).
+        public var antigravityUndatedCalls = 0
         /// Set when the ledger itself could not be opened or written.
         public var ledgerFailure: String?
         public var publication: Publication = .notPublished("not_run")
@@ -269,6 +276,17 @@ public final class CollectorUsageLedger {
                 outcome.committed = outcome.committed || round.filesCommitted > 0
                 outcome.hasBacklog = round.hasBacklog
                 outcome.cliFailedFiles = round.failedFiles
+            }
+
+            // Issue #12: Antigravity conversations (T3 Code's profiles and the
+            // CLI's own folder), read in place without creating sidecars.
+            if !isCancelled() {
+                let agy = try AntigravityLedgerIngestion.run(home: configuration.homeURL, store: store,
+                                                             installationID: local, nowMs: nowMs,
+                                                             isCancelled: isCancelled)
+                outcome.committed = outcome.committed || agy.committed
+                outcome.antigravityUnreadableFiles = agy.filesUnreadable
+                outcome.antigravityUndatedCalls = agy.undatedCalls
             }
         } catch {
             outcome.ledgerFailure = "ledger_round_failed"

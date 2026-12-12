@@ -196,6 +196,7 @@ public enum UsageReportsPresentation {
         case .codexCLI: return "Codex CLI"
         case .hermes: return "Hermes"
         case .opencode: return "OpenCode"
+        case .antigravity: return "Antigravity"
         case .unknown, nil: return raw
         }
     }

@@ -187,9 +187,13 @@ public enum UsageLedgerBackup {
         // Compare with our own schema, including constraints and triggers, before
         // querying any data. Reject foreign tables, views and executable schema.
         let reference = try Database(memory: true)
-        for migration in UsageLedgerSchema.migrations {
-            for sql in migration.statements { try reference.execute(sql) }
-        }
+        // v8 (#12) rebuilds usage_fact from the schema it finds, so replay the
+        // steps the way the store applies them rather than statement by statement.
+        try UsageLedgerSchema.replaySchema(execute: { try reference.execute($0) }, schemaObjects: {
+            try reference.rows(UsageLedgerSchema.schemaObjectsQuery).map {
+                UsageLedgerSchema.SchemaObject(type: $0[0], name: $0[1], tableName: $0[2], sql: $0[3].isEmpty ? nil : $0[3])
+            }
+        })
         for sql in UsageLedgerHourly.createStatements { try reference.execute(sql) }
         let schemaQuery = "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY type,name"
         func normalized(_ rows: [[String]]) -> [[String]] {
