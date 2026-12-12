@@ -105,6 +105,14 @@ A Claude Code session can start Claude Code again as a subprocess, for example f
 
 When the parent is not listed (for example it has ended), the subprocess stays a normal session row. visualizer recognises a subprocess only from the record Claude Code writes in its transcript naming the session that started it; the folder it runs in never decides. A subprocess leaves the list when its process exits, like any session. A Linux machine read through Other machines lists its subprocesses the same way.
 
+### Claude Code sessions in the same folder
+
+When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. This grouping is separate from how visualizer recognises a subprocess.
+
+On the Mac and in the Linux collector, an open background shell or monitor in a grouped session keeps a background-work badge on the row until the task finishes, expires or its session exits. The row can still say **Available**. Background work alone starts no timer and adds no **Active Tasks** entry. Linux peers show a general background-work label without a task count.
+
+On the Mac, **Turns** shows only the oldest session’s own turns, so **Last**, **Best** and **Avg** describe that session. Grouped turns still count toward the weekly turn count and tokens per turn along with their usage.
+
 ### Concurrent Hermes conversations
 
 

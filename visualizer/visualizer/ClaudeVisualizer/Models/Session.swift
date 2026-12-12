@@ -86,7 +86,7 @@ struct ClaudeSession: Identifiable, Equatable {
     var hookBlocks: [HookBlockEntry]  // detailed hook block entries for this session
     var isAlive: Bool
     var turns: [TurnInfo]             // completed turns with durations
-    /// Turns of subprocess children listed under this row (#25). They are
+    /// Turns of headless Claude children listed under this row (#25, #42). They are
     /// not in `turns` (this row's own history: Turns, Last, Best, Avg), but
     /// the children's usage counts in this row's totals, so they count in
     /// `totalTurnCount`.
@@ -261,7 +261,7 @@ struct ClaudeSession: Identifiable, Equatable {
     typealias OperationalBadge = OperationalRules.Badge
 
     /// Every completed turn this row's totals cover: its own history plus
-    /// the turns of subprocess children listed under it (#25).
+    /// the turns of headless Claude children listed under it.
     var totalTurnCount: Int { turns.count + foldedChildTurnCount }
 
     /// Average tokens per completed turn (the totals include listed

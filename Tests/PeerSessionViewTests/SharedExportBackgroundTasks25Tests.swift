@@ -48,7 +48,8 @@ final class SharedExportBackgroundTasks25Tests: XCTestCase {
 
     private func scratch() throws -> URL {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shared-export-25-\(UUID())")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
     }
@@ -85,6 +86,72 @@ final class SharedExportBackgroundTasks25Tests: XCTestCase {
         let local = try tasks(in: blob)
         XCTAssertEqual(Set(local.compactMap { $0["id"] as? String }), [childTaskID, rootTaskID])
         XCTAssertEqual(Set(local.compactMap { $0["pid"] as? Int }), [childTaskPID, rootTaskPID])
+    }
+
+    /// #42: exercise the scanner's actual grouping and both sides of the
+    /// export without constructing a scanner or starting a listener.
+    @MainActor
+    func testSameFolderChildKeepsBackgroundBadgeAndSeparateTurnHistory() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        func session(_ id: String, pid: Int, offset: TimeInterval) -> ClaudeSession {
+            ClaudeSession(id: id, pid: pid, cwd: "/fixture", startedAt: start.addingTimeInterval(offset),
+                usage: nil, activeTime: 0, currentTaskStart: nil, currentTaskIsActive: false,
+                hasPendingToolCall: false, totalTokensConsumed: 150, estimatedCostUSD: 0,
+                weeklyTokensConsumed: 150, weeklyActiveTime: 0, weeklyCostUSD: 0,
+                totalCacheCreation: 0, totalCacheRead: 0, totalInputTokens: 0, cacheVelocity: 0,
+                hookBlockCount: 0, hookBlocks: [], isAlive: true, turns: [], subagents: [],
+                toolCounts: [:], compactionCount: 0, contextVelocity: 0, longestTaskDuration: nil,
+                jsonlLastModifiedAt: nil, jsonlFileAge: 8)
+        }
+        var parent = session("parent", pid: 1201, offset: 0)
+        parent.turns = [TurnInfo(startDate: start, durationMs: 3_000),
+                        TurnInfo(startDate: start.addingTimeInterval(600), durationMs: 5_000)]
+        var child = session("child", pid: 1202, offset: 100)
+        child.turns = [TurnInfo(startDate: start.addingTimeInterval(300), durationMs: 9_000)]
+        let shell = BackgroundTaskInfo(id: childTaskID, kind: "shell", label: "fixlabelshell", description: command,
+                                       startedAt: start, processState: .running, pid: childTaskPID)
+        let monitor = BackgroundTaskInfo(id: "m42", kind: "monitor", label: "watch", description: nil,
+                                         startedAt: start, processState: .running)
+        let scans = [([shell], false), ([shell, monitor], false), ([monitor], false), ([], false), ([shell], true)]
+        for (tasks, exited) in scans {
+            child.backgroundTasks = tasks
+            child.alignBackgroundTaskCounts()
+            let roots = SessionScanner.groupSameCwdSessions(exited ? [parent] : [child, parent])
+            XCTAssertEqual(roots.map(\.id), [parent.id])
+            let root = try XCTUnwrap(roots.first)
+            XCTAssertEqual(root.turns, parent.turns)
+            XCTAssertEqual(root.lastTurnDuration, 5)
+            XCTAssertEqual(root.longestTurnDuration, 5)
+            XCTAssertEqual(root.averageTurnDuration, 4)
+            XCTAssertEqual(root.totalTurnCount, exited ? 2 : 3)
+            XCTAssertEqual(root.tokensPerTurn, exited ? 75 : 100)
+            XCTAssertEqual(root.weeklyTokensConsumed, exited ? 150 : 300)
+            let expected = exited ? [] : tasks
+            XCTAssertEqual(root.backgroundTasks, expected)
+            XCTAssertEqual(root.operationalBadge, expected.isEmpty ? .available : .availableWorkersWorking)
+            XCTAssertEqual(root.shellCount, expected.contains(shell) ? 1 : 0)
+            XCTAssertEqual(root.monitorCount, expected.contains(monitor) ? 1 : 0)
+            XCTAssertFalse(root.hasActiveWork)
+            XCTAssertNil(root.runTimerStart)
+
+            let state = export(root, into: try scratch()).state
+            let sharedTasks = try self.tasks(in: state)
+            XCTAssertEqual(sharedTasks.count, expected.count)
+            for task in sharedTasks {
+                XCTAssertTrue((task["id"] as? String)?.hasPrefix("work-") == true)
+                XCTAssertNil(task["pid"])
+                XCTAssertNil(task["description"])
+                XCTAssertNil(task["startedAt"])
+            }
+            let peer = try PeerState.decode(NetworkStateProjection.encode(Data(contentsOf: state), platform: nil))
+            let row = try XCTUnwrap(peer.sessions.first)
+            XCTAssertEqual(row.status, "available")
+            XCTAssertEqual(row.operationalState, expected.isEmpty ? "free" : "agentsWorking")
+            XCTAssertEqual(row.shellCount, root.shellCount)
+            XCTAssertEqual(row.monitorCount, root.monitorCount)
+            XCTAssertEqual((row.children ?? []).map(\.status), exited ? [] : ["available"])
+            XCTAssertNil(row.runTimerStart)
+        }
     }
 
     @MainActor

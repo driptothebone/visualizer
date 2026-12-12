@@ -703,8 +703,8 @@ struct ClaudeRow {
     /// The same for the week (which also counts this session's agents).
     var weeklyCostCovered: Bool
     /// Open background shells and monitors this session keeps (filtered
-    /// against its own activity), plus those of subprocess children listed
-    /// under it (#25). Badge-only: they never make the session working.
+    /// against its own activity), plus those of its headless children
+    /// (#25, #42). These affect only the badge.
     var backgroundTasks: [BackgroundTaskInfo]
     var backgroundTaskCount: Int { backgroundTasks.count }
     let isSdkTemporary: Bool
@@ -739,8 +739,7 @@ struct ClaudeRow {
     /// a subprocess child (#15), as a `process` agent whose usage counts in
     /// this root's totals. It is working while its own turn is or an agent
     /// it started still is (`ScannerDecisionRules.foldedClaudeChildActivity`).
-    /// A subprocess child's open background tasks stay on this root's
-    /// background-work badge (#25, `foldedClaudeChildBackgroundTasks`).
+    /// The child's open background tasks stay on this root's badge.
     mutating func absorbHeadless(_ child: ClaudeRow, kind: ScannerDecisionRules.FoldedClaudeChild,
                                  displayName: String, now: Date) {
         let isWorking = ScannerDecisionRules.foldedClaudeChildActivity(

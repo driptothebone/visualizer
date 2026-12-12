@@ -415,12 +415,13 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         return #"{"type":"user","timestamp":"2026-09-22T10:29:30.000Z","message":{"content":"<\#(note)><\#(id)>bshell25</\#(id)><status>completed</status></\#(note)>"}}"#
     }()
 
-    private func writeChildWithBackgroundShell(_ folder: String, completed: Bool) throws {
+    private func writeChildWithBackgroundShell(_ folder: String, completed: Bool,
+                                               kind: ScannerDecisionRules.FoldedClaudeChild = .subprocess) throws {
         try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folder,
                                     startedAt: "2026-09-22T10:27:51Z", status: "idle",
                                     updatedAt: "2026-09-22T10:29:59Z")
-        var lines = [Self.derivedFrom(Self.parentId), Self.user, Self.backgroundStart, Self.backgroundStarted,
-                     Self.answer("c1")]
+        var lines = [Self.user, Self.backgroundStart, Self.backgroundStarted, Self.answer("c1")]
+        if kind == .subprocess { lines.insert(Self.derivedFrom(Self.parentId), at: 0) }
         if completed { lines.append(Self.backgroundDone) }
         try writeTranscript(cwd: folder, sessionId: Self.childId(1), lines,
                             modified: ToolHome.date(completed ? "2026-09-22T10:29:30Z" : "2026-09-22T10:28:40Z"))
@@ -433,8 +434,21 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
     /// run timer), in the collector and in what the Mac reads. Once the
     /// build completes, or the child exits, the parent is free again.
     func testASubprocessChildsBackgroundShellKeepsItsIdleParentBusyUntilItEnds() throws {
+        try checkBackgroundShellLifecycle(kind: .subprocess)
+    }
+
+    func testSameFolderBackgroundShellStaysBadgeOnlyUntilCompletionOrExit() throws {
+        try checkBackgroundShellLifecycle(kind: .sameFolder)
+    }
+
+    private func checkBackgroundShellLifecycle(kind: ScannerDecisionRules.FoldedClaudeChild) throws {
         let folders = try buildIdleParentWithOneChild()
-        try writeChildWithBackgroundShell(folders.child, completed: false)
+        let folder = kind == .sameFolder ? folders.parent : folders.child
+        let both = kind == .sameFolder ? FixedProcessTable([
+            Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z"),
+            Self.process(Self.childPid(1), 100, "2026-09-22T10:27:51Z")
+        ]) : childTable(parentAlive: true)
+        try writeChildWithBackgroundShell(folder, completed: false, kind: kind)
         let collector = home.collectorForClaude()
 
         let alone = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
@@ -444,7 +458,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(root?.operationalState, "agentsWorking", "control: as a root its build shows")
 
         let grouped = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
-                                             collectors: [collector], processes: childTable(parentAlive: true))
+                                             collectors: [collector], processes: both)
         XCTAssertEqual(grouped.sessions.map(\.id), [Self.parentId], "the child is no row of its own")
         let parent = grouped.sessions.first { $0.id == Self.parentId }
         XCTAssertEqual(parent?.status, "available")
@@ -453,30 +467,69 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(parent?.children.first { $0.id == Self.childId(1) }?.status, "available",
                        "a background build does not make the child's own row working")
         XCTAssertNil(parent?.timestamps?.currentTaskStartedAt, "a background build starts no run timer")
-        XCTAssertEqual(try peerParent(grouped)?.operationalState, "agentsWorking",
-                       "what the Mac reads from this machine")
-        XCTAssertEqual(try peerParent(grouped)?.status, "available")
+        let peer = try XCTUnwrap(peerParent(grouped))
+        XCTAssertEqual(peer.operationalState, "agentsWorking")
+        XCTAssertEqual(peer.status, "available")
+        XCTAssertEqual(peer.children?.map(\.status), ["available"])
+        XCTAssertNil(peer.runTimerStart)
+        XCTAssertEqual(parent?.tokens?.weekly, 2 * (135 + 207))
+        XCTAssertEqual(peer.tokens?.weekly, parent?.tokens?.weekly)
 
         // The build completes: the parent is free.
-        try writeChildWithBackgroundShell(folders.child, completed: true)
+        try writeChildWithBackgroundShell(folder, completed: true, kind: kind)
         let done = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
-                                          collectors: [collector], processes: childTable(parentAlive: true))
+                                          collectors: [collector], processes: both)
         XCTAssertEqual(done.sessions.first { $0.id == Self.parentId }?.operationalState, "free")
         XCTAssertEqual(try peerParent(done)?.operationalState, "free")
+        XCTAssertEqual(try peerParent(done)?.children?.count, 1)
 
         // The build runs again, then the child's process exits: the child
         // leaves the list and its work no longer holds the parent.
-        try writeChildWithBackgroundShell(folders.child, completed: false)
+        try writeChildWithBackgroundShell(folder, completed: false, kind: kind)
         let busyAgain = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
-                                               collectors: [collector], processes: childTable(parentAlive: true))
+                                               collectors: [collector], processes: both)
         XCTAssertEqual(busyAgain.sessions.first { $0.id == Self.parentId }?.operationalState, "agentsWorking")
+        XCTAssertEqual(try peerParent(busyAgain)?.operationalState, "agentsWorking")
         let exited = CollectorState.collect(
             machineName: "linux-fixture", now: ToolHome.now, collectors: [collector],
             processes: FixedProcessTable([Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z")]))
         XCTAssertEqual(exited.sessions.map(\.id), [Self.parentId])
         XCTAssertEqual(exited.sessions.first?.children.count, 0)
         XCTAssertEqual(exited.sessions.first?.operationalState, "free")
-        XCTAssertEqual(try peerParent(exited)?.operationalState, "free")
+        let exitedPeer = try XCTUnwrap(peerParent(exited))
+        XCTAssertEqual(exitedPeer.operationalState, "free")
+        XCTAssertTrue(exitedPeer.children?.isEmpty ?? true)
+    }
+
+    /// The build is old enough to expire on an idle session. Its owner is
+    /// busy but has gone quiet long enough for the same-folder process row
+    /// to read idle. Neither that cutoff nor the root should expire the build.
+    func testSameFolderBuildRetentionUsesChildActivityBeforeQuietCutoff() throws {
+        let folder = try buildIdleParentWithOneChild().parent
+        let lines = [Self.user, Self.backgroundStart, Self.backgroundStarted, Self.answer("c1")]
+            .map { $0.replacingOccurrences(of: "10:28:", with: "10:15:") }
+        try writeTranscript(cwd: folder, sessionId: Self.childId(1), lines,
+                            modified: ToolHome.date("2026-09-22T10:15:40Z"))
+        let collector = home.collectorForClaude()
+        for (status, expected) in [("busy", "agentsWorking"), ("idle", "free")] {
+            try home.writeClaudeSession(pid: Self.childPid(1), sessionId: Self.childId(1), cwd: folder,
+                                        startedAt: "2026-09-22T10:14:00Z", status: status,
+                                        updatedAt: "2026-09-22T10:29:59Z")
+            let state = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                collectors: [collector], processes: FixedProcessTable([
+                    Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z"),
+                    Self.process(Self.childPid(1), 100, "2026-09-22T10:13:59Z")
+                ]))
+            let root = try XCTUnwrap(state.sessions.first)
+            XCTAssertEqual(root.id, Self.parentId)
+            XCTAssertEqual(root.children.map(\.status), ["available"])
+            XCTAssertEqual(root.operationalState, expected)
+            XCTAssertNil(root.timestamps?.currentTaskStartedAt)
+            let peer = try XCTUnwrap(peerParent(state))
+            XCTAssertEqual(peer.operationalState, expected)
+            XCTAssertEqual(peer.children?.map(\.status), ["available"])
+            XCTAssertNil(peer.runTimerStart)
+        }
     }
 
     /// A working parent keeps reading working while its child's build runs
