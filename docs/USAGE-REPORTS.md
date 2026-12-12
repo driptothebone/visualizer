@@ -27,7 +27,7 @@ The usage history publisher does not write `widget-snapshot.json`. The desktop w
 | Label | Meaning |
 | --- | --- |
 | Total at API prices | Per fact, reported cost where available, otherwise an estimate or API-price equivalent |
-| API spend (pay-per-use) | Metered API usage only; estimated share stays labelled |
+| API spend (pay-per-use) | Each metered call counts once, using its recorded charge or, if missing, its estimate. The label changes to **est. API spend** if any part is estimated. API-price equivalents are excluded. |
 | Actual API spend | Source-reported charge amount |
 | Estimated API spend | Estimate, not a confirmed charge |
 | Subscription API-price equivalent | Comparison with API prices, not a subscription bill |

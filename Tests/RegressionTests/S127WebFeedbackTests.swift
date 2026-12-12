@@ -195,17 +195,31 @@ private func testS127UsageSeriesPointsCarryPayPerUseAdditively() {
               "local usage is never pay-per-use API spend")
 }
 
-// 3 — the desktop Usage reports' "est. API spend" line: verified, unchanged.
+// 3 — desktop Usage reports agrees with history on each day.
 private func testS127DesktopPayPerUseLineUsesTheMeteredClassRule() {
-    let estimateOnly = UsageReportTotals(factCount: 3, moneyByKind: [.estimatedAPI: WebFeedback.micro(19_500_000)])
-    let spend = UsageReportDashboard.payPerUseSpend(estimateOnly)
-    webExpect(spend == UsageReportDashboard.Spend(microUSD: 19_500_000, isEstimate: true),
-              "metered facts with only an estimate read as est. API spend")
-    let billed = UsageReportTotals(factCount: 1, moneyByKind: [.actualAPI: WebFeedback.micro(70_000),
-                                                               .estimatedAPI: WebFeedback.micro(90_000)])
-    webExpect(UsageReportDashboard.payPerUseSpend(billed) == UsageReportDashboard.Spend(microUSD: 70_000, isEstimate: false),
-              "a recorded charge is API spend, not an estimate")
-    webExpect(UsageReportDashboard.payPerUseSpend(nil) == nil, "no metered usage, no line")
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("visualizer-s127spend-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    WebFeedback.seeded(root).close()
+    let reader = UsageReportDetailSource(ledgerPath: root.appendingPathComponent("usage-ledger.db").path,
+                                         measurementSources: WebFeedback.sources)
+    func spend(_ day: String) throws -> UsageReportDashboard.Spend? {
+        let details = try reader.read(period: .day(day), scope: .api, includeBreakdowns: false,
+                                      projectAssignments: [:], projectGroups: [:])
+        return UsageReportDashboard.summary(details: details, scope: .api).payPerUse
+    }
+    do {
+        let estimated = try spend("2026-09-23")
+        let billed = try spend("2026-09-24")
+        let empty = try spend("2026-09-25")
+        webExpect(estimated == UsageReportDashboard.Spend(microUSD: 500_000, isEstimate: true),
+                  "estimate-only calls count as estimated spend, excluding subscription and local equivalents")
+        webExpect(billed == UsageReportDashboard.Spend(microUSD: 70_000, isEstimate: false),
+                  "a recorded charge suppresses the same call's estimate and its estimate label")
+        webExpect(empty == nil, "no metered usage, no line")
+    } catch {
+        webExpect(false, "desktop spend read failed: \(error)")
+    }
     webExpect(UsageBillingScope.api.includedBillingClasses == [.meteredAPI], "the API scope is pay-per-use only; local is not API")
 }
 

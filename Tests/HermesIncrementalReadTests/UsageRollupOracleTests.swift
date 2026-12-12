@@ -168,7 +168,7 @@ final class UsageRollupOracleTests: XCTestCase {
         }
     }
 
-    /// #30: Usage reports' per-fact API price parts, summed per billing
+    /// #30, #49: Usage reports' per-fact API price and spend, summed per billing
     /// class from built rollups (and from a TEMP lift), equal the pre-lift
     /// engine's per-fact sums.
     func testReportPricePartsOnBuiltRollupsEqualThePreLiftEngine() throws {
@@ -185,7 +185,9 @@ final class UsageRollupOracleTests: XCTestCase {
             return shape
         }.filter { $0.filter.uncoveredWeeks.isEmpty }
         XCTAssertGreaterThan(shapes.count, 60)
-        let measures: [UsageLedgerMeasure] = [.reportRecorded, .reportEstimated, .reportReported]
+        let measures: [UsageLedgerMeasure] = [
+            .reportRecorded, .reportEstimated, .reportReported, .payPerUse, .payPerUseEstimated,
+        ]
         try Self.within(fixture) {
             let store = try fixture.readOnlyStore()
             defer { store.close() }
@@ -194,15 +196,19 @@ final class UsageRollupOracleTests: XCTestCase {
             }
             let old = onLegacyEngine { shapes.map(read) }
             let new = shapes.map(read)
-            var answered = 0, sawMoney = false
+            var answered = 0, sawMoney = false, sawMixedSpend = false
             for index in shapes.indices {
                 XCTAssertEqual(new[index], old[index], "shape \(index): \(shapes[index])")
                 guard case .value(let sums) = new[index] else { continue }
                 answered += 1
-                if sums.values.contains(where: { $0.contains { $0 > 0 } }) { sawMoney = true }
+                if sums.values.contains(where: { $0.prefix(3).contains { $0 > 0 } }) { sawMoney = true }
+                if let metered = sums[BillingClass.meteredAPI.rawValue], metered[3] > metered[4], metered[4] > 0 {
+                    sawMixedSpend = true
+                }
             }
             XCTAssertGreaterThan(answered, shapes.count / 2, "control: most shapes are answered, not refused")
             XCTAssertTrue(sawMoney, "control: the fixture's shapes carry money")
+            XCTAssertTrue(sawMixedSpend, "control: the rollups include both recorded and estimated spend")
         }
     }
 
