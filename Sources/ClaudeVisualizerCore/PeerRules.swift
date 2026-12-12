@@ -68,6 +68,43 @@ public enum PeerRules {
         }
     }
 
+    /// Whether a peer row has work of its own for Active Tasks: its main
+    /// turn or a working agent. The local rule is
+    /// `OperationalRules.hasActiveWork` (#42).
+    ///
+    /// A sender declares `agentsWorking` for a working agent AND for open
+    /// background shells or monitors alone (the badge). The second never
+    /// counts as work locally, so it must not count here either. The row
+    /// tells the two apart when it reports its agents (`children`) and open
+    /// background work (`shellCount`/`monitorCount` or live
+    /// `backgroundTasks`): no working agent beside that background work
+    /// means the declaration is the badge only. A row that reports neither
+    /// (an older sender) keeps its declaration as work, as before.
+    public static func hasActiveWork(_ session: PeerSession) -> Bool {
+        switch operationalAvailability(session) {
+        case .unavailable: return false
+        case .working: return true
+        case .available: break
+        }
+        guard let children = session.children else { return declaresAgentsWorking(session) }
+        if children.contains(where: \.isWorking) { return true }
+        return declaresAgentsWorking(session) && openBackgroundTaskCount(session) == 0
+    }
+
+    /// Open background shells and monitors the row reports: its counts, or
+    /// its live task records when a sender sends only those.
+    public static func openBackgroundTaskCount(_ session: PeerSession) -> Int {
+        let counted = max(0, session.shellCount ?? 0) + max(0, session.monitorCount ?? 0)
+        let listed = (session.backgroundTasks ?? []).filter { $0.process != "exited" }.count
+        return max(counted, listed)
+    }
+
+    static func declaresAgentsWorking(_ session: PeerSession) -> Bool {
+        session.operationalState?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased() == "agentsworking"
+    }
+
     /// Everything the freshness verdict depends on, all measured on the LOCAL
     /// clock. Keeping this a value type keeps the rule pure and testable.
     public struct FreshnessInputs: Sendable, Equatable {
@@ -150,13 +187,12 @@ public enum PeerRules {
     /// profiles pour into the very surface built to hide them.
     ///
     /// `runTimerStart` presence IS the active-work signal (the F-073 export
-    /// contract), which covers the agents-only phase where the declared
-    /// operational state reads "agentsWorking".
+    /// contract). The agents-only phase, where the declared operational
+    /// state reads "agentsWorking", counts through `hasActiveWork`, which
+    /// leaves out background shells alone exactly as the local predicate
+    /// does (#42).
     public static func isEngagedHermesProfile(_ session: PeerSession) -> Bool {
-        if operationalAvailability(session) == .working { return true }
-        if session.operationalState?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased() == "agentsworking" { return true }
+        if hasActiveWork(session) { return true }
         if session.runTimerStart != nil { return true }
         // Context may be retained as historical telemetry after the source
         // loses operational authority. It is not proof of a live open root.

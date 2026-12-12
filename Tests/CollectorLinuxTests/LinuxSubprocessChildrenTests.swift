@@ -311,6 +311,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         let parent: (status: String?, operational: String?)
         let parentWeeklyTokens: Int?
         let peerParentOperational: String?
+        let peerParentHasActiveWork: Bool?
     }
 
     private func readChild(_ collector: ClaudeCodeCollector) throws -> ChildReading {
@@ -329,7 +330,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
             asChild: parent?.children.first { $0.id == Self.childId(1) }?.status,
             parent: (parent?.status, parent?.operationalState),
             parentWeeklyTokens: parent?.tokens?.weekly,
-            peerParentOperational: peerRoots.first?.operationalState)
+            peerParentOperational: peerRoots.first?.operationalState,
+            peerParentHasActiveWork: peerRoots.first.map(PeerRules.hasActiveWork))
     }
 
     /// Finding 1: a subprocess child in a quiet first response (no tool call,
@@ -395,6 +397,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(reading.parent.status, "available")
         XCTAssertEqual(reading.parent.operational, "agentsWorking")
         XCTAssertEqual(reading.peerParentOperational, "agentsWorking", "what the Mac reads from this machine")
+        XCTAssertEqual(reading.peerParentHasActiveWork, true, "a working agent is an Active Tasks entry on the Mac")
         XCTAssertEqual(reading.parentWeeklyTokens, (135 + 207) + 207 + 135,
                        "the parent's week counts its own, the child's and the child's Agent's usage")
     }
@@ -472,6 +475,13 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(peer.status, "available")
         XCTAssertEqual(peer.children?.map(\.status), ["available"])
         XCTAssertNil(peer.runTimerStart)
+        // #42 review 1: the Mac tells this badge from agent work only by the
+        // counts this machine sends; background work alone is no task there.
+        XCTAssertEqual(parent?.shellCount, 1)
+        XCTAssertEqual(parent?.monitorCount, 0)
+        XCTAssertEqual(peer.shellCount, 1)
+        XCTAssertEqual(peer.monitorCount, 0)
+        XCTAssertFalse(PeerRules.hasActiveWork(peer), "background work alone is no Active Tasks entry")
         XCTAssertEqual(parent?.tokens?.weekly, 2 * (135 + 207))
         XCTAssertEqual(peer.tokens?.weekly, parent?.tokens?.weekly)
 
@@ -482,6 +492,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(done.sessions.first { $0.id == Self.parentId }?.operationalState, "free")
         XCTAssertEqual(try peerParent(done)?.operationalState, "free")
         XCTAssertEqual(try peerParent(done)?.children?.count, 1)
+        XCTAssertNil(done.sessions.first { $0.id == Self.parentId }?.shellCount, "no count without an open task")
+        XCTAssertNil(try peerParent(done)?.shellCount)
 
         // The build runs again, then the child's process exits: the child
         // leaves the list and its work no longer holds the parent.
@@ -490,6 +502,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
                                                collectors: [collector], processes: both)
         XCTAssertEqual(busyAgain.sessions.first { $0.id == Self.parentId }?.operationalState, "agentsWorking")
         XCTAssertEqual(try peerParent(busyAgain)?.operationalState, "agentsWorking")
+        XCTAssertEqual(try peerParent(busyAgain).map(PeerRules.hasActiveWork), false)
         let exited = CollectorState.collect(
             machineName: "linux-fixture", now: ToolHome.now, collectors: [collector],
             processes: FixedProcessTable([Self.process(Self.parentPid, 100, "2026-09-22T09:59:59Z")]))
@@ -529,6 +542,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
             XCTAssertEqual(peer.operationalState, expected)
             XCTAssertEqual(peer.children?.map(\.status), ["available"])
             XCTAssertNil(peer.runTimerStart)
+            XCTAssertEqual(peer.shellCount, expected == "free" ? nil : 1)
+            XCTAssertFalse(PeerRules.hasActiveWork(peer))
         }
     }
 
@@ -547,6 +562,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(parent?.status, "working")
         XCTAssertEqual(parent?.operationalState, "working")
         XCTAssertEqual(try peerParent(grouped)?.operationalState, "working")
+        XCTAssertEqual(try peerParent(grouped)?.shellCount, 1)
+        XCTAssertEqual(try peerParent(grouped).map(PeerRules.hasActiveWork), true, "its own turn is work")
     }
 
     /// #25 side check: do subprocess children report 0 tokens? This child

@@ -151,6 +151,12 @@ final class SharedExportBackgroundTasks25Tests: XCTestCase {
             XCTAssertEqual(row.monitorCount, root.monitorCount)
             XCTAssertEqual((row.children ?? []).map(\.status), exited ? [] : ["available"])
             XCTAssertNil(row.runTimerStart)
+            // Review 1: the badge on another Mac is no Active Tasks entry there.
+            XCTAssertFalse(PeerRules.hasActiveWork(row))
+            let overview = DashboardOverviewActivity(local: [root], visiblePeerSessions: [row],
+                                                     peerIdentity: "fixture-peer", peerLabel: "Fixture Mac")
+            XCTAssertEqual(overview.entries.count, 2)
+            XCTAssertTrue(overview.tasks.isEmpty, "neither the local row nor the peer row is a task")
         }
     }
 

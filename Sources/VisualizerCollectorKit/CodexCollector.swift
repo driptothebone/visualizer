@@ -625,5 +625,7 @@ struct CodexRow {
             children: rows.enumerated().compactMap { index, row in
                 row.status == "dead" || kept.contains(index) ? row : nil
             })
+            // As on the Mac, every open background command is a shell (#42).
+            .withBackgroundCounts(shells: backgroundTaskCount, monitors: 0)
     }
 }
