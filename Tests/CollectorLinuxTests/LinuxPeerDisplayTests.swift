@@ -32,6 +32,48 @@ final class LinuxPeerDisplayTests: XCTestCase {
 
     // MARK: - Collector → projection → PeerState
 
+    func testUnreadProvidersAreValidatedIndependentlyOnSendAndReceive() throws {
+        var document = try object(try golden())
+        document["platform"] = "linux"
+        let mixed: [Any] = ["opencode", "codex", "codex", "future-tool", "Claude", " codex",
+                            "/fixture/private", "read denied", ["provider": "hermes"], NSNull(), 1, true]
+        let oversized = Array(repeating: "codex", count: DomainTiming.Peer.maxDecodedProviderEntries + 1)
+        let cases: [(Any, [String])] = [
+            (mixed, ["codex", "opencode"]), (oversized, []), ("codex", []), (["id": "codex"], []),
+            (["unknown", "otherPlans", "glm", "codex\n"], []), (NSNull(), []), ([], [])
+        ]
+        for (value, expected) in cases {
+            document["unreadProviders"] = value
+            let raw = try JSONSerialization.data(withJSONObject: document)
+            let wire = try NetworkStateProjection.encode(raw)
+            let projected = try object(wire)
+            if expected.isEmpty {
+                XCTAssertNil(projected["unreadProviders"])
+            } else {
+                XCTAssertEqual(projected["unreadProviders"] as? [String], expected)
+            }
+            for payload in [raw, wire] {
+                let peer = try PeerState.decode(payload)
+                XCTAssertEqual(peer.unreadProviders, expected)
+                XCTAssertEqual(peer.sessions.count, 2)
+            }
+        }
+    }
+
+    func testUnreadProvidersRequireLinuxOnBothSides() throws {
+        var document = try object(try golden())
+        document["unreadProviders"] = ["codex"]
+        document["platform"] = "linux"
+        let linux = try JSONSerialization.data(withJSONObject: document)
+        for platform: String? in [nil, "macos", "unknown"] {
+            let projected = try NetworkStateProjection.encode(linux, platform: platform)
+            XCTAssertNil(try object(projected)["unreadProviders"], "a document cannot override its serving platform")
+            document["platform"] = platform
+            let raw = try JSONSerialization.data(withJSONObject: document)
+            XCTAssertTrue(try PeerState.decode(raw).unreadProviders.isEmpty)
+        }
+    }
+
     func testGoldenSessionArrivesAsFourDistinctValues() throws {
         XCTAssertEqual(NetworkStateProjection.servingPlatform, "linux")
         let state = try PeerState.decode(try projected())

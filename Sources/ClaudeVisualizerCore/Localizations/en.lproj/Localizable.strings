@@ -1452,6 +1452,7 @@
 
 /* #138: other machines, macOS or Linux */
 "Other machine" = "Other machine";
+"Session data unavailable for %@." = "Session data unavailable for %@.";
 
 /* #194: Energy saver */
 "Energy" = "Energy";

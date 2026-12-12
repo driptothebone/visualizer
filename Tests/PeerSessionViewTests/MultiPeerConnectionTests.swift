@@ -1,4 +1,7 @@
 import Foundation
+import AppKit
+import SwiftUI
+import TicToolsTheme
 import XCTest
 import ClaudeVisualizerCore
 @testable import ClaudeVisualizer
@@ -185,6 +188,55 @@ final class MultiPeerConnectionTests: XCTestCase {
     }
 
     // MARK: - Two machines, two names
+
+    @MainActor
+    func testLinuxReadWarningFollowsOnlyTheAffectedLiveMachine() async throws {
+        _ = NSApplication.shared
+        let now = ISO8601DateFormatter().string(from: Date())
+        func snapshot(_ unread: [String]) throws -> Data {
+            var document: [String: Any] = ["schemaVersion": 1, "generatedAt": now, "updatedAt": now, "sessions": []]
+            if !unread.isEmpty { document["unreadProviders"] = unread }
+            return try NetworkStateProjection.encode(JSONSerialization.data(withJSONObject: document), platform: "linux")
+        }
+        let empty = try snapshot([])
+        MultiPeerFixtureProtocol.documents[laptopAddress] = empty
+        MultiPeerFixtureProtocol.documents[gxAddress] = try snapshot(["codex", "opencode"])
+        let (_, primary, peers) = makePeers("multi-peer-read-warning")
+        let added = try XCTUnwrap(peers.addMachine()).client
+        added.setAddress(gxAddress)
+        primary.fetchNow()
+        try await waitUntil { primary.freshness == .live && added.freshness == .live }
+
+        let first = PeerReadWarning(client: primary)
+        let second = PeerReadWarning(client: added)
+        XCTAssertNil(first.message)
+        XCTAssertEqual(second.message, VisualizerLocalization.format("Session data unavailable for %@.", "Codex, OpenCode"))
+        XCTAssertNil(added.lastError)
+        for theme in VisualTheme.allCases {
+            func height(_ warning: PeerReadWarning) -> CGFloat {
+                let host = NSHostingView(rootView: VStack(spacing: 0) {
+                    Color.clear.frame(height: 1)
+                    warning
+                }.frame(width: 320).fixedSize(horizontal: false, vertical: true)
+                    .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false))
+                host.layoutSubtreeIfNeeded()
+                return host.fittingSize.height
+            }
+            XCTAssertGreaterThan(height(second), height(first))
+        }
+
+        MultiPeerFixtureProtocol.documents[gxAddress] = empty
+        MultiPeerFixtureProtocol.documents[laptopAddress] = try snapshot(["hermes"])
+        added.fetchNow()
+        primary.fetchNow()
+        try await waitUntil { added.state?.unreadProviders == [] && primary.state?.unreadProviders == ["hermes"] }
+        XCTAssertNil(second.message)
+        XCTAssertEqual(first.message, VisualizerLocalization.format("Session data unavailable for %@.", "Hermes"))
+        XCTAssertEqual(primary.freshness, .live)
+        XCTAssertEqual(added.freshness, .live)
+        primary.toggle()
+        XCTAssertNil(first.message)
+    }
 
     @MainActor
     func testTwoPeersWithDifferentMachineNamesEachKeepTheirOwnTag() async throws {
