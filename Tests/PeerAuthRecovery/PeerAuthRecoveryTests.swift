@@ -131,7 +131,7 @@ private func expect(_ value: @autoclosure () -> Bool, _ message: String) {
         let usage = PeerUsageSync(peer: client, configuration: configuration, automaticallyPoll: false) { bytes in
             expect(bytes == FixtureProtocol.payload, "usage transport passes the exact response bytes to its importer")
             usageImports += 1
-            return .imported(1, "fixture-peer")
+            return .imported(factCount: 1, label: "fixture-peer")
         }
         let usageNow = Date().addingTimeInterval(100)
         usage.tick(now: usageNow)

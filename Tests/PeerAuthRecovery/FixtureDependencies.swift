@@ -47,8 +47,10 @@ public enum PeerUsageExchange {
     public static let route = "/api/usage-facts"
     public static let maximumCompressedBytes = 32 * 1024 * 1024
     // The fixture spies on the importer boundary, not ledger decoding/storage.
-    public enum ImportResult: Sendable {
-        case imported(Int, String), unchanged(String), refused(String)
+    public enum ImportResult: Equatable, Sendable {
+        case imported(factCount: Int, label: String, skippedFacts: Int = 0)
+        case unchanged(label: String)
+        case refused(String)
     }
     // #222: the fixture's usage bodies are opaque; no identity is read from them.
     public static func installationIdentity(_ body: Data) -> String? { nil }

@@ -121,6 +121,14 @@ class PeerAuthRecoveryWiringTests(unittest.TestCase):
 
         self.assertEqual(provider_cases(CORE / 'SessionPrimitives.swift'), provider_cases(STUBS))
 
+    def test_fixture_import_result_matches_core(self):
+        def import_cases(path):
+            body = re.search(r'\benum\s+ImportResult\b[^{]*\{([^{}]*)\}', swift_code(path))
+            self.assertIsNotNone(body, f'Cannot find ImportResult in {path.name}')
+            return re.sub(r'\s+', '', body[1])
+
+        self.assertEqual(import_cases(CORE / 'PeerUsageExchange.swift'), import_cases(STUBS))
+
     def test_stale_fixture_list_is_reported(self):
         module, others = runner_sources(source(RUNNER))
         for dropped, type_name in [('NousUsageWindow.swift', 'NousUsageWindowObservation'),
