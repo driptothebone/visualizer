@@ -439,9 +439,9 @@ final class LedgerSchemaV8Tests: XCTestCase {
         XCTAssertEqual(Self.scalar(seven, "PRAGMA user_version"), "7")
     }
 
-    /// The backup check keeps its current rule: it accepts only the CURRENT
-    /// schema, so a v7 ledger (not yet opened by this build) is refused for
-    /// Download, and is never changed by the attempt.
+    /// Download writes only the CURRENT schema, so a v7 ledger (not yet
+    /// opened by this build) is refused for Download, and is never changed by
+    /// the attempt.
     func testTheBackupDownloadRefusesAnUnmigratedV7Ledger() throws {
         let folder = root.appendingPathComponent("app-data", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -462,8 +462,10 @@ final class LedgerSchemaV8Tests: XCTestCase {
         XCTAssertNoThrow(try UsageLedgerBackup.download(from: folder, to: destination, machineLabel: "Fixture"))
         XCTAssertEqual(Self.scalar(destination.path, "PRAGMA user_version"), "8")
 
-        // Restore keeps its current rule too: a backup file at an older
-        // version (as a v7 build wrote it) is refused, and nothing is merged.
+        // Restore accepts a real v7 backup (UsageBackupV7ImportTests, made
+        // by the v7 release's writer), but checks it as v7 first: a v8 file
+        // whose version number was lowered to 7 does not have the v7
+        // structure, so it is refused and nothing is merged.
         let older = root.appendingPathComponent("older.visualizer-usage")
         try FileManager.default.copyItem(at: destination, to: older)
         let file = try SQLiteFile(older.path)
@@ -473,7 +475,7 @@ final class LedgerSchemaV8Tests: XCTestCase {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let fresh = try UsageLedgerStore(path: target.appendingPathComponent("usage-ledger.db").path); fresh.close()
         XCTAssertThrowsError(try UsageLedgerBackup.importBackup(older, into: target)) { error in
-            XCTAssertTrue("\(error)".contains("unsupported database version"), "\(error)")
+            XCTAssertTrue("\(error)".contains("does not have a supported Visualizer usage-history structure"), "\(error)")
         }
         XCTAssertEqual(Self.scalar(target.appendingPathComponent("usage-ledger.db").path, "SELECT count(*) FROM usage_fact"), "0")
     }

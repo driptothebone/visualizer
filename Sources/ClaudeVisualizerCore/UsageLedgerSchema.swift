@@ -208,8 +208,13 @@ enum UsageLedgerSchema {
     /// no metadata, no version), the way the store applies them. The backup
     /// check and the schema tests build their reference with this, so a
     /// rebuild step is reproduced exactly as a real file gets it.
-    static func replaySchema(execute: (String) throws -> Void, schemaObjects: () throws -> [SchemaObject]) throws {
-        for migration in migrations {
+    ///
+    /// `through` stops after that step: the backup check builds the previous
+    /// release's (v7) reference with it. The steps are never edited once
+    /// shipped, so replaying 1...7 gives exactly the schema v7 builds wrote.
+    static func replaySchema(through lastVersion: Int = version, execute: (String) throws -> Void,
+                             schemaObjects: () throws -> [SchemaObject]) throws {
+        for migration in migrations where migration.version <= lastVersion {
             for statement in migration.statements { try execute(statement) }
             if migration.rebuildsFactTable {
                 for statement in try factTableRebuildStatements(schema: schemaObjects()) { try execute(statement) }

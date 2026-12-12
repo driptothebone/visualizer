@@ -14,7 +14,7 @@ A usage backup is not a copy of every credential, preference or original tool tr
 
 ## What can migrate
 
-The current ledger schema is **8**, defined by `UsageLedgerSchema.swift`. The Mac app and Linux collector each upgrade their own ledger on the first writable open. A read-only query can still read version 7. Download and Import backup require the current schema. Keep a pre-upgrade copy for rollback with the older build. The migration creates no automatic backup.
+The current ledger schema is **8**, defined by `UsageLedgerSchema.swift`. The Mac app and Linux collector each upgrade their own ledger on the first writable open. A read-only query can still read version 7. Download backup writes the current schema. Import backup also accepts a backup saved by a version 7 build, such as 1.5.38: it checks the file exactly as that version wrote it, upgrades only its own private copy, and checks the copy again before merging. Backups from earlier versions are refused. Keep a pre-upgrade copy for rollback with the older build. The migration creates no automatic backup.
 
 Version 8 allows Antigravity calls. Older peers can still import the other tools from a shared document and skip Antigravity. An older writer cannot open a version 8 ledger. Migrations move forward in order, one transaction per step. A failed step rolls back; an unknown-newer schema is refused without rewriting it or attempting a downgrade. Do not manually lower its version to force an older app to open it.
 

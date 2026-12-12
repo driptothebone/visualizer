@@ -76,7 +76,7 @@ public enum UsageLedgerBackup {
         defer { try? FileManager.default.removeItem(at: temporary) }
         let snapshot = temporary.appendingPathComponent("incoming.db")
         try boundedCopy(selected, to: snapshot)
-        let incomingZone = try validate(snapshot)
+        let incomingZone = try validateForImport(snapshot)
         try refuseArchiveLinks(root)
         let ledger = root.appendingPathComponent("usage-ledger.db")
         guard FileManager.default.fileExists(atPath: ledger.path) else {
@@ -175,10 +175,85 @@ public enum UsageLedgerBackup {
         return count
     }
 
+    /// The schema of the previous release's backups (v1.5.38 and every v7
+    /// build), which Restore still accepts (#12). Pinned by a test to the
+    /// version before `UsageLedgerSchema.version`: the next bump must decide
+    /// how its own previous-release backups import.
+    static let previousReleaseSchemaVersion = 7
+
+    /// Restore's check. A current backup is validated as before. A previous
+    /// release's backup is first validated STRICTLY as that release wrote
+    /// it (its own reference schema and metadata, both at v7), then only the
+    /// private copy is upgraded with the same steps the store runs, and the
+    /// upgraded copy must pass the full current check before anything merges.
+    /// Every other version is refused.
+    private static func validateForImport(_ url: URL) throws -> TimeZone {
+        let previous = previousReleaseSchemaVersion
+        if try Database(url, readOnly: true).scalar("PRAGMA user_version") == String(previous) {
+            try validate(url, schemaVersion: previous)
+            try upgradePrivateCopy(url, from: previous)
+        }
+        return try validate(url, schemaVersion: UsageLedgerStore.currentSchemaVersion)
+    }
+
+    /// Upgrades the validated PRIVATE copy (`incoming.db` in the 0700 temp
+    /// folder; never the selected file) from `from` to the current schema.
+    /// Same rules as the store's own steps: the v8 `usage_fact` rebuild runs
+    /// with `foreign_keys` off, in one transaction, and must keep every fact
+    /// and money row, every reference and the integrity check. Any failure
+    /// rolls the copy back and refuses the backup; nothing is merged.
+    private static func upgradePrivateCopy(_ url: URL, from version: Int) throws {
+        let db = try Database(url, readOnly: false, immutable: false)
+        try db.execute("PRAGMA foreign_keys=OFF")
+        guard try db.scalar("PRAGMA foreign_keys") == "0" else {
+            throw Failure("This backup from an earlier Visualizer could not be prepared for import. Nothing was imported.")
+        }
+        let counts = "SELECT (SELECT count(*) FROM usage_fact) || '|' || (SELECT count(*) FROM usage_money)"
+        try db.execute("BEGIN IMMEDIATE")
+        do {
+            let before = try db.scalar(counts)
+            for migration in UsageLedgerSchema.migrations where migration.version > version {
+                for statement in migration.statements { try db.execute(statement) }
+                if migration.rebuildsFactTable {
+                    let schema = try db.rows(UsageLedgerSchema.schemaObjectsQuery).map {
+                        UsageLedgerSchema.SchemaObject(type: $0[0], name: $0[1], tableName: $0[2], sql: $0[3].isEmpty ? nil : $0[3])
+                    }
+                    for statement in try UsageLedgerSchema.factTableRebuildStatements(schema: schema) {
+                        try db.execute(statement)
+                    }
+                }
+                for entry in migration.mirroredMetadata {
+                    try db.execute("INSERT OR REPLACE INTO ledger_metadata(key,value) VALUES (?,?)", [entry.key, entry.value])
+                }
+                try db.execute("PRAGMA user_version=\(migration.version)")
+            }
+            let current = String(UsageLedgerStore.currentSchemaVersion)
+            try db.execute("INSERT OR REPLACE INTO ledger_metadata(key,value) VALUES ('backup.schema',?)", [current])
+            guard try db.scalar(counts) == before, try db.rows("PRAGMA foreign_key_check").isEmpty,
+                  try db.rows("PRAGMA integrity_check") == [["ok"]] else {
+                throw Failure("This backup from an earlier Visualizer could not be prepared for import. Nothing was imported.")
+            }
+            try db.execute("COMMIT")
+        } catch {
+            try? db.execute("ROLLBACK")
+            if error is Failure { throw error }
+            throw Failure("This backup from an earlier Visualizer could not be prepared for import. Nothing was imported.")
+        }
+    }
+
     @discardableResult
     private static func validate(_ url: URL) throws -> TimeZone {
+        try validate(url, schemaVersion: UsageLedgerStore.currentSchemaVersion)
+    }
+
+    /// Checks a backup written at `schemaVersion` against THAT version's
+    /// reference schema and metadata. Download only ever checks the current
+    /// version; Restore also checks the previous release's (`validateForImport`).
+    @discardableResult
+    private static func validate(_ url: URL, schemaVersion: Int) throws -> TimeZone {
         let db = try Database(url, readOnly: true)
-        guard try db.scalar("PRAGMA user_version") == String(UsageLedgerStore.currentSchemaVersion) else {
+        let version = String(schemaVersion)
+        guard try db.scalar("PRAGMA user_version") == version else {
             throw Failure("This backup uses an unsupported database version. Export a new backup with the current Visualizer.")
         }
         guard try db.scalar("PRAGMA journal_mode") == "delete" else {
@@ -189,7 +264,7 @@ public enum UsageLedgerBackup {
         let reference = try Database(memory: true)
         // v8 (#5) rebuilds usage_fact from the schema it finds, so replay the
         // steps the way the store applies them rather than statement by statement.
-        try UsageLedgerSchema.replaySchema(execute: { try reference.execute($0) }, schemaObjects: {
+        try UsageLedgerSchema.replaySchema(through: schemaVersion, execute: { try reference.execute($0) }, schemaObjects: {
             try reference.rows(UsageLedgerSchema.schemaObjectsQuery).map {
                 UsageLedgerSchema.SchemaObject(type: $0[0], name: $0[1], tableName: $0[2], sql: $0[3].isEmpty ? nil : $0[3])
             }
@@ -207,8 +282,8 @@ public enum UsageLedgerBackup {
             try db.scalar("SELECT value FROM ledger_metadata WHERE key=?", [key])
         }
         guard try metadata("backup.format") == marker, try metadata("backup.app") == "Visualizer",
-              try metadata("backup.schema") == String(UsageLedgerStore.currentSchemaVersion),
-              try metadata("schema_version") == String(UsageLedgerStore.currentSchemaVersion),
+              try metadata("backup.schema") == version,
+              try metadata("schema_version") == version,
               let zoneID = try metadata(UsageLedgerSchema.accountingZoneKey), let zone = TimeZone(identifier: zoneID),
               let created = try metadata("backup.created"), ISO8601DateFormatter().date(from: created) != nil,
               let label = try metadata("backup.machine"), !label.isEmpty, label.count <= 200 else {
