@@ -10,11 +10,9 @@ import XCTest
 /// reported "Port … is in use by another program" (a flaky CI failure on the
 /// Mac; here, on Linux, the old code left the port held in most rounds).
 ///
-/// The Mac's `AgentCLIHostTests` runs the same checks on the Mac, and also
-/// serves a request before switching on again. That part stays Mac-only:
-/// Linux refuses to bind over a TIME_WAIT connection whose socket did not
-/// set SO_REUSEADDR (#55). Every listener binds loopback only, on a
-/// kernel-chosen port.
+/// As in the Mac's `AgentCLIHostTests`, also check immediate restarts after
+/// serving a request (#55). Every listener uses loopback only and starts
+/// on a kernel-chosen port.
 final class ListenerStopClosesTests: XCTestCase {
     private static let rounds = 300
     private var folder: URL!
@@ -65,6 +63,60 @@ final class ListenerStopClosesTests: XCTestCase {
                                  usagePath: folder.appendingPathComponent("usage-summary.json"),
                                  historyPath: folder.appendingPathComponent("usage-history.json"),
                                  accessLog: log, interfaceAddresses: { [] }, ownerQueue: owner)
+    }
+
+    /// A second listener must fail even if both sockets allow address reuse.
+    /// Read through EOF so the server closes first and enters TIME_WAIT.
+    private func checkExclusiveService(port: UInt16) {
+        for host in ["127.0.0.1", "::1"] {
+            if let (fd, _) = ListenerSocket.open(host, port: port, backlog: 1) {
+                close(fd)
+                XCTFail("A second listener took over \(host) on port \(port)")
+            } else {
+                XCTAssertEqual(errno, EADDRINUSE)
+            }
+            let authority = DashboardLocalHTTP.authority(host, port: port)
+            let request = "GET /api/state HTTP/1.1\r\nHost: \(authority)\r\nConnection: close\r\n\r\n"
+            XCTAssertEqual(DaemonHarness.http(request, host: host, port: port)?.status, 200, authority)
+        }
+    }
+
+    func testListenersImmediatelyRebindAfterServingRequests() throws {
+        let state = folder.appendingPathComponent("state.json")
+        try FileManager.default.copyItem(at: LinuxFixtures.collectorState, to: state)
+        let store = AccessKeyStore(directory: folder.appendingPathComponent("keys", isDirectory: true))
+        let log = ServerAccessLog(url: folder.appendingPathComponent("access-log/events.json"))
+        defer { log.clear() }
+        let owner = DispatchQueue(label: "visualizer.linux.listener-rebind")
+
+        func serveDashboard(port: UInt16) throws -> UInt16 {
+            let server = dashboard(port: port, owner: owner, store: store, log: log)
+            defer { owner.sync { server.stop() } }
+            XCTAssertEqual(owner.sync { server.start() }, .ready)
+            let bound = try XCTUnwrap(server.boundPort)
+            checkExclusiveService(port: bound)
+            return bound
+        }
+
+        func servePeer(port: UInt16) throws -> UInt16 {
+            let server = PeerStateHTTPServer(port: port, statePath: state, keyStore: store, accessLog: log,
+                                             interfaceAddresses: { [] }, ownerQueue: owner)
+            defer { owner.sync { server.stop() } }
+            owner.sync {
+                server.start(network: .init(), onReady: {}, onFailure: { XCTFail($0.localizedDescription) })
+            }
+            let bound = try XCTUnwrap(server.boundPort)
+            checkExclusiveService(port: bound)
+            return bound
+        }
+
+        for serve in [serveDashboard, servePeer] {
+            let port = try serve(0)
+            for host in ["127.0.0.1", "::1"] {
+                XCTAssertEqual(Self.plainBindError(host, port), EADDRINUSE, "A plain bind still sees TIME_WAIT")
+            }
+            XCTAssertEqual(try serve(port), port)
+        }
     }
 
     /// Start, stop, and at once bind the port without SO_REUSEADDR: nothing

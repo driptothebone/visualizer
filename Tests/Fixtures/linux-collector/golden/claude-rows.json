@@ -77,9 +77,11 @@
       "displayName" : "alpha-project",
       "id" : "a1b2c3d4-0000-4000-8000-00000000000a",
       "model" : "claude-opus-5-5",
+      "monitorCount" : 0,
       "operationalState" : "agentsWorking",
       "provider" : "claude",
       "role" : "session",
+      "shellCount" : 0,
       "status" : "available",
       "timestamps" : {
         "lastActiveAt" : "2026-09-22T10:00:13Z",
@@ -97,9 +99,11 @@
       "contextUsed" : 40,
       "displayName" : "beta-project",
       "id" : "a1b2c3d4-0000-4000-8000-00000000000b",
+      "monitorCount" : 0,
       "operationalState" : "free",
       "provider" : "claude",
       "role" : "session",
+      "shellCount" : 0,
       "status" : "available",
       "timestamps" : {
         "lastActiveAt" : "2026-09-22T10:01:05Z",
