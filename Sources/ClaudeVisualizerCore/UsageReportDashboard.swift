@@ -312,6 +312,20 @@ public enum UsageReportDashboard {
         public let share: Double
         /// Bar length relative to the largest row (0...1).
         public let barFraction: Double
+
+        /// Only the model key can identify a catalogue exception. A missing
+        /// price cell alone could mean missing tokens, a reported zero, etc.
+        public func modelPricingNote(bundle: Bundle = VisualizerLocalization.bundle) -> String? {
+            let count = totals.rateMissingFacts
+            guard dimension == .model, count > 0, let key,
+                  let reason = ModelPricingRegistry.googleUnpricedReason(forModel: key) else { return nil }
+            let format = count == 1
+                ? "%@ — %@. %@ record excluded from priced totals."
+                : "%@ — %@. %@ records excluded from priced totals."
+            return String(format: VisualizerLocalization.text(format, bundle: bundle), locale: Locale.current,
+                          VisualizerLocalization.text(UsagePricingResolution.Gap.rateMissing.explanation, bundle: bundle),
+                          VisualizerLocalization.text(reason, bundle: bundle), VisualizerLocalization.argument(count))
+        }
     }
 
     public static func rowID(dimension: UsageReportDimension, key: String?) -> String {

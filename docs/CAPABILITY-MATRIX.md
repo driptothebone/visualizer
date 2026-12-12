@@ -44,6 +44,7 @@ This describes Visualizer **1.5.38**.
 | Desktop widget | not shipped | Target exists but is not shipped. |
 | Linux machine as the other machine | optional source build | The headless collector serves read-only sessions on port 8078 by default. It is built separately, not included in the macOS DMG, and has no graphical app or web dashboard. See [Other machines](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine). |
 | Linux app, public relay, remote control or MCP server | unsupported | The shipped app is for macOS. Its agent interfaces are the command-line tool on this Mac and read-only HTTP; no setting can be changed from another device. |
+| Missing Gemini rates | Mac app | The **Models** table in Usage reports explains missing rates for dated Gemini Flash and Antigravity routing models. It counts the affected records for the selected period and billing filter. |
 | Automatic price updates | unsupported | Checks flag differences; maintainers review changes. |
 | Developer ID / notarization | included in the release | The app and DMG are Developer ID signed, notarized by Apple and stapled. Source builds are ad-hoc signed by default. |
 

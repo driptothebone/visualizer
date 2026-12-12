@@ -975,6 +975,15 @@ struct UsageReportsView: View {
                     + (row.apiPrice.isPresent ? VisualizerLocalization.format(", %@ at API prices", VisualizerLocalization.argument(Self.cellUSD(row.apiPrice.microUSD))) : "")
             )
 
+            if let note = row.modelPricingNote() {
+                Text(note)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 20)
+                    .padding(.bottom, 4)
+            }
+
             if isExpanded {
                 rowDetail(row, dimension: dimension)
                     .padding(.leading, 20)

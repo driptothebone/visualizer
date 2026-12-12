@@ -1453,6 +1453,12 @@
 /* #138: other machines, macOS or Linux */
 "Other machine" = "Other machine";
 
+/* Missing rates on model rows in Usage reports. */
+"No verified price for this model on this route" = "No verified price for this model on this route";
+"List price changes on 2027-01-01" = "List price changes on 2027-01-01";
+"Antigravity routing model: Google publishes no price for it" = "Antigravity routing model: Google publishes no price for it";
+"%@ — %@. %@ record excluded from priced totals." = "%@ — %@. %@ record excluded from priced totals.";
+"%@ — %@. %@ records excluded from priced totals." = "%@ — %@. %@ records excluded from priced totals.";
 /* #194: Energy saver */
 "Energy" = "Energy";
 "Energy saver" = "Energy saver";

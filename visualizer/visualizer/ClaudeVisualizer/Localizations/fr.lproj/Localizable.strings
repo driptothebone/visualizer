@@ -1453,6 +1453,12 @@
 /* #138: other machines, macOS or Linux */
 "Other machine" = "Autre machine";
 
+/* Missing rates on model rows in Usage reports. */
+"No verified price for this model on this route" = "Aucun tarif vérifié pour ce modèle sur cette route";
+"List price changes on 2027-01-01" = "Le tarif catalogue change le 1er janvier 2027";
+"Antigravity routing model: Google publishes no price for it" = "Google ne publie aucun tarif pour ce modèle de routage Antigravity";
+"%@ — %@. %@ record excluded from priced totals." = "%@ — %@. %@ enregistrement exclu des totaux chiffrés.";
+"%@ — %@. %@ records excluded from priced totals." = "%@ — %@. %@ enregistrements exclus des totaux chiffrés.";
 /* #194: Energy saver */
 "Energy" = "Énergie";
 "Energy saver" = "Économie d'énergie";

@@ -67,7 +67,7 @@ public struct UsageReportPresentationSnapshot: Sendable {
                 )
             }
         self.allTables = allTables
-        self.tables = Self.visible(allTables, includeArchived: false, archived: UsageProfileArchive.load())
+        self.tables = Self.visible(allTables, includeArchived: false, archived: UsageLedgerSettings.archived())
     }
 
     private static func labels(
