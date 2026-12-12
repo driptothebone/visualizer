@@ -204,6 +204,10 @@ struct UsageLedgerLegacyQueryEngine {
         }
         parts.append("sum(\(UsagePricingResolution.userPriceSQL))")
         parts.append("sum(\(allocated(UsagePricingResolution.noPriceTokensSQL)))")
+        parts.append("sum(\(allocated(UsagePricingResolution.toolEstimateSQL)))")
+        parts.append("sum(\(allocated(UsagePricingResolution.visualizerEstimateSQL)))")
+        parts.append("sum(\(allocated(UsagePricingResolution.visualizerEquivalentSQL)))")
+        parts.append("sum(\(allocated(UsagePricingResolution.unattributedEquivalentSQL)))")
         return parts.joined(separator: ", ")
     }
 
@@ -246,6 +250,7 @@ struct UsageLedgerLegacyQueryEngine {
                 latestSourceAtMs: row.latestSourceAtMs
             )
             aggregate.pricingGaps = row.pricingGaps
+            aggregate.moneyBasis = row.moneyBasis
             aggregate.userPricedFacts = row.userPricedFacts
             aggregate.noPriceTokens = row.noPriceTokens
             return aggregate
@@ -281,6 +286,7 @@ struct UsageLedgerLegacyQueryEngine {
         let money: UsageLedgerMoneyTotals
         let qualityCounts: [MeasurementQuality: Int]
         let pricingGaps: [String: Int]
+        let moneyBasis: UsageMoneyBasis
         let userPricedFacts: Int64
         let noPriceTokens: Int64
         let earliestSourceAtMs: Int64?
@@ -362,6 +368,12 @@ struct UsageLedgerLegacyQueryEngine {
                         ),
                         qualityCounts: qualityCounts,
                         pricingGaps: pricingGaps,
+                        moneyBasis: UsageMoneyBasis(
+                            toolEstimate: micro(store.columnInt64(statement, index + 2)),
+                            visualizerEstimate: micro(store.columnInt64(statement, index + 3)),
+                            visualizerEquivalent: micro(store.columnInt64(statement, index + 4)),
+                            unattributedEquivalent: micro(store.columnInt64(statement, index + 5))
+                        ),
                         userPricedFacts: store.columnInt64(statement, index) ?? 0,
                         noPriceTokens: store.columnInt64(statement, index + 1) ?? 0,
                         earliestSourceAtMs: earliest,

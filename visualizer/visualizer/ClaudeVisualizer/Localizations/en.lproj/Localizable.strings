@@ -498,7 +498,7 @@
 "Estimated API cost" = "Estimated API cost";
 "Estimated API spend" = "Estimated API spend";
 "Estimated API spend: %@ (%@%%), shown separately and not added to actual." = "Estimated API spend: %@ (%@%%), shown separately and not added to actual.";
-"Estimated where nothing was charged (by the tool or by Visualizer): " = "Estimated where nothing was charged (by the tool or by Visualizer): ";
+"Estimated where no charge was recorded (by the tool or by visualizer): " = "Estimated where no charge was recorded (by the tool or by visualizer): ";
 "Every 100K tokens after 200K" = "Every 100K tokens after 200K";
 "Exact" = "Exact";
 "Expand" = "Expand";
@@ -1370,7 +1370,7 @@
 "vs last week" = "vs last week";
 "week" = "week";
 "weeks" = "weeks";
-"what was actually charged, or Visualizer's estimate when nothing was recorded. " = "what was actually charged, or Visualizer's estimate when nothing was recorded. ";
+"recorded charges or, where no charge was recorded, estimates from the tool or visualizer. " = "recorded charges or, where no charge was recorded, estimates from the tool or visualizer. ";
 "where it kept daily detail)." = "where it kept daily detail).";
 "wrong key" = "wrong key";
 "yesterday" = "yesterday";
@@ -1461,8 +1461,12 @@
 "Daily" = "Daily";
 "Full re-check" = "Full re-check";
 "Finished days are reused for the usage shared with other machines. A full re-check rebuilds it from the whole history and logs any difference." = "Finished days are reused for the usage shared with other machines. A full re-check rebuilds it from the whole history and logs any difference.";
-/* Issue #32: who priced a Gemini API-key amount. */
-"reported by the tool" = "reported by the tool";
-"Visualizer list price" = "Visualizer list price";
-"of which Gemini API key, reported by the tool (its own rates)" = "of which Gemini API key, reported by the tool (its own rates)";
-"of which Gemini API key, API-price equivalent (Visualizer list price)" = "of which Gemini API key, API-price equivalent (Visualizer list price)";
+/* Usage report price sources (#32, #63). */
+"Reported by the tool (its own rates)" = "Reported by the tool (its own rates)";
+"Estimated by visualizer" = "Estimated by visualizer";
+"Estimate (price source unknown)" = "Estimate (price source unknown)";
+"API-price equivalent (visualizer list price)" = "API-price equivalent (visualizer list price)";
+"API-price equivalent (price source unknown)" = "API-price equivalent (price source unknown)";
+"Other API-price equivalent" = "Other API-price equivalent";
+"of which %@" = "of which %@";
+"API-price equivalent" = "API-price equivalent";
