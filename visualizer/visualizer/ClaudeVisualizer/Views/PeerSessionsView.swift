@@ -390,7 +390,7 @@ struct PeerSessionRowView: View {
                 return VisualizerLocalization.format("Available · %@ agent%@ working", VisualizerLocalization.argument(workingChildCount), VisualizerLocalization.argument(workingChildCount == 1 ? "" : "s"))
             }
             // Same words as local rows (`OperationalRules.availableBusyDetail`).
-            let background = (session.shellCount ?? 0) + (session.monitorCount ?? 0)
+            let background = PeerRules.reportedBackgroundCount(session)
             return background > 0
                 ? VisualizerLocalization.format("Available · %@ background task%@", VisualizerLocalization.argument(background), VisualizerLocalization.argument(background == 1 ? "" : "s"))
                 : String(localized: "Available · background work", bundle: VisualizerLocalization.bundle)

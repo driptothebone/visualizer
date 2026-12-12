@@ -151,6 +151,32 @@ final class DashboardOverviewActivityTests: XCTestCase {
         XCTAssertEqual(plan([PeerSession(id: "delegating", operationalState: "agentsWorking")]).tasks.count, 1)
     }
 
+    /// #42 review 1: a peer row busy only with a background shell or monitor
+    /// keeps its badge but takes no Active Tasks slot from real work.
+    func testBackgroundOnlyPeerRowTakesNoActiveTaskSlot() {
+        let headless = [PeerChild(id: "headless", status: "available")]
+        let backgroundOnly = PeerSession(id: "background", status: "available", operationalState: "agentsWorking",
+                                         shellCount: 1, monitorCount: 0, children: headless)
+        let monitorOnly = PeerSession(id: "monitor", status: "available", operationalState: "agentsWorking",
+                                      shellCount: 0, monitorCount: 1, children: [])
+        let real = (1...5).map { PeerSession(id: "real-\($0)", status: "working", operationalState: "working", children: []) }
+        let activity = plan([backgroundOnly, monitorOnly] + real)
+        XCTAssertEqual(activity.entries.count, 7)
+        XCTAssertEqual(activity.tasks.map(\.id.session), real.map(\.id))
+        XCTAssertEqual(activity.taskRows.map(\.id.session), real.map(\.id), "all five real tasks stay visible")
+        XCTAssertEqual(activity.activeAgentCount, 0)
+        XCTAssertTrue(activity.entries.filter { !$0.hasActiveWork }.allSatisfy { $0.taskStartedAt == nil })
+
+        // Controls: a working agent beside the shell, and an older sender
+        // that reports no background work, stay tasks.
+        let withAgent = PeerSession(id: "agent", status: "available", operationalState: "agentsWorking",
+                                    shellCount: 1, monitorCount: 0, children: [PeerChild(id: "a", status: "working")])
+        XCTAssertEqual(plan([withAgent]).tasks.count, 1)
+        XCTAssertEqual(plan([withAgent]).activeAgentCount, 1)
+        XCTAssertEqual(plan([PeerSession(id: "old", status: "available", operationalState: "agentsWorking",
+                                         children: [])]).tasks.count, 1)
+    }
+
     func testUnknownRootDoesNotBecomeWorkingFromOldTimerOrContext() {
         for children in [[], [PeerChild(id: "retained", status: "working")]] {
             let peer = PeerSession(id: "unknown", status: "working", operationalState: "future-state",

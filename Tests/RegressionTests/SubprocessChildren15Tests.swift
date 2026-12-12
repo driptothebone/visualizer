@@ -51,7 +51,7 @@ private func testTheScannerAndTheCollectorUseTheOneRule() {
                              "the scanner decides with the shared rule")
     subprocessChildrenExpect(scanner.contains("subprocessParents[session.id] = parserState.subprocessParentSessionId"),
                              "the scanner reads each row's parent from its transcript's parser state")
-    let grouping = "activeSessions = groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })"
+    let grouping = "activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })"
     let attach = "activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)"
     // Children leave the roots before the grouped-pid owners (SDK runs a
     // child starts), Recent Events, notifications, counts and the export read
@@ -117,7 +117,7 @@ private func testAHeadlessChildKeepsTheWorkItShowsAsARoot() {
     }
 }
 
-// #25: a listed subprocess child is still a full session. Its open
+// #25, #42: a listed headless child is still a full session. Its open
 // background tasks (kept against its own activity) stay on its parent's
 // badge, and its turns stay out of the parent's turn history. Behaviour is
 // tested in Tests/HermesIncrementalReadTests/SubprocessChildStatus25Tests.swift
@@ -127,8 +127,8 @@ private func testAListedChildKeepsItsFullStatus() {
     let build = BackgroundTaskInfo(id: "bshell25", kind: "shell", label: "make", description: nil, startedAt: nil)
     let carried = ScannerDecisionRules.foldedClaudeChildBackgroundTasks(kind: .subprocess, childTasks: [build])
     let sameFolder = ScannerDecisionRules.foldedClaudeChildBackgroundTasks(kind: .sameFolder, childTasks: [build])
-    subprocessChildrenExpect(carried == [build] && sameFolder.isEmpty,
-                             "a subprocess child's background tasks stay on its parent's badge; a same-folder child's do not")
+    subprocessChildrenExpect(carried == [build] && sameFolder == carried,
+                             "both kinds of child keep their background tasks on the root's badge")
     let start = Date(timeIntervalSince1970: 1_790_000_000)
     let parentTurns = ScannerDecisionRules.FoldedClaudeTurns(
         history: [TurnInfo(startDate: start, durationMs: 3_000),
@@ -178,7 +178,7 @@ private func testAListedChildKeepsItsFullStatus() {
     subprocessChildrenExpect(count(scanner, "ScannerDecisionRules.foldedClaudeChildTurns(") == 1
                              && count(scanner, "ScannerDecisionRules.foldedClaudeChildBackgroundTasks(") == 1,
                              "the scanner folds turns and background tasks through the shared rules")
-    if let mergeAt = scanner.range(of: "private func mergeSessionMetrics("),
+    if let mergeAt = scanner.range(of: "private static func mergeSessionMetrics("),
        let mergeEnd = scanner.range(of: "\n    }\n", range: mergeAt.upperBound..<scanner.endIndex) {
         let body = String(scanner[mergeAt.lowerBound..<mergeEnd.upperBound])
         subprocessChildrenExpect(!body.contains("parent.turns.append("),
