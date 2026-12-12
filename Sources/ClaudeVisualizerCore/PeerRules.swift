@@ -94,9 +94,17 @@ public enum PeerRules {
     /// Open background shells and monitors the row reports: its counts, or
     /// its live task records when a sender sends only those.
     public static func openBackgroundTaskCount(_ session: PeerSession) -> Int {
-        let counted = max(0, session.shellCount ?? 0) + max(0, session.monitorCount ?? 0)
+        let counted = reportedBackgroundCount(session)
         let listed = (session.backgroundTasks ?? []).filter { $0.process != "exited" }.count
         return max(counted, listed)
+    }
+
+    /// The row's shell plus monitor counts, negatives as zero. Saturating:
+    /// a count built outside the bounded decoder can never trap (#42 security).
+    public static func reportedBackgroundCount(_ session: PeerSession) -> Int {
+        let (sum, overflow) = max(0, session.shellCount ?? 0)
+            .addingReportingOverflow(max(0, session.monitorCount ?? 0))
+        return overflow ? Int.max : sum
     }
 
     static func declaresAgentsWorking(_ session: PeerSession) -> Bool {

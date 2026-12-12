@@ -63,6 +63,43 @@ final class PeerBackgroundOnlyWork42Tests: XCTestCase {
         XCTAssertEqual(PeerRules.openBackgroundTaskCount(row("agentsWorking", shells: 1, tasks: tasks)), 2)
     }
 
+    /// #42 security: another machine's extreme or malformed counts are
+    /// absent at decode and can never trap the receiving app.
+    func testExtremeOrMalformedPeerCountsDecodeAbsentAndNeverTrap() throws {
+        func decoded(_ shells: String, _ monitors: String) throws -> PeerSession {
+            let json = #"{"generatedAt":"2026-12-12T12:00:00Z","sessions":[{"id":"row","provider":"claude","#
+                + #""status":"available","operationalState":"agentsWorking","children":[],"#
+                + #""shellCount":\#(shells),"monitorCount":\#(monitors)}]}"#
+            return try XCTUnwrap(try PeerState.decode(Data(json.utf8)).sessions.first)
+        }
+        // The security review's probe: the extreme count is absent, the sane one kept.
+        let probe = try decoded("9223372036854775807", "1")
+        XCTAssertNil(probe.shellCount)
+        XCTAssertEqual(probe.monitorCount, 1)
+        XCTAssertEqual(PeerRules.openBackgroundTaskCount(probe), 1)
+        XCTAssertFalse(PeerRules.hasActiveWork(probe), "the monitor alone is the badge only")
+
+        for (shells, monitors) in [("9223372036854775807", "9223372036854775807"),
+                                   ("-9223372036854775808", "-1"), ("201", "201"),
+                                   ("99999999999999999999", "1.5"), ("\"3\"", "null")] {
+            let session = try decoded(shells, monitors)
+            XCTAssertNil(session.shellCount, shells)
+            XCTAssertNil(session.monitorCount, monitors)
+            XCTAssertEqual(PeerRules.openBackgroundTaskCount(session), 0)
+            XCTAssertTrue(PeerRules.hasActiveWork(session), "no usable count explains the declaration")
+        }
+        let bounded = try decoded("200", "0")
+        XCTAssertEqual(bounded.shellCount, 200)
+        XCTAssertEqual(bounded.monitorCount, 0)
+        XCTAssertFalse(PeerRules.hasActiveWork(bounded), "an in-range count is still the badge only")
+
+        // A row built in code, past the decoder, saturates instead of trapping.
+        let extreme = row("agentsWorking", shells: Int.max, monitors: Int.max)
+        XCTAssertEqual(PeerRules.reportedBackgroundCount(extreme), Int.max)
+        XCTAssertEqual(PeerRules.openBackgroundTaskCount(extreme), Int.max)
+        XCTAssertFalse(PeerRules.hasActiveWork(extreme))
+    }
+
     /// Same root cause in compact mode: a Hermes profile busy only with a
     /// background command is not engaged, exactly as the local predicate.
     func testAHermesProfileWithOnlyABackgroundCommandIsNotEngaged() {

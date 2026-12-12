@@ -522,8 +522,10 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
             operationalState: try values.decodeIfPresent(String.self, forKey: .operationalState),
             goalActive: try values.decodeIfPresent(Bool.self, forKey: .goalActive),
             goalObjective: try values.decodeIfPresent(String.self, forKey: .goalObjective),
-            shellCount: try values.decodeIfPresent(Int.self, forKey: .shellCount),
-            monitorCount: try values.decodeIfPresent(Int.self, forKey: .monitorCount),
+            // Untrusted display counts: a wrong type, a negative value or more
+            // than one row can hold is absent, never the whole row (#42 security).
+            shellCount: PeerSession.boundedBackgroundCount(values, .shellCount),
+            monitorCount: PeerSession.boundedBackgroundCount(values, .monitorCount),
             cwd: try values.decodeIfPresent(String.self, forKey: .cwd),
             model: try values.decodeIfPresent(String.self, forKey: .model),
             route: try values.decodeIfPresent(String.self, forKey: .route),
@@ -555,6 +557,15 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         // the whole row.
         lifecycle = ((try? values.decodeIfPresent(String.self, forKey: .lifecycle)) ?? nil)
             .flatMap(SessionLifecycle.init(rawValue:))
+    }
+
+    /// A peer's shell or monitor count, kept only within
+    /// 0...`maxDecodedBackgroundTasksPerSession`; anything else is absent.
+    private static func boundedBackgroundCount(_ values: KeyedDecodingContainer<CodingKeys>,
+                                               _ key: CodingKeys) -> Int? {
+        guard let count = (try? values.decodeIfPresent(Int.self, forKey: key)) ?? nil,
+              (0...DomainTiming.Peer.maxDecodedBackgroundTasksPerSession).contains(count) else { return nil }
+        return count
     }
 
     /// Name to show. Falls back to the id so a schema-drifted row is still
