@@ -61,3 +61,37 @@ jobs:
           products="$(swift build --show-bin-path)"
           test -x "$products/ClaudeVisualizer"
           test -x "$products/visualizer-api"
+
+  linux:
+    name: Visualizer Linux collector
+    runs-on: ubuntu-24.04
+    container: swift:6.4.2-noble@sha256:97b9d09f1e922ee794067ea8eec4874083c97d2d5027a6a409e398d82ebca016
+    timeout-minutes: 20
+    env:
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install collector and test dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev python3 zstd
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .build/repositories
+          key: linux-${{ runner.arch }}-swift-6.4.2-${{ hashFiles('Package.swift') }}
+      - name: Build and test the Linux collector
+        shell: bash
+        run: |
+          # Permission tests need an ordinary user, even inside the Swift image.
+          chown -R ubuntu "$GITHUB_WORKSPACE"
+          runuser -u ubuntu -- bash -e <<'SWIFT'
+          umask 077
+          TMPDIR="$(mktemp -d)"
+          export TMPDIR
+          swift build --target VisualizerCollectorKit
+          # Exclude the two tests that enumerate the host's processes.
+          swift test --filter CollectorLinuxTests \
+            --skip 'testRealProcWithAChildProcess|testTheRuleAgreesWithPgrepOnARealProcessTable'
+          SWIFT
