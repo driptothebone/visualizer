@@ -126,10 +126,16 @@ let retainedPeer = peerRestart.read(scope: peerScope, account: owner, since: nil
 assert(retainedPeer.count == 1 && retainedPeer[0].record.percentage == 61
     && retainedPeer[0].record.observedAt == now && retainedPeer[0].record.resetsAt == now.addingTimeInterval(600))
 let peerPresentation = QuotaHistoryPolicy.select(retainedPeer, current: [])
-assert(peerPresentation[0].currentUnknown && peerPresentation[0].source == "peer")
+assert(peerPresentation.count == 1 && peerPresentation[0].source == "peer")
+assert(!peerPresentation[0].currentUnknown && peerPresentation[0].weeklyPercentage(now: now) == 61)
+assert(peerPresentation[0].weeklyPercentage(now: now.addingTimeInterval(600)) == 0)
 assert(QuotaHistoryPolicy.select(retainedPeer, current: [identity]).isEmpty)
 assert(peerRestart.read(scope: peerScope, account: otherOwner, since: nil, now: now).isEmpty)
-assert(!peerRestart.read(scope: peerScope, account: nil, since: nil, now: now)[0].ownershipVerified)
+let unverifiedPeer = peerRestart.read(scope: peerScope, account: nil, since: nil, now: now)
+assert(unverifiedPeer.count == 1 && !unverifiedPeer[0].ownershipVerified)
+let unknownPeer = QuotaHistoryPolicy.select(unverifiedPeer, current: [])
+assert(unknownPeer.count == 1 && unknownPeer[0].currentUnknown && unknownPeer[0].source == "peer")
+assert(unknownPeer[0].weeklyPercentage(now: now) == nil)
 assert(QuotaHistoryCapture.peer(peerReading, provider: "claude", peerID: peerID,
     localAccount: otherOwner, local: nil, now: now).isEmpty)
 assert(QuotaHistoryCapture.peer(PeerRateLimits(weekly: peerWindow), provider: "claude", peerID: peerID,
@@ -139,8 +145,13 @@ assert(QuotaHistoryCapture.peer(peerReading, provider: "claude", peerID: peerID,
         windowType: .sevenDay, observedAt: now)), now: now).isEmpty)
 assert(QuotaHistoryCapture.peer(peerReading, provider: "claude", peerID: peerID,
     localAccount: nil, local: nil, now: now).count == 1)
+// Late delivery preserves history without making the old percentage current again.
+let tomorrow = now.addingTimeInterval(86400)
 assert(QuotaHistoryCapture.peer(peerReading, provider: "claude", peerID: peerID,
-    localAccount: owner, local: nil, now: now.addingTimeInterval(86400)).isEmpty)
+    localAccount: owner, local: nil, now: tomorrow) == captured)
+assert(PeerRules.rateLimits(from: peerReading, now: tomorrow)?.sevenDay?.effectivePercentage(now: tomorrow) == 0)
+assert(QuotaHistoryCapture.peer(peerReading, provider: "claude", peerID: peerID,
+    localAccount: owner, local: nil, now: now.addingTimeInterval(-1)).isEmpty)
 for (enabled, refused, blocked) in [(false, false, false), (true, true, false), (true, false, true)] {
     assert(QuotaHistoryCapture.peerScope(enabled: enabled, lan: "", tailscale: "100.64.0.42",
         authenticationRefused: refused, credentialBlocked: blocked) == nil)
@@ -193,16 +204,21 @@ print("PASS actual lane publication preserves sparse/model successes despite una
 // Real DTO/projection pipeline, not a JavaScript fixture inserted after privacy.
 let wallNow = Date().addingTimeInterval(-86400)
 let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
-let safeLocal = QuotaHistoryPresentation(QuotaHistoryValue(record: QuotaHistoryRecord(scope: scope, account: owner,
+let localRecord = QuotaHistoryRecord(scope: scope, account: owner,
     windowID: "weekly", durationMinutes: 10080, percentage: 30, observedAt: wallNow,
-    resetsAt: wallNow.addingTimeInterval(600)), ownershipVerified: true, currentUnknown: true))
-var safeRow = try JSONSerialization.jsonObject(with: encoder.encode(safeLocal)) as! [String: Any]
+    resetsAt: wallNow.addingTimeInterval(600))
+// Only the unverified weekly row belongs on the history-only wire channel.
+let safeLocal = QuotaHistoryPresentation(.init(record: localRecord, ownershipVerified: false, currentUnknown: true))
+let verifiedLocal = QuotaHistoryPresentation(.init(record: localRecord, ownershipVerified: true, currentUnknown: true))
+let safeRow = try JSONSerialization.jsonObject(with: encoder.encode(safeLocal)) as! [String: Any]
+let verifiedRow = try JSONSerialization.jsonObject(with: encoder.encode(verifiedLocal)) as! [String: Any]
 var poison = safeRow; poison["account"] = owner; poison["profile"] = "private-profile"; poison["unknownMetadata"] = "private-data"
-let raw = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "sessions": [], "quotaHistory": [poison]])
+let raw = try JSONSerialization.data(withJSONObject: ["schemaVersion": 1, "sessions": [], "quotaHistory": [poison, verifiedRow]])
 let projected = try NetworkStateProjection.encode(raw)
 let projectedObject = try JSONSerialization.jsonObject(with: projected) as! [String: Any]
 let projectedRows = projectedObject["quotaHistory"] as! [[String: Any]]
 assert(projectedRows.count == 1 && projectedRows[0]["percentage"] as? Int == 30)
+assert(projectedRows[0]["ownershipVerified"] as? Bool == false)
 assert(Set(projectedRows[0].keys) == Set(safeRow.keys))
 assert(projectedRows[0]["observedAt"] as? String == safeRow["observedAt"] as? String)
 assert(!String(decoding: projected, as: UTF8.self).contains(owner))

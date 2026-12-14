@@ -25,12 +25,46 @@ public struct SubscriptionCreditTotals: Sendable, Equatable {
     public let used: Int64
     public let remaining: Int64
 }
-public enum HermesCodexQuotaFailure: String { case unavailable }
-public enum SessionProvider: String { case claude, codex, hermes, opencode }
-public enum SessionHealthPhase: String { case fresh = "Fresh", warm = "Warm", heavy = "Heavy", critical = "Critical" }
-public enum ContextCapacitySource: String, Codable, Sendable { case unknown }
+public enum HermesCodexQuotaFailure: String {
+    case localSourceUnavailable = "local_source_unavailable"
+    case signInRequired = "sign_in_required"
+    case ambiguousAccount = "ambiguous_account"
+    case timeout
+    case cancelled
+    case providerUnavailable = "provider_unavailable"
+    case incompatiblePayload = "incompatible_payload"
+}
+public enum SessionProvider: String, Codable { case claude, codex, hermes, opencode, antigravity }
+public enum SessionHealthPhase: String, Sendable {
+    case unavailable = "Unavailable"
+    case fresh = "Fresh"
+    case warm = "Warm"
+    case heavy = "Heavy"
+    case critical = "Critical"
+}
+public enum ContextCapacitySource: String, Codable, Sendable { case observed, estimated, unavailable }
 public enum HermesRosterRules {
     public static func isEngaged(hasActiveWork: Bool, isAlive: Bool, contextUsed: Int?, endedAt: Date?) -> Bool { hasActiveWork || (isAlive && (contextUsed ?? 0) > 0) }
+}
+// No portal probe, listener or session database is needed for synthetic history.
+public struct NousPortalBalanceObservation: Equatable, Sendable {
+    public var usageWindow: NousUsageWindowObservation?
+}
+public enum NousPortalProbeOutcome: Equatable, Sendable {
+    case balance(NousPortalBalanceObservation)
+    case usageWindow(NousUsageWindowObservation)
+    case signedOut
+    case signInExpired
+    case unavailable
+}
+public enum PeerMachineName {
+    public static func sanitized(_ raw: String?) -> String? { nil }
+}
+public enum T3ThreadTitles {
+    public static func canName(provider: String, sessionID: String) -> Bool { false }
+}
+public enum OpenCodeSessionRules {
+    public static let subagentType = "opencode-session"
 }
 public enum BlobWorldLiveBudget {
     public struct Selection { public let children: [Int]; public let tasks: [Int] }
