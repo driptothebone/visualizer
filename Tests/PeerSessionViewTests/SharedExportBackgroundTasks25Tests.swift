@@ -161,6 +161,31 @@ final class SharedExportBackgroundTasks25Tests: XCTestCase {
     }
 
     @MainActor
+    func testMacExportCapKeepsWorkingChildInPeerActiveTasks() throws {
+        let limit = BlobWorldLiveBudget.limit
+        var parent = idleParentWithFoldedSubprocessChild()
+        parent.subagents = (0...limit).map { index in
+            SubagentInfo(id: "child-\(index)", displayName: "", description: "", subagentType: "process",
+                         model: "", tokenCount: 0, estimatedCostUSD: 0, isActive: index == limit,
+                         startDate: nil, lastActiveDate: nil, didComplete: false)
+        }
+        for tasks in [parent.backgroundTasks, []] {
+            parent.backgroundTasks = tasks
+            parent.alignBackgroundTaskCounts()
+            let state = export(parent, into: try scratch()).state
+            let peer = try PeerState.decode(NetworkStateProjection.encode(Data(contentsOf: state), platform: nil))
+            let row = try XCTUnwrap(peer.sessions.first)
+            XCTAssertEqual(row.shellCount, parent.shellCount)
+            XCTAssertEqual(row.children?.count, limit)
+            XCTAssertEqual(row.children?.last?.status, "working")
+            let overview = DashboardOverviewActivity(local: [], visiblePeerSessions: [row],
+                                                     peerIdentity: "fixture-peer", peerLabel: "Fixture Mac")
+            XCTAssertEqual(overview.tasks.map(\.activeAgents), [1])
+            XCTAssertNil(row.runTimerStart)
+        }
+    }
+
+    @MainActor
     func testTheOpaqueIDIsStableAcrossExports() throws {
         let folder = try scratch()
         let first = try tasks(in: export(idleParentWithFoldedSubprocessChild(), into: folder).state)

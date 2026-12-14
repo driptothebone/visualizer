@@ -1,6 +1,6 @@
 import ClaudeVisualizerCore
 import Foundation
-import VisualizerCollectorKit
+@testable import VisualizerCollectorKit
 import XCTest
 
 /// #15: a Claude Code session ran a script that started Claude Code ten
@@ -721,6 +721,33 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         try assertBackgroundCounts(scan(parentAlive: true), shells: nil, monitors: nil)
         try FileManager.default.removeItem(at: home.transcriptFile(cwd: folders.child, sessionId: Self.childId(1)))
         try assertBackgroundCounts(scan(parentAlive: false), shells: nil, monitors: nil)
+    }
+
+    func testCollectorCapKeepsWorkingChildAfterIdleChildrenWithOrWithoutShell() throws {
+        let now = ToolHome.now
+        let limit = BlobWorldLiveBudget.limit
+        let agents = (0...limit).map { index in
+            SubagentInfo(id: "child-\(index)", displayName: "", description: "", subagentType: "process",
+                         model: "", tokenCount: 0, estimatedCostUSD: 0, isActive: index == limit,
+                         startDate: now, lastActiveDate: now, didComplete: false)
+        }
+        let shell = BackgroundTaskInfo(id: "shell", kind: "shell", label: "", description: nil, startedAt: now)
+        for tasks in [[], [shell]] {
+            let root = ClaudeRow(id: "root", pid: 1, cwd: "/fixture", startedAt: now, transcriptWasRead: true,
+                                 transcriptModifiedAt: now, transcriptAge: 0, usage: nil, isWorking: false,
+                                 hasPendingToolCall: false, currentTaskStart: nil, totalTokens: 0, totalCost: 0,
+                                 weeklyTokens: 0, weeklyCost: 0, turns: 0, toolCount: 0, subagents: agents,
+                                 unpricedAgentIds: [], totalCostCovered: true, weeklyCostCovered: true,
+                                 backgroundTasks: tasks, isSdkTemporary: false, entrypoint: nil)
+            let exported = root.collectorSession(now: now)
+            XCTAssertEqual(exported.children.count, limit)
+            XCTAssertEqual(exported.children.last?.id, agents.last?.id)
+            let state = CollectorState(machineName: nil, generatedAt: now, sessions: [exported])
+            let peer = try XCTUnwrap(peerParent(state))
+            XCTAssertEqual(PeerRules.openBackgroundTaskCount(peer), tasks.count)
+            XCTAssertEqual(peer.children?.filter(\.isWorking).count, 1)
+            XCTAssertTrue(PeerRules.hasActiveWork(peer), "shells = \(tasks.count)")
+        }
     }
 
     private func peerParent(_ state: CollectorState) throws -> PeerSession? {

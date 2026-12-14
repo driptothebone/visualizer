@@ -602,8 +602,6 @@ struct CodexRow {
                                         costIsCovered: agent.costIsCovered,
                                         modelIsPriced: { _ in TranscriptRowRules.codexModelIsPriced(agent.pricedModel) })
         }
-        let live = rows.map { $0.status != "dead" }
-        let kept = Set(BlobWorldLiveBudget.selection(childLive: live, taskLive: []).children)
         return CollectorSession(
             id: sessionId,
             provider: "codex",
@@ -624,8 +622,6 @@ struct CodexRow {
                 startedAt: startedAt,
                 lastActiveAt: snapshot.lastActivityAt,
                 currentTaskStartedAt: snapshot.runTimerStart),
-            children: rows.enumerated().compactMap { index, row in
-                row.status == "dead" || kept.contains(index) ? row : nil
-            })
+            children: TranscriptRowRules.boundedChildren(rows))
     }
 }

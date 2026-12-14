@@ -336,7 +336,10 @@ public struct DashboardStateDTO: Encodable {
             timestamps = Stamps(raw["timestamps"])
             if let value = raw["children"], !(value is [[String: Any]]) { throw ProjectionError.malformedSessions }
             let rows = raw["children"] as? [[String: Any]] ?? []
-            guard rows.count <= 64 else { throw ProjectionError.tooManySessions }
+            // A root can export 100 live children plus completed history.
+            // Keep the separate root and whole-document bounds intact.
+            let childLimit = depth == 0 ? DomainTiming.Peer.maxDecodedChildrenPerSession : 64
+            guard rows.count <= childLimit else { throw ProjectionError.tooManySessions }
             children = try rows.enumerated().map { index, row in
                 try Session(row, fallback: fallback + ":\(index)", depth: depth + 1, budget: &budget, peerNameSharing: peerNameSharing)
             }
