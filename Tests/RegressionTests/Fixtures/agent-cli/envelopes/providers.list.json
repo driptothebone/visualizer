@@ -17,6 +17,7 @@
         "lastCheckedAt" : "2026-09-21T14:13:20Z",
         "limitsSummary" : null,
         "name" : "DeepSeek",
+        "signIn" : null,
         "signInCommand" : null
       },
       {
@@ -28,6 +29,7 @@
         "lastCheckedAt" : null,
         "limitsSummary" : null,
         "name" : "OpenRouter",
+        "signIn" : null,
         "signInCommand" : null
       },
       {
@@ -39,6 +41,7 @@
         "lastCheckedAt" : null,
         "limitsSummary" : null,
         "name" : "Nous Portal",
+        "signIn" : "signed_out",
         "signInCommand" : "Sign in from visualizer: Settings › Providers › Nous Portal."
       },
       {
@@ -50,6 +53,7 @@
         "lastCheckedAt" : "2026-09-21T14:13:20Z",
         "limitsSummary" : "5-hour 12% · weekly 30%",
         "name" : "GLM",
+        "signIn" : null,
         "signInCommand" : null
       }
     ]
