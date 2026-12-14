@@ -4,7 +4,7 @@ import XCTest
 /// #6: four models priced by the wrong (broader) entry or not at all, and
 /// GPT-5.6 Sol's list rate after its promotion. Uses only APIs that exist
 /// before #6, so every test here fails on the old price list.
-/// Sources (checked 2026-12-10): platform.claude.com Mythos 5.2 overview and
+/// Sources (checked 2026-12-10): Anthropic's Mythos 5.2 overview and
 /// pricing, platform.kimi.ai pricing, docs.z.ai pricing, OpenAI pricing.
 final class DecemberPricingModelsTests: XCTestCase {
     /// Disjoint input + cache read + cache write = 160,000 prompt tokens.

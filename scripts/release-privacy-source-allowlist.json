@@ -1,8 +1,40 @@
 {
   "version": 1,
   "reviewer": "release-review",
-  "reviewedAt": "2026-10-30",
+  "reviewedAt": "2026-12-14",
   "entries": [
+    {
+      "path": "Tests/CollectorLinuxTests/DecemberPricingBoundaryTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member access reads the public pricing registry and the matching price in the provenance parity test.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/DecemberPricingBoundaryTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The enum case selects the harness for synthetic ledger facts in the dated pricing test.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/SharedExportBackgroundTasks25Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The provider enum case overrides the fixture helper's default provider for a synthetic parent session.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/Fixtures/dashboard-screenshots/retro-desktop.png",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Both case-insensitive matches lie inside compressed IDAT image data in the Retro dashboard fixture.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
     {
       "path": "Tests/PeerSessionViewTests/DashboardOverviewActivityTests.swift",
       "rule": "forbidden_value",
