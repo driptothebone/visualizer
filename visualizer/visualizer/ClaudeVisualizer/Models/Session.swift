@@ -29,6 +29,7 @@ struct ClaudeSession: Identifiable, Equatable {
         && lhs.activeTools == rhs.activeTools
         && lhs.runtimeModel == rhs.runtimeModel
         && lhs.runtimeProvider == rhs.runtimeProvider
+        && lhs.runtimeProviderIsConfiguredOnly == rhs.runtimeProviderIsConfiguredOnly
         && lhs.runtimeEffort == rhs.runtimeEffort
         && lhs.runtimeRoute == rhs.runtimeRoute
         && lhs.runtimeRouting == rhs.runtimeRouting
@@ -133,6 +134,9 @@ struct ClaudeSession: Identifiable, Equatable {
     // as zero or confused with cumulative throughput.
     var runtimeModel: String? = nil
     var runtimeProvider: String? = nil
+    /// Hermes can fall back to the profile default for display. That is
+    /// configuration, not evidence of which backend served the conversation.
+    var runtimeProviderIsConfiguredOnly = false
     /// Readable route of the selected Hermes session (`HermesRouteRules`):
     /// provider + endpoint host + billing mode, e.g. "ChatGPT Codex
     /// (subscription)" vs "OpenRouter". nil when Hermes recorded none.

@@ -92,6 +92,12 @@ final class QuotaCoordinator {
 /// own 15-minute throttle. Display visibility is not a collection setting.
 @MainActor
 final class BalanceRefreshCoordinator {
+    /// Creating a shared reader can touch the Keychain, discover profiles or
+    /// start a ledger read. Snapshot consumers must only see running readers.
+    private(set) static var readers: (deepSeek: DeepSeekBalanceCoordinator,
+                                     openRouter: OpenRouterAccountCoordinator,
+                                     nous: NousPortalAccountCoordinator)?
+
     private var loop: Task<Void, Never>?
     func start() {
         guard loop == nil else { return }
@@ -100,6 +106,9 @@ final class BalanceRefreshCoordinator {
                 DeepSeekBalanceCoordinator.shared.refreshIfStale()
                 OpenRouterAccountCoordinator.shared.refreshIfStale()
                 NousPortalAccountCoordinator.shared.refreshIfStale()
+                if Self.readers == nil {
+                    Self.readers = (.shared, .shared, .shared)
+                }
                 try? await Task.sleep(for: .seconds(60))
             }
         }

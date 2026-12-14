@@ -2101,7 +2101,7 @@ private let akSpecCommandIDs: Set<String> = [
     "settings.list", "settings.get", "settings.set", "settings.reset", "network.status",
     "peer.address", "peer.key.set", "peer.key.remove",
     "keys.list", "keys.create", "keys.revoke", "keys.rename",
-    "providers.list", "providers.key.set", "providers.key.remove", "providers.refresh",
+    "providers.list", "providers.directory", "providers.key.set", "providers.key.remove", "providers.refresh",
     "budgets.list", "budgets.set", "budgets.remove", "names.list", "names.set", "names.remove",
     "profiles.list", "profiles.archive", "profiles.unarchive",
     "projects.list", "projects.assign", "projects.unassign", "projects.group.create", "projects.group.rename", "projects.group.add", "projects.group.remove", "projects.group.delete", "projects.group.list",

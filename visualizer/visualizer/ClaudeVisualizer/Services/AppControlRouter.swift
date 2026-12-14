@@ -198,6 +198,7 @@ final class AppControlHost {
         case "keys.create": return createKey(args)
         case "keys.revoke": return revokeKey(args)
         case "keys.rename": return renameKey(args)
+        case "providers.directory": return providerDirectory()
         case "providers.list": return listProviders()
         case "providers.key.set": return setProviderKey(args)
         case "providers.key.remove": return removeProviderKey(args)

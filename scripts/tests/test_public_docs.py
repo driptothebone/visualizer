@@ -673,6 +673,7 @@ REFUSED_LINES = [
     'history --weeks 9223372036854775808',                 # more than a 64-bit number holds
 ]
 ACCEPTED_LINES = [
+    'providers directory --json',
     'keys create phone --scope dashboard',
     'keys create raspberry-pi --scope dashboard --expires 90d',
     'keys create studio --scope peer --scope dashboard --expires 2026-12-31',
@@ -1052,6 +1053,7 @@ RESULT_ROWS = {
     '| `settings reset` |': 'SettingsResetResult', '| `network status` |': 'NetworkStatusResult',
     '| `keys list` |': 'KeysResult', '| `keys create` |': 'KeyCreatedResult',
     '| `keys revoke`, `keys rename` |': 'KeyChangeResult', '| `providers list`, `providers refresh` |': 'ProvidersResult',
+    '| `providers directory` |': 'ProviderDirectoryResult',
     '| `providers key set`, `providers key remove` |': 'ProviderChangeResult', '| `budgets list` |': 'BudgetsResult',
     '| `budgets set`, `budgets remove` |': 'BudgetChangeResult', '| `names list` |': 'NamesResult',
     '| `names set`, `names remove` |': 'NameChangeResult',

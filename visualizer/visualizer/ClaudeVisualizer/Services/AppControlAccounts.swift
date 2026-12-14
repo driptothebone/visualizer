@@ -178,6 +178,54 @@ extension AppControlHost {
 
     // MARK: - Providers
 
+    func providerDirectory() -> ControlReply {
+        // Export already uses DisplayPreferences. Before first publication
+        // avoid even lazily loading preferences on behalf of a CLI request.
+        let ready = latestExport != nil
+        let prefs = ready ? DisplayPreferences.shared : nil
+        let readers = BalanceRefreshCoordinator.readers
+        let accounts = ProviderDirectory.macAccounts(
+            claude: .claude(scanner.claudeQuotaReadHealth),
+            codex: .codex(scanner.collectedCodexAccounts),
+            glm: .openCode(prefs?.glmConnectorToggles, receipt: scanner.glmCapacityReceipt?.state),
+            kimi: .openCode(prefs?.kimiConnectorToggles, receipt: scanner.kimiCapacityReceipt?.state),
+            nous: Self.nousState(readers?.nous.signInState),
+            deepSeek: readers.map { reader in
+                switch reader.deepSeek.credentialState {
+                case .stored: return .stored
+                case .missing: return .missing
+                case .unavailable: return .unavailable
+                }
+            } ?? .unknown,
+            openRouter: readers.map { reader in
+                switch reader.openRouter.credentialState {
+                case .stored: return .stored
+                case .missing: return .missing
+                case .unavailable: return .unavailable
+                }
+            } ?? .unknown)
+        let result = ProviderDirectoryResult(
+            coverage: ready ? .available : .unavailable,
+            observations: ready ? scanner.allSessions.compactMap(Self.directoryObservation) : [],
+            accounts: accounts)
+        return .ok(result.json, partial: !ready)
+    }
+
+    static func directoryObservation(_ session: ClaudeSession) -> ProviderDirectory.Observation? {
+        guard session.liveRosterStatus != "dead", session.hermesConversation?.kind != .placeholder else { return nil }
+        return .init(tool: session.provider,
+                     recordedBackend: session.runtimeProviderIsConfiguredOnly ? nil : session.runtimeProvider)
+    }
+
+    static func nousState(_ state: NousPortalAccountCoordinator.SignInState?) -> ProviderDirectory.State {
+        switch state {
+        case .signedIn: return .signedIn
+        case .signedOut: return .signedOut
+        case .expired: return .expired
+        case .unknown, nil: return .unknown
+        }
+    }
+
     func providerRows() -> [ProviderRow] {
         let deepSeek = DeepSeekBalanceCoordinator.shared
         let openRouter = OpenRouterAccountCoordinator.shared

@@ -200,6 +200,12 @@ private enum ACMCanonical {
             var renamed = phone
             renamed.name = "tablet"
             return (KeyChangeResult(key: renamed).json, false)
+        case "providers.directory":
+            return (ProviderDirectoryResult(coverage: .available, observations: [
+                .init(tool: .hermes, recordedBackend: "openrouter"),
+                .init(tool: .opencode, recordedBackend: nil)
+            ], accounts: ProviderDirectory.macAccounts(claude: .observed, codex: .unknown, glm: .disabled,
+                kimi: .authenticationRequired, nous: .unknown, deepSeek: .stored, openRouter: .missing)).json, false)
         case "providers.list", "providers.refresh":
             return (ProvidersResult(providers: [provider("deepseek", connected: true), provider("openrouter", connected: false),
                                                 provider("nous", connected: false), provider("glm", connected: true)]).json, false)
@@ -982,6 +988,7 @@ private func acmCases(_ harness: ACMHarness) -> [ACMCase] {
         ACMCase(id: "keys.revoke", arguments: ["keys", "revoke", "phone", "--yes"]),
         ACMCase(id: "keys.rename", arguments: ["keys", "rename", "phone", "tablet"]),
         ACMCase(id: "providers.list", arguments: ["providers", "list"]),
+        ACMCase(id: "providers.directory", arguments: ["providers", "directory"]),
         ACMCase(id: "providers.key.set", arguments: ["providers", "key", "set", "deepseek", "--yes"], stdin: "provider-key-fixture\n"),
         ACMCase(id: "providers.key.remove", arguments: ["providers", "key", "remove", "deepseek", "--yes"]),
         ACMCase(id: "providers.refresh", arguments: ["providers", "refresh", "all"]),

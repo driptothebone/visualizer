@@ -6,7 +6,7 @@ import Foundation
 /// existing `visualizer` command-line tool, built for Linux, renders them
 /// unchanged.
 ///
-/// It answers the key, network, status, doctor, version and access-log
+/// It answers the key, network, status, provider directory, doctor, version and access-log
 /// commands. The settings it holds are the Other Mac sharing switches
 /// (`CollectorSettings.ids`); every other command or setting answers
 /// `unavailable_on_linux_collector` (exit 3). No command reads or prints a
@@ -50,6 +50,10 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
             return .ok(NetworkStatusResult(requireKeyOnThisMac: daemon.requireKeyOnThisMachine,
                                            listeners: [daemon.listenerStatus()],
                                            warnings: requireKeyWarnings(daemon)).json)
+        case "providers.directory":
+            let snapshot = daemon.writer.status
+            let directory = Self.providerDirectory(snapshot.state, writeFailed: snapshot.problem != nil)
+            return .ok(directory.json, partial: directory.coverage != .available)
         case "status": return status(daemon)
         case "access-log.list": return accessLogList(daemon, args)
         case "access-log.clear":
@@ -62,6 +66,25 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
         default:
             return .failure(Self.unavailable(command))
         }
+    }
+
+    /// Use only the last in-memory publication. A failed write may have
+    /// retained an earlier snapshot, so do not present it as complete.
+    static func providerDirectory(_ state: CollectorState?, writeFailed: Bool) -> ProviderDirectoryResult {
+        let observations = state?.sessions.compactMap { session -> ProviderDirectory.Observation? in
+            guard session.status != "dead", session.hermesConversation?.kind != .placeholder,
+                  let tool = SessionProvider(rawValue: session.provider) else { return nil }
+            return .init(tool: tool, recordedBackend: session.backendProvider)
+        } ?? []
+        let coverage: ProviderDirectory.Coverage
+        if let state {
+            coverage = writeFailed || !state.unreadProviders.isEmpty ? .partial : .available
+        } else {
+            coverage = .unavailable
+        }
+        let codex = state?.rateLimits["codex"]
+        return ProviderDirectoryResult(coverage: coverage, observations: observations,
+            accounts: ProviderDirectory.linuxAccounts(hasCodexLimits: codex?.fiveHour != nil || codex?.weekly != nil))
     }
 
     private var appInfo: AppInfo {
