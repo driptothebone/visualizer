@@ -118,8 +118,9 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var status: String?
     /// `working`, `agentsWorking`, `free` or `dead`, when it was read.
     public var operationalState: String?
-    /// Open background work on a Claude Code root, including grouped
-    /// subprocesses. Only the totals leave the collector.
+    /// Open background work on a root. Zero means none, nil means unknown.
+    /// Claude counts only `shell` and `monitor` tasks of the matching kind,
+    /// including grouped children. Codex and Hermes count commands as shells.
     public var shellCount: Int?
     public var monitorCount: Int?
     /// The tool's own lifecycle where its source records one (a
@@ -144,11 +145,6 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var timestamps: CollectorTimestamps?
     /// Hermes conversation scope, when the row is a Hermes conversation.
     public var hermesConversation: HermesConversationMetadata?
-    /// Open background shells and monitors the row holds (filtered as on the
-    /// Mac), sent only while there is at least one. They let a reader tell
-    /// background-only `agentsWorking` from a working agent (#42).
-    public var shellCount: Int? = nil
-    public var monitorCount: Int? = nil
     public var children: [CollectorSession]
 
     public init(
@@ -199,7 +195,6 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         case id, provider, displayName, displayNameSource, role, status, operationalState, lifecycle, model, backendProvider, route
         case shellCount, monitorCount
         case contextUsed, contextLimit, contextFraction, contextCapacitySource
-        case shellCount, monitorCount
         case tokens, costs, timestamps, children
         case conversationScope = "hermesConversation"
     }
@@ -223,25 +218,11 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         try container.encodeIfPresent(contextLimit, forKey: .contextLimit)
         try container.encodeIfPresent(contextFraction, forKey: .contextFraction)
         try container.encodeIfPresent(contextCapacitySource, forKey: .contextCapacitySource)
-        try container.encodeIfPresent(shellCount, forKey: .shellCount)
-        try container.encodeIfPresent(monitorCount, forKey: .monitorCount)
         try container.encodeIfPresent(tokens, forKey: .tokens)
         try container.encodeIfPresent(costs, forKey: .costs)
         try container.encodeIfPresent(timestamps, forKey: .timestamps)
         try container.encodeIfPresent(hermesConversation, forKey: .conversationScope)
         try container.encode(children, forKey: .children)
-    }
-}
-
-extension CollectorSession {
-    /// This row with its open background shells and monitors. Both counts
-    /// stay absent while the row holds none.
-    func withBackgroundCounts(shells: Int, monitors: Int) -> CollectorSession {
-        var row = self
-        let shells = max(0, shells), monitors = max(0, monitors)
-        row.shellCount = shells + monitors > 0 ? shells : nil
-        row.monitorCount = shells + monitors > 0 ? monitors : nil
-        return row
     }
 }
 

@@ -492,8 +492,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         XCTAssertEqual(done.sessions.first { $0.id == Self.parentId }?.operationalState, "free")
         XCTAssertEqual(try peerParent(done)?.operationalState, "free")
         XCTAssertEqual(try peerParent(done)?.children?.count, 1)
-        XCTAssertNil(done.sessions.first { $0.id == Self.parentId }?.shellCount, "no count without an open task")
-        XCTAssertNil(try peerParent(done)?.shellCount)
+        XCTAssertEqual(done.sessions.first { $0.id == Self.parentId }?.shellCount, 0)
+        try assertBackgroundCounts(done, shells: 0, monitors: 0)
 
         // The build runs again, then the child's process exits: the child
         // leaves the list and its work no longer holds the parent.
@@ -512,6 +512,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
         let exitedPeer = try XCTUnwrap(peerParent(exited))
         XCTAssertEqual(exitedPeer.operationalState, "free")
         XCTAssertTrue(exitedPeer.children?.isEmpty ?? true)
+        try assertBackgroundCounts(exited, shells: 0, monitors: 0)
     }
 
     /// The build is old enough to expire on an idle session. Its owner is
@@ -542,7 +543,8 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
             XCTAssertEqual(peer.operationalState, expected)
             XCTAssertEqual(peer.children?.map(\.status), ["available"])
             XCTAssertNil(peer.runTimerStart)
-            XCTAssertEqual(peer.shellCount, expected == "free" ? nil : 1)
+            XCTAssertEqual(peer.shellCount, expected == "free" ? 0 : 1)
+            XCTAssertEqual(peer.monitorCount, 0)
             XCTAssertFalse(PeerRules.hasActiveWork(peer))
         }
     }
