@@ -78,7 +78,7 @@ Settings pages appear in this order: **Appearance**, **Providers**, **Usage & re
 - **Settings → Appearance → Dashboard → Overview:** **Follow dashboard mode** (the default) keeps that one-line summary in compact mode and the full overview panel in detailed mode. **Always large** shows the full panel in both modes; session rows still follow the compact-mode button, and in compact mode the Active tasks and Active agents chips and their popovers stay. Only the one-line alert chip is not shown next to the panel's own Alerts list.
 - **Settings → Appearance → Energy → Energy saver:** off by default. When on, visualizer does no display work while nobody is looking: with no visualizer window, menu-bar panel or Blob World window on screen and no web-dashboard page open, live clocks, timers and animations stop and Blob World freezes. Data collection keeps its normal pace: sessions, the usage ledger, limits, sharing with other machines and notifications. The next look shows the last picture at once and catches up within a second. While macOS Low Power Mode is on, the energy saver is on whatever the switch says, and Settings says so. The command line uses `visualizer settings set energy.saver on`.
 - **Settings → Notifications:** choose which events should notify you.
-- **Settings → Providers:** optional balances and coding-plan connections.
+- **Settings → Providers:** local session counts, account readings and optional balances.
 - **Settings → Connections:** Other machines, Web dashboard, Blob World, Agent access, Access keys and the Access log. The connections start off on a new installation.
 
 ### Overview activity
@@ -130,7 +130,14 @@ Visualizer reads stock Hermes metadata; no modified Hermes is required. A profil
 
 The web dashboard follows the **serving Mac’s** Claude/Codex row choices, including on an Other machines tab. As in the native app, a hidden **current** row returns at **80% or above** for safety. Stale/last-known rows never override a hidden row. Display choices do not stop collection or change the quota observations shared with a peer.
 
-To see which tools have sessions on this machine, run [`visualizer providers directory`](CLI.md#providers) with the app or Linux collector running. It shows the recorded backend when recognized. A session can appear even if the matching balance key is missing or the limit reader is off. The separate account section shows what each reader last reported, without checking credentials or refreshing balances. Keep OAuth sign-ins in the coding tool that manages them.
+Open **Settings → Providers** to see two independent views of this Mac. **Local activity** counts sessions by tool and recorded backend. Unknown includes custom or missing backends. The overview omits names, paths and session details. An empty list means no sessions were observed. Unavailable means there is no local snapshot yet.
+
+**Account readings** shows the source and last known state for each feature. Opening the page uses the same local snapshot as [`visualizer providers directory`](CLI.md#providers) without starting a scan, checking credentials or contacting providers. The command also works on the Linux collector.
+
+- **Claude and Codex** use existing sign-ins. If asked to sign in again, use Claude Code or the tool managing your Codex account (Codex, Hermes or OpenCode). **Unknown** can mean the checks disagree. **Diagnostics** has more detail.
+- **GLM and Kimi** use OpenCode’s plan keys only after you opt in. Open the row to review **Details**. An enabled reader can still be waiting for limits.
+- **Nous Portal** uses a separate Hermes sign-in. For **Not checked yet**, choose **Check now** first. For an expired sign-in, open **Sign in** and follow the Terminal and browser steps.
+- **DeepSeek and OpenRouter** have optional balance keys. **Key saved** confirms storage only. If the key cannot be read, check that item in **Keychain Access**, approve only visualizer if needed and restart visualizer. **Refresh** does not request Keychain approval. See [Provider setup](API-KEYS.md).
 
 Limit and balance collection starts with the app, without opening a window or starting a session. Hiding sections/providers, collapsing rows or using Hide idle / Hide sleepers changes display only. Claude account reads do not require a sessions folder; Codex does not require Hermes. Registry-discovered Hermes/OpenCode usage and CLI history (including Codex `archived_sessions`) are collected independently of live rows. A failed source does not make another source's usage disappear.
 

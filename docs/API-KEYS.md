@@ -1,6 +1,6 @@
 # Optional provider connections
 
-Basic session monitoring needs no key entered in visualizer. Configured account/balance readers run while the app is open, even with no live sessions or visible provider card; hiding a card is not consent withdrawal. Open **Settings → Providers** only for the account balances or extra limit readings you want. Do not paste a key into a chat, issue or command line.
+Basic session monitoring needs no key entered in visualizer. Configured account/balance readers run while the app is open, even with no live sessions or visible provider card; hiding a card is not consent withdrawal. In **Settings → Providers**, **Local activity** counts sessions independently of **Account readings**. Open a row with a chevron to manage that feature. Do not paste a key into a chat, issue or command line.
 
 **Provider keys are not access keys.** A provider key on this page lets visualizer read your own account at that provider; it is saved in this Mac's login Keychain and sent only to that provider. An **access key** is different: you create it in **Settings → Connections → Access keys** so another device (a phone, your other machines) may use this Mac's web dashboard or Other machines sharing. See [Access keys](USER_GUIDE.md#access-keys). The two are stored, listed and removed separately, and neither can stand in for the other. The command-line tool reads a provider key only from standard input (`visualizer providers key set`); see [CLI](CLI.md#providers).
 
@@ -35,7 +35,7 @@ GLM uses the internal, undocumented `https://api.z.ai/api/monitor/usage/quota/li
 
 A model API key cannot read the Portal balance. Use a separate account sign-in:
 
-1. Open **Nous Portal** and copy the sign-in command shown in the app:
+1. Open **Nous Portal**. If the sign-in is unchecked, choose **Check now** first. To sign in, expand **Sign in**, copy the command and run it in Terminal:
 
    ```sh
    HERMES_HOME="$HOME/Library/Application Support/visualizer/nous-login" hermes auth add nous --type oauth

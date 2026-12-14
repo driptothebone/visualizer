@@ -27173,9 +27173,11 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
     // Settings owns the opt-in disclosure. Everyday limit rows stay concise.
     // #65: the GLM row lives in Settings › Providers.
     let settingsView = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
-    expect(settingsView.contains("case .glm: \"GLM\"")
-            && settingsView.contains("Coding Plan limits · experimental"),
-           "the settings surface identifies the GLM limit connector concisely")
+    let overview = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift")
+    expect(overview.contains("case .glmLimits: \"GLM Coding Plan limits\"")
+            && overview.contains("OpenCode key · experimental")
+            && settingsView.contains("case .glm: glmBlock"),
+           "the GLM row names the experimental OpenCode reader and opens its controls")
     expect(settingsView.contains("GLMQuotaDisclosure.activation"),
            "the settings surface must show the Core-owned disclosure verbatim")
     let rateLimitsView = source("visualizer/visualizer/ClaudeVisualizer/Views/RateLimitsView.swift")
@@ -27237,7 +27239,7 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
 
     // The disclosure is one string, not a per-surface paraphrase.
     let disclosureLiteral = GLMQuotaDisclosure.activation
-    expect(!settingsView.contains("isolated child reads"),
+    expect(!settingsView.contains("isolated child reads") && !overview.contains("isolated child reads"),
            "the settings surface must reference the Core string rather than inline a paraphrase")
     expect(disclosureLiteral.count > 200, "the disclosure must be the full owner-approved text")
 }
@@ -27585,6 +27587,7 @@ private func testGLMQuotaIntegrationSeamsAreWiredAndTestRegistrationIsComplete()
         "visualizer/visualizer/ClaudeVisualizer/Models/DisplaySettings.swift",
         "visualizer/visualizer/ClaudeVisualizer/Views/DisplaySettingsView.swift",
         "visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift",
+        "visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift",
         "visualizer/visualizer/ClaudeVisualizer/Views/RateLimitsView.swift",
         "visualizer/visualizer/ClaudeVisualizer/Views/SessionListView.swift",
         "dashboard/index.html",
@@ -33839,8 +33842,8 @@ private func testThemePicksHeaderGlyphAndMenuBarIcon() {
 }
 
 /// #65 (owner, 2026-09-30): "rows like normal settings", "stuff that comes
-/// collapsed that we can expand", an API-provider list that opens each
-/// provider to add a key, and an access log that is one summary line until
+/// collapsed that we can expand", a provider directory with separate
+/// detail pages, and an access log that is one summary line until
 /// opened. Every setting that existed before must still be reachable.
 private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessLog() {
     let root = URL(fileURLWithPath: #filePath)
@@ -33866,7 +33869,7 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
             && !directory.contains("self.selectedDestination = nil"),
            "Settings is a sidebar beside the selected page")
     expect(directory.contains("case providers") && directory.contains("case .providers: \"Providers\"")
-            && directory.contains("ProviderSettingsView()"),
+            && directory.contains("ProviderSettingsView(scanner: scanner)"),
            "Providers is its own sidebar page")
 
     // The shared row vocabulary: grouped boxes, label left / control right,
@@ -33913,21 +33916,46 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
             && !accessLog.contains("\\(event.listener) · \\(event.networkKind)"),
            "events read as plain-English rows, not one machine line")
 
-    // Providers: a list with connected state; each row opens its page. The
-    // key fields and their actions left Display.
-    for provider in ["case deepSeek", "case openRouter", "case nous", "case glm", "case kimi"] {
-        expect(providers.contains(provider), "the providers list includes \(provider)")
+    // #116: the overview consumes the very same projection as the local
+    // command. It cannot create a reader, refresh it, or display raw inputs.
+    let overview = text("ProviderDirectoryView.swift")
+    let container = providers.components(separatedBy: "private struct ProviderDetailView").first ?? ""
+    let accounts = text("../Services/AppControlAccounts.swift")
+    expect(container.contains("AppControlHost.providerDirectorySnapshot(scanner: scanner)")
+            && accounts.contains("let result = Self.providerDirectorySnapshot(scanner: scanner)")
+            && container.contains("BalanceRefreshCoordinator.readers"),
+           "Settings and the CLI share the in-memory directory")
+    let projection = accounts.components(separatedBy: "static func providerDirectorySnapshot").dropFirst().first?
+        .components(separatedBy: "static func directoryObservation").first ?? ""
+    expect(projection.contains("ProviderDirectory.macAccounts(")
+            && projection.contains("scanner.allSessions.compactMap(Self.directoryObservation)")
+            && projection.contains("ready ? .available : .unavailable"),
+           "the snapshot uses only local activity and preserves unavailable coverage")
+    for forbidden in ["Coordinator.shared", ".refresh(", ".refreshIfStale(", "FileManager", "URLSession",
+                      "Process(", "UserDefaults", "ControlChannel", "SecureField", "NSPasteboard"] {
+        expect(!(overview + container + projection).contains(forbidden), "no \(forbidden) in the overview")
     }
-    // The owner's words: an "Add provider" list (DeepSeek, OpenRouter, Nous
-    // Portal, …) with the connected state; clicking one adds its key.
-    expect(providers.contains("title: \"Add provider\"")
-            && providers.contains("Click a provider to add its key."),
-           "the API providers read as an Add provider list")
-    let addList = providers.components(separatedBy: "title: \"Add provider\"").dropFirst().first?
-        .components(separatedBy: "title: \"Coding plans\"").first ?? ""
-    expect(addList.contains("providerRow(.deepSeek)") && addList.contains("providerRow(.openRouter)")
-            && addList.contains("providerRow(.nous)"),
-           "the Add provider list holds DeepSeek, OpenRouter and Nous Portal")
+    for forbidden in ["runtimeProvider", "profileName", "displayName", "accountFingerprint", "keyProfiles",
+                      "signInCommand", ".message", "TextField(", "ClaudeSession"] {
+        expect(!overview.contains(forbidden), "the directory view cannot show \(forbidden)")
+    }
+    expect(overview.contains("title: \"Local activity\"") && overview.contains("directory.activity")
+            && overview.contains("title: \"Account readings\"") && overview.contains("ForEach(accounts")
+            && overview.contains("case .claudeLimits, .codexLimits: nil")
+            && overview.contains("SettingsControlRow(") && overview.contains("SettingsStatusLine(status: item.status)"),
+           "show activity separately from account states and keep tool-owned sign-ins read-only")
+    for (feature, page) in [("deepSeekBalance", "deepSeek"), ("openRouterBalance", "openRouter"),
+                            ("nousPortal", "nous"), ("glmLimits", "glm"), ("kimiLimits", "kimi")] {
+        expect(overview.contains("case .\(feature): .\(page)")
+                && providers.contains("case .\(page): \(page)Block"), "the \(feature) row opens its own controls")
+    }
+    expect(overview.contains("SettingsNavigationRow(") && overview.contains("select(page)")
+            && providers.contains("selectedProvider = provider") && providers.contains("SettingsBackRow(")
+            && providers.contains("self.selectedProvider = nil"), "each detail page has a way in and back")
+    expect(!(overview + providers).contains("\"Connected\"") && !(overview + providers).contains("Add provider")
+            && !(overview + providers).contains("Signed in (not read yet)")
+            && overview.contains("Keychain Access") && !overview.contains("Click Refresh"),
+           "avoid unproved connections and route blocked key access to Keychain Access")
     // With no key stored, a provider page is just the key field: no greyed-out
     // Refresh / Remove buttons.
     expect(providers.contains("if deepSeek.credentialState != .missing {")
@@ -33937,9 +33965,6 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
     expect(display.components(separatedBy: "private func visibilityPicker").dropFirst().first?.contains("ThemedMenuPicker(") == true
             && !display.contains(".pickerStyle(.segmented)"),
            "the Show / Auto / Hide choices are menus, not a wall of segmented controls")
-    expect(providers.contains("SettingsNavigationRow(") && providers.contains("selectedProvider = provider")
-            && providers.contains("\"Connected\"") && providers.contains("\"Not connected\""),
-           "each provider row shows its connected state and opens its page")
     for gone in ["SecureField", "deepSeekBlock", "openRouterBlock", "nousBlock", "GLMQuotaDisclosure"] {
         expect(!display.contains(gone), "Display no longer carries \(gone)")
     }
@@ -33948,7 +33973,8 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
             && !providers.contains("TextField(placeholder")
             && !providers.contains("Text(deepSeekAPIKey")
             && !providers.contains("Text(openRouterManagementKey")
-            && providers.contains("deepSeekAPIKey = \"\"") && providers.contains("openRouterManagementKey = \"\""),
+            && providers.contains("if deepSeek.save(apiKey: deepSeekAPIKey) {\n                        deepSeekAPIKey = \"\"")
+            && providers.contains("if openRouter.save(managementKey: openRouterManagementKey) {\n                        openRouterManagementKey = \"\""),
            "keys are entered in secure fields, never shown, and cleared after saving")
 
     // No feature loss: every control that existed before is still wired.
@@ -33963,7 +33989,7 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
         "$prefs.showClaudeFiveHourRow", "$prefs.showClaudeWeeklyRow", "$prefs.showClaudeFableRow",
         "$prefs.showCodexFiveHourRow", "$prefs.showCodexWeeklyRow", "prefs.resetToDefaults()",
         "deepSeek.save(apiKey:", "deepSeek.refresh()", "deepSeek.deleteCredential()",
-        "openRouter.save(managementKey:", "openRouter.refreshKeys()", "openRouter.deleteCredential()",
+        "openRouter.save(managementKey:", "openRouter.refresh()", "openRouter.refreshKeys()", "openRouter.deleteCredential()",
         "nous.refresh()", "nous.refreshSpend()", "NousPortalLogin.signInCommand",
         "prefs.glmCapacityConnectorDisclosureAccepted = true", "prefs.kimiCapacityConnectorDisclosureAccepted = true",
         "glmLimitsBinding", "kimiLimitsBinding",

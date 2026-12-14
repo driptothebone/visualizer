@@ -675,6 +675,10 @@ class SessionScanner {
         if changed(opencodeSessions) { update(&opencodeSessions) }
     }
 
+    /// The first successful local publication distinguishes an empty directory
+    /// from one that has no snapshot yet. Subsequent exports need no UI tick.
+    var hasPublishedLocalSnapshot = false
+
     var allSessions: [ClaudeSession] {
         sessions + codexSessions + hermesSessions + opencodeSessions
     }

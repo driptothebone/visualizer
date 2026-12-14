@@ -133,6 +133,7 @@ final class AppControlHost {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 // One publication: the export and its totals change together.
+                if self.latestExport == nil { self.scanner.hasPublishedLocalSnapshot = true }
                 self.latestExport = data
                 self.latestTotals = totals
                 self.displayedRateLimits = displayed

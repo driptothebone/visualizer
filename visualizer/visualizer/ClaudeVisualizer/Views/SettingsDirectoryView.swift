@@ -85,7 +85,7 @@ struct SettingsDirectoryView: View {
         var detail: String {
             switch self {
             case .display: String(localized: "Theme, dashboard layout, sections and limit bars", bundle: VisualizerLocalization.bundle)
-            case .providers: String(localized: "DeepSeek, OpenRouter, Nous Portal, GLM and Kimi accounts", bundle: VisualizerLocalization.bundle)
+            case .providers: String(localized: "Local activity, account limits and balances", bundle: VisualizerLocalization.bundle)
             case .notifications: String(localized: "Alerts for limits, finished work and sessions", bundle: VisualizerLocalization.bundle)
             case .usage: String(localized: "Monthly spending limits and project assignments", bundle: VisualizerLocalization.bundle)
             case .connections: String(localized: "Other machines, web dashboard, Blob World and agent access", bundle: VisualizerLocalization.bundle)
@@ -97,7 +97,7 @@ struct SettingsDirectoryView: View {
         var icon: String {
             switch self {
             case .display: "rectangle.3.group"
-            case .providers: "key"
+            case .providers: "square.grid.2x2"
             case .notifications: "bell"
             case .usage: "chart.bar.doc.horizontal"
             case .connections: "point.3.connected.trianglepath.dotted"
@@ -290,7 +290,7 @@ struct SettingsDirectoryView: View {
         case .display:
             DisplaySettingsView()
         case .providers:
-            ProviderSettingsView()
+            ProviderSettingsView(scanner: scanner)
         case .notifications:
             NotificationSettingsView()
         case .usage:
