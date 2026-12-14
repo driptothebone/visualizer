@@ -404,7 +404,10 @@ public struct DashboardStateDTO: Encodable {
             ? candidate : DashboardSafeLabel.label(candidate, dimension: "machine")
         generatedAt = Self.timestamp(root["generatedAt"])
         updatedAt = Self.timestamp(root["updatedAt"])
-        additionalFields = try DashboardPrivacy.additionalFields(root, excluding: ["schemaVersion", "machineName", "generatedAt", "updatedAt", "counts", "providerCounts", "rateLimits", "weekly", "sessions", "providerOrder", "rateLimitRows", "nousUsageWindow", "platform"])
+        // `unreadProviders` is Other machines' reader status (#65). Only the
+        // native app shows it, after `PeerState` validates it; the web
+        // dashboard never passes a peer's copy on.
+        additionalFields = try DashboardPrivacy.additionalFields(root, excluding: ["schemaVersion", "machineName", "generatedAt", "updatedAt", "counts", "providerCounts", "rateLimits", "weekly", "sessions", "providerOrder", "rateLimitRows", "nousUsageWindow", "platform", "unreadProviders"])
         platform = (root["platform"] as? String).flatMap { PeerState.knownPlatforms.contains($0) ? $0 : nil }
         nousUsageWindow = NousUsageWindowObservation.fromJSON(root["nousUsageWindow"])
         providerOrder = ProviderOrder.fromExport(root["providerOrder"])?.exportKeys
