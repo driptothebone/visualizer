@@ -1,4 +1,5 @@
 """Hermetic export tests: no Git writes, network, app, or listener required."""
+from dataclasses import replace
 import importlib.util
 import io
 from pathlib import Path
@@ -15,6 +16,8 @@ import tarfile
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'export_public_snapshot.py'
 sys.path.insert(0, str(SCRIPT.parent))
+import scan_release_privacy as privacy
+
 spec = importlib.util.spec_from_file_location('snapshot', SCRIPT)
 snapshot = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(snapshot)
@@ -156,6 +159,51 @@ class PublicSnapshotTests(unittest.TestCase):
         result = subprocess.run(['python3', str(publisher), '--worktree', '--push'], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('dry-run only', result.stderr)
+
+
+class SourcePrivacyTests(unittest.TestCase):
+    def reviewed_matches(self, path, patterns):
+        # Scan the real fixture before applying any exceptions.
+        data = (SCRIPT.parents[1] / path).read_bytes()
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / path
+            copy.parent.mkdir(parents=True)
+            copy.write_bytes(data)
+            scanner = privacy.Scanner(kind='release-tree')
+            scanner.scan(Path(folder))
+            findings = scanner.finish().findings
+        self.assertCountEqual([hit.pattern for hit in findings], patterns)
+        reviews = privacy.load_allowlist(SCRIPT.with_name('release-privacy-source-allowlist.json'))
+        for hit in findings:
+            entry = reviews.match(hit)
+            self.assertIsNotNone(entry)
+            self.assertEqual((entry.path_glob, entry.rule, entry.match_sha256),
+                             (path, 'forbidden_value', hit.match_sha256))
+            self.assertIsNone(reviews.match(replace(hit, path='other', root_relative_path='other')))
+            self.assertIsNone(reviews.match(replace(hit, rule='credential_shape')))
+            self.assertIsNone(reviews.match(replace(hit, matched=hit.matched + 'x')))
+        return data, findings
+
+    def test_swift_member_access_reviews_are_exact(self):
+        self.reviewed_matches('Tests/CollectorLinuxTests/DecemberPricingBoundaryTests.swift',
+                              ['claude_profile', 'claude_profile', 'hermes_profile'])
+        self.reviewed_matches('Tests/PeerSessionViewTests/SharedExportBackgroundTasks25Tests.swift',
+                              ['claude_profile'])
+
+    def test_retro_image_review_only_covers_compressed_bytes(self):
+        data, findings = self.reviewed_matches('Tests/Fixtures/dashboard-screenshots/retro-desktop.png',
+                                               ['openai_key_prefix'] * 2)
+        fragment = findings[0].matched.encode().lower()
+        # Count raw occurrences too, since the scanner reports once per line.
+        self.assertEqual(data.lower().count(fragment), 2)
+        offset = 8  # Skip the PNG signature.
+        compressed_hits = 0
+        while offset < len(data):
+            size = int.from_bytes(data[offset:offset + 4], 'big')
+            if data[offset + 4:offset + 8] == b'IDAT':
+                compressed_hits += data[offset + 8:offset + 8 + size].lower().count(fragment)
+            offset += size + 12  # length, chunk type, payload and CRC
+        self.assertEqual(compressed_hits, 2)
 
 
 class SourceLinkSnapshotTests(unittest.TestCase):
