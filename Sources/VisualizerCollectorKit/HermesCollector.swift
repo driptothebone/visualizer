@@ -495,10 +495,7 @@ enum HermesRowMapping {
             let l = $0.start ?? .distantPast, r = $1.start ?? .distantPast
             return l == r ? $0.row.id < $1.row.id : l > r
         }.map(\.row)
-        // The Mac keeps every finished agent and at most the live budget of
-        // running ones (`BlobWorldLiveBudget`).
-        let live = Set(BlobWorldLiveBudget.selection(childLive: ordered.map { $0.status != "dead" }, taskLive: []).children)
-        return ordered.enumerated().compactMap { index, row in row.status == "dead" || live.contains(index) ? row : nil }
+        return TranscriptRowRules.boundedChildren(ordered)
     }
 
     /// A cost Hermes itself recorded: only a positive, finite amount, rounded
