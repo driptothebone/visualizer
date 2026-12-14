@@ -455,6 +455,12 @@ public final class ReadOnlyQueryService {
         // One reader for validation, revision and the answer. Never publish
         // it back to the shared service or close another request's reader.
         let snapshot = snapshot(for: request.route)
+        // #107: the request's own reader holds one read snapshot from the
+        // first read to the answer, so the generation in the revision is the
+        // data the page was built from. Only a reader this request opened;
+        // a shared fixed-source handle is never put in a transaction here.
+        let pinned = livePath(for: request.route) != nil && (snapshot.ledger?.beginReadSnapshot() ?? false)
+        defer { if pinned { snapshot.ledger?.endReadSnapshot() } }
         // The parser is the one place a caller's text becomes structure, so in
         // practice a request arrives here already validated. Re-validating means
         // the service is also safe on its own: a directly constructed request
@@ -478,8 +484,9 @@ public final class ReadOnlyQueryService {
         // A page that carries a cursor is never served from the cache and never
         // stored in it: the cursor already proves the caller walked the
         // previous page, and caching a mid-sequence page only ages it out.
-        // The CLI has no published revision for every write. Even a fresh
-        // reader can otherwise be hidden by the previous answer on v8.
+        // A live CLI read is never cached either: it holds its own reader and
+        // its own snapshot, and an answer from an earlier one must not stand
+        // in for it.
         let cacheable = request.cursorToken == nil && livePath(for: request.route) == nil
         let cacheKey = ReadOnlyQueryCacheKey.of(request: request, caller: caller, revisionDigest: revision)
         if cacheable, let hit = cache.value(for: cacheKey, now: epochSeconds) {
@@ -557,6 +564,13 @@ public final class ReadOnlyQueryService {
         if let ledger = sources.ledger, ledger.isReadOnly {
             let schema = (try? ledger.schemaVersion()) ?? -1
             lines.append("ledger=\(schema):\(sources.localLedgerRevision)")
+            // #107: bind every cursor and cache key to the data generation
+            // this reader sees. Every tracked write moves the publication
+            // revision, so a write between two pages makes the cursor stale.
+            // A generation the reader cannot prove is never reused: a fresh
+            // value per read fails such a cursor closed.
+            let generation = (try? ledger.publicationContentRevision()) ?? nil
+            lines.append("content=" + (generation ?? "unproven:" + UUID().uuidString))
         } else {
             lines.append("ledger=unavailable")
         }
@@ -1367,5 +1381,22 @@ public final class ReadOnlyQueryService {
              .nonFiniteLegacyAmount, .legacyAmountOutOfRange:
             return ReadOnlyQueryError(unavailable: "ledger_unavailable")
         }
+    }
+}
+
+extension UsageLedgerStore {
+    /// #107: opens one read transaction on a read-only connection that is
+    /// not already in one, so every later read sees the same committed data.
+    /// Writes nothing. Held only for one request (bounded by its deadline),
+    /// the same window a read-only day-grain lift already holds. False when
+    /// no snapshot was opened, and the caller then must not end one.
+    func beginReadSnapshot() -> Bool {
+        guard isReadOnly, isAutocommitting else { return false }
+        return (try? withStatement("BEGIN DEFERRED") { try stepToCompletion($0) }) != nil
+    }
+
+    func endReadSnapshot() {
+        guard isReadOnly, !isAutocommitting else { return }
+        try? withStatement("ROLLBACK") { try stepToCompletion($0) }
     }
 }
