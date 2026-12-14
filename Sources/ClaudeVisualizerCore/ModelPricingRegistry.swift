@@ -137,8 +137,9 @@ public enum ModelPricingRegistry {
     /// A provider namespace is harmless, but an unknown suffix is not evidence.
     static func matches(model: String, matcher: String) -> Bool {
         switch matcher {
-        case "claude-fable-5-2", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest",
-             "claude-mythos-5-2", "kimi-k3.1-pro", "glm-5.3-flashx", "glm-5.4":
+        case "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra",
+             "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest",
+             "claude-fable-5-2", "claude-mythos-5-2", "kimi-k3.1-pro", "glm-5.3-flashx", "glm-5.4":
             return model.split(separator: "/").last.map(String.init) == matcher
         default:
             // Google ids are exact (issue #5): `gemini-4-neon` must never price
@@ -168,6 +169,8 @@ public enum ModelPricingRegistry {
     public static let daybreakBlueVerifiedDate = "2026-10-26"
     public static let gpt62SolSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.2-sol"
     public static let gpt62AstraSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+    public static let gpt63AstraSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+    public static let gpt63AstraVerifiedDate = "2026-12-14"
     public static let claudeFable52SourceURL = "https://platform.claude.com/docs/en/models/fable-5-2/overview"
     public static let novemberPricingVerifiedDate = "2026-11-26"
     public static let claudeSonnet55ModelSourceURL = "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
@@ -618,6 +621,17 @@ public enum ModelPricingRegistry {
             sourceURL: gpt62AstraSourceURL,
             lastVerifiedDate: novemberPricingVerifiedDate
         ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-6.3-astra"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 8, cachedInputPerMTok: 0.40, outputPerMTok: 40,
+                cacheWritePerMTok: 10, cacheWriteTTLMinutes: 30,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            sourceURL: gpt63AstraSourceURL,
+            lastVerifiedDate: gpt63AstraVerifiedDate
+        ),
         codexFallback
     ]
 
@@ -831,7 +845,8 @@ public enum ModelPricingRegistry {
             entry.modelMatchers.contains { matcher in
                 guard matcher != "default" else { return false }
                 // Exact model rows must not lend context metadata to lookalikes.
-                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "claude-mythos-5-2", "gpt-6.2-sol", "gpt-6.2-astra"].contains(matcher) {
+                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "claude-mythos-5-2",
+                    "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"].contains(matcher) {
                     return matches(model: normalized, matcher: matcher)
                 }
                 return normalized.contains(matcher)
