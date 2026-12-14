@@ -287,6 +287,8 @@ public struct UsageLedgerAggregate: Equatable, Sendable {
     public let qualityCounts: [MeasurementQuality: Int]
     public var pricingGaps: [String: Int] = [:]
     public var moneyBasis = UsageMoneyBasis()
+    /// Sum of the report's per-fact picks, distinct from the raw money by kind.
+    var reportPrice: UsageReportDashboard.APIPrice?
     public var userPricedFacts: Int64 = 0
     public var noPriceTokens: Int64 = 0
     public let measurementSources: [String]
@@ -364,6 +366,20 @@ enum UsageLedgerMeasure {
     case apiPrice, payPerUse, payPerUseEstimated, contextTier, unknownPrice
     /// Usage reports' per-fact API price parts (#30).
     case reportRecorded, reportEstimated, reportReported
+}
+
+extension UsageLedgerFoldEngine {
+    var reportPriceColumns: [String] {
+        [measure(.reportRecorded), measure(.reportEstimated), measure(.reportReported)]
+    }
+}
+
+extension UsageLedgerStore {
+    func reportPrice(_ statement: OpaquePointer, startingAt index: Int32) -> UsageReportDashboard.APIPrice {
+        .init(recordedMicroUSD: columnInt64(statement, index) ?? 0,
+              estimatedMicroUSD: columnInt64(statement, index + 1) ?? 0,
+              reportedMicroUSD: columnInt64(statement, index + 2) ?? 0)
+    }
 }
 
 extension UsageLedgerQueryEngine {
@@ -741,6 +757,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         parts.append("sum(f.visualizer_estimate)")
         parts.append("sum(f.visualizer_equivalent)")
         parts.append("sum(f.unattributed_equivalent)")
+        parts.append(contentsOf: reportPriceColumns)
         // The pre-C1 engine read these in a second statement over the same
         // rows, grouped by (groups, source); one fold gives the same set.
         parts.append("json_group_array(DISTINCT f.measurement_source)")
@@ -791,6 +808,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
             )
             aggregate.pricingGaps = row.pricingGaps
             aggregate.moneyBasis = row.moneyBasis
+            aggregate.reportPrice = row.reportPrice
             aggregate.userPricedFacts = row.userPricedFacts
             aggregate.noPriceTokens = row.noPriceTokens
             return aggregate
@@ -812,6 +830,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         let qualityCounts: [MeasurementQuality: Int]
         let pricingGaps: [String: Int]
         let moneyBasis: UsageMoneyBasis
+        let reportPrice: UsageReportDashboard.APIPrice
         let userPricedFacts: Int64
         let noPriceTokens: Int64
         let earliestSourceAtMs: Int64?
@@ -895,7 +914,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                 }
                 let userPriced = store.columnInt64(statement, index) ?? 0
                 let noPriceTokens = store.columnInt64(statement, index + 1) ?? 0
-                let sources = Self.sources(store.columnText(statement, index + 6))
+                let sources = Self.sources(store.columnText(statement, index + 9))
                 rows.append(
                     AggregateRow(
                         groupKey: key,
@@ -927,6 +946,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                             visualizerEquivalent: micro(store.columnInt64(statement, index + 4)),
                             unattributedEquivalent: micro(store.columnInt64(statement, index + 5))
                         ),
+                        reportPrice: store.reportPrice(statement, startingAt: index + 6),
                         userPricedFacts: userPriced,
                         noPriceTokens: noPriceTokens,
                         earliestSourceAtMs: earliest,

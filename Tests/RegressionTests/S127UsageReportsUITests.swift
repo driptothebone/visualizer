@@ -60,6 +60,8 @@ private func s127TestAPIPricePrecedenceNeverDoubleCounts() {
     ))
     s127Expect(both.microUSD == 5_000_000 && !both.includesEstimate,
                "recorded money wins over an estimate of the same usage, got \(both)")
+    let free = UsageReportDashboard.apiPrice(s127Totals(tokens: 10, money: [.actualAPI: 0, .estimatedAPI: 9]))
+    s127Expect(free == .zero, "a recorded zero also rules out an estimate")
     let estimated = UsageReportDashboard.apiPrice(s127Totals(tokens: 10, money: [.estimatedAPI: 1.25]))
     s127Expect(estimated.microUSD == 1_250_000 && estimated.includesEstimate,
                "an estimate is used when nothing was recorded, and says so")
@@ -471,8 +473,8 @@ private func s127TestHeadlinePicksOnePricePerFactWhenProvidersMix() {
     let metered = UsageReportDashboard.APIPrice(recordedMicroUSD: 70_000, estimatedMicroUSD: 25_000, reportedMicroUSD: 4_000)
     s127Expect(details.classAPIPrice[.meteredAPI] == metered,
                "each metered fact is priced once before summing, got \(String(describing: details.classAPIPrice[.meteredAPI]))")
-    s127Expect(UsageReportDashboard.apiPrice(details.classTotals[.meteredAPI] ?? .zero).microUSD == 70_000,
-               "control: the pick over summed class totals loses the estimate and the reported amount")
+    s127Expect(UsageReportDashboard.apiPrice(details.classTotals[.meteredAPI] ?? .zero) == metered,
+               "the billing split uses the same per-fact price as the headline")
     s127Expect(details.classAPIPrice[.subscriptionIncluded] == UsageReportDashboard.APIPrice(recordedMicroUSD: 7_000),
                "the subscription class keeps its own price")
 
