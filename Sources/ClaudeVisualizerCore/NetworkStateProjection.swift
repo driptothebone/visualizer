@@ -329,6 +329,10 @@ public enum NetworkStateProjection {
         result["sessions"] = tasks(result["sessions"] as? [[String: Any]] ?? [], raw["sessions"] as? [[String: Any]] ?? [])
         // Additive (P6): older Macs ignore it; a Mac sends none.
         if let platform { result["platform"] = platform }
+        if let values = raw["unreadProviders"] as? [Any] {
+            let unread = PeerState.linuxUnreadProviders(values, platform: platform) { $0 as? String }
+            if !unread.isEmpty { result["unreadProviders"] = unread }
+        }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
     }
 
