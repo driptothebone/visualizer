@@ -10079,7 +10079,7 @@ private func testModelPricingRegistryTablesAreWellFormedAndReachable() {
                "codex row \(entry.modelMatchers) must carry positive rates")
         expect(pricing.cachedInputPerMTok < pricing.inputPerMTok,
                "cached input is discounted below input (\(entry.modelMatchers))")
-        let pricingOnlyModels: Set<String> = ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra"]
+        let pricingOnlyModels: Set<String> = ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"]
         if entry.modelMatchers.count == 1, let model = entry.modelMatchers.first, pricingOnlyModels.contains(model) {
             expect(entry.contextWindowLimit == nil, "\(model) pricing does not assert a Codex window")
         } else {
@@ -14399,10 +14399,10 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
     // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
     // and Daybreak Blue (Codex).
     expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 22,
-           "codexEntries holds twenty-two published entries including GPT-6.2 Sol and Astra and both dated GPT-5.6 Sol changes")
+    expect(ModelPricingRegistry.codexEntries.count == 23,
+           "codexEntries holds 23 published entries including GPT-6.3 Astra and both dated GPT-5.6 Sol changes")
     expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
-    expect(codexRows.count == 26, "the Codex lane materializes 26 matcher rows (\(codexRows.count))")
+    expect(codexRows.count == 27, "the Codex lane materializes 27 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
         "the registry's own Claude fallback keeps its published matcher"

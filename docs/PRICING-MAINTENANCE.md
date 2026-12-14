@@ -25,6 +25,23 @@ Analytics totals are **estimated from local session logs; your provider bill is 
 
 Every model stays its own series, including models with no price. A model that cannot be priced keeps its tokens and shows a named reason instead of an amount: missing model or route, ambiguous historical alias, no API equivalent, no verified rate, no billable token breakdown, or a request pricing tier that cannot be proven. Tool fees, priority tiers, regional premiums, discounts and provider billing adjustments are not reconstructed from token totals. A provider prefix in a model name does not prove which account paid; Nous Portal and OpenRouter routes keep their source-reported amounts and never borrow a direct-vendor price.
 
+## 14 December 2026: GPT-6.3 Astra
+
+Checked on 14 December 2026 against the [GPT-6.3 Astra model page](https://developers.openai.com/api/docs/models/gpt-6.3-astra) and [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Standard text rates in USD per million tokens.
+
+| Exact model / prompt | Before | Input | Cached input | Cache write (30 minutes) | Output |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `gpt-6.3-astra`, ≤272,000 | unpriced | 8 | 0.40 | 10 | 40 |
+| `gpt-6.3-astra`, >272,000 | unpriced | 16 | 0.80 | 20 | 60 |
+
+The higher rates apply to the entire request. GPT-6.3 Astra and GPT-6.2 Astra have the same rates and separate exact entries. A provider prefix and letter case make no difference. The price threshold does not set a Codex or Hermes context limit. Token totals alone cannot establish Fast mode, background discounts or 12-hour cache retention.
+
+### Other models checked on 14 December
+
+- [OpenAI](https://developers.openai.com/api/docs/pricing#healthcare-model-configurations) lists promotional rates for the new Healthcare configurations through at least 31 December. They stay unpriced. No other Standard rate changed for the GPT-6 and GPT-5.6 entries checked.
+- [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) agrees with the existing entries for Opus 5.5, Sonnet 5.5, Haiku 5.5 (both sides of 100,000 prompt tokens), Fable 5.2 and Mythos 5.2.
+- [Google Gemini pricing](https://ai.google.dev/gemini-api/docs/pricing) still matches the nine entries below. Gemini 3.8 Flash and 3.6 Flash stay unpriced during their promotions through 31 December. Google [announced on 11 December](https://aistudio.google.com/docs/changelog#12-11-2026) that [Gemini 4 cache writes](https://aistudio.google.com/docs/caching#gemini-4-caching-pricing-changes) will cost 1.25× input from **12 January 2027**. Keep the input rate for writes before then.
+
 ## 10 December 2026: Google Gemini
 
 Checked on 10 December 2026 against Google's official [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing) (it redirects to the AI Studio pricing page). Standard paid tier, USD per million tokens:
