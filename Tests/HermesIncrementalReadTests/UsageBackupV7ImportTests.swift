@@ -134,8 +134,41 @@ final class UsageBackupV7ImportTests: XCTestCase {
         }
     }
 
+    func testWALBackupsAreRefusedBeforeUpgradeOrMerge() throws {
+        let previous = try fixtureCopy("previous.visualizerbackup")
+        let current = root.appendingPathComponent("current.visualizerbackup")
+        try withTarget { source in
+            XCTAssertEqual(try UsageLedgerBackup.importBackup(previous, into: source), 5)
+            try UsageLedgerBackup.download(from: source, to: current, machineLabel: "Fixture")
+        }
+
+        for backup in [previous, current] {
+            let name = backup.lastPathComponent
+            let copy = root.appendingPathComponent("copy-" + name)
+            try FileManager.default.copyItem(at: backup, to: copy)
+            let db = try SQLiteFile(copy.path)
+            try db.exec("PRAGMA journal_mode=WAL")
+            db.close()
+
+            // Supply only the main file, even on systems that retain WAL sidecars.
+            let bytes = try Data(contentsOf: copy)
+            XCTAssertEqual(Array(bytes[18...19]), [2, 2], name)
+            let selected = root.appendingPathComponent("wal-" + name)
+            try bytes.write(to: selected)
+            try withTarget { folder in
+                XCTAssertThrowsError(try UsageLedgerBackup.importBackup(selected, into: folder), name) { error in
+                    XCTAssertEqual(error.localizedDescription,
+                                   "This file is not a complete backup. Use Download backup in Visualizer first.", name)
+                }
+                XCTAssertEqual(try Data(contentsOf: selected), bytes, name)
+                XCTAssertEqual(scalar(ledger(folder), "SELECT count(*) FROM usage_fact"), "0", name)
+                XCTAssertEqual(try UsageLedgerBackup.importBackup(backup, into: folder), 5, name)
+            }
+        }
+    }
+
     /// The design's refusals: a file that says v7 is checked as v7 BEFORE
-    /// any upgrade, so foreign schema, disagreeing metadata, a WAL file or a
+    /// any upgrade, so foreign schema, disagreeing metadata or a
     /// broken reference is refused with its own reason and nothing merges.
     /// Versions other than 7 and 8 stay refused as before.
     func testATamperedOrOtherVersionBackupIsRefusedAndNothingIsImported() throws {

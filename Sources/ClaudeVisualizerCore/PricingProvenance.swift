@@ -1077,8 +1077,24 @@ public enum PricingProvenance {
         ),
         entry(
             provider: "openAI",
-            entryID: "openAI.fallback",
+            entryID: "openAI.gpt-6.3-astra",
             entryOrdinal: 21,
+            matchers: ["gpt-6.3-astra"],
+            inputMicroUSDPerMTok: r(8_000_000),
+            outputMicroUSDPerMTok: r(40_000_000),
+            cacheReadMicroUSDPerMTok: r(400_000),
+            cacheWriteMicroUSDPerMTok: r(10_000_000), // 30-minute basis
+            longContextThresholdTokens: 272_000,
+            longContextInputMultiplierMicroUnits: 2_000_000,
+            longContextOutputMultiplierMicroUnits: 1_500_000,
+            contextWindowLimitTokens: nil,
+            sourceURL: ModelPricingRegistry.gpt63AstraSourceURL,
+            verifiedDate: ModelPricingRegistry.gpt63AstraVerifiedDate
+        ),
+        entry(
+            provider: "openAI",
+            entryID: "openAI.fallback",
+            entryOrdinal: 22,
             matchers: ["gpt-5.4", "default"],
             inputMicroUSDPerMTok: r(2_500_000),  // $2.50/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok

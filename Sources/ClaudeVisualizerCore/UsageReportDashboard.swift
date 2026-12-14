@@ -36,13 +36,8 @@ public enum UsageReportDashboard {
     /// What a block of usage would cost at list API prices, kept by basis so a
     /// surface can say when an estimate is part of the number.
     ///
-    /// - `recorded`: the source's actual API charge plus the subscription
-    ///   API-price equivalent (both are recorded by the source or the ledger).
-    /// - `estimated`: Visualizer's estimate, used ONLY when nothing was
-    ///   recorded for the block — never added on top of a recorded amount, so
-    ///   one call is never counted twice.
-    /// - `reported`: a source-reported amount whose billing meaning is
-    ///   unknown, used only when neither of the above exists.
+    /// Each fact contributes its charge or list-price equivalent, otherwise
+    /// its estimate, otherwise a reported amount of unknown billing meaning.
     public struct APIPrice: Equatable, Sendable {
         public var recordedMicroUSD: Int64
         public var estimatedMicroUSD: Int64
@@ -61,7 +56,7 @@ public enum UsageReportDashboard {
         }
 
         public var isPresent: Bool { microUSD > 0 }
-        /// True when any part of the amount is Visualizer's estimate.
+        /// True when any part of the amount is an estimate.
         public var includesEstimate: Bool { estimatedMicroUSD > 0 }
         /// True when any part is a source amount of unknown billing meaning.
         public var includesReported: Bool { reportedMicroUSD > 0 }
@@ -84,15 +79,18 @@ public enum UsageReportDashboard {
 
     /// The API-price value of one totals block (see `APIPrice`).
     public static func apiPrice(_ totals: UsageReportTotals) -> APIPrice {
-        let actual = totals.amount(.actualAPI).value
-        let equivalent = totals.amount(.subscriptionAPIEquivalent).value
-        let recorded = APIPrice.add(actual, equivalent)
-        if recorded > 0 { return APIPrice(recordedMicroUSD: recorded) }
-        let estimated = totals.amount(.estimatedAPI).value
-        if estimated > 0 { return APIPrice(estimatedMicroUSD: estimated) }
-        let reported = totals.amount(.sourceReportedUnknown).value
-        if reported > 0 { return APIPrice(reportedMicroUSD: reported) }
-        return .zero
+        if let price = totals.reportPrice { return price }
+        // Totals supplied without ledger evidence cannot distinguish overlapping
+        // money kinds. Keep the conservative fallback for those callers.
+        if totals.moneyByKind[.actualAPI] != nil || totals.moneyByKind[.subscriptionAPIEquivalent] != nil {
+            let actual = totals.amount(.actualAPI).value
+            let equivalent = totals.amount(.subscriptionAPIEquivalent).value
+            return APIPrice(recordedMicroUSD: APIPrice.add(actual, equivalent))
+        }
+        if let estimated = totals.moneyByKind[.estimatedAPI] {
+            return APIPrice(estimatedMicroUSD: estimated.value)
+        }
+        return APIPrice(reportedMicroUSD: totals.amount(.sourceReportedUnknown).value)
     }
 
     /// Each metered fact contributes its charge or, if absent, its estimate.

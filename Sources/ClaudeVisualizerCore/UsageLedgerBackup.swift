@@ -246,6 +246,16 @@ public enum UsageLedgerBackup {
         try validate(url, schemaVersion: UsageLedgerStore.currentSchemaVersion)
     }
 
+    // An immutable connection can report journal_mode=delete even for a WAL file.
+    // Require rollback mode (1) in both SQLite header versions on the private copy.
+    private static func hasRollbackJournalHeader(_ url: URL) -> Bool {
+        let file = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard file >= 0 else { return false }
+        defer { Darwin.close(file) }
+        var versions = [UInt8](repeating: 0, count: 2)
+        return pread(file, &versions, 2, 18) == 2 && versions == [1, 1]
+    }
+
     /// Checks a backup written at `schemaVersion` against THAT version's
     /// reference schema and metadata. Download only ever checks the current
     /// version; Restore also checks the previous release's (`validateForImport`).
@@ -256,7 +266,7 @@ public enum UsageLedgerBackup {
         guard try db.scalar("PRAGMA user_version") == version else {
             throw Failure("This backup uses an unsupported database version. Export a new backup with the current Visualizer.")
         }
-        guard try db.scalar("PRAGMA journal_mode") == "delete" else {
+        guard hasRollbackJournalHeader(url) else {
             throw Failure("This file is not a complete backup. Use Download backup in Visualizer first.")
         }
         // Compare with our own schema, including constraints and triggers, before
