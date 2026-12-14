@@ -320,6 +320,9 @@ public final class ReadOnlyQueryService {
     public static let schemaVersion = 1
 
     private var storedSources: Sources
+    /// The app supplies a path instead of retaining a potentially immutable
+    /// SQLite reader across writes. Fixed-source callers keep their own store.
+    private let liveLedgerPath: String?
     private let cursor: ReadOnlyQueryCursor
     private let cache: ReadOnlyQueryCache
     private var rateLimiter: ReadOnlyQueryRateLimiter
@@ -360,12 +363,14 @@ public final class ReadOnlyQueryService {
 
     public init(
         sources: Sources,
+        liveLedgerPath: String? = nil,
         cursor: ReadOnlyQueryCursor = .random(),
         cache: ReadOnlyQueryCache = ReadOnlyQueryCache(),
         rateLimiter: ReadOnlyQueryRateLimiter = ReadOnlyQueryRateLimiter(),
         deadlineSeconds: TimeInterval = ReadOnlyQueryLimits.deadlineSeconds
     ) {
         self.storedSources = sources
+        self.liveLedgerPath = liveLedgerPath
         self.cursor = cursor
         self.cache = cache
         self.rateLimiter = rateLimiter
@@ -380,8 +385,26 @@ public final class ReadOnlyQueryService {
         cache.removeAll()
     }
 
+    private func livePath(for route: ReadOnlyRoute) -> String? {
+        switch route {
+        case .usage, .usageSeries, .status: return liveLedgerPath
+        default: return nil
+        }
+    }
+
+    private func snapshot(for route: ReadOnlyRoute) -> Sources {
+        var snapshot = sources
+        if let liveLedgerPath = livePath(for: route) {
+            snapshot.ledger = try? UsageLedgerStore.openReadOnly(path: liveLedgerPath)
+        }
+        return snapshot
+    }
+
     public func validMeasurementSources() -> [String] {
-        let snapshot = sources
+        validMeasurementSources(in: snapshot(for: .usage))
+    }
+
+    private func validMeasurementSources(in snapshot: Sources) -> [String] {
         let stored = (try? snapshot.ledger?.queryMeasurementSources()) ?? []
         return Array(Set(UsageLedgerMeasurementSources.supported + stored
             + snapshot.seriesMeasurementSources.filter(ReadOnlySafeTokens.isSafe))).sorted()
@@ -429,6 +452,9 @@ public final class ReadOnlyQueryService {
             return refuse(errorResponse(ReadOnlyQueryError(kind: .internalError, code: "internal_error"), now: now))
         }
 
+        // One reader for validation, revision and the answer. Never publish
+        // it back to the shared service or close another request's reader.
+        let snapshot = snapshot(for: request.route)
         // The parser is the one place a caller's text becomes structure, so in
         // practice a request arrives here already validated. Re-validating means
         // the service is also safe on its own: a directly constructed request
@@ -439,7 +465,7 @@ public final class ReadOnlyQueryService {
         do {
             try ReadOnlyQueryRequestParser.validate(request)
             if !request.measurementSources.isEmpty {
-                try ReadOnlyQueryRequestParser.validateSources(request.measurementSources, validSources: validMeasurementSources())
+                try ReadOnlyQueryRequestParser.validateSources(request.measurementSources, validSources: validMeasurementSources(in: snapshot))
             }
         } catch let error as ReadOnlyQueryError {
             return refuse(errorResponse(error, now: now))
@@ -447,12 +473,14 @@ public final class ReadOnlyQueryService {
             return refuse(errorResponse(ReadOnlyQueryError(kind: .internalError, code: "internal_error"), now: now))
         }
 
-        let revision = revisionDigest(for: request.route, now: now, epochMs: epochMs)
+        let revision = revisionDigest(for: request.route, sources: snapshot)
 
         // A page that carries a cursor is never served from the cache and never
         // stored in it: the cursor already proves the caller walked the
         // previous page, and caching a mid-sequence page only ages it out.
-        let cacheable = request.cursorToken == nil
+        // The CLI has no published revision for every write. Even a fresh
+        // reader can otherwise be hidden by the previous answer on v8.
+        let cacheable = request.cursorToken == nil && livePath(for: request.route) == nil
         let cacheKey = ReadOnlyQueryCacheKey.of(request: request, caller: caller, revisionDigest: revision)
         if cacheable, let hit = cache.value(for: cacheKey, now: epochSeconds) {
             return serve(
@@ -469,6 +497,7 @@ public final class ReadOnlyQueryService {
         do {
             response = try build(
                 request,
+                sources: snapshot,
                 caller: caller,
                 revision: revision,
                 epochMs: epochMs,
@@ -518,8 +547,12 @@ public final class ReadOnlyQueryService {
     // MARK: - Revision
 
     /// The revision every answer is labelled with, and that every cursor and
-    /// cache entry is bound to. It moves when the ledger schema, the local
+    /// cache entry is bound to.
     public func revisionDigest(now: Date, epochMs: Int64) -> String {
+        revisionDigest(sources: snapshot(for: .status))
+    }
+
+    private func revisionDigest(sources: Sources) -> String {
         var lines: [String] = ["visualizer.read-only-query.revision.v1"]
         if let ledger = sources.ledger, ledger.isReadOnly {
             let schema = (try? ledger.schemaVersion()) ?? -1
@@ -552,7 +585,11 @@ public final class ReadOnlyQueryService {
     /// cache; the route-scoped revision is what keeps that from being the ONLY
     /// thing standing between a caller and a stale flag list.)
     public func revisionDigest(for route: ReadOnlyRoute, now: Date, epochMs: Int64) -> String {
-        let base = revisionDigest(now: now, epochMs: epochMs)
+        revisionDigest(for: route, sources: snapshot(for: route))
+    }
+
+    private func revisionDigest(for route: ReadOnlyRoute, sources: Sources) -> String {
+        let base = revisionDigest(sources: sources)
         guard route == .pricing else { return base }
         let pricing = sources.pricingHealth?.digest ?? "unavailable"
         let material = ["visualizer.read-only-query.revision.pricing.v1", base, "pricing=\(pricing)"]
@@ -563,6 +600,7 @@ public final class ReadOnlyQueryService {
 
     private func build(
         _ request: ReadOnlyQueryRequest,
+        sources: Sources,
         caller: ReadOnlyQueryCaller,
         revision: String,
         epochMs: Int64,
@@ -576,19 +614,19 @@ public final class ReadOnlyQueryService {
         let answer: ReadOnlyAnswer
         switch request.route {
         case .status:
-            (document, answer) = try statusDocument(caller: caller, revision: revision, now: now, epochMs: epochMs)
+            (document, answer) = try statusDocument(sources: sources, caller: caller, revision: revision, now: now, epochMs: epochMs)
         case .usage:
-            (document, answer) = try usageDocument(request, caller: caller, revision: revision, now: now)
+            (document, answer) = try usageDocument(request, sources: sources, caller: caller, revision: revision, now: now)
         case .capacity:
-            (document, answer) = try capacityDocument(caller: caller, revision: revision, now: now, epochMs: epochMs)
+            (document, answer) = try capacityDocument(sources: sources, caller: caller, revision: revision, now: now, epochMs: epochMs)
         case .reports:
-            (document, answer) = try reportsDocument(request, caller: caller, revision: revision, now: now)
+            (document, answer) = try reportsDocument(request, sources: sources, caller: caller, revision: revision, now: now)
         case .reportDetail:
-            (document, answer) = try reportDetailDocument(request, revision: revision, now: now)
+            (document, answer) = try reportDetailDocument(request, sources: sources, revision: revision, now: now)
         case .pricing:
-            (document, answer) = try pricingDocument(revision: revision, now: now)
+            (document, answer) = try pricingDocument(sources: sources, revision: revision, now: now)
         case .usageSeries:
-            (document, answer) = try usageSeriesDocument(request, revision: revision, now: now, deadline: deadline)
+            (document, answer) = try usageSeriesDocument(request, sources: sources, revision: revision, now: now, deadline: deadline)
         }
 
         try deadline.check(now)
@@ -656,6 +694,7 @@ public final class ReadOnlyQueryService {
     // MARK: - Status
 
     private func statusDocument(
+        sources: Sources,
         caller: ReadOnlyQueryCaller,
         revision: String,
         now: Date,
@@ -730,6 +769,7 @@ public final class ReadOnlyQueryService {
 
     private func usageDocument(
         _ request: ReadOnlyQueryRequest,
+        sources: Sources,
         caller: ReadOnlyQueryCaller,
         revision: String,
         now: Date
@@ -940,6 +980,7 @@ public final class ReadOnlyQueryService {
     // MARK: - Capacity
 
     private func capacityDocument(
+        sources: Sources,
         caller: ReadOnlyQueryCaller,
         revision: String,
         now: Date,
@@ -997,6 +1038,7 @@ public final class ReadOnlyQueryService {
 
     private func reportsDocument(
         _ request: ReadOnlyQueryRequest,
+        sources: Sources,
         caller: ReadOnlyQueryCaller,
         revision: String,
         now: Date
@@ -1073,6 +1115,7 @@ public final class ReadOnlyQueryService {
 
     private func reportDetailDocument(
         _ request: ReadOnlyQueryRequest,
+        sources: Sources,
         revision: String,
         now: Date
     ) throws -> ([String: Any], ReadOnlyAnswer) {
@@ -1144,6 +1187,7 @@ public final class ReadOnlyQueryService {
     /// the dashboard's history file uses.
     private func usageSeriesDocument(
         _ request: ReadOnlyQueryRequest,
+        sources: Sources,
         revision: String,
         now: Date,
         deadline: ReadOnlyQueryDeadline
@@ -1222,7 +1266,7 @@ public final class ReadOnlyQueryService {
     /// that ONE row and labels the answer `partial`, instead of failing the
     /// whole document's redaction pass and hiding every other flag with it. The
     /// whole document still goes through the same final pass as every answer.
-    private func pricingDocument(revision: String, now: Date) throws -> ([String: Any], ReadOnlyAnswer) {
+    private func pricingDocument(sources: Sources, revision: String, now: Date) throws -> ([String: Any], ReadOnlyAnswer) {
         guard let health = sources.pricingHealth else {
             throw ReadOnlyQueryError(unavailable: "pricing_health_unavailable")
         }

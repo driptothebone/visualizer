@@ -38,13 +38,14 @@ final class LedgerSchemaV8Tests: XCTestCase {
 
     private func fact(_ event: String, harness: UsageHarness, source: String, billing: BillingClass,
                       money: [(MoneyKind, Int64)], tokens: Int64, provider: String = "fixture-provider",
-                      model: String = "fixture-model", offsetMinutes: Int64 = 0) throws -> UsageLedgerFact {
+                      model: String = "fixture-model", offsetMinutes: Int64 = 0,
+                      quality: MeasurementQuality = .exactSourceRecorded) throws -> UsageLedgerFact {
         let at = Self.instant + offsetMinutes * 60_000
         return UsageLedgerFact(
             installationID: "local", measurementSource: source, sourceEventID: event, sourceRevision: 0,
             harness: harness, profileID: harness == agentHarness ? "default" : nil, projectID: harness == agentHarness ? nil : "fixture-project",
             parentSessionID: nil, childSessionID: "session-\(event)", provider: provider, model: model,
-            billingClass: billing, quality: .exactSourceRecorded, periodGrain: .day,
+            billingClass: billing, quality: quality, periodGrain: .day,
             dayKey: AccountingCalendar.dayKey(forMs: at),
             counts: UsageLedgerCounts(totalTokens: tokens, inputTokens: tokens / 2, outputTokens: tokens - tokens / 2,
                                       apiCallCount: 1, activeMilliseconds: 30_000),
@@ -437,6 +438,67 @@ final class LedgerSchemaV8Tests: XCTestCase {
         XCTAssertEqual(digest(seven), bytesBefore)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("v7.db") }.sorted(), namesBefore)
         XCTAssertEqual(Self.scalar(seven, "PRAGMA user_version"), "7")
+    }
+
+    func testCLIReadsFollowUpgradeAndLaterWritesWithoutRelaunch() throws {
+        let seed = try seededLedger("seed.db")
+        let file = try v7Copy(of: seed, "early.db")
+        let hermes = HermesLedgerMeasurementSource.sessionModelUsage
+        let sources = [hermes, AntigravityRoots.t3MeasurementSource]
+        let day = AccountingCalendar.dayKey(forMs: Self.instant)
+        let now = Date(timeIntervalSince1970: Double(Self.instant) / 1000)
+        let usage = try AppControlQuery.request(for: "usage", args: [
+            "grain": "day", "from": day, "to": day, "source": [hermes]
+        ]).get()
+        let series = try AppControlQuery.request(for: "series", args: ["grain": "day", "last": "7"]).get()
+
+        func service() -> ReadOnlyQueryService {
+            ReadOnlyQueryService(sources: .init(seriesMeasurementSources: sources), liveLedgerPath: file)
+        }
+        func check(_ service: ReadOnlyQueryService, facts: Int, tokens: Int, partial: Bool = false) throws {
+            func document(_ request: ReadOnlyQueryRequest) throws -> [String: Any] {
+                let response = service.handle(request, caller: .loopback(), now: now)
+                XCTAssertNil(response.error)
+                return try XCTUnwrap(JSONSerialization.jsonObject(with: response.body) as? [String: Any])
+            }
+            let history = try document(series)
+            let windows = AppControlQuery.usageSummaries(seriesDocument: history)
+            XCTAssertEqual(windows.today?.totalTokens, tokens)
+            XCTAssertEqual(windows.last7Days?.totalTokens, tokens)
+            if partial {
+                let coverage = history["coverage"] as? [String: Any]
+                XCTAssertTrue((coverage?["reasons"] as? [String])?.contains("some_measurements_are_lower_bounds") == true)
+                XCTAssertEqual(windows.today?.partial, true)
+            }
+            let rows = try document(usage)["rows"] as? [[String: Any]]
+            XCTAssertEqual(rows?.first?["factCount"] as? Int, facts)
+        }
+
+        let early = service()
+        try check(early, facts: 2, tokens: 12_900)
+        let writer = try UsageLedgerStore(path: file)
+        _ = try writer.apply(facts: [fact("a1", harness: .antigravity, source: sources[1],
+                                          billing: .unknown, money: [], tokens: 500)], cursor: nil)
+        writer.close()
+        try check(early, facts: 2, tokens: 13_400)
+
+        let upgraded = service()
+        try check(upgraded, facts: 2, tokens: 13_400)
+        let later = try UsageLedgerStore(path: file)
+        _ = try later.apply(facts: [fact("h3", harness: agentHarness, source: hermes, billing: .meteredAPI,
+                                         money: [], tokens: 100, quality: .lowerBound)], cursor: nil)
+        later.close()
+        for reader in [early, upgraded, service()] {
+            try check(reader, facts: 3, tokens: 13_500, partial: true)
+        }
+
+        // A failed open must neither return cached data nor poison the next read.
+        try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: file)
+        for request in [usage, series] {
+            XCTAssertEqual(early.handle(request, caller: .loopback(), now: now).error?.code, "ledger_unavailable")
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        try check(early, facts: 3, tokens: 13_500, partial: true)
     }
 
     /// Download writes only the CURRENT schema, so a v7 ledger (not yet

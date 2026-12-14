@@ -312,7 +312,8 @@ private func testAppRouterHandlesEveryRoutedCommand() {
               "the router is called off the main thread and hops to the main-actor host")
     acaExpect(router.contains("@MainActor\nfinal class AppControlHost"), "the host lives on the main actor")
     acaExpect(router.contains("ExternalStateExporter.didPublish"), "sessions, limits and balances read the published export")
-    acaExpect(router.contains("UsageLedgerStore.openReadOnly(path: UsageReportCoordinator.liveLedgerPath)")
+    acaExpect(router.contains("liveLedgerPath: UsageReportCoordinator.liveLedgerPath")
+              && acaSource("Sources/ClaudeVisualizerCore/ReadOnlyQueryService.swift").contains("UsageLedgerStore.openReadOnly(path: liveLedgerPath)")
               && !router.contains("UsageLedgerStore(path:"),
               "the router's query service opens the ledger read-only")
     acaExpect(router.contains("UsageReportArchive(root: UsageReportExportService.liveArchiveRoot)")
