@@ -874,10 +874,10 @@ class FixtureIsolationTests(unittest.TestCase):
             self.assertTrue(Path(folder).name.endswith(SPOTLIGHT_EXCLUDED_SUFFIX), folder)
 
     def test_spotlight_excluded_checks_every_ancestor(self):
-        self.assertTrue(spotlight_excluded('/tmp/bounded-build-x.noindex/repo/out/artifact'))
-        self.assertTrue(spotlight_excluded('/tmp/bounded-build-x.noindex'))
-        self.assertFalse(spotlight_excluded('/tmp/bounded-build-x/repo/out/artifact'))
-        self.assertFalse(spotlight_excluded('/tmp/noindex/artifact.noindexed'))
+        self.assertTrue(spotlight_excluded('/fixture/bounded-build-x.noindex/repo/out/artifact'))
+        self.assertTrue(spotlight_excluded('/fixture/bounded-build-x.noindex'))
+        self.assertFalse(spotlight_excluded('/fixture/bounded-build-x/repo/out/artifact'))
+        self.assertFalse(spotlight_excluded('/fixture/noindex/artifact.noindexed'))
 
 
 class HeadroomTests(unittest.TestCase):

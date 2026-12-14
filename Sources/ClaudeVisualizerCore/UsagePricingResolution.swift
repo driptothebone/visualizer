@@ -125,17 +125,13 @@ public enum UsagePricingResolution {
     static let payPerUseEstimatedSQL = "CASE WHEN f.billing_class = '\(BillingClass.meteredAPI.rawValue)' AND \(moneySQL(.actualAPI)) IS NULL "
         + "THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
 
-    /// Usage reports' API price of one fact (#30), split into the three parts
-    /// `UsageReportDashboard.APIPrice` shows: the recorded amount (actual API
-    /// plus subscription equivalent), else the estimate, else the
-    /// source-reported amount of unknown meaning. Exactly one part is
-    /// non-zero, so summing them per class never lets one fact's recorded
-    /// amount hide another fact's estimate.
-    private static let reportRecordedAmountSQL = "(COALESCE(\(moneySQL(.actualAPI)), 0) + COALESCE(\(moneySQL(.subscriptionAPIEquivalent)), 0))"
-    static let reportRecordedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 THEN \(reportRecordedAmountSQL) ELSE 0 END"
-    static let reportEstimatedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 THEN 0 WHEN COALESCE(\(moneySQL(.estimatedAPI)), 0) > 0 THEN \(moneySQL(.estimatedAPI)) ELSE 0 END"
-    static let reportReportedSQL = "CASE WHEN \(reportRecordedAmountSQL) > 0 OR COALESCE(\(moneySQL(.estimatedAPI)), 0) > 0 THEN 0 "
-        + "WHEN COALESCE(\(moneySQL(.sourceReportedUnknown)), 0) > 0 THEN \(moneySQL(.sourceReportedUnknown)) ELSE 0 END"
+    /// Pick once per fact before grouping (#30, #79). A present amount,
+    /// including a recorded zero, rules out every lower-priority kind.
+    private static let reportRecordedAmountSQL = "COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.subscriptionAPIEquivalent)))"
+    static let reportRecordedSQL = "COALESCE(\(reportRecordedAmountSQL), 0)"
+    static let reportEstimatedSQL = "CASE WHEN \(reportRecordedAmountSQL) IS NULL THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
+    static let reportReportedSQL = "CASE WHEN \(reportRecordedAmountSQL) IS NULL AND \(moneySQL(.estimatedAPI)) IS NULL "
+        + "THEN COALESCE(\(moneySQL(.sourceReportedUnknown)), 0) ELSE 0 END"
 
     // #63. Hermes and OpenCode attach a pricing snapshot only when
     // UsageRouteMoney.combine applied our price. A read-time fill is ours

@@ -363,6 +363,8 @@ public struct UsageReportTotals: Sendable, Equatable {
     /// Fact-attachable money kinds only.
     public var moneyByKind: [MoneyKind: MicroUSD]
     public var moneyBasis: UsageMoneyBasis
+    /// Nil for totals constructed without per-fact pricing evidence.
+    var reportPrice: UsageReportDashboard.APIPrice?
     public var qualityCounts: [MeasurementQuality: Int]
     /// How many contributing facts actually reported each counter.
     public var counterCoverage: [String: Int]
@@ -387,6 +389,7 @@ public struct UsageReportTotals: Sendable, Equatable {
         factCount: Int = 0,
         moneyByKind: [MoneyKind: MicroUSD] = [:],
         moneyBasis: UsageMoneyBasis = .init(),
+        reportPrice: UsageReportDashboard.APIPrice? = nil,
         qualityCounts: [MeasurementQuality: Int] = [:],
         counterCoverage: [String: Int] = [:], userPricedFacts: Int64 = 0, noPriceTokens: Int64 = 0
     ) {
@@ -402,6 +405,7 @@ public struct UsageReportTotals: Sendable, Equatable {
         self.factCount = factCount
         self.moneyByKind = moneyByKind
         self.moneyBasis = moneyBasis
+        self.reportPrice = reportPrice
         self.qualityCounts = qualityCounts
         self.counterCoverage = counterCoverage
         self.userPricedFacts = userPricedFacts
@@ -447,6 +451,7 @@ public struct UsageReportTotals: Sendable, Equatable {
             factCount: factCount + other.factCount,
             moneyByKind: money,
             moneyBasis: moneyBasis.adding(other.moneyBasis),
+            reportPrice: UsageReportDashboard.apiPrice(self).adding(UsageReportDashboard.apiPrice(other)),
             qualityCounts: qualities,
             counterCoverage: coverage,
             userPricedFacts: userPricedFacts + other.userPricedFacts,

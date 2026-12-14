@@ -41,7 +41,8 @@ enum UsageLedgerRollups {
     // No older writer may interpret a partial projection as a complete fact.
     // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
     // v7 splits metered estimates and equivalents by price source (#63).
-    static let liftVersion = 7
+    // v8 keeps recorded zero authoritative in the report price columns (#79).
+    static let liftVersion = 8
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 

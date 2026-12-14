@@ -10,6 +10,7 @@ public enum ModelDisplayName {
             return claudeName
         }
 
+        if normalized.split(separator: "/").last == "gpt-6.3-astra" { return "GPT-6.3-astra" }
         if normalized.contains("gpt-6.1-sol") { return "GPT-6.1-sol" }
         if normalized.contains("gpt-6-astra") { return "GPT-6-astra" }
         if normalized.contains("gpt-6-sol") { return "GPT-6-sol" }

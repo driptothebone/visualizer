@@ -57,9 +57,13 @@ public enum UsageReportReadModelAssembler {
     /// Maps one ledger aggregate to report totals, keeping money BY KIND and
     /// reasoning out of the token total.
     public static func totals(_ aggregate: UsageLedgerAggregate) -> UsageReportTotals {
+        // An absent amount and a recorded zero have different precedence.
         var money: [MoneyKind: MicroUSD] = [:]
         for kind in MoneyKind.factAttachableKinds {
-            money[kind] = aggregate.money.amount(for: kind) ?? .zero
+            let amount = aggregate.money.amount(for: kind) ?? .zero
+            if amount.value > 0 || (aggregate.money.factCounts[kind] ?? 0) > 0 {
+                money[kind] = amount
+            }
         }
         return UsageReportTotals(
             totalTokens: Int(aggregate.counters.totalTokens ?? 0),
@@ -74,6 +78,7 @@ public enum UsageReportReadModelAssembler {
             factCount: aggregate.factCount,
             moneyByKind: money,
             moneyBasis: aggregate.moneyBasis,
+            reportPrice: aggregate.reportPrice,
             qualityCounts: aggregate.qualityCounts,
             counterCoverage: aggregate.counterCoverage,
             userPricedFacts: aggregate.userPricedFacts, noPriceTokens: aggregate.noPriceTokens

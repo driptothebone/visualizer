@@ -212,6 +212,83 @@ final class UsageRollupOracleTests: XCTestCase {
         }
     }
 
+    func testBreakdownRowsPickOnePricePerFactBeforeAndAfterRollup() throws {
+        let fixture = try Fixture(seed: 0xC2_0079, factsPerDay: 0...0, bigDayFacts: 0)
+        defer { fixture.remove() }
+        let day = fixture.bigDay
+        let period = try UsageReportPeriod.day(day)
+        let at = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000) + 3_600_000
+        func fact(_ event: String, _ profile: String, _ model: String, _ money: [MoneyKind: Int64],
+                  billing: BillingClass = .meteredAPI) throws -> UsageLedgerFact {
+            let amounts = try money.map { UsageLedgerMoneyAmount(kind: $0.key, amount: try MicroUSD($0.value)) }
+            return UsageLedgerFact(
+                installationID: Fixture.local, measurementSource: HermesLedgerMeasurementSource.sessionModelUsage,
+                sourceEventID: event, sourceRevision: 0, harness: Fixture.profileTool, profileID: profile,
+                childSessionID: event, provider: "gemini", model: model, billingClass: billing,
+                quality: .exactSourceRecorded, periodGrain: .day, dayKey: day, counts: .init(totalTokens: 100),
+                money: amounts, sourceAtMs: at, observedAtMs: at)
+        }
+        let carbon = "gemini-4-carbon", neon = "gemini-4-neon"
+        try Self.within(fixture, budget: .init(days: 0, milliseconds: 0)) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            _ = try store.apply(facts: [
+                fact("list", "alpha", carbon, [.subscriptionAPIEquivalent: 60_000]),
+                fact("estimate", "alpha", carbon, [.estimatedAPI: 25_000]),
+                fact("gap", "alpha", carbon, [:]),
+                fact("plan", "alpha", carbon, [.subscriptionAPIEquivalent: 15_000], billing: .subscriptionIncluded),
+                fact("unknown", "alpha", carbon, [.estimatedAPI: 90_000], billing: .unknown),
+                fact("charge", "beta", neon, [.actualAPI: 72_000, .estimatedAPI: 500_000]),
+                fact("free", "beta", neon, [.actualAPI: 0, .estimatedAPI: 30_000]),
+                fact("reported", "beta", neon, [.sourceReportedUnknown: 3_000]),
+                fact("missing", "gamma", "unpriced", [:]),
+            ])
+        }
+
+        func read(_ scope: UsageBillingScope) throws -> UsageReportReadModel {
+            let source = fixture.reportSource(maximumRows: 50, scope: scope)
+            let local = UsageReportScope.local(installation: UsageReportScopeToken.token(from: "row-price"))
+            return try Self.within(fixture) {
+                let old = try onLegacyEngine { try source.readModel(scope: local, period: period, now: Fixture.now) }
+                let new = try source.readModel(scope: local, period: period, now: Fixture.now)
+                XCTAssertEqual(new, old)
+                return new
+            }
+        }
+        let live = try UsageBillingScope.allCases.map(read)
+        try Self.buildAll(fixture)
+        for (scope, before) in zip(UsageBillingScope.allCases, live) {
+            let model = try read(scope)
+            XCTAssertEqual(model.sections, before.sections)
+            XCTAssertEqual(model.unknownBucket.totalTokens, 100)
+            let snapshot = UsageReportPresentationSnapshot(model: model, details: nil, previousSummary: nil,
+                sessionLabels: [:], machineLabels: [:], localMachineID: Fixture.localMachine)
+            for dimension in [UsageReportDimension.model, .profile] {
+                let table = try XCTUnwrap(snapshot.allTables.first { $0.dimension == dimension })
+                let keys = dimension == .model ? [carbon, neon, "unpriced"] : ["alpha", "beta", "gamma"]
+                XCTAssertEqual(table.rows.compactMap(\.key), scope == .subscription ? [keys[0]] : keys)
+                let mixed = try XCTUnwrap(table.rows.first { $0.key == keys[0] })
+                if scope == .subscription {
+                    XCTAssertEqual(mixed.apiPrice, .init(recordedMicroUSD: 15_000))
+                    continue
+                }
+                let recorded: Int64 = scope == .api ? 60_000 : 75_000
+                XCTAssertEqual(mixed.apiPrice, .init(recordedMicroUSD: recorded, estimatedMicroUSD: 25_000))
+                let display = UsageReportsPresentation.displayUSD(try MicroUSD(mixed.apiPrice.microUSD))
+                XCTAssertEqual(display, scope == .api ? "$0.09" : "$0.10")
+                XCTAssertEqual(mixed.totals.totalTokens, scope == .api ? 300 : 400, "keep unpriced tokens")
+                XCTAssertEqual(mixed.barFraction, 1)
+                let charged = try XCTUnwrap(table.rows.first { $0.key == keys[1] })
+                XCTAssertEqual(charged.apiPrice, .init(recordedMicroUSD: 72_000, reportedMicroUSD: 3_000))
+                XCTAssertEqual(charged.totals.amount(.estimatedAPI).value, 530_000, "keep the source amounts separate")
+                XCTAssertEqual(charged.barFraction, 75_000 / Double(recorded + 25_000), accuracy: 0.000001)
+                let missing = try XCTUnwrap(table.rows.first { $0.key == keys[2] })
+                XCTAssertEqual(missing.totals.totalTokens, 100)
+                XCTAssertFalse(missing.apiPrice.isPresent)
+            }
+        }
+    }
+
     /// The same model, profile and session cross providers and classes.
     /// The final read deliberately caps the provider rows.
     func testMixedReportPriceSourcesBeforeAndAfterRollup() throws {
@@ -329,10 +406,10 @@ final class UsageRollupOracleTests: XCTestCase {
         try Self.within(fixture) {
             let store = try fixture.writableStore()
             defer { store.close() }
-            XCTAssertGreaterThan(UsageLedgerRollups.liftVersion, 6)
+            XCTAssertGreaterThan(UsageLedgerRollups.liftVersion, 7)
             XCTAssertGreaterThan(try Self.count(store, "SELECT count(*) FROM c2.usage_day_cell WHERE visualizer_estimate > 0"), 0)
-            try store.execute("UPDATE c2.usage_day_cell SET visualizer_estimate = 0")
-            try store.execute("UPDATE c2.rollup_state SET value = 'schema7|lift6|' || '\(AccountingCalendar.identifier)' WHERE key = 'format'")
+            try store.execute("UPDATE c2.usage_day_cell SET visualizer_estimate = 0, rpe = 0")
+            try store.execute("UPDATE c2.rollup_state SET value = 'schema\(UsageLedgerSchema.version)|lift7|' || '\(AccountingCalendar.identifier)' WHERE key = 'format'")
         }
         XCTAssertEqual(try Self.within(fixture, read), built, "old cache must be ignored before a writable open")
         try Self.buildAll(fixture)

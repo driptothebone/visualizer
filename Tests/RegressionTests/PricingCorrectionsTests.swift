@@ -9,7 +9,7 @@ private func pricingCheck(_ ok: @autoclosure () -> Bool, _ message: String) {
 }
 
 func runPricingCorrectionsTests() {
-    testNovemberPricingEntries()
+    testFableAndGPT6PricingEntries()
     runTerraPricingTests()
     runDaybreakPricingRegistryTests()
     runDaybreakPricingStoreTests()
@@ -76,7 +76,7 @@ func runPricingCorrectionsTests() {
     print("Pricing corrections regression checks passed")
 }
 
-private func testNovemberPricingEntries() {
+private func testFableAndGPT6PricingEntries() {
     let snapshot = PricingProvenance.current
     let fable = "claude-fable-5-2"
     let fablePrice = ModelPricing.forModel(fable)
@@ -108,15 +108,20 @@ private func testNovemberPricingEntries() {
 
     let gptRates: [(String, Int64, Int64, Int64, Int64)] = [
         ("gpt-6.2-sol", 2_000_000, 100_000, 2_500_000, 10_000_000),
-        ("gpt-6.2-astra", 8_000_000, 400_000, 10_000_000, 40_000_000)
+        ("gpt-6.2-astra", 8_000_000, 400_000, 10_000_000, 40_000_000),
+        ("gpt-6.3-astra", 8_000_000, 400_000, 10_000_000, 40_000_000)
     ]
     let codex = UsageBillingRouteRules.route(provider: "openai-codex", baseURL: nil)
     for (model, input, read, write, output) in gptRates {
-        guard let price = ModelPricingRegistry.knownCodexPricing(forModel: "openai/" + model.uppercased()) else {
+        let namespaced = "openai/" + model.uppercased()
+        guard let price = ModelPricingRegistry.knownCodexPricing(forModel: namespaced) else {
             pricingCheck(false, "\(model) is a verified model in live Codex pricing")
             return
         }
-        let row = snapshot.entry(provider: "openAI", model: model)
+        pricingCheck(ModelPricingRegistry.codexEntry(forModel: namespaced).modelMatchers == [model]
+                     && PricingHealthRules.exactEntry(lane: .openai, slug: model)?.modelMatchers == [model],
+                     "\(model) has its own exact entry even when another model has the same rates")
+        let row = snapshot.entry(provider: "openAI", model: namespaced)
         pricingCheck(row?.entryID == "openAI." + model && row?.inputRate.microUSDPerMillionTokens == input
                      && row?.cacheReadRate?.microUSDPerMillionTokens == read
                      && row?.cacheWriteRate?.microUSDPerMillionTokens == write
@@ -138,13 +143,16 @@ private func testNovemberPricingEntries() {
         pricingCheck(UsageRouteMoney.estimate(route: codex, model: model, counts: counts)?.kind == .subscriptionAPIEquivalent,
                      "\(model) Codex usage is not API spend")
         pricingCheck(PricingHealthRules.registryPrice(lane: .openai, model: model) != nil, "\(model) no longer flags unpriced")
-        for lookalike in [model + "-unknown", "x" + model, "codex-auto-review"] {
+        for lookalike in [model + "-unknown", model + "-healthcare", "x" + model, "codex-auto-review"] {
             pricingCheck(ModelPricingRegistry.knownCodexPricing(forModel: lookalike) == nil
                          && ModelPricingRegistry.codexEntry(forModel: lookalike).modelMatchers != [model]
                          && UsageRouteMoney.estimate(route: codex, model: lookalike, counts: counts) == nil,
                          "\(lookalike) does not borrow \(model)'s pricing")
         }
     }
+    pricingCheck(ModelDisplayName.shortName(for: "openai/GPT-6.3-ASTRA") == "GPT-6.3-astra"
+                 && ModelDisplayName.shortName(for: "gpt-6.3-astra-unknown") == "gpt-6.3-astra-unknown",
+                 "Astra 6.3 display keeps unknown suffixes distinct")
 }
 
 private func testPricingCorrectionsLedgerTiers() {
@@ -153,7 +161,8 @@ private func testPricingCorrectionsLedgerTiers() {
         ("openai", "gpt-daybreak-blue-latest", 272_000),
         ("openai", "gpt-6-astra", 272_000), ("openai", "gpt-6-sol", 272_000), ("openai", "gpt-6-luna", 272_000),
         ("openai", "gpt-5.6-terra", 272_000), ("openai", "gpt-5.6-luna", 272_000), ("openai", "gpt-6.1-sol", 272_000),
-        ("openai", "gpt-6.2-sol", 272_000), ("openai", "gpt-6.2-astra", 272_000), ("xai", "grok-4.3", 199_999)]
+        ("openai", "gpt-6.2-sol", 272_000), ("openai", "gpt-6.2-astra", 272_000), ("openai", "gpt-6.3-astra", 272_000),
+        ("xai", "grok-4.3", 199_999)]
     for (provider, model, threshold) in cases {
         let route = UsageBillingRouteRules.route(provider: provider, baseURL: nil)
         let lane = UsageRouteMoney.pricingLane(route: route, model: model)!
@@ -227,7 +236,8 @@ private func testPricingCorrectionsRecordedMoney() {
         try store.recordPricingSnapshot(PricingProvenance.current)
         for model in ["gpt-5.6-sol", "openai/gpt-5.6-sol", "gpt-5.6-sol-unknown", "gpt-5.6-codex",
                       "gpt-5.4", "gpt-5.4-unknown", "gpt-5.5", "gpt-5.5-mini", "gpt-6.2-sol",
-                      "openai/GPT-6.2-ASTRA", "gpt-6.2-astra-unknown", "codex-auto-review"] {
+                      "openai/GPT-6.2-ASTRA", "gpt-6.2-astra-unknown", "openai/GPT-6.3-ASTRA",
+                      "gpt-6.3-astra-unknown", "codex-auto-review"] {
             let persisted = try store.pricingEntry(provider: "openAI", model: model)
             let expected = PricingProvenance.current.entry(provider: "openAI", model: model)
             pricingCheck(persisted == expected, "persisted pricing obeys exact matcher isolation for \(model)")

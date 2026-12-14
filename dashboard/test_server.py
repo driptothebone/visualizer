@@ -1115,13 +1115,14 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
     time, at most 64 tasks per row, regardless of the session-name opt-in.
     """
 
-    RAW_TASK_IDS = ("synthetic-child-task-42", "synthetic-root-task-7")
+    RAW_TASK_IDS = ("synthetic-child-job-42", "synthetic-root-job-7")
 
     def fixture_state(self):
-        child_task = dict(id="synthetic-child-task-42", kind="shell", label="npm run build --prefix /opt/acme",
+        child_id, root_id = self.RAW_TASK_IDS
+        child_task = dict(id=child_id, kind="shell", label="npm run build --prefix /opt/acme",
                           startedAt="2026-12-11T10:00:00Z", process="running", pid=4242,
                           cpuPercent=37.5, memoryBytes=1_048_576)
-        root_task = dict(id="synthetic-root-task-7", kind="monitor", label="tail -f /opt/acme/log",
+        root_task = dict(id=root_id, kind="monitor", label="tail -f /opt/acme/log",
                          startedAt="2026-12-11T10:00:01Z", process="unobserved", pid=4243)
         junk = [dict(id="odd-kind", kind="daemon", process="running", pid=1),
                 dict(id="odd-process", kind="shell", process="zombie", pid=2),
@@ -1182,15 +1183,16 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
 
     def test_served_tasks_are_capped_at_the_peer_bound(self):
         state = self.fixture_state()
+        prefix = "synthetic-job-"
         state["sessions"][0]["backgroundTasks"] = [
-            dict(id=f"synthetic-task-{i}", kind="shell", process="running", pid=7000 + i) for i in range(100)]
+            dict(id=f"{prefix}{i}", kind="shell", process="running", pid=7000 + i) for i in range(100)]
         self.write_state(state)
         for path in ("/api/state", "/api/dashboard-state", "/state"):
             with self.subTest(path=path):
                 body, roots = self.served_roots(path)
                 # NetworkStateProjection's prefix(64).
                 self.assertEqual(len(roots[0]["backgroundTasks"]), 64)
-                self.assertNotIn(b"synthetic-task-", body)
+                self.assertNotIn(prefix.encode(), body)
                 self.assertNotIn(b'"pid"', body)
 
     def test_peer_document_is_projected_before_it_is_served(self):
