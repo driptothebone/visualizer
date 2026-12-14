@@ -78,6 +78,7 @@ scripts/tests/test_hermes_sqlite_reader.py
 scripts/tests/test_hermes_conversation_sql.py
 scripts/tests/test_peer_name_sharing.py
 scripts/tests/test_peer_auth_recovery.py
+scripts/tests/test_quota_history.py
 scripts/tests/test_isolated_defaults.py
 scripts/tests/test_verify_release_parsing.py
 scripts/tests/test_apple_distribution.py

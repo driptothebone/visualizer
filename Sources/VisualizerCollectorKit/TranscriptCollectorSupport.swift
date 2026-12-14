@@ -167,6 +167,18 @@ final class IncrementalStateCache<State: AnyObject> {
 /// (`ExternalStateExporter`) except where the Mac fills a value it did not
 /// read; there the collector leaves the field absent.
 enum TranscriptRowRules {
+    /// Apply the same live budget as the Mac and keep completed history in place.
+    static func boundedChildren(_ rows: [CollectorSession]) -> [CollectorSession] {
+        let selection = BlobWorldLiveBudget.selection(
+            childLive: rows.map { $0.status != "dead" }, taskLive: [],
+            childIsWorking: { rows[$0].status == "working" }
+        )
+        let kept = Set(selection.children)
+        return rows.enumerated().compactMap { index, row in
+            row.status == "dead" || kept.contains(index) ? row : nil
+        }
+    }
+
     /// A model name as read, or nil. The Mac's own placeholders (`unknown`,
     /// empty) are not a model.
     static func readModel(_ model: String?) -> String? {

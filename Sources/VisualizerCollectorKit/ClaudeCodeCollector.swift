@@ -828,10 +828,6 @@ struct ClaudeRow {
                                         costIsCovered: $0.costIsCovered,
                                         modelIsPriced: TranscriptRowRules.claudeModelIsPriced)
         }
-        let live = rows.map { $0.status != "dead" }
-        let kept = Set(BlobWorldLiveBudget.selection(childLive: live, taskLive: []).children)
-        return rows.enumerated().compactMap { index, row in
-            row.status == "dead" || kept.contains(index) ? row : nil
-        }
+        return TranscriptRowRules.boundedChildren(rows)
     }
 }

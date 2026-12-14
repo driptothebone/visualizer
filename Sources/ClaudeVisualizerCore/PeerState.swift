@@ -630,7 +630,8 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         }
         let selection = BlobWorldLiveBudget.selection(
             childLive: validKids.map { $0.status != "dead" },
-            taskLive: validTasks.map { $0.process != "exited" }
+            taskLive: validTasks.map { $0.process != "exited" },
+            childIsWorking: { validKids[$0].isWorking }
         )
         let liveIndices = Set(selection.children)
         if children != nil {
