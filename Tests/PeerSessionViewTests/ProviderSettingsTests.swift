@@ -114,19 +114,26 @@ final class ProviderSettingsTests: XCTestCase {
              .init(tool: .opencode, recordedBackend: id),
              .init(tool: .codex, recordedBackend: nil)]
         }
-        for theme in VisualTheme.allCases {
+        // Match AppKit and SwiftUI so a dark host cannot draw white text on a white fixture.
+        let appearances: [(VisualTheme, ColorScheme)] = [
+            (.standard, .light), (.standard, .dark), (.retro, .dark)
+        ]
+        for (theme, scheme) in appearances {
+            let context = "\(theme.rawValue) \(scheme)"
             func render(_ directory: ProviderDirectoryView) throws -> Data {
                 let view = directory
                     .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                    .environment(\.colorScheme, scheme)
                     .defaultAppStorage(defaults)
                     .frame(width: 420)
                     .fixedSize(horizontal: false, vertical: true)
-                    .background(theme == .standard ? Color.white : Color.black)
+                    .background(scheme == .light ? Color.white : Color.black)
                 let host = NSHostingView(rootView: view)
                 let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 800),
                                       styleMask: [.borderless], backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
                 defer { window.contentView = nil; window.close() }
+                window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
                 window.contentView = host
                 host.layoutSubtreeIfNeeded()
                 let size = host.fittingSize
@@ -145,10 +152,10 @@ final class ProviderSettingsTests: XCTestCase {
                 return pixels
             }
             let baseline = try render(overview(observations(nil)))
-            XCTAssertEqual(try render(overview(observations("unrecognized-route"))), baseline)
-            XCTAssertNotEqual(try render(overview(observations("openai"))), baseline)
-            XCTAssertNotEqual(try render(overview(observations(nil), nous: .expired)), baseline)
-            XCTAssertNotEqual(try render(overview([])), try render(overview([], coverage: .unavailable)))
+            XCTAssertEqual(try render(overview(observations("unrecognized-route"))), baseline, context)
+            XCTAssertNotEqual(try render(overview(observations("openai"))), baseline, context)
+            XCTAssertNotEqual(try render(overview(observations(nil), nous: .expired)), baseline, context)
+            XCTAssertNotEqual(try render(overview([])), try render(overview([], coverage: .unavailable)), context)
         }
     }
 }
