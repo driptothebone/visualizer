@@ -611,6 +611,8 @@ struct CodexRow {
             role: "session",
             status: snapshot.status,
             operationalState: snapshot.operationalState,
+            shellCount: backgroundTaskCount,
+            monitorCount: 0,
             model: model,
             contextUsed: usage?.contextWindowUsed,
             contextLimit: contextLimit,
@@ -625,7 +627,5 @@ struct CodexRow {
             children: rows.enumerated().compactMap { index, row in
                 row.status == "dead" || kept.contains(index) ? row : nil
             })
-            // As on the Mac, every open background command is a shell (#42).
-            .withBackgroundCounts(shells: backgroundTaskCount, monitors: 0)
     }
 }

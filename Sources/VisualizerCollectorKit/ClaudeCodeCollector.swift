@@ -801,8 +801,6 @@ struct ClaudeRow {
                 lastActiveAt: snapshot.lastActivityAt,
                 currentTaskStartedAt: snapshot.runTimerStart),
             children: children)
-            .withBackgroundCounts(shells: backgroundTasks.filter { $0.kind != "monitor" }.count,
-                                  monitors: backgroundTasks.filter { $0.kind == "monitor" }.count)
     }
 
     /// A sum is a price only while the latest model is priced and no usage in
