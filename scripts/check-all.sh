@@ -30,6 +30,9 @@ for f in scripts/tests/test_*.py; do
   step "scripts.$m" python3 -B -m unittest "scripts.tests.$m"
 done
 step dashboard-server python3 -B -m unittest dashboard.test_server
+# Compile the standalone source list and stubs, then render this run's Swift projection in the dashboard tests.
+export QUOTA_TEST_SCRATCH="$LOG/quota-history"
+step quota-history bash Tests/QuotaHistoryTests/run.sh
 node_tests=()
 for f in dashboard/test_*.mjs; do grep -q playwright "$f" || node_tests+=("$f"); done
 step dashboard-node node --test "${node_tests[@]}"
