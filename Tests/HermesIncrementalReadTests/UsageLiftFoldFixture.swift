@@ -259,9 +259,9 @@ struct UsageLiftFoldFixture {
         try UsageLedgerStore(path: path, selfHostedDefaults: defaults.defaults)
     }
 
-    func reportSource(maximumRows: Int) -> UsageReportLedgerSource {
+    func reportSource(maximumRows: Int, scope: UsageBillingScope = .both) -> UsageReportLedgerSource {
         var source = UsageReportLedgerSource(ledgerPath: path, measurementSources: Self.sources,
-                                             billing: .init(scope: .both, includesUnknownBucket: true), maximumRows: maximumRows)
+                                             billing: .init(scope: scope, includesUnknownBucket: true), maximumRows: maximumRows)
         source.sessionMetadata = UsageSessionMetadata(home: metadataHome, minimumInterval: 0)
         source.selfHostedDefaults = defaults.defaults
         return source
