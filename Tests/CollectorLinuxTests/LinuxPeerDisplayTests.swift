@@ -32,6 +32,48 @@ final class LinuxPeerDisplayTests: XCTestCase {
 
     // MARK: - Collector → projection → PeerState
 
+    func testUnreadProvidersAreValidatedIndependentlyOnSendAndReceive() throws {
+        var document = try object(try golden())
+        document["platform"] = "linux"
+        let mixed: [Any] = ["opencode", "codex", "codex", "future-tool", "Claude", " codex",
+                            "/fixture/private", "read denied", ["provider": "hermes"], NSNull(), 1, true]
+        let oversized = Array(repeating: "codex", count: DomainTiming.Peer.maxDecodedProviderEntries + 1)
+        let cases: [(Any, [String])] = [
+            (mixed, ["codex", "opencode"]), (oversized, []), ("codex", []), (["id": "codex"], []),
+            (["unknown", "otherPlans", "glm", "codex\n"], []), (NSNull(), []), ([], [])
+        ]
+        for (value, expected) in cases {
+            document["unreadProviders"] = value
+            let raw = try JSONSerialization.data(withJSONObject: document)
+            let wire = try NetworkStateProjection.encode(raw)
+            let projected = try object(wire)
+            if expected.isEmpty {
+                XCTAssertNil(projected["unreadProviders"])
+            } else {
+                XCTAssertEqual(projected["unreadProviders"] as? [String], expected)
+            }
+            for payload in [raw, wire] {
+                let peer = try PeerState.decode(payload)
+                XCTAssertEqual(peer.unreadProviders, expected)
+                XCTAssertEqual(peer.sessions.count, 2)
+            }
+        }
+    }
+
+    func testUnreadProvidersRequireLinuxOnBothSides() throws {
+        var document = try object(try golden())
+        document["unreadProviders"] = ["codex"]
+        document["platform"] = "linux"
+        let linux = try JSONSerialization.data(withJSONObject: document)
+        for platform: String? in [nil, "macos", "unknown"] {
+            let projected = try NetworkStateProjection.encode(linux, platform: platform)
+            XCTAssertNil(try object(projected)["unreadProviders"], "a document cannot override its serving platform")
+            document["platform"] = platform
+            let raw = try JSONSerialization.data(withJSONObject: document)
+            XCTAssertTrue(try PeerState.decode(raw).unreadProviders.isEmpty)
+        }
+    }
+
     func testGoldenSessionArrivesAsFourDistinctValues() throws {
         XCTAssertEqual(NetworkStateProjection.servingPlatform, "linux")
         let state = try PeerState.decode(try projected())
@@ -462,5 +504,50 @@ final class LinuxPeerDisplayTests: XCTestCase {
         let committed = try LinuxFixtures.jsonObject(try Data(contentsOf: url))
         XCTAssertEqual(NSDictionary(dictionary: current), committed,
                        "dashboard-peer-machine.json is stale: rerun with UPDATE_LINUX_COLLECTOR_FIXTURES=1")
+    }
+
+    /// #65: reader status is for the native Other machines row only, after
+    /// `PeerState` validates it. The dashboard re-exports the bytes a peer
+    /// answered with, so neither a valid nor a forged value reaches it, for
+    /// the first machine, an added one, or a document served as this Mac's.
+    func testDashboardNeverPassesOnReaderStatus() throws {
+        var document = try object(try golden())
+        document["platform"] = "linux"
+        let forged: [Any] = ["codex", "read denied", "/fixture/private", "future-tool", ["provider": "hermes"]]
+        for value in [forged, ["codex"], "read denied"] as [Any] {
+            document["unreadProviders"] = value
+            let raw = try JSONSerialization.data(withJSONObject: document)
+            for peer in [raw, try NetworkStateProjection.encode(raw)] {
+                let first = try dashboardPeerMachine(peer: peer, viewerLabel: nil)
+                let state = try XCTUnwrap(first["state"] as? [String: Any])
+                XCTAssertNil(state["unreadProviders"])
+                XCTAssertEqual(try rows(state).count, 2, "the machine itself is still shown")
+                let added = try dashboardAddedPeerState(peer)
+                XCTAssertNil(added["unreadProviders"])
+                let dto = try object(try JSONEncoder().encode(try DashboardStateDTO(legacyExport: peer)))
+                XCTAssertNil(dto["unreadProviders"])
+                for body in [try JSONSerialization.data(withJSONObject: first), try JSONSerialization.data(withJSONObject: added)] {
+                    let text = String(decoding: body, as: UTF8.self)
+                    XCTAssertFalse(text.contains("read denied") || text.contains("/fixture/private") || text.contains("future-tool"))
+                }
+            }
+        }
+    }
+
+    /// An added machine's state in `/api/dashboard-state` (#94 list).
+    private func dashboardAddedPeerState(_ peer: Data) throws -> [String: Any] {
+        let local: [String: Any] = ["schemaVersion": 1, "machineName": "This Mac",
+                                    "generatedAt": ISO8601DateFormatter().string(from: Date()), "sessions": []]
+        let localData = try JSONSerialization.data(withJSONObject: local)
+        let head = "GET /api/dashboard-state HTTP/1.1\r\nHost: 127.0.0.1:18077"
+        let response = DashboardLocalHTTP.respond(
+            to: Data(head.utf8), peerIsLoopback: true, listenerAddress: "127.0.0.1", peerAddress: "127.0.0.1",
+            port: 18077, page: { _ in nil }, blobAsset: { _ in nil }, legacyState: { nil },
+            stateSnapshot: { .data(localData) }, peerSnapshot: { (false, "off", nil) },
+            additionalPeers: { [.init(id: "fixture-added", enabled: true, status: "live", state: peer, viewerLabel: nil)] })
+        XCTAssertEqual(response.status, 200)
+        let machines = try XCTUnwrap(try object(response.body)["machines"] as? [[String: Any]])
+        let machine = try XCTUnwrap(machines.first { $0["origin"] as? String == "peer" })
+        return try XCTUnwrap(machine["state"] as? [String: Any])
     }
 }

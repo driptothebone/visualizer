@@ -1211,6 +1211,38 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
         peer = next(machine["state"] for machine in combined["machines"] if machine["origin"] == "peer")
         self.assert_projected(json.dumps(peer).encode(), peer["sessions"])
 
+    def test_reader_status_is_never_passed_on(self):
+        # #65: only the native app reads a peer's reader status, after
+        # validating it. Neither a valid nor a forged value leaves here.
+        forged = ["codex", "read denied", "/fixture/private", {"provider": "hermes"}]
+        for value in (forged, ["codex"], "read denied"):
+            with self.subTest(value=value):
+                remote = self.fixture_state()
+                remote.update(platform="linux", unreadProviders=value)
+                local = {"schemaVersion": 1, "generatedAt": "2999-01-01T00:00:00Z", "sessions": []}
+                combined = server.build_dashboard_payload(
+                    local,
+                    {"enabled": True, "address": "100.64.0.42"},
+                    fetcher=lambda _url: remote,
+                    freshness_tracker=server.SnapshotFreshness(),
+                    local_freshness_tracker=server.SnapshotFreshness(),
+                    fetch_memo=server.PeerFetchMemo(),
+                )
+                peer = next(machine["state"] for machine in combined["machines"] if machine["origin"] == "peer")
+                self.assertNotIn("unreadProviders", peer)
+                self.assertEqual(len(peer["sessions"]), 1, "the machine itself is still shown")
+                body = json.dumps(combined)
+                self.assertNotIn("read denied", body)
+                self.assertNotIn("/fixture/private", body)
+                local_state = self.fixture_state()
+                local_state["unreadProviders"] = value
+                self.write_state(local_state)
+                for path in ("/api/state", "/api/dashboard-state", "/state"):
+                    status, _headers, served = self.get(path)
+                    self.assertEqual(status, 200, path)
+                    self.assertNotIn(b"unreadProviders", served, path)
+                    self.assertNotIn(b"read denied", served, path)
+
 
 class PwaInstallFileTests(_LoopbackHandlerTestCase):
     """Home-screen install files: only the fixed manifest and icons."""

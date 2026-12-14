@@ -12,6 +12,12 @@ public final class SecureDirectory {
     public let descriptor: Int32
     public var url: URL { URL(fileURLWithPath: "/dev/fd/\(descriptor)", isDirectory: true) }
     public static func sqlitePath(_ url: URL) -> String {
+        expandingSystemAliases(url)
+    }
+
+    /// Expand only the two macOS system aliases, leaving any other link
+    /// visible to callers that refuse symbolic links.
+    static func expandingSystemAliases(_ url: URL) -> String {
         let path = url.path
         #if canImport(Darwin)
         if path.hasPrefix("/var/") || path.hasPrefix("/tmp/") { return "/private" + path }
@@ -40,12 +46,7 @@ public final class SecureDirectory {
         return anchor + "/" + name
     }
     public init(_ url: URL, create: Bool = false) throws {
-        var path = url.path
-        // macOS's /tmp and /var are links into /private; Linux has no /private.
-        #if canImport(Darwin)
-        if path.hasPrefix("/tmp/") { path = "/private" + path }
-        if path.hasPrefix("/var/") { path = "/private" + path }
-        #endif
+        let path = Self.expandingSystemAliases(url)
         var current = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard current >= 0 else { throw POSIXError(.EIO) }
         do {
