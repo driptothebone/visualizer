@@ -428,9 +428,14 @@ def _project_served_telemetry(state):
     Applies to the local export and to a fetched peer document alike: session
     and child PIDs are dropped, and background tasks are reduced to the Swift
     peer projection's shape (salted id, fixed label, no PID, no start time,
-    at most 64). Returns True when anything changed.
+    at most 64). Other machines' reader status (`unreadProviders`) is only
+    read by the native app, which validates it; no route here passes it on.
+    Returns True when anything changed.
     """
     changed = False
+    if isinstance(state, dict) and "unreadProviders" in state:
+        del state["unreadProviders"]
+        changed = True
 
     def project(row, depth=0):
         nonlocal changed
