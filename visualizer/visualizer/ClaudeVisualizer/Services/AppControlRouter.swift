@@ -98,16 +98,14 @@ final class AppControlHost {
     private var exportGeneration = 0
     private var exportObserver: NSObjectProtocol?
 
-    /// The router's own read-only query service and ledger handle, opened
-    /// read-only on first use.
+    /// Keep cursors and request limits across calls. Each usage query opens
+    /// its own read-only ledger on the detached job.
     private var queryService: ReadOnlyQueryService?
-    private var queryLedger: UsageLedgerStore?
     private var querySourcesStamp: QuerySourcesStamp?
 
     private struct QuerySourcesStamp: Equatable {
         let exportGeneration: Int
         let pricing: ReadOnlyPricingHealth?
-        let ledgerOpen: Bool
     }
 
     static let notReadyMessage = "visualizer has not finished its first scan yet; try again in a few seconds."
@@ -414,13 +412,7 @@ final class AppControlHost {
         return AppControlQuery.reply(response)
     }
 
-    /// The service with current sources: the ledger (opened read-only, and
-    /// retried until it exists), the saved reports, the live export and the
-    /// price-list checks.
     private func preparedQueryService() -> ReadOnlyQueryService {
-        if queryLedger == nil {
-            queryLedger = try? UsageLedgerStore.openReadOnly(path: UsageReportCoordinator.liveLedgerPath)
-        }
         let pricing = scanner.pricingHealth.snapshot.map { snapshot in
             ReadOnlyPricingHealth(
                 checkedAtMs: Int64(snapshot.checkedAt.timeIntervalSince1970 * 1000),
@@ -428,9 +420,8 @@ final class AppControlHost {
                 catalogObservedAtMs: snapshot.catalogObservedAt.map { Int64($0.timeIntervalSince1970 * 1000) },
                 flags: snapshot.flags)
         }
-        let stamp = QuerySourcesStamp(exportGeneration: exportGeneration, pricing: pricing, ledgerOpen: queryLedger != nil)
+        let stamp = QuerySourcesStamp(exportGeneration: exportGeneration, pricing: pricing)
         let sources = ReadOnlyQueryService.Sources(
-            ledger: queryLedger,
             reports: UsageReportArchive(root: UsageReportExportService.liveArchiveRoot),
             localCapacity: [], liveSnapshot: liveSnapshot(), localLedgerRevision: 0,
             pricingHealth: pricing, seriesMeasurementSources: UsageReportCoordinator.measurementSources)
@@ -441,7 +432,7 @@ final class AppControlHost {
             }
             return queryService
         }
-        let service = ReadOnlyQueryService(sources: sources)
+        let service = ReadOnlyQueryService(sources: sources, liveLedgerPath: UsageReportCoordinator.liveLedgerPath)
         queryService = service
         querySourcesStamp = stamp
         return service

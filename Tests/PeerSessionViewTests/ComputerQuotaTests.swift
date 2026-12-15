@@ -147,7 +147,7 @@ final class ComputerQuotaTests: XCTestCase {
         let sources = SourceRegistry(environment: ["HOME": "/wrong", "CLAUDE_CONFIG_DIR": claude.path, "CODEX_HOME": codex.path, "HERMES_HOME": hermesRoot.path, "XDG_DATA_HOME": xdg.path], homeURL: home)
         let transport = Transport()
         let coordinator = await QuotaCoordinator(registry: { sources }, transport: transport, claudeProbe: { root in
-            XCTAssertEqual(root.path, claude.path)
+            XCTAssertEqual(root.standardizedFileURL.path, claude.standardizedFileURL.path)
             return Data(#"{"ok":true,"seven_day":{"utilization":10,"resets_at":"2099-01-05T00:00:00Z"}}"#.utf8)
         })
         let before = try Data(contentsOf: codex.appendingPathComponent("auth.json"))

@@ -1023,9 +1023,17 @@ public enum AppControlStaging {
 
     public enum StagingError: Error, Equatable { case unavailable }
 
+    /// Download checks every ancestor with lstat. Keep the physical spelling
+    /// of the system temp root for both export and later cleanup.
+    private static func exportFolder(in root: URL, named name: String) -> URL {
+        let folder = root.appendingPathComponent(name, isDirectory: true)
+        return URL(fileURLWithPath: SecureDirectory.expandingSystemAliases(folder), isDirectory: true)
+    }
+
     /// A fresh private export folder.
     public static func makeExportFolder(in root: URL) throws -> URL {
-        let folder = root.appendingPathComponent(BackupStagedResult.stagingPrefix + UUID().uuidString, isDirectory: true)
+        let folder = exportFolder(in: root, named: BackupStagedResult.stagingPrefix + UUID().uuidString)
+        guard realPath(root) == folder.deletingLastPathComponent().path else { throw StagingError.unavailable }
         guard mkdir(folder.path, 0o700) == 0 else { throw StagingError.unavailable }
         guard chmod(folder.path, 0o700) == 0,
               isStagingFolder(folder, prefix: BackupStagedResult.stagingPrefix, stagingRoot: root) else {
@@ -1039,7 +1047,7 @@ public enum AppControlStaging {
     public static func staleExportFolders(in root: URL, now: Date = Date()) -> [URL] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root.path) else { return [] }
         return names.filter { $0.hasPrefix(BackupStagedResult.stagingPrefix) }.compactMap { name in
-            let folder = root.appendingPathComponent(name, isDirectory: true)
+            let folder = exportFolder(in: root, named: name)
             guard isStagingFolder(folder, prefix: BackupStagedResult.stagingPrefix, stagingRoot: root) else { return nil }
             var info = stat()
             guard lstat(folder.path, &info) == 0 else { return nil }

@@ -452,15 +452,18 @@ final class HermesCollectorTests: XCTestCase {
         XCTAssertEqual(busy.row.monitorCount, 0)
         XCTAssertEqual(busy.peer.operationalState, "agentsWorking")
         XCTAssertEqual(busy.peer.shellCount, 1)
+        XCTAssertEqual(busy.peer.monitorCount, 0)
         XCTAssertFalse(PeerRules.hasActiveWork(busy.peer), "background work alone is no Active Tasks entry")
         XCTAssertNil(busy.peer.runTimerStart)
 
-        // The command ends: no count is sent and the row is free.
+        // The process table confirms that the command ended.
         let done = try read(processes([gateway]))
         XCTAssertEqual(done.row.operationalState, "free")
-        XCTAssertNil(done.row.shellCount)
-        XCTAssertNil(try json(done.row)["shellCount"])
-        XCTAssertNil(done.peer.shellCount)
+        XCTAssertEqual(done.row.shellCount, 0)
+        XCTAssertEqual(done.row.monitorCount, 0)
+        XCTAssertEqual(try json(done.row)["shellCount"] as? Int, 0)
+        XCTAssertEqual(done.peer.shellCount, 0)
+        XCTAssertEqual(done.peer.monitorCount, 0)
         XCTAssertFalse(PeerRules.hasActiveWork(done.peer))
     }
 
@@ -476,6 +479,7 @@ final class HermesCollectorTests: XCTestCase {
         XCTAssertEqual(rows.count, 2)
         XCTAssertEqual(Set(rows.compactMap(\.status)), ["unknown"])
         XCTAssertEqual(Set(rows.compactMap(\.operationalState)), ["unknown"])
+        XCTAssertTrue(rows.allSatisfy { $0.shellCount == nil && $0.monitorCount == nil })
         XCTAssertTrue(rows.allSatisfy { $0.timestamps?.currentTaskStartedAt == nil })
     }
 

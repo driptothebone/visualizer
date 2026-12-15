@@ -1520,10 +1520,42 @@ public struct KeyChangeResult: VisualizerCLIResult, Equatable {
 
 // MARK: - providers, budgets, names
 
+/// #113: where a provider's browser sign-in stands, as Settings shows it.
+/// Only Nous Portal has one; key-based rows carry no sign-in status.
+public enum ProviderSignInStatus: String, Sendable, CaseIterable {
+    /// A reading with the saved sign-in succeeded (Settings: Connected).
+    case signedIn = "signed_in"
+    /// A sign-in is saved and its first reading is running (Checking…).
+    case checking
+    /// A sign-in is saved but no reading has confirmed it yet: none ran, or
+    /// the provider could not be reached (Not checked yet). Not a reason to
+    /// sign in again.
+    case notChecked = "not_checked"
+    /// No sign-in is saved, or the provider said it is gone (Not connected).
+    case signedOut = "signed_out"
+    /// The sign-in could not be renewed (Sign-in expired).
+    case expired
+
+    /// The STATUS word `providers list` and `providers refresh` print.
+    public var humanText: String {
+        switch self {
+        case .signedIn: return "connected"
+        case .checking: return "checking"
+        case .notChecked: return "signed in, not checked yet"
+        case .signedOut: return "not connected"
+        case .expired: return "sign-in expired"
+        }
+    }
+}
+
 public struct ProviderRow: Equatable, Sendable {
     /// `deepseek`, `openrouter`, `nous`, `glm` or `kimi`.
     public var id: String
     public var name: String
+    /// Legacy flag, kept as it was for callers: a key or sign-in is saved (for
+    /// GLM and Kimi, the limits connector is on) and is not known to be
+    /// expired or signed out. It does NOT mean a reading confirmed it; for
+    /// Nous Portal, `signIn` says whether one did (#113).
     public var connected: Bool
     /// `balance` or `limits`.
     public var kind: String
@@ -1534,9 +1566,13 @@ public struct ProviderRow: Equatable, Sendable {
     /// For a provider the CLI cannot connect (a browser sign-in), the step a
     /// person takes instead.
     public var signInCommand: String?
+    /// A `ProviderSignInStatus` raw value for a browser sign-in (Nous
+    /// Portal); nil for key-based rows. Kept as text so a newer value still
+    /// decodes.
+    public var signIn: String?
 
     public init(id: String, name: String, connected: Bool, kind: String, balance: [CLIAmount]?, limitsSummary: String?,
-                lastCheckedAt: Date?, error: String?, signInCommand: String?) {
+                lastCheckedAt: Date?, error: String?, signInCommand: String?, signIn: String? = nil) {
         self.id = id
         self.name = name
         self.connected = connected
@@ -1546,12 +1582,13 @@ public struct ProviderRow: Equatable, Sendable {
         self.lastCheckedAt = lastCheckedAt
         self.error = error
         self.signInCommand = signInCommand
+        self.signIn = signIn
     }
 
     public var json: [String: Any] {
         ["id": id, "name": name, "connected": connected, "kind": kind, "balance": orNull(balance?.map(\.json)),
          "limitsSummary": orNull(limitsSummary), "lastCheckedAt": dateOrNull(lastCheckedAt), "error": orNull(error),
-         "signInCommand": orNull(signInCommand)]
+         "signInCommand": orNull(signInCommand), "signIn": orNull(signIn)]
     }
 
     public init?(json: [String: Any]) {
@@ -1565,7 +1602,60 @@ public struct ProviderRow: Equatable, Sendable {
         lastCheckedAt = f.optionalDate("lastCheckedAt")
         error = f.optionalString("error")
         signInCommand = f.optionalString("signInCommand")
+        signIn = f.optionalString("signIn")
         if f.failed { return nil }
+    }
+
+    /// The STATUS word the human table prints: the sign-in status when the
+    /// row has one, otherwise the legacy flag.
+    public var statusText: String {
+        if let signIn {
+            return ProviderSignInStatus(rawValue: signIn)?.humanText ?? signIn.replacingOccurrences(of: "_", with: " ")
+        }
+        return connected ? "connected" : "not connected"
+    }
+}
+
+/// #113: the Nous Portal row of `providers list` / `providers refresh`, from
+/// the same sign-in state Settings › Providers shows. Pure, so both systems
+/// test it; the app maps its coordinator's state in.
+public enum NousPortalProviderRow {
+    /// The app's `NousPortalAccountCoordinator.SignInState`.
+    public enum SignInState: Sendable {
+        /// A sign-in file exists; no reading has confirmed it this launch.
+        case unknown
+        case signedOut
+        case signedIn
+        case expired
+    }
+
+    public static let expiredMessage = "The Nous sign-in has expired; sign in again."
+
+    public static func status(_ state: SignInState, isRefreshing: Bool) -> ProviderSignInStatus {
+        switch state {
+        case .unknown: return isRefreshing ? .checking : .notChecked
+        case .signedOut: return .signedOut
+        case .signedIn: return .signedIn
+        case .expired: return .expired
+        }
+    }
+
+    /// `connected` keeps its old meaning (a sign-in is saved and not known to
+    /// be gone), so an unconfirmed sign-in stays `true` there and is told
+    /// apart only by `signIn`. The sign-in command appears only when a person
+    /// must sign in: signed out or expired, never because a check has not
+    /// finished or could not reach the provider.
+    public static func row(state: SignInState, isRefreshing: Bool, balanceUSD: String?, lastCheckedAt: Date?,
+                           message: String?, signInCommand: String) -> ProviderRow {
+        let status = status(state, isRefreshing: isRefreshing)
+        let saved = state == .unknown || state == .signedIn
+        return ProviderRow(id: "nous", name: "Nous Portal", connected: saved, kind: "balance",
+                           balance: balanceUSD.map { [CLIAmount(currency: "USD", total: $0)] },
+                           limitsSummary: nil, lastCheckedAt: lastCheckedAt,
+                           error: state == .expired ? expiredMessage : message,
+                           // The sign-in is a browser device code: a person runs it.
+                           signInCommand: saved ? nil : signInCommand,
+                           signIn: status.rawValue)
     }
 }
 
