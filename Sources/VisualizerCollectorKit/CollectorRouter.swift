@@ -11,6 +11,8 @@ import Foundation
 /// (`CollectorSettings.ids`); every other command or setting answers
 /// `unavailable_on_linux_collector` (exit 3). No command reads or prints a
 /// secret except `keys create`, which shows the new key once, as on a Mac.
+/// `limits` and the limits in `status` are the last pass's Codex windows,
+/// judged when the command runs (`CollectorLimits`).
 final class CollectorRouter: ControlRouter, @unchecked Sendable {
     private weak var daemon: CollectorDaemon?
 
@@ -22,7 +24,7 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
 
     static func unavailable(_ what: String) -> ControlFailure {
         ControlFailure(code: unavailableCode,
-                       message: "The Linux collector answers keys, network, status, doctor, version and access-log only; \(what.prefix(80)) needs the Mac app.",
+                       message: "The Linux collector answers keys, network, status, limits, doctor, version and access-log only; \(what.prefix(80)) needs the Mac app.",
                        exit: .unavailable)
     }
 
@@ -59,6 +61,11 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
         case "app.version":
             return .ok(VersionResult(app: appInfo).json)
         case "app.doctor": return .ok(doctor(daemon).json)
+        case "limits":
+            guard let limits = CollectorLimits.answer(daemon, now: Date()) else {
+                return .failure(.unavailable("state_unavailable", "The collector has not finished its first pass yet; try again in a few seconds."))
+            }
+            return .ok(LimitsResult(limits: limits.rows).json, partial: limits.partial)
         default:
             return .failure(Self.unavailable(command))
         }
@@ -255,7 +262,8 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
     // MARK: - Status
 
     /// Sessions only when every reader read: a partial pass has no total.
-    /// Limits, balances and usage are not kept on the collector, so they are
+    /// Limits are the last pass's Codex windows (`CollectorLimits`).
+    /// Balances and usage are not kept on the collector, so they are
     /// reported unavailable (exit 5, partial), never as zero.
     private func status(_ daemon: CollectorDaemon) -> ControlReply {
         let written = daemon.writer.status
@@ -271,14 +279,15 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
         } else {
             reason = written.problem ?? "No pass has finished yet."
         }
+        let limits = CollectorLimits.answer(daemon, now: Date())
         let keys = KeyCounts(dashboard: daemon.keyStore.validKeyCount(for: .dashboard),
                              peer: daemon.keyStore.validKeyCount(for: .peer),
                              requireKeyOnThisMac: daemon.requireKeyOnThisMachine)
         let result = StatusResult(app: appInfo, sessions: counts, sessionsUnavailableReason: reason,
-                                  limits: [], balances: [], listeners: [daemon.listenerStatus()], keys: keys,
+                                  limits: limits?.rows ?? [], balances: [], listeners: [daemon.listenerStatus()], keys: keys,
                                   usage: StatusUsage(today: nil, last7Days: nil,
                                                      unavailableReason: "The Linux collector publishes its usage facts to the Mac, which shows the totals."))
-        return .ok(result.json, partial: result.isPartial)
+        return .ok(result.json, partial: result.isPartial || limits?.partial == true)
     }
 
     // MARK: - Access log
