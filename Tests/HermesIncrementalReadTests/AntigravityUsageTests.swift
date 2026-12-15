@@ -147,7 +147,9 @@ final class AntigravityUsageTests: XCTestCase {
         let cachedHour = "SELECT hour_key FROM c2.usage_day_hour WHERE harness='antigravity'"
         XCTAssertNil(try writer.queryText(cachedHour))
         try checkPublication(ledger)
-        _ = try writer.maintainRollups(now: now, forAtMost: 2)
+        _ = try UsageLiftFoldFixture.onStepClock {
+            try writer.maintainRollups(now: now)
+        }
         XCTAssertEqual(try writer.queryText(cachedHour), "2026-11-13T13")
         writer.close()
         try checkPublication(ledger)
