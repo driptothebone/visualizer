@@ -4402,6 +4402,78 @@
       "reason": "#12: the public Anthropic pricing-page host inside the pricing snapshot that the 1.5.38 release writes into every usage backup; the fixture is that release's untouched output from synthetic usage. Not a private profile path.",
       "reviewer": "builder",
       "reviewedAt": "2026-12-12"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/ProviderDirectory.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The claudeLimits enum case identifies the tool-managed Claude limits reader.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/VisualizerCLIRender.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The claudeLimits case selects the public feature label for CLI output.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Sources/VisualizerCollectorKit/CollectorRouter.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The hermesConversation property identifies placeholder rows to exclude.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/AgentCLICoreTests/ProviderDirectoryTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The Hermes tool enum case groups synthetic sessions in directory tests.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/AgentCLICoreTests/ProviderDirectoryTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The Claude reader function maps synthetic health verdicts to directory states.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorProviderDirectoryTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The Hermes tool enum case is an expected value in the synthetic collector result.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "Tests/RegressionTests/AgentCLICommandTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The Hermes tool enum case selects a synthetic session for the CLI fixture.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Services/AppControlAccounts.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member access selects the Claude reader and its published quota health.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Services/AppControlAccounts.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The hermesConversation property identifies placeholder rows to exclude.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
     }
   ]
 }

@@ -56,6 +56,7 @@ public enum VisualizerCLIRender {
             }
         case "keys.rename":
             return KeyChangeResult(json: result).map { "Renamed. The key is now \"\($0.key.name)\" (\($0.key.scopes.joined(separator: ", ")), \($0.key.state))." }
+        case "providers.directory": return ProviderDirectoryResult(json: result).map(providerDirectory)
         case "providers.list": return ProvidersResult(json: result).map { providers($0.providers, style) }
         case "providers.refresh":
             return ProvidersResult(json: result).map { providers($0.providers, style) + "\n" + providersRefreshNote }
@@ -876,6 +877,8 @@ public enum VisualizerCLIRender {
             notes.append("Works without the app running.")
         } else if spec.clientOnly {
             notes.append("Works without the app running, and asks the app for its part when it runs.")
+        } else if spec.id == "providers.directory" {
+            notes.append("Needs the local Mac app or Linux collector running (exit 3 otherwise).")
         } else {
             notes.append("Needs visualizer running (exit 3 otherwise: start it with `visualizer launch`).")
         }
@@ -972,6 +975,67 @@ public enum VisualizerCLIRender {
         case .command(let spec):
             return ["kind": "command", "topic": spec.displayName, "usage": commandHelp(spec),
                     "commands": [commandDescriptor(spec)], "exitCodes": exitCodeDocument]
+        }
+    }
+}
+
+extension VisualizerCLIRender {
+    static func providerDirectory(_ directory: ProviderDirectoryResult) -> String {
+        var lines = ["Local activity"]
+        switch directory.coverage {
+        case .unavailable: lines.append("No local snapshot available.")
+        case .partial: lines.append("Incomplete snapshot. Some activity may be missing or out of date.")
+        case .available:
+            if directory.activity.isEmpty { lines.append("No sessions observed.") }
+        }
+        if !directory.activity.isEmpty {
+            lines.append(table(["TOOL", "BACKEND", "SESSIONS"], directory.activity.map {
+                [$0.tool.rawValue, $0.backend.rawValue, String($0.sessions)]
+            }))
+        }
+        lines += ["", "Optional account readers (last known state)",
+                  table(["FEATURE", "SOURCE", "STATE"], directory.accounts.map {
+                      [$0.feature.label, $0.source.label, $0.state.label]
+                  })]
+        return lines.joined(separator: "\n")
+    }
+}
+
+private extension ProviderDirectory.Feature {
+    var label: String {
+        switch self {
+        case .claudeLimits: return "Claude limits"
+        case .codexLimits: return "Codex limits"
+        case .glmLimits: return "GLM limits"
+        case .kimiLimits: return "Kimi limits"
+        case .nousPortal: return "Nous Portal"
+        case .deepSeekBalance: return "DeepSeek balance"
+        case .openRouterBalance: return "OpenRouter balance"
+        }
+    }
+}
+
+private extension ProviderDirectory.Source {
+    var label: String {
+        switch self {
+        case .toolSignIn: return "Tool-managed sign-in"
+        case .codexRollout: return "Local Codex log"
+        case .openCodeKey: return "OpenCode key (opt-in)"
+        case .dedicatedHermesSignIn: return "Dedicated Hermes sign-in"
+        case .savedAPIKey: return "Saved API key"
+        case .savedManagementKey: return "Saved management key"
+        case .none: return "—"
+        }
+    }
+}
+
+private extension ProviderDirectory.State {
+    var label: String {
+        switch self {
+        case .signedIn: return "signed in"
+        case .signedOut: return "signed out"
+        case .authenticationRequired: return "authentication required"
+        default: return rawValue
         }
     }
 }

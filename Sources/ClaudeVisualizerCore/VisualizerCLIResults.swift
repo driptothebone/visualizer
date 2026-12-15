@@ -1659,6 +1659,86 @@ public enum NousPortalProviderRow {
     }
 }
 
+public struct ProviderActivityRow: Equatable, Sendable {
+    public let tool: SessionProvider
+    public let backend: ProviderDirectory.Backend
+    public let sessions: Int
+
+    init(_ observation: ProviderDirectory.Observation, sessions: Int) {
+        tool = observation.tool
+        backend = observation.backend
+        self.sessions = sessions
+    }
+
+    public var json: [String: Any] {
+        ["tool": tool.rawValue, "backend": backend.rawValue, "sessions": sessions]
+    }
+
+    public init?(json: [String: Any]) {
+        var f = CLIFields(json)
+        guard let tool = SessionProvider(rawValue: f.string("tool")),
+              let backend = ProviderDirectory.Backend(rawValue: f.string("backend")) else { return nil }
+        self.tool = tool
+        self.backend = backend
+        sessions = f.int("sessions")
+        if f.failed || sessions <= 0 { return nil }
+    }
+}
+
+public struct ProviderAccountRow: Equatable, Sendable {
+    public let feature: ProviderDirectory.Feature
+    public let source: ProviderDirectory.Source
+    public let state: ProviderDirectory.State
+
+    init(_ feature: ProviderDirectory.Feature, _ source: ProviderDirectory.Source, _ state: ProviderDirectory.State) {
+        self.feature = feature
+        self.source = source
+        self.state = state
+    }
+
+    public var json: [String: Any] {
+        ["feature": feature.rawValue, "source": source.rawValue, "state": state.rawValue]
+    }
+
+    public init?(json: [String: Any]) {
+        var f = CLIFields(json)
+        guard let feature = ProviderDirectory.Feature(rawValue: f.string("feature")),
+              let source = ProviderDirectory.Source(rawValue: f.string("source")),
+              let state = ProviderDirectory.State(rawValue: f.string("state")) else { return nil }
+        self.init(feature, source, state)
+    }
+}
+
+public struct ProviderDirectoryResult: VisualizerCLIResult, Equatable, Sendable {
+    public let coverage: ProviderDirectory.Coverage
+    public let activity: [ProviderActivityRow]
+    public let accounts: [ProviderAccountRow]
+
+    public init(coverage: ProviderDirectory.Coverage, observations: [ProviderDirectory.Observation],
+                accounts: [ProviderAccountRow]) {
+        self.coverage = coverage
+        self.accounts = accounts
+        var counts: [ProviderDirectory.Observation: Int] = [:]
+        for observation in observations { counts[observation, default: 0] += 1 }
+        activity = counts.map { ProviderActivityRow($0.key, sessions: $0.value) }.sorted {
+            ($0.tool.rawValue, $0.backend.rawValue) < ($1.tool.rawValue, $1.backend.rawValue)
+        }
+    }
+
+    public var json: [String: Any] {
+        ["coverage": coverage.rawValue, "activity": activity.map(\.json), "accounts": accounts.map(\.json)]
+    }
+
+    public init?(json: [String: Any]) {
+        var f = CLIFields(json)
+        guard let coverage = ProviderDirectory.Coverage(rawValue: f.string("coverage")) else { return nil }
+        self.coverage = coverage
+        activity = f.objects("activity", ProviderActivityRow.init(json:))
+        accounts = f.objects("accounts", ProviderAccountRow.init(json:))
+        if f.failed { return nil }
+    }
+}
+
 /// `providers list` and `providers refresh`.
 public struct ProvidersResult: VisualizerCLIResult, Equatable {
     public var providers: [ProviderRow]
@@ -2542,6 +2622,7 @@ public enum VisualizerCLIResults {
         case "keys.list": return KeysResult.self
         case "keys.create": return KeyCreatedResult.self
         case "keys.revoke", "keys.rename": return KeyChangeResult.self
+        case "providers.directory": return ProviderDirectoryResult.self
         case "providers.list", "providers.refresh": return ProvidersResult.self
         case "providers.key.set", "providers.key.remove": return ProviderChangeResult.self
         case "budgets.list": return BudgetsResult.self

@@ -119,6 +119,9 @@ class SessionScanner {
     /// their own then read "Waiting for Claude login" (`ClaudeQuotaLoginRules`).
     var claudeQuotaSignedOut = false
     var claudeQuotaReadHealth: ClaudeQuotaReadHealth?
+    /// The provider directory's reading of that verdict. Kept here so the
+    /// control-channel files never spell the tool's home-folder fragment.
+    var quotaReaderDirectoryState: ProviderDirectory.State { .claude(claudeQuotaReadHealth) }
     private var storedCodexRateLimits: RateLimits?
     var codexRateLimits: RateLimits? {
         get { _ = quotaClockTick; return storedCodexRateLimits }

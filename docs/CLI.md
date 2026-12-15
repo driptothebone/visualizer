@@ -649,6 +649,7 @@ Here Tailscale and Local network are both switched on, and this Mac has no local
 ### Providers
 
 ```sh
+visualizer providers directory --json
 visualizer providers list
 pbpaste | visualizer providers key set deepseek --yes
 visualizer providers key set openrouter --from-file ./openrouter-management-key.txt --yes
@@ -658,10 +659,19 @@ visualizer providers key remove deepseek --yes
 
 | Command | What it does |
 | --- | --- |
+| `visualizer providers directory` | On a Mac or Linux collector, group local sessions by tool and recorded backend and list optional account readers separately. No refresh, credential access or changes. |
 | `visualizer providers list` (also `providers`) | DeepSeek, OpenRouter, Nous Portal, GLM and Kimi: connected or not, balance or limits, when last checked, and any error. Nous Portal's status matches **Settings → Providers**: `connected` once a reading confirmed the sign-in, `checking` or `signed in, not checked yet` before that (also when Nous Portal could not be reached), `not connected` or `sign-in expired`. Only the last two show the sign-in command a person runs in Terminal. |
 | `visualizer providers key set deepseek\|openrouter [--from-file PATH] --yes` | Save a provider key in this Mac's login Keychain. Read from standard input. Needs `--yes`. |
 | `visualizer providers key remove deepseek\|openrouter --yes` | Remove visualizer's saved copy. Revoke the key at the provider separately. |
 | `visualizer providers refresh [deepseek\|openrouter\|nous\|all]` | Read the DeepSeek, OpenRouter and Nous Portal balances again now (default `all`). GLM and Kimi limits are not refreshed by this command: visualizer reads them on their own 15-minute schedule (quota polling, not automatic report generation). Any other provider name, `glm` and `kimi` included, is refused with `invalid_value`. |
+
+**Reading the directory.** `activity` counts top-level sessions in the local snapshot, excluding ended sessions and empty Hermes placeholders. A tool can have several backends. Missing, custom and unrecognized backend identifiers appear together as `unknown`. The directory never guesses from a model name or prints a route, profile, account ID or session name. It does not query other machines or usage history.
+
+`coverage` describes the activity snapshot. An `available` snapshot can be empty. An incomplete or retained Linux snapshot is `partial`. Without a snapshot, coverage is `unavailable`. Both of the latter cases return exit 5. Optional reader states alone do not change the exit code.
+
+On a Mac, Claude and Codex limits use tool-managed sign-ins. The directory shows the selected Claude reader and reports `unknown` when Codex readers disagree. GLM and Kimi use separate opt-in OpenCode keys. Nous Portal uses its dedicated Hermes sign-in. DeepSeek and OpenRouter use separately saved API and management keys, respectively. Linux can report a Codex limit recorded in a local log. The other account features are `unsupported` there.
+
+`observed` means a reader reported data. `stored` means a balance key was saved. Neither proves a current sign-in. Other states include `unknown`, `missing`, `disabled`, `unavailable`, `stale`, `authenticationRequired`, `signedIn`, `signedOut` and `expired`. Manage tool sign-ins in the tool itself.
 
 Provider keys are different from access keys: they let visualizer read your account at a provider. See [Provider setup](API-KEYS.md).
 
@@ -798,6 +808,7 @@ Each command's `result` has a fixed shape. Rows are listed once and reused. App 
 | `keys list` | `keys` [key], `requireKeyOnThisMac`, `recoveryNote` |
 | `keys create` | `key` (one key row), `secret` (shown once), `dashboard` {`enabled`, `urls` [{`network`, `url`}], `closedReasons`, `nextSteps`} or `null`, `peer` {`nextSteps`} or `null` |
 | `keys revoke`, `keys rename` | `key` (one key row, as it is now), `changed` (`false` when `keys revoke` found the key already revoked), `note` (`"already revoked"` or `null`) |
+| `providers directory` | `coverage`, `activity` [{`tool`, `backend`, `sessions`}], `accounts` [{`feature`, `source`, `state`}] |
 | `providers list`, `providers refresh` | `providers` [{`id`, `name`, `connected` (a key or sign-in is saved, or for GLM and Kimi the limits connector is on, and it is not known to be expired or signed out; it does not mean a reading confirmed it), `kind` (`balance`, `limits`), `balance` [{`currency`, `total`}] or `null`, `limitsSummary`, `lastCheckedAt`, `error`, `signInCommand`, `signIn` (`null` for key-based providers; for Nous Portal `signed_in` when a reading confirmed the sign-in, `checking`, `not_checked` when it is saved but not confirmed yet, `signed_out` or `expired`)}] |
 | `providers key set`, `providers key remove` | `provider` (one provider row, as in `providers list`), `changed` |
 | `budgets list` | `budgets` [{`route`, `monthlyLimitUSD`, `spentThisMonthUSD`}] |
