@@ -308,6 +308,8 @@ public enum VisualizerCommands {
         // MARK: Providers
         CLICommandSpec("providers.list", ["providers", "list"], aliases: [["providers"]], group: .providers,
                        "Provider connections: DeepSeek, OpenRouter, Nous Portal, GLM and Kimi"),
+        CLICommandSpec("providers.directory", ["providers", "directory"], group: .providers,
+                       "Show local tool and backend activity separately from optional account readers, without refreshing"),
         CLICommandSpec("providers.key.set", ["providers", "key", "set"], group: .providers,
                        "Save a provider key (read from standard input)",
                        arguments: [CLIArgumentSpec("provider", "deepseek or openrouter", choices: ["deepseek", "openrouter"])],

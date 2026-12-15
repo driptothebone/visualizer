@@ -1,0 +1,57 @@
+{
+  "command" : "providers directory",
+  "ok" : true,
+  "result" : {
+    "accounts" : [
+      {
+        "feature" : "claudeLimits",
+        "source" : "toolSignIn",
+        "state" : "observed"
+      },
+      {
+        "feature" : "codexLimits",
+        "source" : "toolSignIn",
+        "state" : "unknown"
+      },
+      {
+        "feature" : "glmLimits",
+        "source" : "openCodeKey",
+        "state" : "disabled"
+      },
+      {
+        "feature" : "kimiLimits",
+        "source" : "openCodeKey",
+        "state" : "authenticationRequired"
+      },
+      {
+        "feature" : "nousPortal",
+        "source" : "dedicatedHermesSignIn",
+        "state" : "unknown"
+      },
+      {
+        "feature" : "deepSeekBalance",
+        "source" : "savedAPIKey",
+        "state" : "stored"
+      },
+      {
+        "feature" : "openRouterBalance",
+        "source" : "savedManagementKey",
+        "state" : "missing"
+      }
+    ],
+    "activity" : [
+      {
+        "backend" : "openrouter",
+        "sessions" : 1,
+        "tool" : "hermes"
+      },
+      {
+        "backend" : "unknown",
+        "sessions" : 1,
+        "tool" : "opencode"
+      }
+    ],
+    "coverage" : "available"
+  },
+  "schema" : "visualizer-cli/1"
+}

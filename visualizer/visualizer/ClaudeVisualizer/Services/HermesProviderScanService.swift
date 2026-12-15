@@ -1033,6 +1033,7 @@ actor HermesProviderScanService {
         if let model { SelfHostedModels.observe(endpoint: row.billingBaseURL, model: model, tokens: 0, identity: stableID) }
         session.runtimeModel = model
         session.runtimeProvider = provider
+        session.runtimeProviderIsConfiguredOnly = served?.provider == nil && row.billingProvider == nil
         session.runtimeRoute = served?.label(selfHostedNames: selfHostedNames) ?? HermesRouteRules.label(
             provider: row.billingProvider ?? settings.provider,
             baseURL: row.billingBaseURL,
