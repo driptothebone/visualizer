@@ -506,6 +506,22 @@ final class CodexCollectorTests: XCTestCase {
 
     /// The reading as the Mac receives it: the collector document through
     /// `NetworkStateProjection` and `PeerState.decode`.
+    func testBackgroundCommandReachesPeerAsOneShell() throws {
+        let (processes, _) = try openRoot(sessionMeta(ToolHome.codexRootId, cwd: "/work/gamma-project") + #"""
+            {"timestamp":"2026-09-22T10:00:02.000Z","type":"response_item","payload":{"type":"function_call","call_id":"f1","name":"exec_command","arguments":"{\"cmd\":\"sleep 300\"}"}}
+            {"timestamp":"2026-09-22T10:00:03.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"f1","output":"Process running with session ID 777\nOutput:\n"}}
+
+            """#)
+        let state = CollectorState.collect(machineName: "linux-fixture", now: ToolHome.now,
+                                           collectors: [collector()], processes: processes)
+        let peer = try PeerState.decode(try NetworkStateProjection.encode(try state.encoded()))
+        let root = try XCTUnwrap(peer.sessions.first)
+        XCTAssertEqual(root.shellCount, 1)
+        XCTAssertEqual(root.monitorCount, 0)
+        XCTAssertEqual(root.operationalState, "agentsWorking")
+        XCTAssertFalse(PeerRules.hasActiveWork(root))
+    }
+
     func testThroughProjectionAndPeerDecode() throws {
         let codexProcesses = try home.buildCodexHome()
         let claudeProcesses = try home.buildClaudeHome()

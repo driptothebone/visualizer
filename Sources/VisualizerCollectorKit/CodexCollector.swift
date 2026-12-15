@@ -602,8 +602,6 @@ struct CodexRow {
                                         costIsCovered: agent.costIsCovered,
                                         modelIsPriced: { _ in TranscriptRowRules.codexModelIsPriced(agent.pricedModel) })
         }
-        let live = rows.map { $0.status != "dead" }
-        let kept = Set(BlobWorldLiveBudget.selection(childLive: live, taskLive: []).children)
         return CollectorSession(
             id: sessionId,
             provider: "codex",
@@ -611,6 +609,8 @@ struct CodexRow {
             role: "session",
             status: snapshot.status,
             operationalState: snapshot.operationalState,
+            shellCount: backgroundTaskCount,
+            monitorCount: 0,
             model: model,
             contextUsed: usage?.contextWindowUsed,
             contextLimit: contextLimit,
@@ -622,10 +622,6 @@ struct CodexRow {
                 startedAt: startedAt,
                 lastActiveAt: snapshot.lastActivityAt,
                 currentTaskStartedAt: snapshot.runTimerStart),
-            children: rows.enumerated().compactMap { index, row in
-                row.status == "dead" || kept.contains(index) ? row : nil
-            })
-            // As on the Mac, every open background command is a shell (#42).
-            .withBackgroundCounts(shells: backgroundTaskCount, monitors: 0)
+            children: TranscriptRowRules.boundedChildren(rows))
     }
 }

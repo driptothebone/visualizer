@@ -73,7 +73,8 @@ private enum ACMCanonical {
         case "nous":
             return ProviderRow(id: id, name: "Nous Portal", connected: false, kind: "balance", balance: nil, limitsSummary: nil,
                                lastCheckedAt: nil, error: nil,
-                               signInCommand: "Sign in from visualizer: Settings › Providers › Nous Portal.")
+                               signInCommand: "Sign in from visualizer: Settings › Providers › Nous Portal.",
+                               signIn: ProviderSignInStatus.signedOut.rawValue)
         case "glm":
             return ProviderRow(id: id, name: "GLM", connected: true, kind: "limits", balance: nil,
                                limitsSummary: "5-hour 12% · weekly 30%", lastCheckedAt: acmT0, error: nil, signInCommand: nil)

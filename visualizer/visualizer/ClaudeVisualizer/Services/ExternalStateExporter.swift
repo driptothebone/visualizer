@@ -634,7 +634,8 @@ final class ExternalStateExporter {
         runningChildren[session.id] = max(runningChildren[session.id] ?? 0, childLive.filter { $0 }.count)
         let selected = BlobWorldLiveBudget.selection(
             childLive: childLive,
-            taskLive: allTasks.map { $0.process != "exited" }
+            taskLive: allTasks.map { $0.process != "exited" },
+            childIsWorking: { allChildren[$0].status == "working" }
         )
         let liveChildIndices = Set(selected.children)
         let children = allChildren.enumerated().compactMap { index, child in

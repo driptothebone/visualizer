@@ -574,7 +574,7 @@ public enum VisualizerCLIRender {
         guard !rows.isEmpty else { return "No providers." }
         var text = table(["PROVIDER", "STATUS", "DETAIL", "CHECKED"], rows.map { row in
             let detail = row.error ?? row.balance.map(amounts) ?? row.limitsSummary ?? "—"
-            return [row.name, row.connected ? "connected" : "not connected", detail, ago(row.lastCheckedAt, style)]
+            return [row.name, row.statusText, detail, ago(row.lastCheckedAt, style)]
         })
         let signIns = rows.filter { !$0.connected }.compactMap { row in row.signInCommand.map { "  \(row.name): \($0)" } }
         if !signIns.isEmpty { text += "\n\nTo connect:\n" + signIns.joined(separator: "\n") }

@@ -411,6 +411,8 @@ enum HermesRowMapping {
             status: status,
             operationalState: ExternalStateRules.operationalState(
                 rosterStatus: status, activeChildAgentCount: activeChildren, backgroundTaskCount: backgroundCount),
+            shellCount: authoritative ? backgroundCount : nil,
+            monitorCount: authoritative ? 0 : nil,
             model: model,
             backendProvider: backend,
             route: route,
@@ -433,8 +435,6 @@ enum HermesRowMapping {
                 kind: .conversation, ordinal: row.displayOrdinal, title: row.title),
             children: children
         )
-        // As on the Mac, every open background process is a shell (#42).
-        .withBackgroundCounts(shells: backgroundCount, monitors: 0)
     }
 
     /// The conversation's delegated agents (the Mac's `childSubagents` +
@@ -495,10 +495,7 @@ enum HermesRowMapping {
             let l = $0.start ?? .distantPast, r = $1.start ?? .distantPast
             return l == r ? $0.row.id < $1.row.id : l > r
         }.map(\.row)
-        // The Mac keeps every finished agent and at most the live budget of
-        // running ones (`BlobWorldLiveBudget`).
-        let live = Set(BlobWorldLiveBudget.selection(childLive: ordered.map { $0.status != "dead" }, taskLive: []).children)
-        return ordered.enumerated().compactMap { index, row in row.status == "dead" || live.contains(index) ? row : nil }
+        return TranscriptRowRules.boundedChildren(ordered)
     }
 
     /// A cost Hermes itself recorded: only a positive, finite amount, rounded

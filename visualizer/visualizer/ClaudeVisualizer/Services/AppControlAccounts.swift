@@ -242,7 +242,13 @@ extension AppControlHost {
         if case .unavailable(let reason) = openRouter.credentialState { openRouterError = reason }
         if openRouterConnected, openRouter.credits == nil, !openRouter.isRefreshing { openRouterError = openRouter.message }
 
-        let nousSignedIn = nous.signInState == .signedIn || nous.signInState == .unknown
+        let nousState: NousPortalProviderRow.SignInState
+        switch nous.signInState {
+        case .unknown: nousState = .unknown
+        case .signedOut: nousState = .signedOut
+        case .signedIn: nousState = .signedIn
+        case .expired: nousState = .expired
+        }
         let glmOn = prefs.glmCapacityConnectorDisclosureAccepted && prefs.glmCapacityConnectorEnabled
             && prefs.glmCapacityConnectorDisplayEnabled
         let kimiOn = prefs.kimiCapacityConnectorDisclosureAccepted && prefs.kimiCapacityConnectorEnabled
@@ -261,13 +267,12 @@ extension AppControlHost {
                         balance: openRouter.credits.map { [CLIAmount(currency: "USD", total: AppControlMoney.decimalText($0.balance))] },
                         limitsSummary: nil, lastCheckedAt: openRouter.credits?.observedAt, error: openRouterError,
                         signInCommand: nil),
-            ProviderRow(id: "nous", name: "Nous Portal", connected: nousSignedIn && nous.signInState != .expired,
-                        kind: "balance",
-                        balance: nous.balance.map { [CLIAmount(currency: "USD", total: AppControlMoney.decimalText($0.balance))] },
-                        limitsSummary: nil, lastCheckedAt: nous.balance?.observedAt,
-                        error: nous.signInState == .expired ? "The Nous sign-in has expired; sign in again." : nous.message,
-                        // The sign-in is a browser device code: a person runs it.
-                        signInCommand: nousSignedIn && nous.signInState != .expired ? nil : NousPortalLogin.signInCommand),
+            // #113: the same Connected / Checking… / Not checked yet / Not
+            // connected / Sign-in expired as Settings › Providers.
+            NousPortalProviderRow.row(state: nousState, isRefreshing: nous.isRefreshing,
+                                      balanceUSD: nous.balance.map { AppControlMoney.decimalText($0.balance) },
+                                      lastCheckedAt: nous.balance?.observedAt, message: nous.message,
+                                      signInCommand: NousPortalLogin.signInCommand),
             ProviderRow(id: "glm", name: "GLM Coding Plan", connected: glmOn, kind: "limits", balance: nil,
                         limitsSummary: glmOn ? Self.limitsSummary(glm) : nil, lastCheckedAt: glmOn ? glm?.observedAt : nil,
                         error: glmOn ? glm?.lastSafeErrorCode : nil, signInCommand: nil),

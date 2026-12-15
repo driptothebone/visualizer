@@ -5,8 +5,17 @@ import Foundation
 public enum BlobWorldLiveBudget {
     public static let limit = 100
 
-    public static func selection(childLive: [Bool], taskLive: [Bool]) -> (children: [Int], tasks: [Int]) {
-        let children = Array(childLive.indices.filter { childLive[$0] }.prefix(limit))
+    public static func selection(
+        childLive: [Bool], taskLive: [Bool], childIsWorking: (Int) -> Bool = { _ in false }
+    ) -> (children: [Int], tasks: [Int]) {
+        var children = childLive.indices.filter { childLive[$0] }
+        if children.count > limit {
+            // A peer needs to see a working child to distinguish real work
+            // from a background-only badge. Keep source order among survivors.
+            let working = children.filter(childIsWorking).prefix(limit)
+            let idle = children.filter { !childIsWorking($0) }.prefix(limit - working.count)
+            children = (working + idle).sorted()
+        }
         let tasks = Array(taskLive.indices.filter { taskLive[$0] }.prefix(limit - children.count))
         return (children, tasks)
     }
