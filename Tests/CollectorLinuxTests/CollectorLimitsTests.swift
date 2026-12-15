@@ -149,6 +149,16 @@ final class CollectorLimitsTests: XCTestCase {
         XCTAssertEqual(answer(state(nil), writeFailed: true), .init(rows: [], partial: true))
     }
 
+    func testARetainedWeeklyWindowPastItsResetStillReadsZero() throws {
+        let both = Self.limits(fiveHour: Self.window(64, resetsIn: 60, observedAgo: 60, now: now),
+                               weekly: Self.window(91, resetsIn: 120, observedAgo: 60, now: now))
+        let result = try XCTUnwrap(answer(state(both), writeFailed: true, at: now.addingTimeInterval(5 * 60)))
+        XCTAssertTrue(result.partial)
+        XCTAssertEqual(result.rows.map(\.freshness), ["stale", "fresh"])
+        XCTAssertEqual(result.rows.map(\.usedPercent), [nil, 0],
+                       "a reset weekly window is at zero even when the newer state could not be saved, as on the Mac")
+    }
+
     func testAnUnreadCodexIsUnavailableAndPartial() throws {
         let result = try XCTUnwrap(answer(state(nil, unread: ["codex"])))
         XCTAssertTrue(result.partial)
