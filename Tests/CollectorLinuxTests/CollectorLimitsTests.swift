@@ -81,14 +81,54 @@ final class CollectorLimitsTests: XCTestCase {
         XCTAssertFalse(later.partial)
     }
 
-    func testAResetWindowIsNotACurrentReading() throws {
+    func testAWeeklyWindowPastItsResetReadsZeroAsOnTheMac() throws {
         let both = Self.limits(fiveHour: Self.window(64, resetsIn: 60, observedAgo: 60, now: now),
                                weekly: Self.window(91, resetsIn: 120, observedAgo: 60, now: now))
         let afterReset = try XCTUnwrap(answer(state(both), at: now.addingTimeInterval(5 * 60)))
-        XCTAssertEqual(afterReset.rows.map(\.freshness), ["stale", "stale"])
-        XCTAssertEqual(afterReset.rows.map(\.usedPercent), [nil, nil],
-                       "no old percentage after a reset, and no 0% that nothing has read")
-        XCTAssertEqual(afterReset.rows.last?.resetsAt, now.addingTimeInterval(120))
+        XCTAssertEqual(afterReset.rows.map(\.window), ["five_hour", "weekly"])
+        XCTAssertEqual(afterReset.rows.map(\.freshness), ["stale", "fresh"])
+        XCTAssertEqual(afterReset.rows.map(\.usedPercent), [nil, 0],
+                       "the weekly window is at zero after its reset; the 5-hour one shows no old percentage")
+        XCTAssertEqual(afterReset.rows.map(\.resetsAt), [now.addingTimeInterval(60), now.addingTimeInterval(120)],
+                       "the reset that passed is still shown, as on the Mac")
+        XCTAssertEqual(afterReset.rows.last?.observedAt, now.addingTimeInterval(-60))
+        XCTAssertFalse(afterReset.partial)
+    }
+
+    /// The Mac builds its `limits` rows from the displayed windows
+    /// (`ExternalStateExporter.displayedCapacity`, mirrored here) and the
+    /// command maps them with `AppControlLiveRows.limits`. The collector's
+    /// rows match them field for field before and after each reset.
+    func testRowsMatchTheMacRowsAcrossResets() throws {
+        // The 5-hour window resets before its reading is ten minutes old, so
+        // each rule shows on its own: the reset first, then the age.
+        let fiveHour = Self.window(64, resetsIn: 300, observedAgo: 0, now: now)
+        let weekly = Self.window(91, resetsIn: 900, observedAgo: 0, now: now)
+        let iso = ISO8601DateFormatter()
+        func macRow(_ window: CollectorRateWindow, name: String, type: RateLimits.RateWindow.WindowType,
+                    at time: Date) -> ReadOnlyCapacityState {
+            // As the Codex reader builds the window (`CodexTokenCountReducer`).
+            let core = RateLimits.RateWindow(
+                usedPercentage: window.reportedPercent, resetsAt: window.resetsAt, windowType: type,
+                canBeStaleImmediatelyAfterReset: type == .fiveHour && window.reportedPercent <= 1,
+                observedAt: window.observedAt, maximumObservationAge: DomainTiming.Codex.rolloutQuotaMaximumAge)
+            let stale = core.isStale(now: time)
+            return ReadOnlyCapacityState(
+                provider: "codex", window: name, freshness: stale ? "stale" : "fresh",
+                observedAtMs: core.observedAt.map { Int64($0.timeIntervalSince1970 * 1000) }, expired: stale,
+                usedPercent: RateLimitDisplayValue(window: core, now: time).percentage,
+                resetsAt: iso.string(from: core.resetsAt))
+        }
+        for minutes: Double in [1, 4, 6, 9, 10.5, 14, 16, 60 * 24 * 3] {
+            let time = now.addingTimeInterval(minutes * 60)
+            let export = try JSONSerialization.data(withJSONObject: ["generatedAt": iso.string(from: time)])
+            let snapshot = try XCTUnwrap(ReadOnlyLiveSnapshot(export: export, displayedRateLimits: [
+                macRow(fiveHour, name: "five_hour", type: .fiveHour, at: time),
+                macRow(weekly, name: "weekly", type: .sevenDay, at: time),
+            ]))
+            let linux = try XCTUnwrap(answer(state(Self.limits(fiveHour: fiveHour, weekly: weekly)), at: time))
+            XCTAssertEqual(linux.rows, AppControlLiveRows.limits(snapshot), "at +\(minutes) minutes")
+        }
     }
 
     func testAReadingDatedInTheFutureIsStale() throws {
@@ -162,6 +202,40 @@ final class CollectorLimitsTests: XCTestCase {
         }
         // The command takes no options; an unknown one is refused, not ignored.
         XCTAssertEqual(harness.cli(["limits", "--provider", "codex"]).exit, .usage)
+    }
+
+    func testAWeeklyWindowPastItsResetOverTheSocket() throws {
+        let start = Date()
+        let reset = Self.limits(fiveHour: Self.window(42, resetsIn: -60, observedAgo: 1, now: start),
+                                weekly: Self.window(77, resetsIn: -60, observedAgo: 1, now: start))
+        let harness = try DaemonHarness(collectors: [
+            FakeCollector(provider: "codex", sessions: [DaemonHarness.session], rateLimits: reset)
+        ])
+        defer { harness.close() }
+
+        let limits = harness.cli(["limits"])
+        XCTAssertEqual(limits.exit, .ok)
+        let result = try XCTUnwrap(LimitsResult(json: limits.result))
+        XCTAssertEqual(result.limits.map(\.window), ["five_hour", "weekly"])
+        XCTAssertEqual(result.limits.map(\.freshness), ["stale", "fresh"])
+        XCTAssertEqual(result.limits.map(\.usedPercent), [nil, 0])
+        let weekly = try XCTUnwrap((limits.result["limits"] as? [[String: Any]])?.last)
+        XCTAssertTrue(weekly["usedPercent"] is NSNumber, "the JSON carries 0, not null")
+        XCTAssertEqual((weekly["usedPercent"] as? NSNumber)?.doubleValue, 0)
+        XCTAssertNotNil(weekly["resetsAt"] as? String, "the reset that passed is still shown")
+
+        let style = VisualizerCLIRender.Style(now: Date(), timeZone: TimeZone(identifier: "UTC")!)
+        let text = try XCTUnwrap(VisualizerCLIRender.human(commandID: "limits", result: limits.result, style: style))
+        let weeklyLine = try XCTUnwrap(text.split(separator: "\n").first { $0.contains("weekly") },
+                                       text)
+        XCTAssertTrue(weeklyLine.contains("0%") && weeklyLine.contains("fresh"), text)
+        XCTAssertFalse(text.contains("77%") || text.contains("42%"), "no old percentage after a reset")
+
+        let status = harness.cli(["status"])
+        XCTAssertEqual(StatusResult(json: status.result)?.limits, result.limits)
+        let statusText = try XCTUnwrap(VisualizerCLIRender.human(commandID: "status", result: status.result, style: style))
+        XCTAssertTrue(statusText.contains("5-hour unavailable (stale)"), statusText)
+        XCTAssertTrue(statusText.contains("0%") && !statusText.contains("77%"), statusText)
     }
 
     func testUnreadCodexAndNoPassOverTheSocket() throws {

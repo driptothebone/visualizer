@@ -351,7 +351,7 @@ Use `--source antigravity-t3-v1` for T3 Code calls or `--source antigravity-cli-
 
 **Limits on a Linux collector.** On a Linux machine running the [collector](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine), `visualizer limits` and the limits in `visualizer status` show the Codex 5-hour and weekly windows the collector last read from Codex's own session logs on that machine, in the same rows as on a Mac. Nothing new is read: no sign-in, login file, extra scan or network request. Freshness is checked when you run the command:
 
-- A 5-hour reading older than 10 minutes, a reading dated in the future, and any window whose reset time has passed read `stale` with no percentage (`usedPercent` is `null`), never 0%. A weekly reading stays `fresh` until its reset. A real 0% reading stays 0%.
+- Once a weekly window's reset time has passed, it reads `fresh` at 0%, with the reset time that passed, as on a Mac. A 5-hour window whose reset time has passed, a 5-hour reading older than 10 minutes and a reading dated in the future read `stale` with no percentage (`usedPercent` is `null`). A real 0% reading stays 0%.
 - A window Codex did not report is not listed, and with no Codex reading from the last day `limits` lists nothing.
 - If the collector's last pass could not read Codex, Codex shows one `account` row with freshness `unavailable`. If the last pass could not save its state, the older snapshot's windows read `stale`. Both answers exit 5 (partial).
 - Before the collector's first pass, `limits` exits 3 with `state_unavailable`.

@@ -9,9 +9,10 @@ import Foundation
 ///
 /// Freshness is decided when the command runs, by the Core rules the Mac
 /// applies to a Codex rollout reading (`RateLimits.RateWindow`,
-/// `RateLimitDisplayValue`): a five-hour reading older than its maximum age,
-/// a reading dated in the future, and any window whose reset has passed read
-/// `stale` with no percentage, never as a 0% reading. A genuine 0% stays 0%.
+/// `RateLimitDisplayValue`): a weekly window whose reset has passed reads a
+/// current 0%, with the passed reset time, exactly as on the Mac. A five-hour
+/// window whose reset has passed, a five-hour reading older than its maximum
+/// age, and a reading dated in the future read `stale` with no percentage.
 /// A window the reading did not carry is not listed.
 ///
 /// Only the last pass is current. When it could not read Codex, Codex reads
@@ -62,10 +63,10 @@ enum CollectorLimits {
             canBeStaleImmediatelyAfterReset: type == .fiveHour && window.reportedPercent <= 1,
             observedAt: window.observedAt, maximumObservationAge: DomainTiming.Codex.rolloutQuotaMaximumAge)
         let display = RateLimitDisplayValue(window: core, now: now)
-        // A weekly window past its reset is not stale by the window rule
-        // (its effective value becomes 0%), but nothing has been read since
-        // the reset, so it is not shown as a current 0%.
-        let current = !retained && !display.isStale && window.resetsAt > now
+        // A weekly window past its reset reads a current 0%, as on the Mac:
+        // the window rule keeps it fresh and its effective value becomes 0%.
+        // The reset shown stays the one that passed, as the Mac shows it.
+        let current = !retained && !display.isStale
         return LimitRow(provider: provider, window: name,
                         usedPercent: current ? display.percentage.map(Double.init) : nil,
                         resetsAt: window.resetsAt, freshness: current ? "fresh" : "stale",
