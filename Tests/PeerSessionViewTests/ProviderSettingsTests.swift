@@ -59,7 +59,7 @@ final class ProviderSettingsTests: XCTestCase {
             XCTAssertNil(stored.guidance)
             XCTAssertEqual(unavailable[index].status.text, "Key can't be read")
             XCTAssertTrue(unavailable[index].guidance?.contains("Keychain Access") == true)
-            XCTAssertTrue(unavailable[index].guidance?.contains("restart visualizer") == true)
+            XCTAssertTrue(unavailable[index].guidance?.contains("Retry in Providers") == true)
             XCTAssertFalse(unavailable[index].guidance?.contains("Refresh") == true)
         }
     }
@@ -71,7 +71,18 @@ final class ProviderSettingsTests: XCTestCase {
         let states: [ProviderDirectory.State] = [.unknown, .unsupported, .disabled, .missing, .unavailable,
             .stored, .signedIn, .signedOut, .expired, .authenticationRequired, .observed, .stale]
         var copy = Set(["Local activity", "Account readings", "Recorded backend", "Last known balance",
-                        GLMQuotaDisclosure.activation, KimiQuotaDisclosure.activation])
+                        GLMQuotaDisclosure.activation, KimiQuotaDisclosure.activation] + BalanceKeyRetryTests.overviewCopy)
+        for index in [5, 6] {
+            for state in [ProviderDirectory.State.unavailable, .missing, .stored] {
+                for failed in [false, true] {
+                    var row = accounts(state)[index]
+                    row.retried = true
+                    row.readFailed = failed && state == .stored
+                    copy.insert(row.status.text)
+                    if let guidance = row.guidance { copy.insert(guidance) }
+                }
+            }
+        }
         for row in states.flatMap({ accounts($0) }) {
             copy.insert(row.title)
             copy.insert(row.source)

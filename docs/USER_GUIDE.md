@@ -15,7 +15,7 @@ Apple explains this approval in [Safely open apps on your Mac](https://support.a
 
 ### Updating from an earlier version
 
-A saved Keychain item can trust a specific app build. An earlier **Always Allow** does not guarantee access after an update. Automatic reads of visualizer’s saved items do not prompt or block startup; the affected connection or balance stays unavailable until approved. In **Keychain Access**, approve only the installed visualizer for the indicated item. For an Other machines key, use **Settings → Connections → Other machines → Retry saved key** afterwards. For a provider key, restart visualizer. Do not grant access to all applications.
+A saved Keychain item can trust a specific app build. An earlier **Always Allow** does not guarantee access after an update. Automatic reads of visualizer’s saved items do not prompt or block startup; the affected connection or balance stays unavailable until approved. In **Keychain Access**, approve only the installed visualizer for the indicated item. For an Other machines key, use **Settings → Connections → Other machines → Retry saved key** afterwards. For a DeepSeek or OpenRouter balance key, use **Retry** in **Settings → Providers** (see [Provider balance keys after an update](#provider-balance-keys-after-an-update)). Do not grant access to all applications.
 
 **Access tokens become access keys.** Versions up to 1.3.26 used one **Access token** for the web dashboard and one **Shared access token** for Other machines. The first time the new version reads them, it imports each once as a named access key: `legacy-dashboard-token` for the dashboard and `legacy-shared-token` for Other machines. Another Mac that was paired keeps working. A phone that was signed in has to sign in once more after the update, because sign-ins are kept in memory and end when visualizer quits; its old token still works on the sign-in page. Replace them with one key per device when convenient, then revoke the legacy ones. See [Migration and rollback](MIGRATION-AND-ROLLBACK.md#access-tokens-become-named-keys).
 
@@ -139,7 +139,7 @@ Open **Settings → Providers** to see two independent views of this Mac. **Loca
 - **Claude and Codex** use existing sign-ins. If asked to sign in again, use Claude Code or the tool managing your Codex account (Codex, Hermes or OpenCode). **Unknown** can mean the checks disagree. **Diagnostics** has more detail.
 - **GLM and Kimi** use OpenCode’s plan keys only after you opt in. Open the row to review **Details**. An enabled reader can still be waiting for limits.
 - **Nous Portal** uses a separate Hermes sign-in. For **Not checked yet**, choose **Check now** first. For an expired sign-in, open **Sign in** and follow the Terminal and browser steps.
-- **DeepSeek and OpenRouter** have optional balance keys. **Key saved** confirms storage only. If the key cannot be read, check that item in **Keychain Access**, approve only visualizer if needed and restart visualizer. **Refresh** does not request Keychain approval. See [Provider setup](API-KEYS.md).
+- **DeepSeek and OpenRouter** have optional balance keys. **Key saved** confirms storage only. If the key cannot be read, follow [Provider balance keys after an update](#provider-balance-keys-after-an-update). **Refresh** does not request Keychain approval. See [Provider setup](API-KEYS.md).
 
 Limit and balance collection starts with the app, without opening a window or starting a session. Hiding sections/providers, collapsing rows or using Hide idle / Hide sleepers changes display only. Claude account reads do not require a sessions folder; Codex does not require Hermes. Registry-discovered Hermes/OpenCode usage and CLI history (including Codex `archived_sessions`) are collected independently of live rows. A failed source does not make another source's usage disappear.
 
@@ -162,6 +162,17 @@ If Claude bars are unavailable:
 Do not overwrite a custom status line merely to fix a bar. Other tools and optional [capacity readers](CAPACITY-CONNECTOR.md) have their own sources. A stale reading is not a fresh zero.
 
 If Claude Code is signed out or its sign-in has expired, Claude’s limit rows can say **Waiting for Claude login**. Sign in again in Claude Code (`/login`); visualizer does not sign in or renew credentials for you. A timeout or access refusal does not establish that you are signed out. Check **Settings → Diagnostics** for the source’s last attempt. Last-known values retain their original observation time; a fresh, proven same-account reading can still supply the current window. If a successful read omits the five-hour window, the old reading is superseded, not replaced by a guessed zero.
+
+### Provider balance keys after an update
+
+After an update, macOS can stop visualizer from reading a saved DeepSeek or OpenRouter balance key. **Settings → Providers** then shows **Saved key access** at the top, naming each affected Keychain item (`com.driptothebone.visualizer.deepseek` or `com.driptothebone.visualizer.openrouter`).
+
+1. Open **Keychain Access** and search for the item name shown.
+2. Open the item and choose **Access Control**. Add only visualizer. Do not choose to allow all applications.
+3. Save the change. macOS may ask for your login password; only you can give it.
+4. Back in **Settings → Providers**, choose **Retry** on that key, or **Retry both** when both keys are affected.
+
+**Retry** does not grant access, ask macOS for permission, or change the key. It reads the saved key once more, without a prompt, and then reads the balance. Each key then shows one result: **Checking…**, **Key read again** (the key and balance were read), **Still can't read key** (check step 2 and retry), **No key saved** (add the key in that provider's details), or **Read failed** (the key was read but the balance request failed). Retry is offered only for a balance key that cannot be read and is not already being checked. It does not touch Claude, Codex, GLM, Kimi or Nous sign-ins, or the per-key spend read from Hermes profiles. Restarting visualizer also works. **Add key**, **Replace key**, **Refresh** and **Remove key** stay in each provider's details.
 
 ### Two accounts of the same provider
 
