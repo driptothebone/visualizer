@@ -41,6 +41,36 @@ final class PeerBackgroundOnlyWork42Tests: XCTestCase {
                        "an unknown state stays unknown")
     }
 
+    func testPeerCapKeepsWorkingChildAfterIdleChildrenWithOrWithoutShell() throws {
+        let limit = BlobWorldLiveBudget.limit
+        let idle = (0..<limit).map { ["id": "idle-\($0)", "status": "available"] }
+        let children = idle + [["id": "worker", "status": "working"]]
+        for shells in [0, 1] {
+            let root: [String: Any] = ["id": "root", "status": "available", "operationalState": "agentsWorking",
+                                       "shellCount": shells, "children": children]
+            let data = try JSONSerialization.data(withJSONObject: ["sessions": [root]])
+            let session = try XCTUnwrap(PeerState.decode(data).sessions.first)
+            XCTAssertEqual(session.children?.map(\.id), idle.dropLast().compactMap { $0["id"] } + ["worker"])
+            XCTAssertTrue(PeerRules.hasActiveWork(session), "shells = \(shells)")
+            XCTAssertNil(session.runTimerStart)
+        }
+    }
+
+    func testPeerProjectionUsesSeparateRootAndChildBounds() throws {
+        func project(roots: Int, children: Int) throws -> PeerState {
+            let childRows = (0..<children).map { ["id": "child-\($0)", "status": "dead"] }
+            let sessions: [[String: Any]] = (0..<roots).map { ["id": "root-\($0)", "children": childRows] }
+            let data = try JSONSerialization.data(withJSONObject: ["sessions": sessions])
+            return try PeerState.decode(NetworkStateProjection.encode(data))
+        }
+
+        let limit = DomainTiming.Peer.maxDecodedChildrenPerSession
+        XCTAssertEqual(try project(roots: 1, children: limit).sessions.first?.children?.count, limit)
+        XCTAssertThrowsError(try project(roots: 1, children: limit + 1))
+        XCTAssertThrowsError(try project(roots: DomainTiming.Peer.maxDecodedSessions + 1, children: 0))
+        XCTAssertThrowsError(try project(roots: 3, children: BlobWorldLiveBudget.limit))
+    }
+
     func testARowThatReportsNoBackgroundWorkKeepsItsDeclaration() {
         // Older senders, and a declaration the row cannot explain by
         // background work, stay work as before: unknown is never made free.

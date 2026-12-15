@@ -109,7 +109,9 @@ When the parent is not listed (for example it has ended), the subprocess stays a
 
 When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. This grouping is separate from how visualizer recognises a subprocess.
 
-On the Mac and in the Linux collector, an open background shell or monitor in a grouped session keeps a background-work badge on the row until the task finishes, expires or its session exits. The row can still say **Available**. Background work alone starts no timer and adds no **Active Tasks** entry, on this Mac or for a row read from another machine. A Linux collector sends its rows' open shell and monitor counts, so its rows show the same counts as a Mac's. An older Linux collector sends no counts, so its row with background work can still appear under **Active Tasks**.
+On the Mac and in the Linux collector, an open background shell or monitor in a grouped session keeps a background-work badge on the row until the task finishes, expires or its session exits. The row can still say **Available**. Background work alone starts no timer and adds no **Active Tasks** entry, on this Mac or for a row read from another machine. If a child is working, the session still appears in **Active Tasks**. The Mac and Linux collector share up to 100 live children per session, giving working children priority over idle ones.
+
+A Linux collector sends its rows' open shell and monitor counts, so its rows show the same counts as a Mac's. An older Linux collector sends no counts, so its row with background work can still appear under **Active Tasks**.
 
 On the Mac, **Turns** shows only the oldest session’s own turns, so **Last**, **Best** and **Avg** describe that session. Grouped turns still count toward the weekly turn count and tokens per turn along with their usage.
 
@@ -272,6 +274,8 @@ Use [Self-hosted models](#self-hosted-models) to name a detected model server or
 The per-tool **This week** detail is **This Mac only**, including Hermes. It shows recorded local usage, not a fleet-wide total or proof of complete collection. **No local sessions recorded** does not mean no Other machines activity; collection coverage and remote totals are unknown on that page. Use **Usage reports** for linked-Mac usage. Remote receipts never enter local weekly accumulators or get re-exported as local usage.
 
 Use **Analytics** for history by day, week or month, and **Usage reports** for period totals and breakdowns. Costs can be reported charges, estimates or API-price equivalents; an equivalent is not an invoice. Expand a model or profile to see which estimates came from the tool and which came from visualizer. Older weekly-only records cannot supply exact daily or hourly detail. See [Usage reports](USAGE-REPORTS.md).
+
+For **GPT-6.3 Astra**, visualizer uses [OpenAI Standard rates](PRICING-MAINTENANCE.md#14-december-2026-gpt-63-astra). A single request above 272,000 input tokens uses the higher rate for the whole request. On a Codex subscription, the estimate shows what the tokens would cost at API prices.
 
 For **Antigravity** usage, open **Analytics** and group by **Tool** or **Model**. **Today** and **Yesterday** use the time on each call. visualizer reads conversation databases under `~/.gemini/antigravity-cli/conversations` and T3 Code’s `~/.t3/userdata/providers/antigravity` profiles on the Mac or Linux collector. It skips undated calls. A verified Gemini price shows what those tokens would cost at list rates. Billing stays unknown, and the amount never enters API spend. The separate live T3 session rows have no token totals. Google limits are unavailable because these records contain no quota readings and visualizer does not run a signed-in usage probe.
 

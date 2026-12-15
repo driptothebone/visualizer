@@ -801,8 +801,6 @@ struct ClaudeRow {
                 lastActiveAt: snapshot.lastActivityAt,
                 currentTaskStartedAt: snapshot.runTimerStart),
             children: children)
-            .withBackgroundCounts(shells: backgroundTasks.filter { $0.kind != "monitor" }.count,
-                                  monitors: backgroundTasks.filter { $0.kind == "monitor" }.count)
     }
 
     /// A sum is a price only while the latest model is priced and no usage in
@@ -828,10 +826,6 @@ struct ClaudeRow {
                                         costIsCovered: $0.costIsCovered,
                                         modelIsPriced: TranscriptRowRules.claudeModelIsPriced)
         }
-        let live = rows.map { $0.status != "dead" }
-        let kept = Set(BlobWorldLiveBudget.selection(childLive: live, taskLive: []).children)
-        return rows.enumerated().compactMap { index, row in
-            row.status == "dead" || kept.contains(index) ? row : nil
-        }
+        return TranscriptRowRules.boundedChildren(rows)
     }
 }

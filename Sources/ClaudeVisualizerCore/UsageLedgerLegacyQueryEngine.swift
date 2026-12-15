@@ -208,6 +208,7 @@ struct UsageLedgerLegacyQueryEngine {
         parts.append("sum(\(allocated(UsagePricingResolution.visualizerEstimateSQL)))")
         parts.append("sum(\(allocated(UsagePricingResolution.visualizerEquivalentSQL)))")
         parts.append("sum(\(allocated(UsagePricingResolution.unattributedEquivalentSQL)))")
+        parts.append(contentsOf: reportPriceColumns)
         return parts.joined(separator: ", ")
     }
 
@@ -251,6 +252,7 @@ struct UsageLedgerLegacyQueryEngine {
             )
             aggregate.pricingGaps = row.pricingGaps
             aggregate.moneyBasis = row.moneyBasis
+            aggregate.reportPrice = row.reportPrice
             aggregate.userPricedFacts = row.userPricedFacts
             aggregate.noPriceTokens = row.noPriceTokens
             return aggregate
@@ -287,6 +289,7 @@ struct UsageLedgerLegacyQueryEngine {
         let qualityCounts: [MeasurementQuality: Int]
         let pricingGaps: [String: Int]
         let moneyBasis: UsageMoneyBasis
+        let reportPrice: UsageReportDashboard.APIPrice
         let userPricedFacts: Int64
         let noPriceTokens: Int64
         let earliestSourceAtMs: Int64?
@@ -374,6 +377,7 @@ struct UsageLedgerLegacyQueryEngine {
                             visualizerEquivalent: micro(store.columnInt64(statement, index + 4)),
                             unattributedEquivalent: micro(store.columnInt64(statement, index + 5))
                         ),
+                        reportPrice: store.reportPrice(statement, startingAt: index + 6),
                         userPricedFacts: store.columnInt64(statement, index) ?? 0,
                         noPriceTokens: store.columnInt64(statement, index + 1) ?? 0,
                         earliestSourceAtMs: earliest,

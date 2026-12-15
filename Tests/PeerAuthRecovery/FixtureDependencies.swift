@@ -25,7 +25,9 @@ public enum HermesRosterRules {
 }
 public enum BlobWorldLiveBudget {
     public struct Selection { public let children: [Int]; public let tasks: [Int] }
-    public static func selection(childLive: [Bool], taskLive: [Bool]) -> Selection { Selection(children: Array(childLive.indices), tasks: Array(taskLive.indices)) }
+    public static func selection(childLive: [Bool], taskLive: [Bool], childIsWorking: (Int) -> Bool) -> Selection {
+        Selection(children: Array(childLive.indices), tasks: Array(taskLive.indices))
+    }
 }
 public enum ReadOnlyPseudonym {
     public static func safeModelLabel(_ raw: String) -> String { "fixture-model" }

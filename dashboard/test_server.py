@@ -1115,13 +1115,14 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
     time, at most 64 tasks per row, regardless of the session-name opt-in.
     """
 
-    RAW_TASK_IDS = ("synthetic-child-task-42", "synthetic-root-task-7")
+    RAW_TASK_IDS = ("synthetic-child-job-42", "synthetic-root-job-7")
 
     def fixture_state(self):
-        child_task = dict(id="synthetic-child-task-42", kind="shell", label="npm run build --prefix /opt/acme",
+        child_id, root_id = self.RAW_TASK_IDS
+        child_task = dict(id=child_id, kind="shell", label="npm run build --prefix /opt/acme",
                           startedAt="2026-12-11T10:00:00Z", process="running", pid=4242,
                           cpuPercent=37.5, memoryBytes=1_048_576)
-        root_task = dict(id="synthetic-root-task-7", kind="monitor", label="tail -f /opt/acme/log",
+        root_task = dict(id=root_id, kind="monitor", label="tail -f /opt/acme/log",
                          startedAt="2026-12-11T10:00:01Z", process="unobserved", pid=4243)
         junk = [dict(id="odd-kind", kind="daemon", process="running", pid=1),
                 dict(id="odd-process", kind="shell", process="zombie", pid=2),
@@ -1182,15 +1183,16 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
 
     def test_served_tasks_are_capped_at_the_peer_bound(self):
         state = self.fixture_state()
+        prefix = "synthetic-job-"
         state["sessions"][0]["backgroundTasks"] = [
-            dict(id=f"synthetic-task-{i}", kind="shell", process="running", pid=7000 + i) for i in range(100)]
+            dict(id=f"{prefix}{i}", kind="shell", process="running", pid=7000 + i) for i in range(100)]
         self.write_state(state)
         for path in ("/api/state", "/api/dashboard-state", "/state"):
             with self.subTest(path=path):
                 body, roots = self.served_roots(path)
                 # NetworkStateProjection's prefix(64).
                 self.assertEqual(len(roots[0]["backgroundTasks"]), 64)
-                self.assertNotIn(b"synthetic-task-", body)
+                self.assertNotIn(prefix.encode(), body)
                 self.assertNotIn(b'"pid"', body)
 
     def test_peer_document_is_projected_before_it_is_served(self):
@@ -1208,6 +1210,38 @@ class ServedTaskTelemetryTests(_LoopbackHandlerTestCase):
         )
         peer = next(machine["state"] for machine in combined["machines"] if machine["origin"] == "peer")
         self.assert_projected(json.dumps(peer).encode(), peer["sessions"])
+
+    def test_reader_status_is_never_passed_on(self):
+        # #65: only the native app reads a peer's reader status, after
+        # validating it. Neither a valid nor a forged value leaves here.
+        forged = ["codex", "read denied", "/fixture/private", {"provider": "hermes"}]
+        for value in (forged, ["codex"], "read denied"):
+            with self.subTest(value=value):
+                remote = self.fixture_state()
+                remote.update(platform="linux", unreadProviders=value)
+                local = {"schemaVersion": 1, "generatedAt": "2999-01-01T00:00:00Z", "sessions": []}
+                combined = server.build_dashboard_payload(
+                    local,
+                    {"enabled": True, "address": "100.64.0.42"},
+                    fetcher=lambda _url: remote,
+                    freshness_tracker=server.SnapshotFreshness(),
+                    local_freshness_tracker=server.SnapshotFreshness(),
+                    fetch_memo=server.PeerFetchMemo(),
+                )
+                peer = next(machine["state"] for machine in combined["machines"] if machine["origin"] == "peer")
+                self.assertNotIn("unreadProviders", peer)
+                self.assertEqual(len(peer["sessions"]), 1, "the machine itself is still shown")
+                body = json.dumps(combined)
+                self.assertNotIn("read denied", body)
+                self.assertNotIn("/fixture/private", body)
+                local_state = self.fixture_state()
+                local_state["unreadProviders"] = value
+                self.write_state(local_state)
+                for path in ("/api/state", "/api/dashboard-state", "/state"):
+                    status, _headers, served = self.get(path)
+                    self.assertEqual(status, 200, path)
+                    self.assertNotIn(b"unreadProviders", served, path)
+                    self.assertNotIn(b"read denied", served, path)
 
 
 class PwaInstallFileTests(_LoopbackHandlerTestCase):
