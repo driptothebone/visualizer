@@ -10,10 +10,11 @@ struct FakeCollector: SessionCollector {
     let provider: String
     var sessions: [CollectorSession] = []
     var fails = false
+    var rateLimits: CollectorRateLimits?
 
     func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
         if fails { throw Failure() }
-        return CollectorReading(sessions: sessions)
+        return CollectorReading(sessions: sessions, rateLimits: rateLimits)
     }
 }
 
