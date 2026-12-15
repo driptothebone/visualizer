@@ -12800,12 +12800,14 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
     let compact = source("visualizer/visualizer/ClaudeVisualizer/Views/CompactSessionRowView.swift")
     let detail = source("visualizer/visualizer/ClaudeVisualizer/Views/DetailWindowView.swift")
     let webClient = source("visualizer/visualizer/BlobWorldWeb/state/Client.js")
-    let primitives = source("Sources/ClaudeVisualizerCore/SessionPrimitives.swift")
+    let declaredProviders = SessionProvider.allCases.map(\.rawValue)
+    expect(declaredProviders == ["claude", "codex", "hermes", "opencode", "antigravity"],
+           "the provider enum is the roster of record (found: \(declaredProviders.joined(separator: ", ")))")
 
     // 1. Peer mark: a peer OpenCode row must not borrow the Claude mark.
     expect(peerRows.contains("case \"opencode\": style = (\"O\", openCodeMark)"),
            "an OpenCode peer row renders its own mark instead of falling through to Claude")
-    for declared in ["claude", "codex", "hermes", "opencode", "antigravity"] {
+    for declared in declaredProviders {
         expect(peerRows.contains("case \"\(declared)\": style = "),
                "the peer mark switch names every provider explicitly (\(declared))")
     }
@@ -12856,14 +12858,6 @@ private func testOpenCodeCrossDevicePeerSurfacesAreWired() {
     // be trackable by the bundled Blob World client, or its blobs silently
     // vanish from the canvas. The enum is the roster of record, so the web
     // client is checked against it rather than against a hand-kept list.
-    let enumBody = primitives
-        .components(separatedBy: "public enum SessionProvider: String, Codable {").dropFirst().first?
-        .components(separatedBy: "\n}").first ?? ""
-    let declaredProviders = enumBody.components(separatedBy: "case ").dropFirst()
-        .compactMap { $0.components(separatedBy: CharacterSet.whitespacesAndNewlines).first }
-    expect(declaredProviders == ["claude", "codex", "hermes", "opencode", "antigravity"],
-           "the provider enum is the roster of record (found: \(declaredProviders.joined(separator: ", ")))")
-
     let trackedLine = webClient.components(separatedBy: "\n")
         .first { $0.contains("const TRACKED_PROVIDERS") } ?? ""
     expect(!trackedLine.isEmpty, "the Blob World client declares its tracked providers")
