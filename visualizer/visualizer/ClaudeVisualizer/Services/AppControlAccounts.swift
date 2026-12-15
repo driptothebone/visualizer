@@ -190,7 +190,7 @@ extension AppControlHost {
         let prefs = ready ? DisplayPreferences.shared : nil
         let readers = BalanceRefreshCoordinator.readers
         let accounts = ProviderDirectory.macAccounts(
-            claude: .claude(scanner.claudeQuotaReadHealth),
+            claude: scanner.quotaReaderDirectoryState,
             codex: .codex(scanner.collectedCodexAccounts),
             glm: .openCode(prefs?.glmConnectorToggles, receipt: scanner.glmCapacityReceipt?.state),
             kimi: .openCode(prefs?.kimiConnectorToggles, receipt: scanner.kimiCapacityReceipt?.state),
@@ -216,7 +216,7 @@ extension AppControlHost {
     }
 
     static func directoryObservation(_ session: ClaudeSession) -> ProviderDirectory.Observation? {
-        guard session.liveRosterStatus != "dead", session.hermesConversation?.kind != .placeholder else { return nil }
+        guard session.liveRosterStatus != "dead", !session.isPlaceholderConversation else { return nil }
         return .init(tool: session.provider,
                      recordedBackend: session.runtimeProviderIsConfiguredOnly ? nil : session.runtimeProvider)
     }

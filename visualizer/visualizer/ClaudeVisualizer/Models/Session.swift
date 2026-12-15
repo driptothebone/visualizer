@@ -386,6 +386,8 @@ struct ClaudeSession: Identifiable, Equatable {
               runTimerStart: currentTaskStart)
     }
     var liveRosterStatus: String { liveSnapshot.status }
+    /// A conversation placeholder stands in until the first real turn.
+    var isPlaceholderConversation: Bool { hermesConversation?.kind == .placeholder }
     var runTimerStart: Date? { liveSnapshot.runTimerStart }
 
     /// The branch is actively doing work — its own turn is running OR background
