@@ -353,7 +353,7 @@ Use `--source antigravity-t3-v1` for T3 Code calls or `--source antigravity-cli-
 
 - Once a weekly window's reset time has passed, it reads `fresh` at 0%, with the reset time that passed, as on a Mac. A 5-hour window whose reset time has passed, a 5-hour reading older than 10 minutes and a reading dated in the future read `stale` with no percentage (`usedPercent` is `null`). A real 0% reading stays 0%.
 - A window Codex did not report is not listed, and with no Codex reading from the last day `limits` lists nothing.
-- If the collector's last pass could not read Codex, Codex shows one `account` row with freshness `unavailable`. If the last pass could not save its state, the older snapshot's windows read `stale`. Both answers exit 5 (partial).
+- If the collector's last pass could not read Codex, Codex shows one `account` row with freshness `unavailable`. If the last pass could not save its state, the older snapshot's windows read `stale`, except a weekly window past its reset, which still reads 0%. Both answers exit 5 (partial).
 - Before the collector's first pass, `limits` exits 3 with `state_unavailable`.
 
 The collector has no Claude limits, balances or usage totals: `status` lists no balances and its usage stays unavailable (exit 5), and `balances` exits 3 with `unavailable_on_linux_collector`. `limits` takes no options.
