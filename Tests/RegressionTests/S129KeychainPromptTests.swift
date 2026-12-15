@@ -147,7 +147,7 @@ private func testS129RefusedReadIsNotCachedAndCanBeRetried() {
     backend.failNextRead = true
     s129Expect((try? store.secret()) == nil, "a refused keychain prompt surfaces as a failure")
     s129Expect((try? store.secret()) == "sk-test" && backend.readCalls == 2,
-               "a refused read is not cached, so an explicit Refresh can ask again")
+               "a refused read is not cached, so a later read can retry")
     _ = try? store.secret()
     s129Expect(backend.readCalls == 2, "once allowed, the key is cached")
 }
@@ -241,11 +241,12 @@ private func testS129AppReadsTheKeyOnlyThroughTheCache() {
     // #65: the DeepSeek key controls live in Settings › Providers.
     let settings = s129Source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
     // The Refresh row shows for every state but "no key" (so also after a
-    // refused prompt, `unavailable`) and is disabled only while reading.
+    // blocked read, `unavailable`) and is disabled only while reading.
     let deepSeekActions = settings.components(separatedBy: "if deepSeek.credentialState != .missing {").dropFirst().first?
         .components(separatedBy: "deepSeek.message").first ?? ""
     s129Expect(deepSeekActions.contains("deepSeek.refresh()")
             && deepSeekActions.contains(".disabled(deepSeek.isRefreshing)")
-            && !deepSeekActions.contains("credentialState == .unavailable"),
-               "after a refused prompt (automatic reads stop), Settings Refresh stays available to ask again")
+            && !deepSeekActions.contains("credentialState == .unavailable")
+            && !settings.contains("to be asked again"),
+               "Settings keeps Refresh available for a non-interactive retry after access is restored")
 }

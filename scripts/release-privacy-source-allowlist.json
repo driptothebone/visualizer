@@ -4474,6 +4474,14 @@
       "reason": "The hermesConversation property identifies placeholder rows to exclude.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The Swift claudeLimits enum case selects the public feature label, sign-in owner and recovery text in Settings.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-14"
     }
   ]
 }

@@ -179,9 +179,14 @@ extension AppControlHost {
     // MARK: - Providers
 
     func providerDirectory() -> ControlReply {
-        // Export already uses DisplayPreferences. Before first publication
-        // avoid even lazily loading preferences on behalf of a CLI request.
-        let ready = latestExport != nil
+        let result = Self.providerDirectorySnapshot(scanner: scanner)
+        return .ok(result.json, partial: result.coverage != .available)
+    }
+
+    /// Both Settings and the CLI project the same in-memory values. Export
+    /// already uses DisplayPreferences. Don't load them before that point.
+    static func providerDirectorySnapshot(scanner: SessionScanner) -> ProviderDirectoryResult {
+        let ready = scanner.hasPublishedLocalSnapshot
         let prefs = ready ? DisplayPreferences.shared : nil
         let readers = BalanceRefreshCoordinator.readers
         let accounts = ProviderDirectory.macAccounts(
@@ -204,11 +209,10 @@ extension AppControlHost {
                 case .unavailable: return .unavailable
                 }
             } ?? .unknown)
-        let result = ProviderDirectoryResult(
+        return ProviderDirectoryResult(
             coverage: ready ? .available : .unavailable,
             observations: ready ? scanner.allSessions.compactMap(Self.directoryObservation) : [],
             accounts: accounts)
-        return .ok(result.json, partial: !ready)
     }
 
     static func directoryObservation(_ session: ClaudeSession) -> ProviderDirectory.Observation? {
