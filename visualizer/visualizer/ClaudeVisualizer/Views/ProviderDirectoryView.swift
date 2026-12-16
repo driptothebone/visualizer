@@ -15,6 +15,9 @@ struct ProviderAccountPresentation {
     let account: ProviderAccountRow
     var checking = false
     var readFailed = false
+    /// The person chose Retry for this key in this Settings window (#123).
+    /// Only then is a result reported as recovered or still unavailable.
+    var retried = false
 
     var page: ProviderPage? {
         switch account.feature {
@@ -65,9 +68,42 @@ struct ProviderAccountPresentation {
         account.source == .savedAPIKey || account.source == .savedManagementKey
     }
 
+    /// An optional balance key that exists but this build may not read yet.
+    var keyNeedsApproval: Bool { balanceKey && account.state == .unavailable }
+
+    /// Never offered while a read is running, so one tap is one request.
+    var canRetryKey: Bool { keyNeedsApproval && !checking }
+
+    /// The item's name as Keychain Access lists it (its service).
+    var keychainItem: String? {
+        switch account.feature {
+        case .deepSeekBalance: DeepSeekCredentialStore.service
+        case .openRouterBalance: OpenRouterManagementKeyStore.service
+        default: nil
+        }
+    }
+
+    /// What the last person-initiated retry found. `nil` before any retry,
+    /// so an automatic state is never presented as a retry result.
+    var retryOutcome: BalanceKeyRetry.Outcome? {
+        guard retried, balanceKey else { return nil }
+        if checking { return .checking }
+        switch account.state {
+        case .unavailable: return .stillUnavailable
+        case .missing: return .missing
+        case .stored: return readFailed ? .readFailed : .recovered
+        default: return nil
+        }
+    }
+
     var status: SettingsStatus {
         if checking { return SettingsStatus(text: "Checking…", tone: .off) }
         if readFailed { return SettingsStatus(text: "Read failed", tone: .warning) }
+        switch retryOutcome {
+        case .recovered: return SettingsStatus(text: "Key read again", tone: .good)
+        case .stillUnavailable: return SettingsStatus(text: "Still can't read key", tone: .warning)
+        default: break
+        }
         switch account.state {
         case .unknown:
             return SettingsStatus(text: account.feature == .nousPortal ? "Not checked yet" : "Unknown", tone: .off)
@@ -91,6 +127,13 @@ struct ProviderAccountPresentation {
 
     var guidance: String? {
         if checking { return nil }
+        switch retryOutcome {
+        case .recovered: return "The saved key can be read again and the balance was updated."
+        case .stillUnavailable:
+            return "visualizer still can't read this key. In Keychain Access, check that visualizer is listed under Access Control for this item, then retry."
+        case .missing: return "No saved key was found. Add one in this provider's details."
+        default: break
+        }
         if readFailed {
             return balanceKey ? "The key is saved. Check the balance details before retrying."
                 : "Check that Hermes is available, then choose Check now."
@@ -114,7 +157,7 @@ struct ProviderAccountPresentation {
             default: return nil
             }
         case .unavailable where balanceKey:
-            return "Check access to this item in Keychain Access. If needed, approve only visualizer, then restart visualizer."
+            return "Approve only visualizer for this item in Keychain Access, then choose Retry in Providers."
         case .stale, .unavailable:
             return account.source == .openCodeKey
                 ? "Wait for the next check. If this persists, check your plan in OpenCode."
@@ -134,10 +177,18 @@ struct ProviderAccountPresentation {
 struct ProviderDirectoryView: View {
     let directory: ProviderDirectoryResult
     let accounts: [ProviderAccountPresentation]
+    /// Person-initiated only: the overview never calls it on its own.
+    var retry: ([ProviderPage]) -> Void = { _ in }
     let select: (ProviderPage) -> Void
+
+    /// Blocked keys, plus keys a person retried so the result stays visible.
+    var keyRetryItems: [ProviderAccountPresentation] {
+        accounts.filter { $0.keyNeedsApproval || $0.retryOutcome != nil }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            keyRetryGroup
             SettingsGroup(title: "Local activity", note: "Sessions on this Mac do not confirm a sign-in.") {
                 if let note = activityNote {
                     SettingsNote(note).padding(.vertical, 6)
@@ -160,6 +211,42 @@ struct ProviderDirectoryView: View {
                             SettingsStatusLine(status: item.status)
                         }
                         .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var keyRetryGroup: some View {
+        let items = keyRetryItems
+        if !items.isEmpty {
+            let targets = BalanceKeyRetry.targets(accounts)
+            SettingsGroup(title: "Saved key access",
+                          note: "After an update, macOS can stop visualizer from reading a saved balance key until you approve it on this Mac.") {
+                SettingsNote("In Keychain Access, search for the item named below and open it. Under Access Control, add only visualizer; don't allow all applications. Save the change, then choose Retry. Retry only reads the saved key again: it doesn't grant access or change the key.")
+                    .padding(.vertical, 6)
+                ForEach(items, id: \.account.feature) { item in
+                    SettingsRowDivider()
+                    SettingsControlRow(
+                        title: item.title,
+                        detail: item.keychainItem.map { VisualizerLocalization.format("Keychain item: %@", $0) },
+                        icon: "key"
+                    ) {
+                        HStack(spacing: 8) {
+                            SettingsStatusLine(status: item.status)
+                            if item.keyNeedsApproval, let page = item.page {
+                                Button(VisualizerLocalization.text("Retry")) { retry([page]) }
+                                    .disabled(!item.canRetryKey)
+                                    .settingsActionButton()
+                            }
+                        }
+                    }
+                }
+                if targets.count > 1 {
+                    SettingsRowDivider()
+                    SettingsControlRow(title: "Retry both saved keys") {
+                        Button(VisualizerLocalization.text("Retry both")) { retry(targets) }
+                            .settingsActionButton()
                     }
                 }
             }

@@ -8,6 +8,8 @@ import ClaudeVisualizerCore
 struct ProviderSettingsView: View {
     let scanner: SessionScanner
     @State private var selectedProvider: ProviderPage?
+    /// Keys the person chose to retry while Settings is open (#123).
+    @State private var retriedKeys: Set<ProviderPage> = []
 
     var body: some View {
         // Receipt getters are not observable themselves. Follow the scanner's
@@ -24,14 +26,22 @@ struct ProviderSettingsView: View {
                 ProviderDetailView(provider: selectedProvider, item: item)
             }
         } else {
-            ProviderDirectoryView(directory: directory, accounts: accounts) { provider in
+            ProviderDirectoryView(directory: directory, accounts: accounts, retry: retryKeys) { provider in
                 withAnimation(.snappy(duration: 0.15)) { selectedProvider = provider }
             }
         }
     }
 
+    /// Runs only from a Retry button. Without running readers there is
+    /// nothing to retry, and none is created here.
+    private func retryKeys(_ pages: [ProviderPage]) {
+        guard let readers = BalanceRefreshCoordinator.readers else { return }
+        retriedKeys.formUnion(BalanceKeyRetry.run(pages, deepSeek: readers.deepSeek, openRouter: readers.openRouter))
+    }
+
     private func presentation(for account: ProviderAccountRow) -> ProviderAccountPresentation {
         var item = ProviderAccountPresentation(account: account)
+        item.retried = item.page.map(retriedKeys.contains) ?? false
         guard let readers = BalanceRefreshCoordinator.readers else { return item }
         switch account.feature {
         case .deepSeekBalance where account.state == .stored:

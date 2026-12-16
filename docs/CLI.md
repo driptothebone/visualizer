@@ -783,7 +783,7 @@ macOS keeps these decisions with a person. The tool cannot click them; `visualiz
 | Notifications | The first time visualizer wants to notify | **Allow** in the macOS prompt, or **System Settings → Notifications → visualizer**. |
 | Local Network | Other machines on a local-network address | **Allow** in the prompt, or **System Settings → Privacy & Security → Local Network → visualizer**. |
 | Incoming connections | Sharing on Local network or Tailscale while the macOS firewall is on | **Allow** when macOS asks whether visualizer may accept incoming network connections. |
-| Keychain | A saved key reports approval needed after an update; automatic reads do not prompt | In **Keychain Access**, approve only the installed visualizer for that item. Use **Retry saved key** for Other machines, or restart for a provider key. |
+| Keychain | A saved key reports approval needed after an update; automatic reads do not prompt | In **Keychain Access**, approve only the installed visualizer for that item. Use **Retry saved key** for Other machines, or **Retry** in **Settings → Providers** for a DeepSeek or OpenRouter key. |
 
 Typing a key on a phone, signing in to Tailscale and the Nous Portal browser sign-in are also a person's steps.
 
