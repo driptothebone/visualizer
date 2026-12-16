@@ -17,6 +17,8 @@ The local check can use OpenCode's cached models.dev catalogue. Downloading that
 5. Update readable model names in `ModelDisplayName.swift` if needed.
 6. Run `swift build` and `swift run --disable-sandbox RegressionTests`, then report the old/new rates and sources for review.
 
+**Add a dated row before the change date, not after it.** The app prices its own estimates when it reads usage, during the day, and keeps that number; a dated row added later does not reprice days already read. So when a provider announces a price change, promotion end or retirement with a date, add the dated row (and ship it) as soon as the date is public, so every day is read at its own rate. A change found only after its date leaves the days in between at the old rate; record that in the dated section below rather than rewriting stored history (decided in #14).
+
 Do not turn a short promotion into a permanent list-price change. Do not guess a local-model identity from an ambiguous alias. API-equivalent entries for GLM, Kimi and DeepSeek need manual review too; the app's automatic health checks focus on Anthropic and OpenAI.
 
 ## How missing prices are filled
@@ -100,7 +102,7 @@ Each is an exact identifier (optionally provider-namespaced, case-insensitive) p
 
 ### Known limitation: estimates already stored
 
-The app stores its own list-price estimate when it reads usage, and it keeps that number. This change prices everything read after the upgrade correctly, but it does not rewrite estimates already stored. Days stored before the upgrade keep the rate they were stored with: GPT-5.6 Sol and Daybreak Blue days from 1 December stay at the promotional rate (about 20-33% low), and Mythos 5.2, Kimi K3.1 Pro and GLM-5.3-FlashX days keep their sibling model's rate. Correcting stored history is tracked separately.
+The app stores its own list-price estimate when it reads usage, and it keeps that number. This change prices everything read after the upgrade correctly, but it does not rewrite estimates already stored. Days stored before the upgrade keep the rate they were stored with: GPT-5.6 Sol and Daybreak Blue days from 1 December stay at the promotional rate (about 20-33% low), and Mythos 5.2, Kimi K3.1 Pro and GLM-5.3-FlashX days keep their sibling model's rate. Stored history is not corrected (decided in #14): the fix is to add a dated row as soon as a change is announced. OpenAI announced this end date by 20 November, so a row added then would have priced every December day at the list rate.
 
 ## 29 October 2026: GPT-6.1 Terra and unpriced models
 
