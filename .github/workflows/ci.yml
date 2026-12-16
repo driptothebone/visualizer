@@ -65,7 +65,8 @@ jobs:
   linux:
     name: Visualizer Linux collector
     runs-on: ubuntu-24.04
-    container: swift:6.4.2-noble@sha256:97b9d09f1e922ee794067ea8eec4874083c97d2d5027a6a409e398d82ebca016
+    # Amazon's public mirror of the Docker official images: same tag and digest, no Docker Hub pull limit.
+    container: public.ecr.aws/docker/library/swift:6.4.2-noble@sha256:97b9d09f1e922ee794067ea8eec4874083c97d2d5027a6a409e398d82ebca016
     timeout-minutes: 20
     env:
       TZ: UTC

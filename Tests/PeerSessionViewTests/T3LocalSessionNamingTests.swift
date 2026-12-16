@@ -180,6 +180,54 @@ final class T3LocalSessionNamingTests: XCTestCase {
         XCTAssertNil(exportedScope["title"])
     }
 
+    /// #140: several Codex runs in one T3 worktree are grouped under the
+    /// oldest rollout, while T3 keeps only the thread's newest native ID.
+    @MainActor
+    func testCodexRootTakesTheT3TitleOfItsGroupedRollouts() async throws {
+        let fixture = try Fixture()
+        let writer = try fixture.open(wal: false)
+        defer { sqlite3_close(writer) }
+        let oldest = "12345678-abcd-4234-8234-123456789140"
+        let second = "12345678-abcd-4234-8234-123456789141"
+        let shared = "12345678-abcd-4234-8234-123456789142"
+        func bind(_ thread: String, _ native: String) -> String {
+            "('\(thread)',NULL,'codex','{\"nativeThreadRef\":{\"driver\":\"codex\",\"nativeId\":\"\(native)\",\"strength\":\"strong\"}}')"
+        }
+        // `exact` is the fixture's Codex thread; `second` another thread;
+        // `shared` is in both, so it has no exact title.
+        try fixture.execute("""
+            INSERT INTO orchestration_v2_projection_threads VALUES ('second','Another Codex thread',NULL);
+            INSERT INTO orchestration_v2_projection_provider_threads VALUES
+            \(bind("second", second)), \(bind("codex", shared)), \(bind("second", shared));
+            """, on: writer)
+        func root(_ id: String, rollouts: [String], type: String = "codex-session") -> ClaudeSession {
+            var row = session(id, provider: .codex)
+            row.subagents = rollouts.enumerated().map { index, child in
+                SubagentInfo(id: child, displayName: "Rollout \(index + 1)", description: "", subagentType: type,
+                             model: "gpt-5.5", tokenCount: 0, estimatedCostUSD: 0, isActive: false,
+                             startDate: nil, lastActiveDate: nil, didComplete: false)
+            }
+            return row
+        }
+        let input = [
+            root(oldest, rollouts: [exact]),                 // the newest rollout is the one T3 knows
+            root(oldest, rollouts: [exact, second]),         // two different titles
+            root(oldest, rollouts: [shared, exact]),         // one rollout has no exact title
+            root(oldest, rollouts: [exact], type: "worker"), // a spawned agent, not a rollout
+            root(shared, rollouts: [exact]),                 // the root's own match decides
+            root(second, rollouts: [exact]),                 // its own title beats the rollout's
+        ]
+        let resolver = T3ThreadTitles(home: fixture.home)
+        let output = await T3LocalSessionNaming.applying(to: input, titles: resolver)
+        XCTAssertEqual(output.map(\.t3Title), ["Fixture Codex thread", nil, nil, nil, nil, "Another Codex thread"])
+        XCTAssertEqual(output.map(\.displayName), ["Fixture Codex thread", "Provider fallback 2", "Provider fallback 2",
+                                                   "Provider fallback 2", "Provider fallback 2", "Another Codex thread"])
+        XCTAssertEqual(output.map { $0.subagents.map(\.displayName) }, input.map { $0.subagents.map(\.displayName) })
+        XCTAssertEqual(resolver.queryCount, 1, "rollout IDs go into the same batched lookup")
+        _ = await T3LocalSessionNaming.applying(to: input, titles: resolver)
+        XCTAssertEqual(resolver.queryCount, 1, "unchanged scans do not query")
+    }
+
     @MainActor
     func testNativeNamesAndExportReachDashboardAndOptInPeer() async throws {
         let fixture = try Fixture()

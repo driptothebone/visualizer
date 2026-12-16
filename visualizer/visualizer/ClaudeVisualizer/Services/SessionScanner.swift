@@ -4735,15 +4735,26 @@ class SessionScanner {
 /// and local state export consume the same rows; fast scans do no T3 I/O.
 @MainActor
 enum T3LocalSessionNaming {
+    /// Rollouts grouped under a Codex root (`codex-session` children). T3
+    /// may know the thread only by one of them (#140).
+    static func groupedRunIDs(_ root: ClaudeSession) -> [String] {
+        root.subagents.filter { $0.subagentType == "codex-session" }.map(\.id)
+    }
+
     static func applying(to roots: [ClaudeSession], titles: T3ThreadTitles) async -> [ClaudeSession] {
-        let keys = Set(roots.compactMap { T3ThreadTitles.SessionKey(provider: $0.provider.rawValue, sessionID: $0.id) })
+        let keys = Set(roots.flatMap { root in
+            ([root.id] + groupedRunIDs(root)).compactMap {
+                T3ThreadTitles.SessionKey(provider: root.provider.rawValue, sessionID: $0)
+            }
+        })
         guard !keys.isEmpty else { return roots }
         let snapshot = await Task.detached(priority: .utility) {
             titles.snapshot(for: keys)
         }.value
         return roots.map { root in
             var named = root
-            named.t3Title = snapshot.title(provider: root.provider.rawValue, sessionID: root.id)
+            named.t3Title = snapshot.title(provider: root.provider.rawValue, sessionID: root.id,
+                                           groupedSessionIDs: groupedRunIDs(root))
             named.hidesProviderTitle = root.provider == .opencode && (root.hidesProviderTitle
                 || snapshot.hidesProviderTitle(provider: root.provider.rawValue, sessionID: root.id))
             return named
