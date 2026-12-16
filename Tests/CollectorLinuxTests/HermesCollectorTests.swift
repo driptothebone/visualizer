@@ -221,6 +221,18 @@ final class HermesCollectorTests: XCTestCase {
     }
 
     func testAdmissionSurvivesUnrelatedWALCommitDuringIdentify() throws {
+        try admissionDuringIdentify(lateFirstReplies: false)
+    }
+
+    /// A loaded runner can answer after the scan's identify deadline. That
+    /// scan never read the reply, so its row proves nothing about the commit
+    /// made during identify; the check repeats it. Here the first reply of
+    /// every step comes too late.
+    func testAdmissionCheckRepeatsAScanThatMissedTheIdentifyReply() throws {
+        try admissionDuringIdentify(lateFirstReplies: true)
+    }
+
+    private func admissionDuringIdentify(lateFirstReplies: Bool) throws {
         let home = root.appendingPathComponent("profiles/kilo")
         try fixture.profile("kilo", root: root, sessions: [
             .init(id: "k-chat", source: "telegram", startedAgo: 7_200, lastActivityAgo: 5_000, input: 20, messages: 2),
@@ -245,19 +257,49 @@ final class HermesCollectorTests: XCTestCase {
         let gateway = CollectorProcess(pid: peer.pid, startedAt: bootReference.bootTime.addingTimeInterval(Double(peer.startTime) / 100),
                                        executablePath: "/usr/bin/python3.12")
         let table = processes([gateway])
-        func status() throws -> String? {
-            let rows = try collect(table, boot: bootReference).sessions
-            return try XCTUnwrap(rows.first).operationalState
+        var answered = peer.replies.count
+        /// One scan whose identify reply the collector read, with the
+        /// fixture's account of that reply. Every scan here makes exactly
+        /// one identify request. `arm` runs before each attempt.
+        func status(arm: (_ retry: Bool) throws -> Void = { _ in }) throws -> (state: String?, reply: HermesIdentifyFixture.Reply) {
+            var attempts = 0
+            while true {
+                attempts += 1
+                if lateFirstReplies && attempts == 1 {
+                    // Well past the collector's reply deadline.
+                    try peer.delayNextReplies(1, by: 0.4)
+                }
+                try arm(attempts > 1)
+                let rows = try collect(table, boot: bootReference).sessions
+                answered += 1
+                let reply = try peer.reply(answered)
+                if reply.delivered {
+                    if lateFirstReplies {
+                        XCTAssertGreaterThan(attempts, 1, "a reply after the deadline was read")
+                    }
+                    return (try XCTUnwrap(rows.first).operationalState, reply)
+                }
+                guard attempts < 5 else {
+                    throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "every identify reply came too late"])
+                }
+            }
         }
-        XCTAssertEqual(try status(), "working")
-        try peer.commitBeforeNextReply(database: db,
-            sql: "UPDATE sessions SET input_tokens=input_tokens+10,last_activity_at=last_activity_at+1 WHERE id='k-other-chat'")
-        XCTAssertEqual(try status(), "working", "another session's commit must not interrupt Working")
-        XCTAssertFalse(peer.hasPendingCommit)
-        XCTAssertEqual(try status(), "working")
-        try peer.commitBeforeNextReply(database: db, sql: "UPDATE session_admissions SET status='terminal'")
-        XCTAssertEqual(try status(), "free", "a real settlement during identify must still clear Working")
-        XCTAssertFalse(peer.hasPendingCommit)
+        XCTAssertEqual(try status().state, "working")
+        let unrelated = try status { _ in
+            try peer.commitBeforeNextReply(database: db,
+                sql: "UPDATE sessions SET input_tokens=input_tokens+10,last_activity_at=last_activity_at+1 WHERE id='k-other-chat'")
+        }
+        XCTAssertTrue(unrelated.reply.committed)
+        XCTAssertEqual(unrelated.state, "working", "another session's commit must not interrupt Working")
+        XCTAssertEqual(try status().state, "working")
+        let settled = try status { retry in
+            // A missed attempt has already settled the turn: start it again.
+            if retry { try writer.execute(["UPDATE session_admissions SET status='started'"]) }
+            try peer.commitBeforeNextReply(database: db, sql: "UPDATE session_admissions SET status='terminal'")
+        }
+        XCTAssertTrue(settled.reply.committed)
+        XCTAssertEqual(settled.state, "free", "a real settlement during identify must still clear Working")
+        XCTAssertEqual(peer.replies.count, answered, "one identify request per scan")
     }
 
     func testGatewayAdmissionStaysWorkingAcrossApprovalAndLeaseRelease() throws {

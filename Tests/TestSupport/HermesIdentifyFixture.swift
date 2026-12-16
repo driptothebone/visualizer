@@ -69,6 +69,41 @@ public struct HermesIdentifyFixture {
         FileManager.default.fileExists(atPath: home.appendingPathComponent("identify-fixture-commit.json").path)
     }
 
+    /// How the fixture answered one identify request.
+    public struct Reply: Decodable, Equatable {
+        /// A queued commit was made before this reply was sent.
+        public let committed: Bool
+        /// The scanner read the whole reply. False when it gave up first,
+        /// as it does when a loaded machine answers after its deadline.
+        public let delivered: Bool
+    }
+
+    /// Every request the fixture has finished, oldest first.
+    public var replies: [Reply] {
+        guard let data = try? Data(contentsOf: home.appendingPathComponent("identify-fixture-replies.json")) else { return [] }
+        return (try? JSONDecoder().decode([Reply].self, from: data)) ?? []
+    }
+
+    /// Waits for the fixture to finish its `number`th request (from 1). A
+    /// scan returns as soon as it stops waiting, which can be before the
+    /// fixture has answered.
+    public func reply(_ number: Int, timeout: TimeInterval = 10) throws -> Reply {
+        let end = Date().addingTimeInterval(timeout)
+        repeat {
+            let replies = replies
+            if replies.count >= number { return replies[number - 1] }
+            Thread.sleep(forTimeInterval: 0.01)
+        } while process.isRunning && Date() < end
+        throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "identify fixture did not answer request \(number)"])
+    }
+
+    /// Hold the next `count` replies back by `seconds`, before any queued
+    /// commit, as a loaded machine can.
+    public func delayNextReplies(_ count: Int, by seconds: TimeInterval) throws {
+        try JSONSerialization.data(withJSONObject: ["count": count, "seconds": seconds])
+            .write(to: home.appendingPathComponent("identify-fixture-delay.json"), options: .atomic)
+    }
+
     public func stop() { Self.stop(process: process, home: home) }
 
     private static func stop(process: Process, home: URL) {
