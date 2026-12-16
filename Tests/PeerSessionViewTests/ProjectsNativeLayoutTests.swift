@@ -1,7 +1,8 @@
 import AppKit
 import SwiftUI
 import XCTest
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
+import VisualizerTestSupport
 @_spi(Rendering) import TicToolsTheme
 @testable import ClaudeVisualizer
 
@@ -26,6 +27,45 @@ final class ProjectsNativeLayoutTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try XCTUnwrap(image.representation(using: .png, properties: [:])).write(to: dir.appendingPathComponent(name + ".png"))
         return host.fittingSize.height
+    }
+
+    /// Keep the same model, tokens and absent price column. Only an actual
+    /// missing rate should add a visible line to the unexpanded model row.
+    @MainActor
+    func testUsageReportsRendersGeminiReasonsInBothThemes() throws {
+        let scratch = IsolatedDefaults("gemini-render")
+        defer { scratch.remove() }
+        let service = UsageReportExportService(archiveRoot: scratch.folder.appendingPathComponent("archive"))
+        let period = try UsageReportPeriod.day("2026-12-01")
+        for theme in VisualTheme.allCases {
+            @MainActor
+            func height(_ key: String, missing: Int) throws -> CGFloat {
+                let totals = UsageReportTotals(totalTokens: 12_000, factCount: 1, rateMissingFacts: missing)
+                let row = UsageReportRow(dimension: .model, key: key, label: key, totals: totals, measurementSources: ["fixture"])
+                let model = UsageReportReadModel(
+                    period: period, periodStatus: .completed, billing: .init(), authority: .additive,
+                    measurementSources: ["fixture"], overall: totals,
+                    sections: [.init(dimension: .model, rows: [row], truncated: false)], generatedAt: Date(timeIntervalSince1970: 1)
+                )
+                let snapshot = UsageLedgerRollupControl.$settings.withValue(.init(scratch.defaults)) {
+                    UsageReportPresentationSnapshot(model: model, details: nil, previousSummary: nil,
+                                                    sessionLabels: [:], machineLabels: [:], localMachineID: "fixture")
+                }
+                let view = UsageReportsView(
+                    service: service, model: model, presentation: snapshot, period: period, billing: model.billing,
+                    isLoading: false, isEnriching: false, failureText: nil, unavailableReason: nil,
+                    onSelectGrain: { _ in }, onNavigate: { _ in }, onSelectBilling: { _ in }
+                )
+                .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                .environment(\.colorScheme, theme == .standard ? .light : .dark)
+                .defaultAppStorage(scratch.defaults)
+                return try render(view, width: 720, name: "\(key)-\(theme.rawValue)-\(missing)")
+            }
+            for key in ["gemini-3.8-flash", "gemini-pro-orchestrator-neon"] {
+                let baseline = try height(key, missing: 0)
+                XCTAssertGreaterThan(try height(key, missing: 1), baseline, "\(key) in \(theme)")
+            }
+        }
     }
 
     @MainActor
