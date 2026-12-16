@@ -11,6 +11,11 @@ import Foundation
 /// child whose parent is nowhere in this week's history stays an entry of its
 /// own, as it stays a row of its own in the live list.
 ///
+/// Folding is for showing a week only (the weekly list and the Markdown
+/// report). What is stored, this week's file and the weekly archive, keeps
+/// every session's own entry with the parent it names: the usage ledger and
+/// the history importers read those ids, projects and amounts.
+///
 /// Sessions that only share a folder are separate sessions here: each is
 /// its own entry and counts once.
 public enum WeeklySubprocessChildren {
@@ -26,10 +31,46 @@ public enum WeeklySubprocessChildren {
         } + live)
     }
 
+    /// The entry each child is shown under. As `owners`, except that a child
+    /// with a name never goes under an entry without one: the weekly list does
+    /// not show a nameless entry, so the child would vanish with it. It goes
+    /// under its highest named ancestor, or stays an entry of its own.
+    static func displayOwners(of summaries: [SessionSummary]) -> [String: String] {
+        let all = owners(of: summaries)
+        guard !all.isEmpty else { return all }
+        let nameless = Set(summaries.filter(\.hasNoDisplayName).map(\.id))
+        var kept = summaries
+        var named = all
+        while true {
+            let tops = nameless.intersection(kept.map(\.id)).filter { named[$0] == nil }
+            if tops.isEmpty { break }
+            kept.removeAll { tops.contains($0.id) }
+            named = owners(of: kept)
+        }
+        // What is left without a named ancestor folds only if nameless itself.
+        return named.merging(all.filter { nameless.contains($0.key) }) { current, _ in current }
+    }
+
+    /// The entries with each parent that has no entry of its own replaced by
+    /// the row it is shown under now (`rows`: id to row id). While two
+    /// sessions share a folder only the older one has a row, so a finished
+    /// child of the newer one goes under that row; the same for a parent that
+    /// changed its id with `/clear`. For showing the running week only.
+    public static func relinked(_ summaries: [SessionSummary], toRows rows: [String: String]) -> [SessionSummary] {
+        let ids = Set(summaries.map(\.id))
+        return summaries.map { summary in
+            guard let parent = summary.subprocessParentId, !ids.contains(parent),
+                  let row = rows[parent], row != summary.id else { return summary }
+            var copy = summary
+            copy.subprocessParentId = row
+            return copy
+        }
+    }
+
     /// The week's entries with every child folded into the entry it goes
-    /// under. Order is kept; entries that fold disappear.
+    /// under. Order is kept; entries that fold disappear. For display only.
     public static func folded(_ summaries: [SessionSummary]) -> [SessionSummary] {
-        let owners = owners(of: summaries)
+        let owners = displayOwners(of: summaries)
         guard !owners.isEmpty else { return summaries }
         var children: [String: [SessionSummary]] = [:]
         for summary in summaries {

@@ -582,6 +582,10 @@ class SessionScanner {
     /// under (now and when it exits): the row it is listed under, else the
     /// parent its transcript names. Rebuilt every full scan.
     @ObservationIgnored private(set) var weeklySubprocessParentOf: [String: String] = [:]
+    /// #26: for each live session id without a row of its own (a same-folder
+    /// or subprocess child, or an id from before `/clear`), the row it is
+    /// listed under. Rebuilt every full scan.
+    @ObservationIgnored private(set) var weeklyRowOf: [String: String] = [:]
     @ObservationIgnored private var cacheHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var contextHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var hookBlockCounts: [String: Int] = [:]
@@ -1694,6 +1698,7 @@ class SessionScanner {
             }
         }
         groupedChildPidOwners = childPidOwners
+        weeklyRowOf = Self.weeklyRows(of: activeSessions, knownAs: subprocessKnownAs)
 
         // Claude SDK/headless one-shot calls are not roots, but their live
         // processes still represent active agent work. Jobbot uses
@@ -2100,6 +2105,22 @@ class SessionScanner {
             contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
             contextCapacitySource: child.contextCapacitySource
         )
+    }
+
+    /// The row each live session id without a row of its own is listed under
+    /// (#26). An id that has a row is left out.
+    private static func weeklyRows(of rows: [ClaudeSession], knownAs: [String: [String]]) -> [String: String] {
+        let rowIds = Set(rows.map(\.id))
+        var result: [String: String] = [:]
+        for row in rows {
+            let listed = [row.id] + row.subagents.filter { $0.subagentType == "process" }.map(\.id)
+            for id in listed {
+                for name in [id] + (knownAs[id] ?? []) where !rowIds.contains(name) {
+                    if result[name] == nil || name == id { result[name] = row.id }
+                }
+            }
+        }
+        return result
     }
 
     /// #15: sessions another listed session started as a subprocess

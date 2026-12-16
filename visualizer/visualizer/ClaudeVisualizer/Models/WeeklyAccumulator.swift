@@ -248,7 +248,7 @@ struct WeeklyAccumulator: Codable, Equatable {
     mutating func addClosedSession(id: String, tokens: Int, activeTime: TimeInterval, cost: Double,
                                    subprocessParentId: String? = nil) {
         let summary = SessionSummary(
-            id: id, displayName: "unknown", startedAt: Date(), finishedAt: nil,
+            id: id, displayName: SessionSummary.missingDisplayName, startedAt: Date(), finishedAt: nil,
             tokens: tokens, cost: cost, activeTime: activeTime,
             cacheCreation: 0, cacheRead: 0, inputTokens: nil, hookBlocks: 0, compactions: 0,
             toolCounts: [:], turnCount: 0, peakContextUsed: nil, peakContextTotal: nil,
@@ -322,7 +322,9 @@ struct WeeklyAccumulator: Codable, Equatable {
             totalCacheRead: totalCacheRead,
             totalCompactions: totalCompactions,
             toolCountsAggregate: toolCountsAggregate,
-            sessionSummaries: WeeklySubprocessChildren.folded(closedSessionSummaries ?? []),
+            // Every session's own entry, subprocess children included (#26):
+            // the ledger and the importers read them. Only display folds.
+            sessionSummaries: closedSessionSummaries ?? [],
             previousWeekTokens: nil,
             previousWeekActiveTime: nil,
             previousWeekCost: nil

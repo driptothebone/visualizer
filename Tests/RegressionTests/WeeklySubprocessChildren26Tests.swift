@@ -4,8 +4,9 @@ import ClaudeVisualizerCore
 // Issue #26: once a Claude Code subprocess child exited, weekly history gave
 // it an entry of its own and the week's session count rose by one per child,
 // although the live list keeps it under its parent (#15). The Core rule
-// `WeeklySubprocessChildren` now decides for the weekly entries, the session
-// count and the weekly archive; its behaviour is tested in
+// `WeeklySubprocessChildren` now decides for the weekly entries shown, the
+// session count and the weekly report, while the weekly archive keeps every
+// session's own entry; its behaviour is tested in
 // Tests/HermesIncrementalReadTests/WeeklySubprocessChildren26Tests.swift.
 // This file checks the app wiring.
 
@@ -26,8 +27,9 @@ private func testTheAppUsesTheWeeklyRule() {
     let scanner = read("Services/SessionScanner.swift")
     let snapshot = read("Models/WeeklySnapshot.swift")
     let accumulator = read("Models/WeeklyAccumulator.swift")
-    weeklyChildrenExpect(!scanner.isEmpty && !snapshot.isEmpty && !accumulator.isEmpty,
-                         "the scanner, the weekly snapshot and the accumulator are readable")
+    let detail = read("Views/WeeklyDetailView.swift")
+    weeklyChildrenExpect(!scanner.isEmpty && !snapshot.isEmpty && !accumulator.isEmpty && !detail.isEmpty,
+                         "the scanner, the weekly snapshot, the accumulator and the weekly detail are readable")
 
     weeklyChildrenExpect(scanner.contains("subprocessParentId: weeklySubprocessParentOf[id] ?? finalStats.subprocessParentSessionId"),
                          "a finished child's entry records the row it was listed under, else its transcript's parent")
@@ -40,11 +42,19 @@ private func testTheAppUsesTheWeeklyRule() {
                          "the week's session count comes from the shared rule")
     weeklyChildrenExpect(accumulator.contains("totalSessionCount = sessionTotal ?? max("),
                          "a computed count replaces the never-decreasing one")
-    weeklyChildrenExpect(snapshot.contains("sessionSummaries: WeeklySubprocessChildren.folded(summaries)")
-                            && snapshot.contains("subprocessParentId: scanner.weeklySubprocessParentOf[session.id]"),
-                         "this week's entries fold children, running ones included")
-    weeklyChildrenExpect(accumulator.components(separatedBy: "WeeklySubprocessChildren.folded(closedSessionSummaries ?? [])").count - 1 == 2,
-                         "the weekly archive and report fold children too")
+    weeklyChildrenExpect(snapshot.contains("subprocessParentId: scanner.weeklySubprocessParentOf[session.id]"),
+                         "a running child's entry names its parent")
+    weeklyChildrenExpect(snapshot.contains("WeeklySubprocessChildren.relinked(summaries, toRows: scanner.weeklyRowOf)")
+                            && scanner.contains("weeklyRowOf = Self.weeklyRows(of: activeSessions, knownAs: subprocessKnownAs)"),
+                         "a finished child of a same-folder session goes under the row that session is in")
+    weeklyChildrenExpect(snapshot.contains("WeeklySubprocessChildren.folded(sessionSummaries).sorted")
+                            && detail.contains("snapshot.sessionsSortedByCost")
+                            && detail.contains("!$0.hasNoDisplayName"),
+                         "the weekly list folds children, in this week and in archived weeks")
+    weeklyChildrenExpect(accumulator.contains("            sessionSummaries: closedSessionSummaries ?? [],"),
+                         "the weekly archive keeps every session's own entry")
+    weeklyChildrenExpect(accumulator.contains("            summaries: WeeklySubprocessChildren.folded(closedSessionSummaries ?? [])"),
+                         "the weekly report folds children")
 }
 
 private func testTheRuleFoldsTenChildrenIntoOneSession() {

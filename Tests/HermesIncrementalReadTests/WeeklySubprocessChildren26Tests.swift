@@ -8,7 +8,8 @@ import ClaudeVisualizerCore
 /// count went up by one per child: one script that started ten children read
 /// as 11 sessions. Weekly history now keeps the live list's rule after exit.
 /// These tests pin the Core rule the Mac's weekly history, its session count
-/// and its weekly archive share. Synthetic data only.
+/// and its weekly report share, and that the weekly archive keeps every
+/// session's own entry. Synthetic data only.
 final class WeeklySubprocessChildren26Tests: XCTestCase {
     private static let weekStart = Date(timeIntervalSince1970: 1_790_000_000)
 
@@ -127,6 +128,84 @@ final class WeeklySubprocessChildren26Tests: XCTestCase {
         XCTAssertEqual(WeeklySubprocessChildren.sessionIds(
             closed: [Self.entry("child-1", parent: "before-clear")],
             live: [Self.run("after-clear", knownAs: ["before-clear"])]), ["after-clear"])
+    }
+
+    // MARK: Showing a week
+
+    func testAChildOfANamelessParentKeepsItsOwnEntry() {
+        // The parent ended while the app was closed: its entry has no name and
+        // the weekly list does not show it, so it must not take the child away.
+        let nameless = Self.entry("parent", name: SessionSummary.missingDisplayName, tokens: 1_000)
+        let child = Self.entry("child", name: "tmp1", parent: "parent", tokens: 135)
+        let grandchild = Self.entry("grandchild", name: "tmp2", parent: "child", tokens: 35)
+        let folded = WeeklySubprocessChildren.folded([nameless, child, grandchild])
+        XCTAssertEqual(folded.map(\.id), ["parent", "child"])
+        XCTAssertEqual(folded[0].tokens, 1_000)
+        XCTAssertEqual(folded[1].tokens, 170, "under its highest named ancestor")
+        XCTAssertEqual(WeeklySubprocessChildren.sessionIds(closed: [nameless, child, grandchild], live: []),
+                       ["parent"], "still one session")
+
+        // A nameless child goes under its parent, named or not.
+        let lost = Self.entry("lost", name: SessionSummary.missingDisplayName, parent: "parent", tokens: 7)
+        XCTAssertEqual(WeeklySubprocessChildren.folded([nameless, lost]).map(\.tokens), [1_007])
+        let named = Self.entry("parent", name: "visualizer", tokens: 1_000)
+        XCTAssertEqual(WeeklySubprocessChildren.folded([named, lost]).map(\.tokens), [1_007])
+        // A named child under a nameless one goes to the named session on top.
+        let underLost = Self.entry("deep", name: "tmp3", parent: "lost", tokens: 3)
+        XCTAssertEqual(WeeklySubprocessChildren.folded([named, lost, underLost]).map(\.tokens), [1_010])
+    }
+
+    func testAFinishedChildOfASameFolderSessionGoesUnderTheRowItsParentIsIn() {
+        // Two sessions share a folder; only the older one has a row. The newer
+        // one's child has finished.
+        let older = Self.entry("older", name: "visualizer", tokens: 1_000)
+        let child = Self.entry("child", name: "tmp1", parent: "newer", tokens: 135)
+        let rows = ["newer": "older"]
+        let shown = WeeklySubprocessChildren.folded(
+            WeeklySubprocessChildren.relinked([child, older], toRows: rows))
+        XCTAssertEqual(shown.map(\.id), ["older"])
+        XCTAssertEqual(shown[0].tokens, 1_135)
+        XCTAssertEqual(WeeklySubprocessChildren.sessionIds(
+            closed: [child], live: [Self.run("older"), Self.run("newer")]), ["older", "newer"],
+            "the two sessions still count separately")
+
+        // Once the newer session has an entry of its own, the child stays there.
+        let newer = Self.entry("newer", name: "visualizer", started: 60)
+        XCTAssertEqual(WeeklySubprocessChildren.relinked([child, older, newer], toRows: rows),
+                       [child, older, newer])
+        XCTAssertEqual(WeeklySubprocessChildren.relinked([child, older], toRows: [:]), [child, older])
+    }
+
+    // MARK: The weekly archive
+
+    func testAnArchivedWeekKeepsEachProjectAndAmountAndStillFoldsWhenShown() throws {
+        let parent = Self.entry("parent", name: "visualizer", tokens: 1_000, cost: 4)
+        let child = Self.entry("child", name: "scripts", parent: "parent", tokens: 135, cost: 0.5)
+        let week = "2026-W40"
+        let monday = try XCTUnwrap(AccountingCalendar.mondayStart(forWeekKey: week))
+        let entries = try JSONSerialization.jsonObject(with: JSONEncoder().encode([parent, child]))
+        let archive = try JSONSerialization.data(withJSONObject: [
+            "weekId": week, "weekStart": monday.timeIntervalSinceReferenceDate,
+            "totalTokens": 1_135, "totalCost": 4.5, "totalActiveTime": 120.0,
+            "totalCacheRead": 40, "totalCacheCreation": 20, "totalSessionCount": 1,
+            "sessionSummaries": entries,
+        ] as [String: Any])
+
+        let plan = try UsageLedgerLegacyImport.plan(
+            data: archive,
+            identity: UsageLedgerLegacySourceIdentity(shape: .weeklySnapshot, lane: .claude, sourceName: "\(week).json"),
+            installationID: "visualizer-test-26", importedAtMs: 1,
+            options: UsageLedgerLegacyImportOptions(emitDayFacts: false, splitWeekByProject: true))
+        let tokens = Dictionary(plan.facts.map { ($0.projectID ?? "", $0.counts.totalTokens ?? 0) }, uniquingKeysWith: +)
+        XCTAssertEqual(tokens["visualizer"], 1_000)
+        XCTAssertEqual(tokens["scripts"], 135, "the child's project and usage survive in the ledger's weekly fallback")
+
+        struct Archived: Decodable { let sessionSummaries: [SessionSummary] }
+        let stored = try JSONDecoder().decode(Archived.self, from: archive).sessionSummaries
+        XCTAssertEqual(stored.map(\.id), ["parent", "child"], "both ids stay for the importer's overlap check")
+        let shown = WeeklySubprocessChildren.folded(stored)
+        XCTAssertEqual(shown.map(\.displayName), ["visualizer"])
+        XCTAssertEqual(shown[0].tokens, 1_135)
     }
 
     func testASessionFinishedAndRunningAgainCountsOnce() {

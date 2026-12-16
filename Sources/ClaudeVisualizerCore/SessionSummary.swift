@@ -115,6 +115,12 @@ public extension SessionSummary {
 // MARK: - Anomaly / velocity derived metrics
 
 public extension SessionSummary {
+    /// The name stored for a session that ended while the app was closed: only
+    /// its usage is read back. The weekly list does not show such an entry.
+    static let missingDisplayName = "unknown"
+
+    var hasNoDisplayName: Bool { displayName == Self.missingDisplayName }
+
     var isSyntheticClaudeSdkTemporarySummary: Bool {
         ScannerDecisionRules.isSyntheticClaudeSdkTemporarySummary(
             turnCount: turnCount,
