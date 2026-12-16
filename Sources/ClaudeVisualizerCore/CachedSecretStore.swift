@@ -11,6 +11,9 @@ public enum SecretStoreError: Error, LocalizedError, Equatable, Sendable {
     /// first machine's and every added one's; #138: never "Other Mac").
     /// Display only: the Keychain item is found by service and account.
     public static let peerKeyName = "Other machine access key"
+    /// The optional balance keys Settings → Providers can retry (#123).
+    /// Display only, like `peerKeyName`.
+    public static let providerBalanceKeyNames: Set<String> = ["DeepSeek key", "OpenRouter management key"]
 
     public static func safe(_ error: Error) -> SecretStoreError {
         (error as? SecretStoreError) ?? .unavailable
@@ -21,7 +24,9 @@ public enum SecretStoreError: Error, LocalizedError, Equatable, Sendable {
         case .notAllowed(let keyName):
             let recovery = keyName == Self.peerKeyName
                 ? "then click Retry saved key in Settings → Connections → Other machines."
-                : "then restart visualizer."
+                : Self.providerBalanceKeyNames.contains(keyName)
+                    ? "then choose Retry in Settings → Providers, or restart visualizer."
+                    : "then restart visualizer."
             return "Keychain approval is needed for the \(keyName). Approve visualizer for this item in Keychain Access, \(recovery) Local monitoring remains available."
         case .status(let status): return "Keychain operation failed (\(status))."
         case .unavailable: return "The saved key could not be read. Retry after checking Keychain Access."

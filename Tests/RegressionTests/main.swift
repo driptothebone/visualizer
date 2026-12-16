@@ -33929,6 +33929,20 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
                       "Process(", "UserDefaults", "ControlChannel", "SecureField", "NSPasteboard"] {
         expect(!(overview + container + projection).contains(forbidden), "no \(forbidden) in the overview")
     }
+    // #123: the one reader action in the overview is a person's Retry tap.
+    // It reaches readers only through BalanceKeyRetry.run, which re-checks
+    // each reader and never starts Hermes per-key spend.
+    let retry = text("../Services/BalanceKeyRetry.swift")
+    let runBody = retry.components(separatedBy: "static func run(").dropFirst().first ?? ""
+    expect(overview.components(separatedBy: "retry(").count - 1 == 2
+            && overview.contains("Button(\"Retry\") { retry([page]) }")
+            && overview.contains("Button(\"Retry both\") { retry(targets) }")
+            && container.contains("BalanceKeyRetry.run(pages, deepSeek: readers.deepSeek, openRouter: readers.openRouter)")
+            && container.components(separatedBy: "BalanceKeyRetry.run(").count == 2
+            && runBody.contains("guard reader.keyNeedsApproval, !reader.isRefreshing else { continue }")
+            && !retry.contains("refreshKeys") && !retry.contains("Coordinator.shared")
+            && !retry.contains("save(") && !retry.contains("delete"),
+           "balance-key retry is person-initiated and repeats only a blocked reader's own read")
     for forbidden in ["runtimeProvider", "profileName", "displayName", "accountFingerprint", "keyProfiles",
                       "signInCommand", ".message", "TextField(", "ClaudeSession"] {
         expect(!overview.contains(forbidden), "the directory view cannot show \(forbidden)")
