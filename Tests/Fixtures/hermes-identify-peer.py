@@ -44,6 +44,15 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
     listener.listen(4)
     listener.settimeout(0.2)
     (home / 'identify-fixture-ready.json').write_text(json.dumps({'pid': os.getpid(), 'start_time': start}))
+
+    def publish(name, value):
+        staged = home / (name + '.tmp')
+        staged.write_text(json.dumps(value))
+        os.replace(staged, home / name)
+
+    # One entry per finished request, so a test can wait for the answer to
+    # its own scan instead of assuming it already happened.
+    replies = []
     # Exits on parent cleanup; hard bound if an assertion aborts the test.
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
@@ -53,9 +62,19 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
             continue
         with peer:
             peer.settimeout(0.2)
+            committed = delivered = False
             try:
                 request = json.loads(peer.makefile('rb').readline(1024))
                 assert request == {'protocol': 1, 'verb': 'identify', 'id': 1}
+                # A test can hold replies back, as a loaded machine does.
+                slow = home / 'identify-fixture-delay.json'
+                if slow.exists():
+                    delay = json.loads(slow.read_text())
+                    if delay['count'] > 1:
+                        publish(slow.name, dict(delay, count=delay['count'] - 1))
+                    else:
+                        slow.unlink()
+                    time.sleep(delay['seconds'])
                 config = json.loads((home / 'identify-fixture-response.json').read_text())
                 pending = home / 'identify-fixture-commit.json'
                 if pending.exists():
@@ -67,9 +86,18 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
                     finally:
                         db.close()
                     pending.unlink()
+                    committed = True
                 result = dict(kind='hermes-gateway', pid=os.getpid(), start_time=start, hermes_home=str(home),
                               instance_id=boot, authority_epoch=config['epoch'], runtime_protocol=1,
                               state='ready', served_profiles=[{'home': str(Path(p).resolve())} for p in config['homes']])
                 peer.sendall((json.dumps(dict(ok=True, protocol=1, id=1, result=result)) + '\n').encode())
+                # The scanner closes as soon as it has read the reply line. It
+                # gave up first if it had already gone (EPIPE above), if it
+                # closed with the reply unread (ECONNRESET on Linux) or if it
+                # never closes.
+                peer.settimeout(2)
+                delivered = peer.recv(1) == b''
             except (OSError, ValueError):
                 pass
+            replies.append(dict(committed=committed, delivered=delivered))
+            publish('identify-fixture-replies.json', replies)
