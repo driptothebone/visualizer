@@ -81,6 +81,7 @@ public enum UsageReportReadModelAssembler {
             reportPrice: aggregate.reportPrice,
             qualityCounts: aggregate.qualityCounts,
             counterCoverage: aggregate.counterCoverage,
+            rateMissingFacts: aggregate.pricingGaps[UsagePricingResolution.Gap.rateMissing.rawValue] ?? 0,
             userPricedFacts: aggregate.userPricedFacts, noPriceTokens: aggregate.noPriceTokens
         )
     }
