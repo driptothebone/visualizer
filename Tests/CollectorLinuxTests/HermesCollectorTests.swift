@@ -294,7 +294,7 @@ final class HermesCollectorTests: XCTestCase {
         XCTAssertEqual(try status().state, "working")
         let settled = try status { retry in
             // A missed attempt has already settled the turn: start it again.
-            if retry { try writer.execute(["UPDATE session_admissions SET status='started'"]) }
+            if retry { try peer.commitNow(database: db, sql: "UPDATE session_admissions SET status='started'") }
             try peer.commitBeforeNextReply(database: db, sql: "UPDATE session_admissions SET status='terminal'")
         }
         XCTAssertTrue(settled.reply.committed)

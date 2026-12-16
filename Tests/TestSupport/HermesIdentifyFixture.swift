@@ -14,14 +14,7 @@ public struct HermesIdentifyFixture {
         try Self.publish(home: home, epoch: epoch, served: served)
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Fixtures/hermes-identify-peer.py")
-        let process = Process()
-        #if os(macOS)
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
-        process.arguments = ["python3", "-I", script.path, home.path, instanceID]
-        #else
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        process.arguments = ["-I", script.path, home.path, instanceID]
-        #endif
+        let process = Self.python([script.path, home.path, instanceID])
         // TMPDIR for test DBs can exceed the Unix socket path limit. The job's
         // top-level scratch directory is short enough for the hashed path.
         var environment = ProcessInfo.processInfo.environment
@@ -95,6 +88,34 @@ public struct HermesIdentifyFixture {
             Thread.sleep(forTimeInterval: 0.01)
         } while process.isRunning && Date() < end
         throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "identify fixture did not answer request \(number)"])
+    }
+
+    /// Commit `sql` at once from another process, as Hermes does. Once the
+    /// fixture has committed, a writer the test process holds can be writing
+    /// to a WAL that is gone: a scan in the test process reads the database
+    /// header through a plain file handle, closing it drops every POSIX lock
+    /// the process holds on that file, so the fixture's connection closed as
+    /// if it were the last one and removed the WAL.
+    public func commitNow(database: URL, sql: String) throws {
+        let script = "import sqlite3, sys\ndb = sqlite3.connect(sys.argv[1])\ndb.execute(sys.argv[2])\ndb.commit()\ndb.close()\n"
+        let process = Self.python(["-c", script, database.path, sql])
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSLocalizedDescriptionKey: "fixture commit failed"])
+        }
+    }
+
+    private static func python(_ arguments: [String]) -> Process {
+        let process = Process()
+        #if os(macOS)
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/xcrun")
+        process.arguments = ["python3", "-I"] + arguments
+        #else
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I"] + arguments
+        #endif
+        return process
     }
 
     /// Hold the next `count` replies back by `seconds`, before any queued
