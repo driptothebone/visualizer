@@ -192,6 +192,121 @@ final class T3ThreadTitlesTests: XCTestCase {
         }
     }
 
+    // MARK: Grouped Codex rollouts (#140)
+
+    // T3 keeps only a thread's current native Codex ID: after several runs in
+    // one worktree that is the newest rollout, a `codex-session` child of the
+    // oldest one, which the grouping keeps as the root.
+    private let oldest = "12345678-1234-4234-8234-123456789140"
+    private let newest = "12345678-1234-4234-8234-123456789141"
+    private let middle = "12345678-1234-4234-8234-123456789142"
+    private let shared = "12345678-1234-4234-8234-123456789143"
+
+    private func codexRoot(_ id: String, rollouts: [String], role: String = "codex-session") -> CollectorSession {
+        var root = session(id, "codex")
+        root.children = rollouts.enumerated().map { index, child in
+            CollectorSession(id: child, provider: "codex", displayName: "Rollout \(index + 1)", role: role, status: "available")
+        }
+        return root
+    }
+
+    func testCodexRootTakesTheTitleT3KeepsForItsNewestRollout() throws {
+        try withDatabase { home, db in
+            try FixtureDatabases.create(db, wal: false, schema + [
+                "INSERT INTO \(threads) VALUES ('t3', 'Handed-over T3 thread', NULL)", ref("t3", newest, "codex"),
+            ])
+            let resolver = T3ThreadTitles(home: home)
+            let input = CollectorReading(sessions: [codexRoot(oldest, rollouts: [newest, middle])])
+            var expected = input
+            expected.sessions[0].displayName = "Handed-over T3 thread"
+            expected.sessions[0].displayNameSource = "t3"
+            XCTAssertEqual(try collect(input, titles: resolver), expected, "the rollout rows keep their own names")
+            XCTAssertEqual(resolver.queryCount, 1, "the rollout IDs go into the same batched lookup")
+            XCTAssertEqual(try collect(input, titles: resolver), expected)
+            XCTAssertEqual(resolver.queryCount, 1, "unchanged polls do not query")
+        }
+    }
+
+    func testGroupedRolloutsGiveATitleOnlyWhenTheyAgreeAndTheRootHasNoMatchOfItsOwn() throws {
+        try withDatabase { home, db in
+            let sameTitle = "12345678-1234-4234-8234-123456789144"
+            try FixtureDatabases.create(db, wal: false, schema + [
+                """
+                INSERT INTO \(threads) VALUES ('a', 'First thread', NULL), ('b', 'Second thread', NULL),
+                    ('c', 'First thread', NULL), ('gone', 'Deleted thread', 'now')
+                """,
+                ref("a", newest, "codex"), ref("b", middle, "codex"), ref("c", sameTitle, "codex"),
+                // The same native ID in two threads has no exact title.
+                ref("a", shared, "codex"), ref("b", shared, "codex"),
+                // A deleted thread is no match of the root's own.
+                ref("gone", oldest, "codex"),
+                // Claude's grouped children stay out of scope.
+                ref("a", middle, "claudeAgent"),
+            ])
+            var claude = session(oldest)
+            claude.children = [CollectorSession(id: middle, provider: "claude", displayName: "Rollout 1",
+                                                role: "process", status: "available")]
+            let input: [CollectorSession] = [
+                codexRoot(oldest, rollouts: [newest, middle]),           // two different titles
+                codexRoot(oldest, rollouts: [shared, newest]),           // one rollout has no exact title
+                codexRoot(oldest, rollouts: [newest], role: "explorer"), // a spawned agent, not a rollout
+                codexRoot(shared, rollouts: [newest]),                   // the root's own match decides
+                codexRoot(oldest, rollouts: [newest, sameTitle]),        // two threads, one title
+                codexRoot(middle, rollouts: [newest]),                   // its own title beats the rollout's
+                claude,
+            ]
+            let output = try collect(.init(sessions: input), titles: T3ThreadTitles(home: home))
+            XCTAssertEqual(output.sessions.map(\.displayName),
+                           ["Fallback", "Fallback", "Fallback", "Fallback", "First thread", "Second thread", "Fallback"])
+            XCTAssertEqual(output.sessions.map(\.displayNameSource), [nil, nil, nil, nil, "t3", "t3", nil])
+            XCTAssertEqual(output.sessions.map(\.children), input.map(\.children))
+        }
+    }
+
+    func testUnsafeRolloutTitleIsNotShown() throws {
+        try withDatabase { home, db in
+            try FixtureDatabases.create(db, wal: false, schema + [
+                "INSERT INTO \(threads) VALUES ('a', '  /opt/acme/private.md  ', NULL)", ref("a", newest, "codex"),
+            ])
+            let input = CollectorReading(sessions: [codexRoot(oldest, rollouts: [newest])])
+            XCTAssertEqual(try collect(input, titles: T3ThreadTitles(home: home)), input)
+        }
+    }
+
+    /// The real Codex reader groups two runs in one T3 worktree under the
+    /// oldest rollout; T3 knows only the newest one.
+    func testCodexReaderRootOfSeveralT3RunsShowsTheT3Title() throws {
+        let tools = try ToolHome()
+        defer { tools.remove() }
+        let executable = try tools.installFakeCodexExecutable()
+        func meta(_ id: String, at stamp: String) -> String {
+            "{\"timestamp\":\"\(stamp)\",\"type\":\"session_meta\",\"payload\":{\"id\":\"\(id)\",\"cwd\":\"/work/t3-0a1b2c3d\",\"timestamp\":\"\(stamp)\",\"model\":\"gpt-5.5\"}}\n"
+        }
+        let first = tools.codexRollout("rollout-2026-09-22T09-00-00-\(oldest).jsonl")
+        let second = tools.codexRollout("rollout-2026-09-22T10-10-00-\(newest).jsonl")
+        try tools.write(meta(oldest, at: "2026-09-22T09:00:00.000Z"), to: first, modified: ToolHome.date("2026-09-22T09:20:00Z"))
+        try tools.write(meta(newest, at: "2026-09-22T10:10:00.000Z"), to: second, modified: ToolHome.date("2026-09-22T10:25:00Z"))
+        let processes = FixedProcessTable([CollectorProcess(pid: 5001, executablePath: executable)],
+                                          openFiles: [5001: [first.path, second.path]])
+        let database = tools.home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+        try FileManager.default.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FixtureDatabases.create(database, wal: false, schema + [
+            "INSERT INTO \(threads) VALUES ('t3', 'Handed-over T3 thread', NULL)", ref("t3", newest, "codex"),
+        ])
+        let codex = CodexCollector(homeDirectory: tools.home, codexRoot: tools.codexRoot, timeZone: ToolHome.utc)
+        let plain = try codex.collect(processes: processes, now: ToolHome.now)
+        XCTAssertEqual(plain.sessions.map(\.id), [oldest], "the runs are grouped under the oldest rollout")
+        XCTAssertEqual(plain.sessions.first?.displayName, "t3-0a1b2c3d")
+        XCTAssertEqual(plain.sessions.first?.children.map(\.id), [newest])
+        XCTAssertEqual(plain.sessions.first?.children.map(\.role), ["codex-session"])
+
+        let named = try T3NamedCollector(base: codex, titles: T3ThreadTitles(home: tools.home))
+            .collect(processes: processes, now: ToolHome.now)
+        XCTAssertEqual(named.sessions.first?.displayName, "Handed-over T3 thread")
+        XCTAssertEqual(named.sessions.first?.displayNameSource, "t3")
+        XCTAssertEqual(named.sessions.first?.children.map(\.displayName), ["Rollout 1"])
+    }
+
     func testUnchangedPollsReuseResultsAndWALChangesDoNotCreateSidecars() throws {
         try withDatabase { home, db in
             let owner = try FixtureDatabases.Writer(db, create: true)
