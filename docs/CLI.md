@@ -208,7 +208,7 @@ Branch on the exit code first; the `code` says why. These are all the codes the 
 | `key_store_unavailable` | 1 | The key list cannot be used: its folder or file is not private to your user, another copy of visualizer owns it, or it could not be saved. Nothing was changed. Fix the folder's or file's permissions, or quit the other copy, then quit and reopen visualizer; `keys list` shows the recovery note. |
 | `store_unavailable` | 1 | `keys create`, `keys revoke` or `keys rename` failed with an unexpected error while saving the key list. |
 | `random_unavailable` | 1 | macOS could not produce random bytes for a new key. |
-| `state_unavailable` | 3 | The app has no data to answer from: `limits` or `balances` before its first scan has finished, or `sessions` when the app's session export cannot be read (it is malformed, or larger than visualizer ever writes). The message says which. `status` does not fail for this: it answers partial (exit 5) with the reason in `sessionsUnavailableReason`. Many sessions or a large fan-out of agents never cause it: the list is cut short and `note` says so; see `visualizer sessions`. |
+| `state_unavailable` | 3 | The app has no data to answer from: `limits` or `balances` before its first scan has finished (on a Linux collector, `limits` before its first pass), or `sessions` when the app's session export cannot be read (it is malformed, or larger than visualizer ever writes). The message says which. `status` does not fail for this: it answers partial (exit 5) with the reason in `sessionsUnavailableReason`. Many sessions or a large fan-out of agents never cause it: the list is cut short and `note` says so; see `visualizer sessions`. |
 | `key_not_saved` | 1 | `peer key set` or `providers key set` could not save the key in the Keychain (for example after **Deny** in the macOS prompt). The message says why. |
 | `unknown_machine` | 2 | `--machine` or a `peer machines` id names no machine this Mac views. `peer machines` lists them. |
 | `machine_not_added` | 1 | `peer machines add` could not add a machine. |
@@ -348,6 +348,15 @@ visualizer access-log --listener dashboard --limit 20
 ```
 
 Use `--source antigravity-t3-v1` for T3 Code calls or `--source antigravity-cli-v1` for standalone calls. Both use `--harness antigravity` and `--billing unknown`. Any Gemini list-price amount is an API-price equivalent only.
+
+**Limits on a Linux collector.** On a Linux machine running the [collector](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine), `visualizer limits` and the limits in `visualizer status` show the Codex 5-hour and weekly windows the collector last read from Codex's own session logs on that machine, in the same rows as on a Mac. Nothing new is read: no sign-in, login file, extra scan or network request. Freshness is checked when you run the command:
+
+- A 5-hour reading older than 10 minutes, a reading dated in the future, and any window whose reset time has passed read `stale` with no percentage (`usedPercent` is `null`), never 0%. A weekly reading stays `fresh` until its reset. A real 0% reading stays 0%.
+- A window Codex did not report is not listed, and with no Codex reading from the last day `limits` lists nothing.
+- If the collector's last pass could not read Codex, Codex shows one `account` row with freshness `unavailable`. If the last pass could not save its state, the older snapshot's windows read `stale`. Both answers exit 5 (partial).
+- Before the collector's first pass, `limits` exits 3 with `state_unavailable`.
+
+The collector has no Claude limits, balances or usage totals: `status` lists no balances and its usage stays unavailable (exit 5), and `balances` exits 3 with `unavailable_on_linux_collector`. `limits` takes no options.
 
 ### Settings
 
