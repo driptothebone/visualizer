@@ -28,12 +28,33 @@ public final class T3ThreadTitles: @unchecked Sendable {
 
     public struct Snapshot: Sendable {
         fileprivate let titles: [SessionKey: String]
+        /// Every requested ID T3 binds to a live thread, with or without an
+        /// exact title (an ambiguous binding has none).
+        fileprivate let matched: Set<SessionKey>
         fileprivate let openCodeBindings: Set<SessionKey>
         fileprivate let openCodeOrigins: Set<String>
 
         public func title(provider: String, sessionID: String) -> String? {
             guard let key = SessionKey(provider: provider, sessionID: sessionID) else { return nil }
             return titles[key]
+        }
+
+        /// The title of a root that groups other runs of the same tool (#140:
+        /// Codex rollouts in one T3 worktree). T3 keeps only a thread's
+        /// current native ID, which can be a grouped run rather than the
+        /// root. The root's own match decides when it has one. Otherwise the
+        /// grouped runs T3 knows must all give the same exact title; an
+        /// ambiguous run or two different titles give none.
+        public func title(provider: String, sessionID: String, groupedSessionIDs: [String]) -> String? {
+            guard let root = SessionKey(provider: provider, sessionID: sessionID) else { return nil }
+            if matched.contains(root) { return titles[root] }
+            var found: String?
+            for id in groupedSessionIDs {
+                guard let key = SessionKey(provider: provider, sessionID: id), matched.contains(key) else { continue }
+                guard let title = titles[key], found == nil || found == title else { return nil }
+                found = title
+            }
+            return found
         }
 
         public func hidesProviderTitle(provider: String, sessionID: String) -> Bool {
@@ -179,6 +200,7 @@ public final class T3ThreadTitles: @unchecked Sendable {
         let requested: Set<SessionKey>
         var generation: Generation?
         var titles: [SessionKey: String] = [:]
+        var matched: Set<SessionKey> = []
         var openCodeBindings: Set<SessionKey> = []
     }
 
@@ -229,13 +251,16 @@ public final class T3ThreadTitles: @unchecked Sendable {
         }
 
         var titles: [SessionKey: String] = [:]
+        var matched: Set<SessionKey> = []
         var bindings: Set<SessionKey> = []
         for (provider, keys) in requested {
             guard let cached = lastGood[provider] else { continue }
             for key in keys { titles[key] = cached.titles[key] }
+            matched.formUnion(cached.matched.intersection(keys))
             bindings.formUnion(cached.openCodeBindings.intersection(keys))
         }
-        return Snapshot(titles: titles, openCodeBindings: bindings, openCodeOrigins: origins?.markers ?? [])
+        return Snapshot(titles: titles, matched: matched, openCodeBindings: bindings,
+                        openCodeOrigins: origins?.markers ?? [])
     }
 
     private func replaceReads(_ requested: [String: Set<SessionKey>], with rows: [Row], generation: Generation?) {
@@ -249,6 +274,7 @@ public final class T3ThreadTitles: @unchecked Sendable {
             guard let key = SessionKey(provider: row.provider, sessionID: row.sessionID),
                   requested[row.provider]?.contains(key) == true else { continue }
             replacement[row.provider]?.titles[key] = row.title
+            replacement[row.provider]?.matched.insert(key)
             if row.provider == "opencode" { replacement[row.provider]?.openCodeBindings.insert(key) }
         }
         for (provider, read) in replacement { lastGood[provider] = read }
