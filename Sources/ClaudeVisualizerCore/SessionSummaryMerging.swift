@@ -25,11 +25,28 @@ public enum SessionSummaryMerging {
         }
         guard ordered.count > 1 else { return ordered[0] }
 
-        var merged = ordered[0]
+        var merged = summed(ordered, onto: ordered[0])
         merged.id = "group:\(name)"
         merged.displayName = "\(name) (\(ordered.count))"
         merged.startedAt = ordered.map(\.startedAt).min() ?? ordered[0].startedAt
         merged.finishedAt = ordered.compactMap(\.finishedAt).max()
+        merged.peakContextUsed = ordered.compactMap(\.peakContextUsed).max()
+        merged.peakContextTotal = ordered.compactMap(\.peakContextTotal).max()
+        return merged
+    }
+
+    /// One session's weekly entry with the entries of the subprocess children
+    /// it started added in (#26). The session keeps its own identity, times
+    /// and context peaks (a child's context is not the session's); the usage
+    /// and activity fields are summed exactly as `merged` sums them.
+    public static func folding(_ children: [SessionSummary], into root: SessionSummary) -> SessionSummary {
+        guard !children.isEmpty else { return root }
+        return summed([root] + children, onto: root)
+    }
+
+    /// Sums the usage and activity fields of `ordered` onto a copy of `lead`.
+    private static func summed(_ ordered: [SessionSummary], onto lead: SessionSummary) -> SessionSummary {
+        var merged = lead
         merged.tokens = ordered.reduce(0) { $0 + $1.tokens }
         merged.cost = ordered.reduce(0) { $0 + $1.cost }
         merged.activeTime = ordered.reduce(0) { $0 + $1.activeTime }
@@ -43,8 +60,6 @@ public enum SessionSummaryMerging {
             for (tool, count) in s.toolCounts { result[tool, default: 0] += count }
         }
         merged.turnCount = ordered.reduce(0) { $0 + $1.turnCount }
-        merged.peakContextUsed = ordered.compactMap(\.peakContextUsed).max()
-        merged.peakContextTotal = ordered.compactMap(\.peakContextTotal).max()
         let mergedModels = ordered.reduce(into: [String: Int]()) { result, s in
             for (model, tokens) in s.modelTokens ?? [:] { result[model, default: 0] += tokens }
         }

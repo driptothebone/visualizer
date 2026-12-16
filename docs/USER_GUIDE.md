@@ -105,6 +105,8 @@ A Claude Code session can start Claude Code again as a subprocess, for example f
 
 When the parent is not listed (for example it has ended), the subprocess stays a normal session row. visualizer recognises a subprocess only from the record Claude Code writes in its transcript naming the session that started it; the folder it runs in never decides. A subprocess leaves the list when its process exits, like any session. A Linux machine read through Other machines lists its subprocesses the same way.
 
+The Claude Code **This week** detail on the Mac keeps this after the subprocess exits. Its usage stays in the entry of the session that started it, whether that session is still running or ended earlier in the week, and it adds nothing to the week's session count. A subprocess whose parent is not in this week's history keeps an entry of its own and counts once. Sessions that only share a folder are separate sessions there: each counts once.
+
 ### Claude Code sessions in the same folder
 
 When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. This grouping is separate from how visualizer recognises a subprocess.

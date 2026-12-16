@@ -578,6 +578,10 @@ class SessionScanner {
     /// `accomplishedAt` stamp for a short window (Blob World's golden pulse).
     @ObservationIgnored private var lastAccomplishedAt: [String: Date] = [:]
     @ObservationIgnored private var previousRawSessions: [String: ClaudeSession] = [:]
+    /// #26: per live subprocess child, the session its weekly entry goes
+    /// under (now and when it exits): the row it is listed under, else the
+    /// parent its transcript names. Rebuilt every full scan.
+    @ObservationIgnored private(set) var weeklySubprocessParentOf: [String: String] = [:]
     @ObservationIgnored private var cacheHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var contextHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var hookBlockCounts: [String: Int] = [:]
@@ -1595,7 +1599,8 @@ class SessionScanner {
                 toolCounts: finalStats.weeklyToolCounts,
                 turnCount: finalStats.turns.count,
                 peakContextUsed: prevSession.usage?.contextWindowUsed,
-                peakContextTotal: prevSession.usage?.contextWindowLimit
+                peakContextTotal: prevSession.usage?.contextWindowLimit,
+                subprocessParentId: weeklySubprocessParentOf[id] ?? finalStats.subprocessParentSessionId
             )
             weeklyAccumulator.addClosedSession(summary)
             if previousSessions[id]?.currentTaskIsActive == true {
@@ -1662,6 +1667,16 @@ class SessionScanner {
                                      parentSessionId: subprocessParents[$0.id])
         })
         let subprocessChildren = activeSessions.filter { subprocessOwners[$0.id] != nil }
+        weeklySubprocessParentOf = subprocessParents.reduce(into: [:]) { result, entry in
+            result[entry.key] = subprocessOwners[entry.key] ?? entry.value
+        }
+        // #26: the week counts sessions, not rows. A subprocess child is not
+        // a session; sessions that share a folder each are one.
+        let weeklyLiveRuns = activeSessions.map {
+            SubprocessChildRules.Run(id: $0.id, knownAs: subprocessKnownAs[$0.id] ?? [],
+                                     parentSessionId: weeklySubprocessParentOf[$0.id])
+        }
+        let weeklyLiveSessionCount = activeSessions.count - subprocessChildren.count
 
         // Group same-cwd sessions: oldest = parent, newer = child subagents
         activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
@@ -1711,10 +1726,13 @@ class SessionScanner {
             allCompactions += s.weeklyCompactionCount
             allSubagents += s.weeklySubagentsSpawned
         }
-        let liveSessionCount = activeSessions.count
         updateWeekly(\.weeklyAccumulator) {
+            let weekSessions = WeeklySubprocessChildren.sessionIds(
+                closed: $0.closedSessionSummaries ?? [], live: weeklyLiveRuns
+            )
             $0.updateLiveStats(
-                sessionCount: liveSessionCount, hookBlocks: weeklyHookBlockCount,
+                sessionCount: weeklyLiveSessionCount, sessionTotal: weekSessions.count,
+                hookBlocks: weeklyHookBlockCount,
                 subagentCount: allSubagents, cacheCreation: allCacheCreation,
                 cacheRead: allCacheRead, compactions: allCompactions, toolCounts: allToolCounts
             )
@@ -2911,7 +2929,8 @@ class SessionScanner {
                 if currentStats.weeklyTokensConsumed > 0 || currentStats.weeklyCostUSD > 0 || currentSubagents.tokens > 0 {
                     weeklyAccumulator.addClosedSession(
                         id: sessionId, tokens: currentStats.weeklyTokensConsumed + currentSubagents.tokens,
-                        activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost
+                        activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost,
+                        subprocessParentId: currentStats.subprocessParentSessionId
                     )
                 }
 
