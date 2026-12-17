@@ -75,9 +75,24 @@ jobs:
         with:
           persist-credentials: false
       - name: Install collector and test dependencies
+        # Ubuntu's mirror can be mid-sync (an index of unexpected size, or a 404 for a
+        # package the new index still lists), so retry the pair. A real package problem
+        # still fails after the last try.
         run: |
-          apt-get update
-          apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev python3 zstd
+          tries=3
+          try=1
+          while :; do
+            if apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev zlib1g-dev python3 zstd; then
+              break
+            fi
+            if [ "$try" -ge "$tries" ]; then
+              echo "::error::apt-get update/install failed after $tries tries"
+              exit 1
+            fi
+            echo "::warning::apt-get update/install failed (try $try of $tries); retrying in 20 s"
+            try=$((try + 1))
+            sleep 20
+          done
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/repositories
