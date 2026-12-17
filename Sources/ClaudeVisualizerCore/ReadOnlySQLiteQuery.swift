@@ -23,10 +23,11 @@ public enum ReadOnlySQLiteQuery {
     /// handle opens, the requested path is resolved to its canonical path C
     /// (every component, symlinks included) and stat(C)'s device and inode
     /// are recorded; SQLite opens C itself, so it resolves nothing. Before
-    /// every statement on the handle, and once more after the step's last
-    /// statement, `proven()` applies one rule: the requested path still
-    /// resolves to C, SQLite still reports `SQLITE_FCNTL_HAS_MOVED == 0` for
-    /// its descriptor, and stat(C) still names the recorded device and inode.
+    /// every statement on the handle, after any statement that fails (#162),
+    /// and once more after the step's last statement, `proven()` applies one
+    /// rule: the requested path still resolves to C, SQLite still reports
+    /// `SQLITE_FCNTL_HAS_MOVED == 0` for its descriptor, and stat(C) still
+    /// names the recorded device and inode.
     /// Anything else (including a file control SQLite cannot answer) closes
     /// the handle for good. That step's results are then discarded unread by
     /// any cursor, and the step runs again on the per-query path, which is
@@ -109,7 +110,19 @@ public enum ReadOnlySQLiteQuery {
             // a file swapped between the stat and the open fails it here.
             guard provenLocked(), let handle else { return .none }
             statementCount += 1
-            return .some(ReadOnlySQLiteQuery.run(handle, sql: sql))
+            let result = ReadOnlySQLiteQuery.run(handle, sql: sql)
+            // #162: the file can lose its identity WHILE the statement runs,
+            // after the check above. Apple's SQLite invalidates a renamed
+            // file's descriptor from an asynchronous vnode event, so a rename
+            // just before the check can land between the check and the read:
+            // the statement then fails on a handle that no longer reads the
+            // file at the path. That failure is not an answer about the
+            // database. Check again: if the identity is gone, the handle is
+            // refused (the step runs again per query) and this query reads
+            // per query now. A failure on a handle that still proves its
+            // identity is returned as before.
+            if result == nil, !provenLocked() { return .none }
+            return .some(result)
         }
 
         /// The check after the step's last statement, then the close.
