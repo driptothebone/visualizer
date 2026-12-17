@@ -97,26 +97,164 @@ final class WeeklyRolloverRunning143Tests: XCTestCase {
 
     // MARK: Which running sessions get an entry
 
-    func testAResumedSessionKeepsItsFinishedEntryOnly() {
+    func testAResumedSessionWithNothingNewKeepsItsFinishedEntry() {
         let finished = Self.entry("resumed", tokens: 400)
-        let running = Self.entry("resumed", tokens: 900, finished: false)
-        let entries = WeeklyRolloverEntries.endedWeek(closed: [finished], running: [running], weekEnd: Self.weekEnd)
-        XCTAssertEqual(entries, [finished], "its transcript's week is in the finished entry already")
+        let same = Self.entry("resumed", tokens: 400, finished: false)
+        XCTAssertEqual(WeeklyRolloverEntries.endedWeek(closed: [finished], running: [same], weekEnd: Self.weekEnd),
+                       [finished], "nothing was added after the resume")
+        let shorter = Self.entry("resumed", tokens: 250, finished: false)
+        XCTAssertEqual(WeeklyRolloverEntries.endedWeek(closed: [finished], running: [shorter], weekEnd: Self.weekEnd),
+                       [finished], "a read that holds less (part of the transcript is gone) never shrinks the entry")
     }
 
     func testASessionStartedAfterTheWeekEndedGetsNoEntry() {
         let early = Self.entry("early", finished: false)
         let late = Self.entry("late", started: Self.weekEnd.timeIntervalSince(Self.endedWeekStart), finished: false)
-        let kept = WeeklyRolloverEntries.keptRunning(closed: [], running: [early, late], weekEnd: Self.weekEnd)
-        XCTAssertEqual(kept.map(\.id), ["early"], "a session started on Monday was never part of the ended week")
         XCTAssertEqual(WeeklyRolloverEntries.endedWeek(closed: [], running: [early, late], weekEnd: Self.weekEnd)
-                        .map(\.id), ["early"])
+                        .map(\.id), ["early"], "a session started on Monday was never part of the ended week")
     }
 
     func testEachRunningSessionIsKeptOnceInOrder() {
         let a = Self.entry("a", finished: false), b = Self.entry("b", finished: false)
-        XCTAssertEqual(WeeklyRolloverEntries.keptRunning(closed: [], running: [b, a, b], weekEnd: Self.weekEnd)
+        XCTAssertEqual(WeeklyRolloverEntries.endedWeek(closed: [], running: [b, a, b], weekEnd: Self.weekEnd)
                         .map(\.id), ["b", "a"])
+    }
+
+    // MARK: Review 1, finding 1: the saved Claude Code week's totals
+
+    /// The Claude Code lane saved the ledger's weekly totals. At rollover the
+    /// ledger may already be on the new week, so the total can be smaller
+    /// than the ended week's entries: the ledger's fallback then rejects the
+    /// whole saved week, the finished project the released archive kept
+    /// included. The saved totals are now the entries' sum.
+    func testTheSavedClaudeWeeksTotalsAreItsEntriesSumSoTheFallbackKeepsEveryProject() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.folder) }
+        // Monday's ledger total, between the finished project and the larger
+        // session still open.
+        let mondayTotals = (tokens: (f.child.tokens + f.parent.tokens) / 2,
+                            activeTime: (f.child.activeTime + f.parent.activeTime) / 2,
+                            cost: (f.child.cost + f.parent.cost) / 2)
+        XCTAssertTrue(f.child.tokens < mondayTotals.tokens && mondayTotals.tokens < f.parent.tokens)
+        XCTAssertTrue(f.child.activeTime <= mondayTotals.activeTime && f.child.cost <= mondayTotals.cost)
+
+        // The released writer: finished entries only, the ledger's totals.
+        let released = try plan(snapshot(tokens: mondayTotals.tokens, activeTime: mondayTotals.activeTime,
+                                         cost: mondayTotals.cost, secondaryOf: [f.child], entries: [f.child]))
+        XCTAssertEqual(projects(released)["scripts"], Int64(f.child.tokens), "the released archive kept the finished project")
+
+        // The reviewed head: the running entry too, still the ledger's totals.
+        XCTAssertThrowsError(try plan(snapshot(tokens: mondayTotals.tokens, activeTime: mondayTotals.activeTime,
+                                               cost: mondayTotals.cost, secondaryOf: [f.child, f.parent],
+                                               entries: [f.child, f.parent])),
+                             "entries larger than the stored total: the whole week is rejected")
+
+        // Now: the saved week is its entries, and its totals are their sum.
+        let saved = WeeklyRolloverEntries.savedWeek(closed: [f.child], running: [f.parent], weekEnd: Self.weekEnd,
+                                                    hookBlocks: 3)
+        XCTAssertEqual(saved.tokens, f.child.tokens + f.parent.tokens)
+        XCTAssertEqual(saved.activeTime, f.child.activeTime + f.parent.activeTime, accuracy: 1e-9)
+        XCTAssertEqual(saved.cost, f.child.cost + f.parent.cost, accuracy: 1e-12)
+        XCTAssertEqual(saved.secondary.hookBlocks, 3, "hook blocks come from the hook log")
+        let imported = try plan(archiveBytes(saved))
+        XCTAssertEqual(projects(imported), ["scripts": Int64(f.child.tokens), "visualizer": Int64(f.parent.tokens)],
+                       "every project, and no usage without one")
+        XCTAssertFalse(imported.warnings.contains(.sessionPartsExceedWeeklyTotal))
+    }
+
+    // MARK: Review 1, finding 2: cache and tool totals from the same reads
+
+    /// The Codex lane saved its entries' tokens, time and cost, but the cache
+    /// and tool totals the accumulator held from its last scan. A rollout
+    /// that read more cache while visualizer was closed then has more cache
+    /// in its entry than the week's total, and the fallback gives no project
+    /// to any of the week's usage, the finished project's included.
+    func testTheSavedWeeksCacheAndToolTotalsComeFromItsEntries() throws {
+        let finished = Self.entry("alpha-1", project: "alpha", tokens: 100, cacheRead: 40, cacheCreation: 5,
+                                  tools: ["shell": 2])
+        // The running rollout read again over the ended week ...
+        let running = Self.entry("beta-1", project: "beta", tokens: 900, cacheRead: 700, cacheCreation: 30,
+                                 tools: ["shell": 5, "apply_patch": 1], finished: false)
+        // ... and what the accumulator held from the last Sunday scan.
+        let stale = WeeklySecondaryMetrics(cacheCreation: 5 + 20, cacheRead: 40 + 500,
+                                           toolCounts: ["shell": 2 + 4])
+
+        // The reviewed head: entry totals for tokens, the scan's for the rest.
+        let headEntries = WeeklyRolloverEntries.endedWeek(closed: [finished], running: [running], weekEnd: Self.weekEnd)
+        let head = try plan(snapshot(tokens: 1_000, activeTime: 120, cost: 2, secondary: stale, entries: headEntries),
+                            lane: .codex)
+        XCTAssertEqual(Set(projects(head).keys), [""], "no project for any of the week")
+        XCTAssertTrue(head.warnings.contains(.sessionPartsExceedWeeklyTotal))
+
+        let saved = WeeklyRolloverEntries.savedWeek(closed: [finished], running: [running], weekEnd: Self.weekEnd,
+                                                    hookBlocks: 0)
+        XCTAssertEqual(saved.secondary.cacheRead, 740)
+        XCTAssertEqual(saved.secondary.cacheCreation, 35)
+        XCTAssertEqual(saved.secondary.toolCounts, ["shell": 7, "apply_patch": 1])
+        XCTAssertEqual(saved.secondary.subagentsSpawned, 0)
+        XCTAssertEqual(saved.secondary.compactions, 0)
+        let imported = try plan(archiveBytes(saved), lane: .codex)
+        XCTAssertEqual(projects(imported), ["alpha": 100, "beta": 900], "each project keeps its usage")
+        XCTAssertFalse(imported.warnings.contains(.sessionPartsExceedWeeklyTotal))
+    }
+
+    // MARK: Review 1, finding 3: a session resumed in the same week
+
+    /// A session finished on Sunday, was resumed and was still running at the
+    /// week's end. Its id was closed, so the rollover left it out and saved
+    /// only its finished entry: the work after the resume was lost. Its fresh
+    /// read over the ended week now replaces the finished entry, once.
+    func testAResumedSessionsWeekHoldsTheWorkAfterTheResumeOnce() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("weekly-rollover-143-resumed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appendingPathComponent("resumed.jsonl").path
+
+        // Sunday morning: the session works and finishes.
+        let morning = [
+            Self.user("2026-09-20T09:00:00.000Z"),
+            Self.assistant("msg_r1", "2026-09-20T09:00:30.000Z", input: 60, write: 0, read: 20, output: 20),
+        ]
+        try write(morning, to: path)
+        let morningStats = ConversationParser.parse(from: path, weekStart: Self.endedWeekStart,
+                                                    forceFinalizeOpenTurn: true)
+        var finished = WeeklyRolloverEntries.runningEntry(
+            id: "resumed", displayName: "resumed-project", startedAt: Self.utc("2026-09-20T09:00:00Z"),
+            stats: morningStats, peakContextUsed: nil, peakContextTotal: nil)
+        finished.finishedAt = Self.utc("2026-09-20T09:01:00Z")
+        finished.hookBlocks = 2
+        XCTAssertEqual(finished.tokens, 100)
+
+        // Resumed on Sunday evening, still open on Monday.
+        try write(morning + [
+            Self.user("2026-09-20T20:00:00.000Z"),
+            Self.assistant("msg_r2", "2026-09-20T20:00:30.000Z", input: 300, write: 40, read: 50, output: 10),
+            Self.user("2026-09-21T09:00:00.000Z"),
+            Self.assistant("msg_r3", "2026-09-21T09:00:30.000Z", input: 700, write: 0, read: 0, output: 50),
+        ], to: path)
+        let sunday = ConversationParser.parse(from: path, weekStart: Self.endedWeekStart, weekEnd: Self.weekEnd,
+                                              forceFinalizeOpenTurn: true)
+        let read = WeeklyRolloverEntries.runningEntry(
+            id: "resumed", displayName: "resumed-project", startedAt: Self.utc("2026-09-20T20:00:00Z"),
+            stats: sunday, peakContextUsed: nil, peakContextTotal: nil)
+        XCTAssertEqual(read.tokens, 500, "the ended week's read holds Sunday's 500 tokens, not Monday's")
+
+        let entries = WeeklyRolloverEntries.endedWeek(closed: [finished], running: [read], weekEnd: Self.weekEnd)
+        XCTAssertEqual(entries.count, 1, "one entry for the session")
+        XCTAssertEqual(entries[0].tokens, 500, "the work after the resume is kept, the finished part once")
+        XCTAssertEqual(entries[0].cost, read.cost, accuracy: 1e-12)
+        XCTAssertEqual(entries[0].startedAt, finished.startedAt, "it started when it first did")
+        XCTAssertNil(entries[0].finishedAt, "it was running when the week ended")
+        XCTAssertEqual(entries[0].hookBlocks, 2, "the finished entry's hook blocks stay")
+
+        let saved = WeeklyRolloverEntries.savedWeek(closed: [finished], running: [read], weekEnd: Self.weekEnd,
+                                                    hookBlocks: 2)
+        XCTAssertEqual(saved.tokens, 500)
+        for lane in [UsageLedgerLegacyLane.claude, .codex] {
+            XCTAssertEqual(projects(try plan(archiveBytes(saved), lane: lane)), ["resumed-project": 500])
+        }
     }
 
     func testARunningEntryCarriesTheSameFieldsAsAFinishedOne() throws {
@@ -222,13 +360,63 @@ final class WeeklyRolloverRunning143Tests: XCTestCase {
         return Dictionary(plan.facts.map { ($0.projectID ?? "", $0.counts.totalTokens ?? 0) }, uniquingKeysWith: +)
     }
 
-    private static func entry(_ id: String, tokens: Int = 100, started: TimeInterval = 3_600,
+    /// The saved week's archive as the app writes it (`WeeklySnapshot`'s
+    /// keys; `JSONEncoder`'s default dates), from what `savedWeek` returns.
+    private func archiveBytes(_ saved: WeeklyRolloverEntries.SavedWeek) throws -> Data {
+        try snapshot(tokens: saved.tokens, activeTime: saved.activeTime, cost: saved.cost,
+                     secondary: saved.secondary, entries: saved.entries)
+    }
+
+    /// An archive with these totals, its other totals those of `secondaryOf`.
+    private func snapshot(tokens: Int, activeTime: TimeInterval, cost: Double, secondaryOf week: [SessionSummary],
+                          entries: [SessionSummary]) throws -> Data {
+        let totals = WeeklySummaryReconciliation.aggregateTotals(of: week)
+        return try snapshot(tokens: tokens, activeTime: activeTime, cost: cost,
+                            secondary: WeeklySecondaryMetrics(
+                                subagentsSpawned: totals.subagentsSpawned, cacheCreation: totals.cacheCreation,
+                                cacheRead: totals.cacheRead, compactions: totals.compactions,
+                                toolCounts: totals.toolCounts),
+                            entries: entries)
+    }
+
+    private func snapshot(tokens: Int, activeTime: TimeInterval, cost: Double, secondary: WeeklySecondaryMetrics,
+                          entries: [SessionSummary]) throws -> Data {
+        let key = AccountingCalendar.weekKey(for: Self.endedWeekStart.addingTimeInterval(3 * 86_400))
+        let monday = try XCTUnwrap(AccountingCalendar.mondayStart(forWeekKey: key))
+        return try JSONSerialization.data(withJSONObject: [
+            "weekId": key, "weekStart": monday.timeIntervalSinceReferenceDate,
+            "totalTokens": tokens, "totalActiveTime": activeTime, "totalCost": cost,
+            "totalSessionCount": entries.count, "peakConcurrentSessions": 1,
+            "totalHookBlocks": secondary.hookBlocks, "totalSubagentsSpawned": secondary.subagentsSpawned,
+            "totalCacheCreation": secondary.cacheCreation, "totalCacheRead": secondary.cacheRead,
+            "totalCompactions": secondary.compactions, "toolCountsAggregate": secondary.toolCounts,
+            "sessionSummaries": try JSONSerialization.jsonObject(with: JSONEncoder().encode(entries)),
+        ] as [String: Any])
+    }
+
+    /// The ledger's fallback plan for a saved week, split by project.
+    private func plan(_ archive: Data, lane: UsageLedgerLegacyLane = .claude) throws -> UsageLedgerLegacyImportPlan {
+        let key = AccountingCalendar.weekKey(for: Self.endedWeekStart.addingTimeInterval(3 * 86_400))
+        return try UsageLedgerLegacyImport.plan(
+            data: archive,
+            identity: UsageLedgerLegacySourceIdentity(shape: .weeklySnapshot, lane: lane, sourceName: "\(key).json"),
+            installationID: "visualizer-test-143", importedAtMs: 1,
+            options: UsageLedgerLegacyImportOptions(emitDayFacts: false, splitWeekByProject: true))
+    }
+
+    /// Tokens per project in a plan ("" = no project).
+    private func projects(_ plan: UsageLedgerLegacyImportPlan) -> [String: Int64] {
+        Dictionary(plan.facts.map { ($0.projectID ?? "", $0.counts.totalTokens ?? 0) }, uniquingKeysWith: +)
+    }
+
+    private static func entry(_ id: String, project: String = "project", tokens: Int = 100, cacheRead: Int = 0,
+                              cacheCreation: Int = 0, tools: [String: Int] = [:], started: TimeInterval = 3_600,
                               finished: Bool = true) -> SessionSummary {
         SessionSummary(
-            id: id, displayName: "project", startedAt: endedWeekStart.addingTimeInterval(started),
+            id: id, displayName: project, startedAt: endedWeekStart.addingTimeInterval(started),
             finishedAt: finished ? endedWeekStart.addingTimeInterval(started + 600) : nil,
-            tokens: tokens, cost: 1, activeTime: 60, cacheCreation: 0, cacheRead: 0, inputTokens: 5,
-            hookBlocks: 0, compactions: 0, toolCounts: [:], turnCount: 1, peakContextUsed: nil, peakContextTotal: nil)
+            tokens: tokens, cost: 1, activeTime: 60, cacheCreation: cacheCreation, cacheRead: cacheRead, inputTokens: 5,
+            hookBlocks: 0, compactions: 0, toolCounts: tools, turnCount: 1, peakContextUsed: nil, peakContextTotal: nil)
     }
 
     private static func user(_ timestamp: String) -> String {

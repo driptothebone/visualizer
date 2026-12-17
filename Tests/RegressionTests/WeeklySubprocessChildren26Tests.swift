@@ -52,9 +52,9 @@ private func testTheAppUsesTheWeeklyRule() {
                             && detail.contains("!$0.hasNoDisplayName"),
                          "the weekly list folds children, in this week and in archived weeks")
     // #143: both write the ended week's entries, running sessions included.
-    weeklyChildrenExpect(accumulator.contains("            sessionSummaries: entries,"),
+    weeklyChildrenExpect(accumulator.contains("            sessionSummaries: saved.entries,"),
                          "the weekly archive keeps every session's own entry")
-    weeklyChildrenExpect(accumulator.contains("            summaries: WeeklySubprocessChildren.folded(entries)"),
+    weeklyChildrenExpect(accumulator.contains("            summaries: WeeklySubprocessChildren.folded(saved.entries)"),
                          "the weekly report folds children")
 }
 

@@ -25,16 +25,29 @@ private func testTheRolloverSavesRunningSessions() {
     let accumulator = read("Models/WeeklyAccumulator.swift")
     rollover143Expect(!scanner.isEmpty && !accumulator.isEmpty, "the scanner and the accumulator are readable")
 
-    rollover143Expect(accumulator.contains("runningSessionSummaries: [SessionSummary] = []")
-                        && accumulator.contains("let entries = WeeklyRolloverEntries.endedWeek(")
+    // The saved week is its entries (finished, running and resumed), and all
+    // its totals are their sum (review 1, findings 1 and 2).
+    rollover143Expect(accumulator.contains("mutating func rollOverIfNeeded(runningSessionSummaries: [SessionSummary])")
+                        && accumulator.contains("let saved = WeeklyRolloverEntries.savedWeek(")
                         && accumulator.contains("running: runningSessionSummaries,"),
-                      "the ended week's entries are the finished sessions plus the running ones")
+                      "the ended week saves the finished sessions' and the running sessions' entries")
+    for field in ["totalTokens: saved.tokens,", "totalActiveTime: saved.activeTime,", "totalCost: saved.cost,",
+                  "totalCacheCreation: saved.secondary.cacheCreation,", "totalCacheRead: saved.secondary.cacheRead,",
+                  "toolCountsAggregate: saved.secondary.toolCounts,", "sessionSummaries: saved.entries,"] {
+        rollover143Expect(accumulator.contains(field), "the archive writes `\(field)`")
+    }
+    rollover143Expect(accumulator.contains("previousWeekTokens = saved.tokens"),
+                      "last week's comparison is the saved week's own total")
 
     // Claude Code: each running session is read again over the ended week
-    // only, with the parent the live list uses, before the week resets.
+    // only, with the parent the live list uses, before the week resets. The
+    // ledger's totals (maybe the new week's already) are not saved.
     rollover143Expect(scanner.contains("guard let entries = await claudeRunningEntriesAtRollover(")
-                        && scanner.contains("runningSessionSummaries: runningAtRollover"),
-                      "the Claude Code rollover passes the running sessions' entries")
+                        && scanner.contains("updateWeekly(\\.weeklyAccumulator) { $0.rollOverIfNeeded(runningSessionSummaries: entries) }"),
+                      "the Claude Code rollover saves the entries and their totals")
+    rollover143Expect(!scanner.contains("currentTotalTokens: currentTotals.tokens,\n                currentTotalActiveTime: currentTotals.activeTime,\n                currentTotalCost: currentTotals.cost,\n                runningSessionSummaries")
+                        && !scanner.contains("(tokens: weeklyTokens, activeTime: weeklyActiveTime, cost: weeklyCost)"),
+                      "no lane saves other totals beside its running entries")
     rollover143Expect(scanner.contains("at: jsonlPath, weekStart: endedWeekStart, weekEnd: weekEnd, forceFinalizeOpenTurn: true")
                         && scanner.contains("sessionDirs: dirs, weekStart: endedWeekStart, weekEnd: weekEnd"),
                       "a running session's entry holds only the ended week's usage")
@@ -48,13 +61,17 @@ private func testTheRolloverSavesRunningSessions() {
         rollover143Expect(false, "the parent map and the rollover are both in the scanner")
     }
 
-    // Codex: same entries, and the saved totals are their sum.
+    // Codex: same entries and totals.
     rollover143Expect(scanner.contains("guard let entries = await codexRunningEntriesAtRollover(newSessions, generation: generation)")
                         && scanner.contains("parseFullCodexStats(from: jsonlPath, weekStart: endedWeekStart, weekEnd: weekEnd)")
-                        && scanner.contains("runningAtRollover = WeeklyRolloverEntries.keptRunning("),
-                      "the Codex rollover passes the running rollouts' entries, read over the ended week only")
-    rollover143Expect(scanner.contains("tokens: codexWeeklyAccumulator.closedTokens + runningAtRollover.reduce(0) { $0 + $1.tokens },"),
-                      "the Codex week's saved totals are its entries' sum")
+                        && scanner.contains("updateWeekly(\\.codexWeeklyAccumulator) { $0.rollOverIfNeeded(runningSessionSummaries: entries) }"),
+                      "the Codex rollover saves the running rollouts' entries, read over the ended week only")
+
+    // A session that finished and was resumed is read again too (review 1,
+    // finding 3): its fresh read replaces its finished entry.
+    rollover143Expect(!scanner.contains("for session in sessions where !weeklyAccumulator.closedSessionIds.contains(session.id)")
+                        && !scanner.contains("for session in sessions where !codexWeeklyAccumulator.closedSessionIds.contains(session.id)"),
+                      "neither lane leaves out a resumed session at rollover")
 }
 
 func runWeeklyRolloverRunning143Tests() {
