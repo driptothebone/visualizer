@@ -21,7 +21,8 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
     let totalCompactions: Int
     let toolCountsAggregate: [String: Int]
 
-    // Per-session detail
+    // Per-session detail: every session's own entry. Subprocess children are
+    // folded only for display (`sessionsSortedByCost`, #26).
     let sessionSummaries: [SessionSummary]
 
     // Previous week comparison (only meaningful for current week)
@@ -59,8 +60,10 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
         return (ratio ?? 0) * 100
     }
 
+    /// The entries to show: a finished subprocess child is under its parent's
+    /// entry (#26), in the running week and in archived ones.
     var sessionsSortedByCost: [SessionSummary] {
-        sessionSummaries.sorted {
+        WeeklySubprocessChildren.folded(sessionSummaries).sorted {
             if $0.cost != $1.cost { return $0.cost > $1.cost }
             if $0.tokens != $1.tokens { return $0.tokens > $1.tokens }
             return $0.activeTime > $1.activeTime
@@ -294,7 +297,10 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
                 toolCounts: session.weeklyToolCounts,
                 turnCount: session.totalTurnCount,
                 peakContextUsed: session.usage?.contextWindowUsed,
-                peakContextTotal: session.usage?.contextWindowLimit
+                peakContextTotal: session.usage?.contextWindowLimit,
+                // #26: a running child whose parent finished earlier this
+                // week goes under the parent's entry too.
+                subprocessParentId: scanner.weeklySubprocessParentOf[session.id]
             ))
         }
 
@@ -312,7 +318,7 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
             totalCacheRead: acc.totalCacheRead,
             totalCompactions: acc.totalCompactions,
             toolCountsAggregate: acc.toolCountsAggregate,
-            sessionSummaries: summaries,
+            sessionSummaries: WeeklySubprocessChildren.relinked(summaries, toRows: scanner.weeklyRowOf),
             previousWeekTokens: acc.previousWeekStart != nil ? acc.previousWeekTokens : nil,
             previousWeekActiveTime: acc.previousWeekStart != nil ? acc.previousWeekActiveTime : nil,
             previousWeekCost: acc.previousWeekStart != nil ? acc.previousWeekCost : nil,

@@ -305,7 +305,7 @@ struct WeeklyDetailView: View {
     /// (`SessionSummaryMerging`, F-097 item 4); this view only filters.
     private func groupedSessions() -> [SessionSummary] {
         let sessions = snapshot.sessionsSortedByCost
-            .filter { $0.displayName != "unknown" && ($0.tokens > 0 || $0.cost > 0 || $0.activeTime > 0) }
+            .filter { !$0.hasNoDisplayName && ($0.tokens > 0 || $0.cost > 0 || $0.activeTime > 0) }
             .filter { provider != .claude || !$0.isSyntheticClaudeSdkTemporarySummary }
 
         var groups: [String: [SessionSummary]] = [:]

@@ -34,6 +34,10 @@ public struct ConversationStats {
     /// Codex only: `estimatedCostUSD` by line, each event priced at its own
     /// model and day (#22). Zero for Claude.
     public var codexCostParts = CodexCostParts()
+
+    /// Claude only: the session the transcript's `derived-from` record names
+    /// as having started it as a subprocess (#15, #26).
+    public var subprocessParentSessionId: String? = nil
 }
 
 /// Parses Claude Code JSONL conversation logs to extract token usage, timing, and task state
@@ -195,7 +199,8 @@ public enum ConversationParser {
             weeklyInputTokens: state.weeklyInputTokens,
             weeklyToolCounts: state.weeklyToolCounts,
             weeklyCompactionCount: state.weeklyCompactionCount,
-            weeklySubagentsSpawned: state.weeklySubagentsSpawned
+            weeklySubagentsSpawned: state.weeklySubagentsSpawned,
+            subprocessParentSessionId: state.subprocessParentSessionId
         )
     }
 
