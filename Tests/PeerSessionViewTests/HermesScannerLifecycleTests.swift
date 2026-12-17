@@ -171,6 +171,18 @@ final class HermesScannerLifecycleTests: XCTestCase {
     }
 
     func testAdmissionSurvivesUnrelatedWALCommitDuringIdentify() async throws {
+        try await admissionDuringIdentify(lateFirstReplies: false)
+    }
+
+    /// A loaded runner can answer after the scanner's identify deadline. That
+    /// scan never read the reply, so its row proves nothing about the commit
+    /// made during identify; the check repeats it. Here the first reply of
+    /// every step comes too late.
+    func testAdmissionCheckRepeatsAScanThatMissedTheIdentifyReply() async throws {
+        try await admissionDuringIdentify(lateFirstReplies: true)
+    }
+
+    private func admissionDuringIdentify(lateFirstReplies: Bool) async throws {
         let now = Date()
         let f = try fixture(now: now, count: 2)
         defer { try? FileManager.default.removeItem(at: f.root) }
@@ -182,31 +194,74 @@ final class HermesScannerLifecycleTests: XCTestCase {
         defer { sqlite3_close(writer) }
         XCTAssertEqual(sqlite3_exec(writer, "SELECT COUNT(*) FROM sessions", nil, nil, nil), SQLITE_OK)
         let scanner = f.scanner(processes: Processes())
-        func status(_ seconds: Double) async -> HermesSessionRules.ProfileStatus? {
-            await scanner.scan(now: now.addingTimeInterval(seconds)).first { $0.row.sessionID == "root-1" }?.row.status
+        var answered = peer.replies.count
+        /// One scan whose identify reply the scanner read, with the fixture's
+        /// account of that reply. Every scan here makes exactly one identify
+        /// request. `arm` runs before each attempt.
+        func status(_ seconds: Double, arm: (_ retry: Bool) async throws -> Void = { _ in })
+            async throws -> (state: HermesSessionRules.ProfileStatus?, reply: HermesIdentifyFixture.Reply) {
+            var attempts = 0
+            while true {
+                attempts += 1
+                if lateFirstReplies && attempts == 1 {
+                    // Well past the scanner's reply deadline.
+                    try peer.delayNextReplies(1, by: 0.4)
+                }
+                try await arm(attempts > 1)
+                let state = await scanner.scan(now: now.addingTimeInterval(seconds))
+                    .first { $0.row.sessionID == "root-1" }?.row.status
+                answered += 1
+                let reply = try peer.reply(answered)
+                if reply.delivered {
+                    if lateFirstReplies {
+                        XCTAssertGreaterThan(attempts, 1, "a reply after the deadline was read")
+                    }
+                    return (state, reply)
+                }
+                guard attempts < 5 else {
+                    throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "every identify reply came too late"])
+                }
+            }
         }
-        let before = await status(0)
-        XCTAssertEqual(before, .working)
+        let before = try await status(0)
+        XCTAssertEqual(before.state, .working)
         let unrelated = "UPDATE sessions SET input_tokens=input_tokens+10,last_activity_at=last_activity_at+1 WHERE id='root-2'"
         // Force a full scan, then make the WAL move again during its identify.
-        try f.execute(unrelated)
-        try peer.commitBeforeNextReply(database: f.db, sql: unrelated)
-        let overlap = await status(1)
-        XCTAssertFalse(peer.hasPendingCommit)
-        XCTAssertEqual(overlap, .working, "another session's commit must not interrupt Working")
-        let after = await status(2)
-        XCTAssertEqual(after, .working)
-        try peer.commitBeforeNextReply(database: f.db, sql: unrelated)
-        let cachedOverlap = await status(3)
-        XCTAssertFalse(peer.hasPendingCommit)
-        XCTAssertEqual(cachedOverlap, .working, "a write during the fast-path owner check must also preserve Working")
-        let warm = await status(4)
-        XCTAssertEqual(warm, .working)
-        try f.execute(unrelated)
-        try peer.commitBeforeNextReply(database: f.db, sql: "UPDATE session_admissions SET status='terminal'")
-        let settled = await status(5)
-        XCTAssertFalse(peer.hasPendingCommit)
-        XCTAssertEqual(settled, .idle, "a real settlement during identify must still clear Working")
+        // After a fixture commit, write from another process: a writer in this
+        // process can be writing to a WAL that is gone.
+        let overlap = try await status(1) { retry in
+            if retry { try peer.commitNow(database: f.db, sql: unrelated) } else { try f.execute(unrelated) }
+            try peer.commitBeforeNextReply(database: f.db, sql: unrelated)
+        }
+        XCTAssertTrue(overlap.reply.committed)
+        XCTAssertEqual(overlap.state, .working, "another session's commit must not interrupt Working")
+        let after = try await status(2)
+        XCTAssertEqual(after.state, .working)
+        let cachedOverlap = try await status(3) { retry in
+            // A missed attempt rebuilt the scan: warm the fast path again.
+            if retry {
+                let warm = try await status(3)
+                XCTAssertEqual(warm.state, .working)
+            }
+            try peer.commitBeforeNextReply(database: f.db, sql: unrelated)
+        }
+        XCTAssertTrue(cachedOverlap.reply.committed)
+        XCTAssertEqual(cachedOverlap.state, .working, "a write during the fast-path owner check must also preserve Working")
+        let warm = try await status(4)
+        XCTAssertEqual(warm.state, .working)
+        let settled = try await status(5) { retry in
+            // A missed attempt has already settled the turn: start it again,
+            // which also forces a full scan.
+            if retry {
+                try peer.commitNow(database: f.db, sql: "UPDATE session_admissions SET status='started'")
+            } else {
+                try f.execute(unrelated)
+            }
+            try peer.commitBeforeNextReply(database: f.db, sql: "UPDATE session_admissions SET status='terminal'")
+        }
+        XCTAssertTrue(settled.reply.committed)
+        XCTAssertEqual(settled.state, .idle, "a real settlement during identify must still clear Working")
+        XCTAssertEqual(peer.replies.count, answered, "one identify request per scan")
     }
 
     func testQuietAdmissionKeepsUnchangedPollFastPath() async throws {
