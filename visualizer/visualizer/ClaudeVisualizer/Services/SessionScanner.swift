@@ -1629,16 +1629,6 @@ class SessionScanner {
         let prevSessionsSnapshot = previousSessions
         previousRawSessions = Dictionary(activeSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
 
-        // Weekly reset
-        let currentTotals = (tokens: weeklyTokens, activeTime: weeklyActiveTime, cost: weeklyCost)
-        updateWeekly(\.weeklyAccumulator) {
-            $0.resetIfNeeded(
-                currentTotalTokens: currentTotals.tokens,
-                currentTotalActiveTime: currentTotals.activeTime,
-                currentTotalCost: currentTotals.cost
-            )
-        }
-
         let preGroupingPids = Dictionary(
             activeSessions.map { ($0.id, $0.pid) },
             uniquingKeysWith: { first, _ in first }
@@ -1681,6 +1671,26 @@ class SessionScanner {
                                      parentSessionId: weeklySubprocessParentOf[$0.id])
         }
         let weeklyLiveSessionCount = activeSessions.count - subprocessChildren.count
+
+        // Weekly reset. Runs once the parent of each running session is
+        // known: the week that ended keeps an entry for each session still
+        // running, with only that week's usage and that parent (#143).
+        var runningAtRollover: [SessionSummary] = []
+        if weeklyAccumulator.weekHasEnded {
+            guard let entries = await claudeRunningEntriesAtRollover(
+                activeSessions, knownAs: subprocessKnownAs, generation: generation
+            ) else { return }
+            runningAtRollover = entries
+        }
+        let currentTotals = (tokens: weeklyTokens, activeTime: weeklyActiveTime, cost: weeklyCost)
+        updateWeekly(\.weeklyAccumulator) {
+            $0.resetIfNeeded(
+                currentTotalTokens: currentTotals.tokens,
+                currentTotalActiveTime: currentTotals.activeTime,
+                currentTotalCost: currentTotals.cost,
+                runningSessionSummaries: runningAtRollover
+            )
+        }
 
         // Group same-cwd sessions: oldest = parent, newer = child subagents
         activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
@@ -2739,6 +2749,53 @@ class SessionScanner {
             weekStart: weekStart,
             weekEnd: weekEnd
         )
+    }
+
+    /// #143: the entry each running Claude Code session gets in the week that
+    /// just ended, or nil when this scan must not publish. Each session's
+    /// transcripts are read again over that week only (`[ended week start,
+    /// new week start)`), so usage after the boundary stays in the new week,
+    /// where finalize counts it when the session ends. Same sources as the
+    /// session's live row (its own and its live record's session folders);
+    /// the parent is the one the live list uses. A session that already has
+    /// a finished entry this week is left out, as in the running week.
+    private func claudeRunningEntriesAtRollover(
+        _ sessions: [ClaudeSession],
+        knownAs: [String: [String]],
+        generation: UInt64
+    ) async -> [SessionSummary]? {
+        let endedWeekStart = weeklyAccumulator.weekStart
+        let weekEnd = WeeklyAccumulator.currentWeekStart()
+        guard endedWeekStart < weekEnd else { return [] }
+        var entries: [SessionSummary] = []
+        for session in sessions where !weeklyAccumulator.closedSessionIds.contains(session.id) {
+            let jsonlPath = PathResolver.jsonlPath(cwd: session.cwd, sessionId: session.id)
+            var ids = [session.id]
+            for id in knownAs[session.id] ?? [] where !ids.contains(id) { ids.append(id) }
+            let dirs = sessionDirs(cwd: session.cwd, sessionIds: ids)
+            let stats = await transcriptParser.parseConversation(
+                at: jsonlPath, weekStart: endedWeekStart, weekEnd: weekEnd, forceFinalizeOpenTurn: true
+            )
+            guard let workflowSpawned = await workflowWeeklySpawnedCount(
+                sessionDirs: dirs, weekStart: endedWeekStart, weekEnd: weekEnd
+            ) else { return nil }
+            let subagents = await transcriptParser.subagentWeeklyUsage(
+                sessionDirs: dirs, weekStart: endedWeekStart, weekEnd: weekEnd
+            )
+            guard permitsPublication(generation) else { return nil }
+            entries.append(WeeklyRolloverEntries.runningEntry(
+                id: session.id,
+                displayName: session.displayName,
+                startedAt: session.startedAt,
+                stats: stats,
+                subagents: subagents,
+                workflowSpawned: workflowSpawned,
+                peakContextUsed: session.usage?.contextWindowUsed,
+                peakContextTotal: session.usage?.contextWindowLimit,
+                subprocessParentId: weeklySubprocessParentOf[session.id] ?? stats.subprocessParentSessionId
+            ))
+        }
+        return entries
     }
 
     /// Session transcript dir (`<projectsDir>/<projDir>/<sessionId>`) for the
@@ -3913,16 +3970,34 @@ class SessionScanner {
             return s1.id < s2.id
         }
 
-        let currentTotals = (
+        var currentTotals = (
             tokens: codexWeeklyAccumulator.closedTokens + newSessions.reduce(0) { $0 + $1.weeklyTokensConsumed },
             activeTime: codexWeeklyAccumulator.closedActiveTime + newSessions.reduce(0) { $0 + $1.weeklyActiveTime },
             cost: codexWeeklyAccumulator.closedCost + newSessions.reduce(0) { $0 + $1.weeklyCostUSD }
         )
+        // #143: the week that ended keeps an entry for each rollout still
+        // running, read over that week only, and its totals are the entries'
+        // sum. The rows above were read from the ended week's start with no
+        // end, so usage after the boundary would count in both weeks.
+        var runningAtRollover: [SessionSummary] = []
+        if codexWeeklyAccumulator.weekHasEnded {
+            guard let entries = await codexRunningEntriesAtRollover(newSessions, generation: generation) else { return }
+            let weekEnd = WeeklyAccumulator.currentWeekStart()
+            runningAtRollover = WeeklyRolloverEntries.keptRunning(
+                closed: codexWeeklyAccumulator.closedSessionSummaries ?? [], running: entries, weekEnd: weekEnd
+            )
+            currentTotals = (
+                tokens: codexWeeklyAccumulator.closedTokens + runningAtRollover.reduce(0) { $0 + $1.tokens },
+                activeTime: codexWeeklyAccumulator.closedActiveTime + runningAtRollover.reduce(0) { $0 + $1.activeTime },
+                cost: codexWeeklyAccumulator.closedCost + runningAtRollover.reduce(0) { $0 + $1.cost }
+            )
+        }
         updateWeekly(\.codexWeeklyAccumulator) {
             $0.resetIfNeeded(
                 currentTotalTokens: currentTotals.tokens,
                 currentTotalActiveTime: currentTotals.activeTime,
-                currentTotalCost: currentTotals.cost
+                currentTotalCost: currentTotals.cost,
+                runningSessionSummaries: runningAtRollover
             )
         }
 
@@ -4483,6 +4558,31 @@ class SessionScanner {
             }
             evictSessionCaches(sessionId: id)
         }
+    }
+
+    /// #143: the entry each Codex rollout still running gets in the week that
+    /// just ended, or nil when this scan must not publish. Each rollout is
+    /// read again over that week only, as finalize reads a finished one; the
+    /// part after the boundary is counted when it finishes in the new week.
+    private func codexRunningEntriesAtRollover(_ sessions: [ClaudeSession], generation: UInt64) async -> [SessionSummary]? {
+        let endedWeekStart = codexWeeklyAccumulator.weekStart
+        let weekEnd = WeeklyAccumulator.currentWeekStart()
+        guard endedWeekStart < weekEnd else { return [] }
+        var entries: [SessionSummary] = []
+        for session in sessions where !codexWeeklyAccumulator.closedSessionIds.contains(session.id) {
+            guard let jsonlPath = codexJsonlPaths[session.id] else { continue }
+            let stats = await parseFullCodexStats(from: jsonlPath, weekStart: endedWeekStart, weekEnd: weekEnd)
+            guard permitsPublication(generation) else { return nil }
+            entries.append(WeeklyRolloverEntries.runningEntry(
+                id: session.id,
+                displayName: session.displayName,
+                startedAt: session.startedAt,
+                stats: stats,
+                peakContextUsed: stats.usage?.contextWindowUsed ?? session.usage?.contextWindowUsed,
+                peakContextTotal: stats.usage?.contextWindowLimit ?? session.usage?.contextWindowLimit
+            ))
+        }
+        return entries
     }
 
     private func groupCodexSessionsByLineage(_ sessions: [ClaudeSession]) -> [ClaudeSession] {

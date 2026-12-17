@@ -137,9 +137,21 @@ struct WeeklyAccumulator: Codable, Equatable {
         return acc
     }
 
+    /// True once the calendar week this accumulator holds has ended: the next
+    /// `resetIfNeeded` saves it and starts the new week.
+    var weekHasEnded: Bool {
+        weekStart < Self.currentWeekStart()
+    }
+
     /// Reset if we've crossed into a new week.
-    /// Pass current totals (accumulator + live sessions) so they can be saved as previous week.
-    mutating func resetIfNeeded(currentTotalTokens: Int, currentTotalActiveTime: TimeInterval, currentTotalCost: Double) {
+    /// Pass current totals (accumulator + live sessions) so they can be saved as previous week,
+    /// and an entry for each session still running, holding only the ended week's usage (#143).
+    mutating func resetIfNeeded(
+        currentTotalTokens: Int,
+        currentTotalActiveTime: TimeInterval,
+        currentTotalCost: Double,
+        runningSessionSummaries: [SessionSummary] = []
+    ) {
         let currentStart = Self.currentWeekStart()
         if weekStart < currentStart {
             // Snapshot current totals as previous week
@@ -148,18 +160,28 @@ struct WeeklyAccumulator: Codable, Equatable {
             previousWeekCost = currentTotalCost
             previousWeekStart = weekStart
 
+            // #143: the saved week has an entry for every session it counted,
+            // the running ones included, not only the finished ones.
+            let entries = WeeklyRolloverEntries.endedWeek(
+                closed: closedSessionSummaries ?? [],
+                running: runningSessionSummaries,
+                weekEnd: currentStart
+            )
+
             // Write markdown receipt + JSON archive
             writeWeeklyReport(
                 start: weekStart,
                 tokens: currentTotalTokens,
                 activeTime: currentTotalActiveTime,
-                cost: currentTotalCost
+                cost: currentTotalCost,
+                entries: entries
             )
             writeWeeklyArchive(
                 start: weekStart,
                 tokens: currentTotalTokens,
                 activeTime: currentTotalActiveTime,
-                cost: currentTotalCost
+                cost: currentTotalCost,
+                entries: entries
             )
 
             // Reset for new week
@@ -302,7 +324,8 @@ struct WeeklyAccumulator: Codable, Equatable {
     // MARK: - Weekly Archive (JSON)
 
     /// Write a JSON snapshot of the completed week for the in-app browser
-    private func writeWeeklyArchive(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double) {
+    private func writeWeeklyArchive(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double,
+                                    entries: [SessionSummary]) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: reportsDir) {
             try? SecureAtomicFileWriter.ensurePrivateDirectory(at: URL(fileURLWithPath: reportsDir))
@@ -322,9 +345,10 @@ struct WeeklyAccumulator: Codable, Equatable {
             totalCacheRead: totalCacheRead,
             totalCompactions: totalCompactions,
             toolCountsAggregate: toolCountsAggregate,
-            // Every session's own entry, subprocess children included (#26):
-            // the ledger and the importers read them. Only display folds.
-            sessionSummaries: closedSessionSummaries ?? [],
+            // Every session's own entry, subprocess children included (#26),
+            // and the sessions still running at rollover (#143): the ledger
+            // and the importers read them. Only display folds.
+            sessionSummaries: entries,
             previousWeekTokens: nil,
             previousWeekActiveTime: nil,
             previousWeekCost: nil
@@ -344,7 +368,8 @@ struct WeeklyAccumulator: Codable, Equatable {
     /// Write a comprehensive markdown report for a completed week. Content is
     /// built by the pure Core `WeeklyReportBuilder` (F-097 item 3) — this
     /// method only owns the file IO.
-    private func writeWeeklyReport(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double) {
+    private func writeWeeklyReport(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double,
+                                   entries: [SessionSummary]) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: reportsDir) {
             try? SecureAtomicFileWriter.ensurePrivateDirectory(at: URL(fileURLWithPath: reportsDir))
@@ -364,7 +389,7 @@ struct WeeklyAccumulator: Codable, Equatable {
             totalCacheCreation: totalCacheCreation,
             totalCacheRead: totalCacheRead,
             toolCountsAggregate: toolCountsAggregate,
-            summaries: WeeklySubprocessChildren.folded(closedSessionSummaries ?? [])
+            summaries: WeeklySubprocessChildren.folded(entries)
         )
 
         let filePath = "\(reportsDir)/\(WeeklyReportBuilder.fileName(weekStart: start))"
