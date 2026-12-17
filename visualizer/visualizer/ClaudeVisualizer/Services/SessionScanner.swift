@@ -578,6 +578,14 @@ class SessionScanner {
     /// `accomplishedAt` stamp for a short window (Blob World's golden pulse).
     @ObservationIgnored private var lastAccomplishedAt: [String: Date] = [:]
     @ObservationIgnored private var previousRawSessions: [String: ClaudeSession] = [:]
+    /// #26: per live subprocess child, the session its weekly entry goes
+    /// under (now and when it exits): the row it is listed under, else the
+    /// parent its transcript names. Rebuilt every full scan.
+    @ObservationIgnored private(set) var weeklySubprocessParentOf: [String: String] = [:]
+    /// #26: for each live session id without a row of its own (a same-folder
+    /// or subprocess child, or an id from before `/clear`), the row it is
+    /// listed under. Rebuilt every full scan.
+    @ObservationIgnored private(set) var weeklyRowOf: [String: String] = [:]
     @ObservationIgnored private var cacheHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var contextHistory: [String: (tokens: Int, date: Date)] = [:]
     @ObservationIgnored private var hookBlockCounts: [String: Int] = [:]
@@ -1595,7 +1603,8 @@ class SessionScanner {
                 toolCounts: finalStats.weeklyToolCounts,
                 turnCount: finalStats.turns.count,
                 peakContextUsed: prevSession.usage?.contextWindowUsed,
-                peakContextTotal: prevSession.usage?.contextWindowLimit
+                peakContextTotal: prevSession.usage?.contextWindowLimit,
+                subprocessParentId: weeklySubprocessParentOf[id] ?? finalStats.subprocessParentSessionId
             )
             weeklyAccumulator.addClosedSession(summary)
             if previousSessions[id]?.currentTaskIsActive == true {
@@ -1662,6 +1671,16 @@ class SessionScanner {
                                      parentSessionId: subprocessParents[$0.id])
         })
         let subprocessChildren = activeSessions.filter { subprocessOwners[$0.id] != nil }
+        weeklySubprocessParentOf = subprocessParents.reduce(into: [:]) { result, entry in
+            result[entry.key] = subprocessOwners[entry.key] ?? entry.value
+        }
+        // #26: the week counts sessions, not rows. A subprocess child is not
+        // a session; sessions that share a folder each are one.
+        let weeklyLiveRuns = activeSessions.map {
+            SubprocessChildRules.Run(id: $0.id, knownAs: subprocessKnownAs[$0.id] ?? [],
+                                     parentSessionId: weeklySubprocessParentOf[$0.id])
+        }
+        let weeklyLiveSessionCount = activeSessions.count - subprocessChildren.count
 
         // Group same-cwd sessions: oldest = parent, newer = child subagents
         activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
@@ -1679,6 +1698,7 @@ class SessionScanner {
             }
         }
         groupedChildPidOwners = childPidOwners
+        weeklyRowOf = Self.weeklyRows(of: activeSessions, knownAs: subprocessKnownAs)
 
         // Claude SDK/headless one-shot calls are not roots, but their live
         // processes still represent active agent work. Jobbot uses
@@ -1711,10 +1731,13 @@ class SessionScanner {
             allCompactions += s.weeklyCompactionCount
             allSubagents += s.weeklySubagentsSpawned
         }
-        let liveSessionCount = activeSessions.count
         updateWeekly(\.weeklyAccumulator) {
+            let weekSessions = WeeklySubprocessChildren.sessionIds(
+                closed: $0.closedSessionSummaries ?? [], live: weeklyLiveRuns
+            )
             $0.updateLiveStats(
-                sessionCount: liveSessionCount, hookBlocks: weeklyHookBlockCount,
+                sessionCount: weeklyLiveSessionCount, sessionTotal: weekSessions.count,
+                hookBlocks: weeklyHookBlockCount,
                 subagentCount: allSubagents, cacheCreation: allCacheCreation,
                 cacheRead: allCacheRead, compactions: allCompactions, toolCounts: allToolCounts
             )
@@ -2082,6 +2105,22 @@ class SessionScanner {
             contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
             contextCapacitySource: child.contextCapacitySource
         )
+    }
+
+    /// The row each live session id without a row of its own is listed under
+    /// (#26). An id that has a row is left out.
+    private static func weeklyRows(of rows: [ClaudeSession], knownAs: [String: [String]]) -> [String: String] {
+        let rowIds = Set(rows.map(\.id))
+        var result: [String: String] = [:]
+        for row in rows {
+            let listed = [row.id] + row.subagents.filter { $0.subagentType == "process" }.map(\.id)
+            for id in listed {
+                for name in [id] + (knownAs[id] ?? []) where !rowIds.contains(name) {
+                    if result[name] == nil || name == id { result[name] = row.id }
+                }
+            }
+        }
+        return result
     }
 
     /// #15: sessions another listed session started as a subprocess
@@ -2911,7 +2950,8 @@ class SessionScanner {
                 if currentStats.weeklyTokensConsumed > 0 || currentStats.weeklyCostUSD > 0 || currentSubagents.tokens > 0 {
                     weeklyAccumulator.addClosedSession(
                         id: sessionId, tokens: currentStats.weeklyTokensConsumed + currentSubagents.tokens,
-                        activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost
+                        activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost,
+                        subprocessParentId: currentStats.subprocessParentSessionId
                     )
                 }
 

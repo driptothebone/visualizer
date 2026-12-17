@@ -26,6 +26,8 @@ public enum WeeklySummaryReconciliation {
         public var turnCount: Int
         public var peakContextUsed: Int?
         public var peakContextTotal: Int?
+        /// The subprocess parent the transcript names (#26), if any.
+        public var subprocessParentId: String? = nil
 
         public init(
             tokens: Int,
@@ -39,7 +41,8 @@ public enum WeeklySummaryReconciliation {
             toolCounts: [String: Int],
             turnCount: Int,
             peakContextUsed: Int?,
-            peakContextTotal: Int?
+            peakContextTotal: Int?,
+            subprocessParentId: String? = nil
         ) {
             self.tokens = tokens
             self.cost = cost
@@ -53,6 +56,7 @@ public enum WeeklySummaryReconciliation {
             self.turnCount = turnCount
             self.peakContextUsed = peakContextUsed
             self.peakContextTotal = peakContextTotal
+            self.subprocessParentId = subprocessParentId
         }
 
         /// The mapping every scanner site used, verbatim: week-filtered stats
@@ -78,7 +82,8 @@ public enum WeeklySummaryReconciliation {
                 toolCounts: stats.weeklyToolCounts,
                 turnCount: stats.turns.count,
                 peakContextUsed: stats.usage?.contextWindowUsed,
-                peakContextTotal: stats.usage?.contextWindowLimit
+                peakContextTotal: stats.usage?.contextWindowLimit,
+                subprocessParentId: stats.subprocessParentSessionId
             )
         }
     }
@@ -105,10 +110,13 @@ public enum WeeklySummaryReconciliation {
         updated.turnCount = refresh.turnCount
         updated.peakContextUsed = refresh.peakContextUsed ?? summary.peakContextUsed
         updated.peakContextTotal = refresh.peakContextTotal ?? summary.peakContextTotal
+        // #26: a parent recorded at exit (the row the child was listed under)
+        // wins; the transcript's parent fills in summaries stored before.
+        updated.subprocessParentId = summary.subprocessParentId ?? refresh.subprocessParentId
         return updated
     }
 
-    /// The single 12-field change predicate: exact integer/dictionary
+    /// The single 13-field change predicate: exact integer/dictionary
     /// comparison, epsilon comparison for the two floating fields (cost
     /// accrues in fractional cents, active time in sub-second parser sums —
     /// byte-identical equality would flag every re-parse as a change).
@@ -125,6 +133,7 @@ public enum WeeklySummaryReconciliation {
             || updated.toolCounts != previous.toolCounts
             || updated.peakContextUsed != previous.peakContextUsed
             || updated.peakContextTotal != previous.peakContextTotal
+            || updated.subprocessParentId != previous.subprocessParentId
     }
 
     /// Totals recomputed from a reconciled summary list, for rewriting an

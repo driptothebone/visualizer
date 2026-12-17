@@ -28,6 +28,12 @@ public struct SessionSummary: Codable, Identifiable, Equatable, Sendable {
     /// delegating profile's per-child-model split survives into the archive.
     /// Optional with a default so older archive JSON keeps decoding.
     public var modelTokens: [String: Int]? = nil
+    /// Claude Code only (#26): the session this one was started by as a
+    /// subprocess. Weekly history lists it under that session's entry and does
+    /// not count it as a session (`WeeklySubprocessChildren`). Set at exit to
+    /// the row it was listed under, else the parent its transcript names.
+    /// Optional so older JSON keeps decoding.
+    public var subprocessParentId: String? = nil
 
     public init(
         id: String,
@@ -47,7 +53,8 @@ public struct SessionSummary: Codable, Identifiable, Equatable, Sendable {
         turnCount: Int,
         peakContextUsed: Int?,
         peakContextTotal: Int?,
-        modelTokens: [String: Int]? = nil
+        modelTokens: [String: Int]? = nil,
+        subprocessParentId: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -67,6 +74,7 @@ public struct SessionSummary: Codable, Identifiable, Equatable, Sendable {
         self.peakContextUsed = peakContextUsed
         self.peakContextTotal = peakContextTotal
         self.modelTokens = modelTokens
+        self.subprocessParentId = subprocessParentId
     }
 }
 
@@ -107,6 +115,12 @@ public extension SessionSummary {
 // MARK: - Anomaly / velocity derived metrics
 
 public extension SessionSummary {
+    /// The name stored for a session that ended while the app was closed: only
+    /// its usage is read back. The weekly list does not show such an entry.
+    static let missingDisplayName = "unknown"
+
+    var hasNoDisplayName: Bool { displayName == Self.missingDisplayName }
+
     var isSyntheticClaudeSdkTemporarySummary: Bool {
         ScannerDecisionRules.isSyntheticClaudeSdkTemporarySummary(
             turnCount: turnCount,

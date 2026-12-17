@@ -181,9 +181,13 @@ struct WeeklyAccumulator: Codable, Equatable {
         }
     }
 
-    /// Update live stats from current scan cycle
+    /// Update live stats from current scan cycle. `sessionTotal`, when given,
+    /// is the week's session count worked out by the caller (Claude, #26:
+    /// subprocess children are not sessions); otherwise the count is the
+    /// closed sessions plus the live ones, never going down.
     mutating func updateLiveStats(
         sessionCount: Int,
+        sessionTotal: Int? = nil,
         hookBlocks: Int,
         subagentCount: Int,
         cacheCreation: Int,
@@ -191,7 +195,7 @@ struct WeeklyAccumulator: Codable, Equatable {
         compactions: Int,
         toolCounts: [String: Int]
     ) {
-        totalSessionCount = max(totalSessionCount, closedSessionIds.count + sessionCount)
+        totalSessionCount = sessionTotal ?? max(totalSessionCount, closedSessionIds.count + sessionCount)
         peakConcurrentSessions = max(peakConcurrentSessions, sessionCount)
         let closedMetrics = (closedSessionSummaries ?? []).map {
             WeeklySecondaryMetrics(
@@ -241,12 +245,14 @@ struct WeeklyAccumulator: Codable, Equatable {
     }
 
     /// Convenience for bootstrap/legacy call sites without full session data
-    mutating func addClosedSession(id: String, tokens: Int, activeTime: TimeInterval, cost: Double) {
+    mutating func addClosedSession(id: String, tokens: Int, activeTime: TimeInterval, cost: Double,
+                                   subprocessParentId: String? = nil) {
         let summary = SessionSummary(
-            id: id, displayName: "unknown", startedAt: Date(), finishedAt: nil,
+            id: id, displayName: SessionSummary.missingDisplayName, startedAt: Date(), finishedAt: nil,
             tokens: tokens, cost: cost, activeTime: activeTime,
             cacheCreation: 0, cacheRead: 0, inputTokens: nil, hookBlocks: 0, compactions: 0,
-            toolCounts: [:], turnCount: 0, peakContextUsed: nil, peakContextTotal: nil
+            toolCounts: [:], turnCount: 0, peakContextUsed: nil, peakContextTotal: nil,
+            subprocessParentId: subprocessParentId
         )
         addClosedSession(summary)
     }
@@ -316,6 +322,8 @@ struct WeeklyAccumulator: Codable, Equatable {
             totalCacheRead: totalCacheRead,
             totalCompactions: totalCompactions,
             toolCountsAggregate: toolCountsAggregate,
+            // Every session's own entry, subprocess children included (#26):
+            // the ledger and the importers read them. Only display folds.
             sessionSummaries: closedSessionSummaries ?? [],
             previousWeekTokens: nil,
             previousWeekActiveTime: nil,
@@ -356,7 +364,7 @@ struct WeeklyAccumulator: Codable, Equatable {
             totalCacheCreation: totalCacheCreation,
             totalCacheRead: totalCacheRead,
             toolCountsAggregate: toolCountsAggregate,
-            summaries: closedSessionSummaries ?? []
+            summaries: WeeklySubprocessChildren.folded(closedSessionSummaries ?? [])
         )
 
         let filePath = "\(reportsDir)/\(WeeklyReportBuilder.fileName(weekStart: start))"
