@@ -137,48 +137,80 @@ struct WeeklyAccumulator: Codable, Equatable {
         return acc
     }
 
-    /// Reset if we've crossed into a new week.
-    /// Pass current totals (accumulator + live sessions) so they can be saved as previous week.
+    /// True once the calendar week this accumulator holds has ended: the next
+    /// `rollOverIfNeeded` or `resetIfNeeded` saves it and starts the new week.
+    var weekHasEnded: Bool {
+        weekStart < Self.currentWeekStart()
+    }
+
+    /// Claude Code and Codex (#143): save the ended week and start the new
+    /// one. `runningSessionSummaries` has an entry for each session still
+    /// running, read over the ended week only. The saved week's totals are its
+    /// entries' sum, so they are that week's own and match its entries: never
+    /// the ledger's totals, which may already be the new week's, and never
+    /// cache or tool totals from an earlier scan's reads.
+    mutating func rollOverIfNeeded(runningSessionSummaries: [SessionSummary]) {
+        let currentStart = Self.currentWeekStart()
+        guard weekStart < currentStart else { return }
+        let saved = WeeklyRolloverEntries.savedWeek(
+            closed: closedSessionSummaries ?? [],
+            running: runningSessionSummaries,
+            weekEnd: currentStart,
+            hookBlocks: totalHookBlocks
+        )
+        saveEndedWeek(saved, newWeekStart: currentStart)
+    }
+
+    /// Hermes and OpenCode: reset if we've crossed into a new week. Pass
+    /// current totals (accumulator + live sessions) so they can be saved as
+    /// previous week. These lanes close every live row before they call this.
     mutating func resetIfNeeded(currentTotalTokens: Int, currentTotalActiveTime: TimeInterval, currentTotalCost: Double) {
         let currentStart = Self.currentWeekStart()
-        if weekStart < currentStart {
-            // Snapshot current totals as previous week
-            previousWeekTokens = currentTotalTokens
-            previousWeekActiveTime = currentTotalActiveTime
-            previousWeekCost = currentTotalCost
-            previousWeekStart = weekStart
-
-            // Write markdown receipt + JSON archive
-            writeWeeklyReport(
-                start: weekStart,
-                tokens: currentTotalTokens,
-                activeTime: currentTotalActiveTime,
-                cost: currentTotalCost
+        guard weekStart < currentStart else { return }
+        let saved = WeeklyRolloverEntries.SavedWeek(
+            entries: closedSessionSummaries ?? [],
+            tokens: currentTotalTokens,
+            activeTime: currentTotalActiveTime,
+            cost: currentTotalCost,
+            secondary: WeeklySecondaryMetrics(
+                hookBlocks: totalHookBlocks,
+                subagentsSpawned: totalSubagentsSpawned,
+                cacheCreation: totalCacheCreation,
+                cacheRead: totalCacheRead,
+                compactions: totalCompactions,
+                toolCounts: toolCountsAggregate
             )
-            writeWeeklyArchive(
-                start: weekStart,
-                tokens: currentTotalTokens,
-                activeTime: currentTotalActiveTime,
-                cost: currentTotalCost
-            )
+        )
+        saveEndedWeek(saved, newWeekStart: currentStart)
+    }
 
-            // Reset for new week
-            weekStart = currentStart
-            closedTokens = 0
-            closedActiveTime = 0
-            closedCost = 0
-            closedSessionIds = []
-            totalSessionCount = 0
-            peakConcurrentSessions = 0
-            totalHookBlocks = 0
-            totalSubagentsSpawned = 0
-            totalCacheCreation = 0
-            totalCacheRead = 0
-            totalCompactions = 0
-            toolCountsAggregate = [:]
-            closedToolCounts = [:]
-            closedSessionSummaries = []
-        }
+    private mutating func saveEndedWeek(_ saved: WeeklyRolloverEntries.SavedWeek, newWeekStart currentStart: Date) {
+        // Snapshot the saved totals as previous week
+        previousWeekTokens = saved.tokens
+        previousWeekActiveTime = saved.activeTime
+        previousWeekCost = saved.cost
+        previousWeekStart = weekStart
+
+        // Write markdown receipt + JSON archive
+        writeWeeklyReport(start: weekStart, saved: saved)
+        writeWeeklyArchive(start: weekStart, saved: saved)
+
+        // Reset for new week
+        weekStart = currentStart
+        closedTokens = 0
+        closedActiveTime = 0
+        closedCost = 0
+        closedSessionIds = []
+        totalSessionCount = 0
+        peakConcurrentSessions = 0
+        totalHookBlocks = 0
+        totalSubagentsSpawned = 0
+        totalCacheCreation = 0
+        totalCacheRead = 0
+        totalCompactions = 0
+        toolCountsAggregate = [:]
+        closedToolCounts = [:]
+        closedSessionSummaries = []
     }
 
     /// Update live stats from current scan cycle. `sessionTotal`, when given,
@@ -302,7 +334,7 @@ struct WeeklyAccumulator: Codable, Equatable {
     // MARK: - Weekly Archive (JSON)
 
     /// Write a JSON snapshot of the completed week for the in-app browser
-    private func writeWeeklyArchive(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double) {
+    private func writeWeeklyArchive(start: Date, saved: WeeklyRolloverEntries.SavedWeek) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: reportsDir) {
             try? SecureAtomicFileWriter.ensurePrivateDirectory(at: URL(fileURLWithPath: reportsDir))
@@ -311,23 +343,28 @@ struct WeeklyAccumulator: Codable, Equatable {
         let snapshot = WeeklySnapshot(
             weekId: WeeklySnapshot.weekId(for: start),
             weekStart: start,
-            totalTokens: tokens,
-            totalActiveTime: activeTime,
-            totalCost: cost,
+            totalTokens: saved.tokens,
+            totalActiveTime: saved.activeTime,
+            totalCost: saved.cost,
             totalSessionCount: totalSessionCount,
             peakConcurrentSessions: peakConcurrentSessions,
-            totalHookBlocks: totalHookBlocks,
-            totalSubagentsSpawned: totalSubagentsSpawned,
-            totalCacheCreation: totalCacheCreation,
-            totalCacheRead: totalCacheRead,
-            totalCompactions: totalCompactions,
-            toolCountsAggregate: toolCountsAggregate,
-            // Every session's own entry, subprocess children included (#26):
-            // the ledger and the importers read them. Only display folds.
-            sessionSummaries: closedSessionSummaries ?? [],
+            totalHookBlocks: saved.secondary.hookBlocks,
+            totalSubagentsSpawned: saved.secondary.subagentsSpawned,
+            totalCacheCreation: saved.secondary.cacheCreation,
+            totalCacheRead: saved.secondary.cacheRead,
+            totalCompactions: saved.secondary.compactions,
+            toolCountsAggregate: saved.secondary.toolCounts,
+            // Every session's own entry, subprocess children included (#26),
+            // and the sessions still running at rollover (#143): the ledger
+            // and the importers read them. Only display folds.
+            sessionSummaries: saved.entries,
             previousWeekTokens: nil,
             previousWeekActiveTime: nil,
-            previousWeekCost: nil
+            previousWeekCost: nil,
+            // This build counts each response once and its ledger reads the
+            // transcripts itself: the ledger keeps this week as a fallback
+            // only, never in place of the transcripts and never corrected.
+            writtenAlongsideTranscriptLedger: true
         )
 
         let encoder = JSONEncoder()
@@ -344,7 +381,7 @@ struct WeeklyAccumulator: Codable, Equatable {
     /// Write a comprehensive markdown report for a completed week. Content is
     /// built by the pure Core `WeeklyReportBuilder` (F-097 item 3) — this
     /// method only owns the file IO.
-    private func writeWeeklyReport(start: Date, tokens: Int, activeTime: TimeInterval, cost: Double) {
+    private func writeWeeklyReport(start: Date, saved: WeeklyRolloverEntries.SavedWeek) {
         let fm = FileManager.default
         if !fm.fileExists(atPath: reportsDir) {
             try? SecureAtomicFileWriter.ensurePrivateDirectory(at: URL(fileURLWithPath: reportsDir))
@@ -353,18 +390,18 @@ struct WeeklyAccumulator: Codable, Equatable {
         let content = WeeklyReportBuilder.markdown(
             provider: provider,
             weekStart: start,
-            tokens: tokens,
-            activeTime: activeTime,
-            cost: cost,
+            tokens: saved.tokens,
+            activeTime: saved.activeTime,
+            cost: saved.cost,
             totalSessionCount: totalSessionCount,
             peakConcurrentSessions: peakConcurrentSessions,
-            totalHookBlocks: totalHookBlocks,
-            totalSubagentsSpawned: totalSubagentsSpawned,
-            totalCompactions: totalCompactions,
-            totalCacheCreation: totalCacheCreation,
-            totalCacheRead: totalCacheRead,
-            toolCountsAggregate: toolCountsAggregate,
-            summaries: WeeklySubprocessChildren.folded(closedSessionSummaries ?? [])
+            totalHookBlocks: saved.secondary.hookBlocks,
+            totalSubagentsSpawned: saved.secondary.subagentsSpawned,
+            totalCompactions: saved.secondary.compactions,
+            totalCacheCreation: saved.secondary.cacheCreation,
+            totalCacheRead: saved.secondary.cacheRead,
+            toolCountsAggregate: saved.secondary.toolCounts,
+            summaries: WeeklySubprocessChildren.folded(saved.entries)
         )
 
         let filePath = "\(reportsDir)/\(WeeklyReportBuilder.fileName(weekStart: start))"

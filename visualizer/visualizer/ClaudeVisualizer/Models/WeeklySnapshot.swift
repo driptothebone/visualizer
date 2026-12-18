@@ -36,6 +36,14 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
     /// stored number is shown as before and never relabelled.
     var totalCostIsKnown: Bool? = nil
 
+    /// Provenance of a saved week (#143). `true`: written at rollover by a
+    /// build that counts each response once (Claude Code by `message.id`) and
+    /// whose usage ledger reads the same transcripts itself. `nil` on every
+    /// archive written before this field: those may hold the old per-line
+    /// count. Core reads this key from the file's own bytes
+    /// (`CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger`).
+    var writtenAlongsideTranscriptLedger: Bool? = nil
+
     /// The amount a surface may show, or nil when the cost is known to be unavailable.
     var knownTotalCost: Double? { totalCostIsKnown == false ? nil : totalCost }
 
@@ -359,7 +367,8 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
             sessionSummaries: week.summaries,
             previousWeekTokens: previousWeekTokens,
             previousWeekActiveTime: previousWeekActiveTime,
-            previousWeekCost: previousWeekCost
+            previousWeekCost: previousWeekCost,
+            writtenAlongsideTranscriptLedger: writtenAlongsideTranscriptLedger
         )
     }
 
@@ -392,7 +401,8 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
             sessionSummaries: summaries,
             previousWeekTokens: previousWeekTokens,
             previousWeekActiveTime: previousWeekActiveTime,
-            previousWeekCost: previousWeekCost
+            previousWeekCost: previousWeekCost,
+            writtenAlongsideTranscriptLedger: writtenAlongsideTranscriptLedger
         )
     }
 

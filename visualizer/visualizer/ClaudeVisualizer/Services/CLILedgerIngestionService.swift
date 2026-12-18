@@ -127,7 +127,7 @@ actor CLILedgerIngestionService {
                             store: store,
                             importedAtMs: nowMs
                         )
-                        importer.legacyWeekKeys[lane] = outcome.weeksWithUsage
+                        importer.legacyWeekKeys[lane] = outcome.weeksStandingInForTranscripts
                         committed = committed || outcome.imported > 0
                     }
                     legacyWeeksImported = true
