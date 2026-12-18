@@ -32067,6 +32067,7 @@ private struct RecentSessionEventStoreSelfTest {
                 testS127WeekReadsUseDayFactsOrWeeklyTotalNeverBoth,
                 testS127LegacyArchiveImportsWeekOnlySplitByProjectAndIsIdempotent,
                 testS127CoverageLeavesPreTranscriptWeeksToTheirWeeklyTotal,
+                testS143ASavedWeekDoesNotHideTranscriptUsageOfAWeekWithDayFacts,
                 testS127ReportNotesNameWeeklyOnlyWeeks,
                 testS127LedgerFactsAndCursorsCarryNoPathsOrPrompts,
                 testS127TranscriptCursorPositionRoundTripsAndCounterLanesAreUnchanged,
@@ -32704,6 +32705,7 @@ private struct RecentSessionEventStoreSelfTest {
         testS127WeekReadsUseDayFactsOrWeeklyTotalNeverBoth()
         testS127LegacyArchiveImportsWeekOnlySplitByProjectAndIsIdempotent()
         testS127CoverageLeavesPreTranscriptWeeksToTheirWeeklyTotal()
+        testS143ASavedWeekDoesNotHideTranscriptUsageOfAWeekWithDayFacts()
         testS127ReportNotesNameWeeklyOnlyWeeks()
         testS127LedgerFactsAndCursorsCarryNoPathsOrPrompts()
         testS127TranscriptCursorPositionRoundTripsAndCounterLanesAreUnchanged()

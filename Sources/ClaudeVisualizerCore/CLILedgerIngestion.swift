@@ -299,9 +299,11 @@ public enum CLILedgerDiscovery {
 /// surviving pre-cutoff day facts stand would make the report prefer them over
 /// the weekly total that actually covers the week (a week is read from its day
 /// facts OR its weekly total, never both), so the importer does not write day
-/// facts for a week that (a) has a non-empty legacy weekly total and (b) began
-/// before transcript coverage was complete. Such a week is reported from its
-/// weekly total alone.
+/// facts for a week that (a) has a non-empty legacy weekly total, (b) began
+/// before transcript coverage was complete and (c) has no day fact of this
+/// lane yet. Such a week is reported from its weekly total alone. A week that
+/// already has a day fact is reported from its days, so its transcripts are
+/// read in full (#143: a week saved at rollover after part of it was read).
 public struct CLILedgerCoverage: Equatable, Sendable {
     /// First accounting day from which every session's transcript survives.
     public let completeFromDayKey: String?
@@ -1393,9 +1395,14 @@ public enum CLILedgerLegacyWeeks {
         public var imported = 0
         public var unchanged = 0
         public var failed: [String] = []
-        /// Weeks whose weekly total carries usage — the weeks that may stand in
-        /// for missing transcript days.
+        /// Weeks whose weekly total carries usage.
         public var weeksWithUsage: Set<String> = []
+        /// The weeks with usage that may stand in for missing transcript days
+        /// (`CLILedgerImporter.legacyWeekKeys`): those for which the ledger
+        /// holds no day fact of this lane yet. Once a week has a day fact,
+        /// reports read it from its days, so leaving more of its transcript
+        /// unread would drop that usage from every report (#143).
+        public var weeksStandingInForTranscripts: Set<String> = []
         public init() {}
     }
 
@@ -1441,6 +1448,10 @@ public enum CLILedgerLegacyWeeks {
                     (fact.counts.totalTokens ?? 0) > 0 || fact.money.contains { $0.amount.value > 0 }
                 }) {
                     outcome.weeksWithUsage.insert(plan.weekKey)
+                    if let span = UsageLedgerWeekSpan(weekKey: plan.weekKey),
+                       (try? store.hasDayFacts(installationID: installationID, harness: lane.harness, week: span)) == false {
+                        outcome.weeksStandingInForTranscripts.insert(plan.weekKey)
+                    }
                 }
                 switch try store.importLegacyPlan(plan, importedAtMs: importedAtMs) {
                 case .unchanged: outcome.unchanged += 1

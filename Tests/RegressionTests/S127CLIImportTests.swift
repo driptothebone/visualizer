@@ -614,6 +614,71 @@ func testS127CoverageLeavesPreTranscriptWeeksToTheirWeeklyTotal() {
     s127Expect(rows.map(\.day) == ["2026-08-26"], "only the W35 day is a fact (\(rows))")
 }
 
+/// #143 review 2: a recent setup (the only transcript was last written on the
+/// ended week's Sunday). Sunday's first response was read before visualizer
+/// quit; a second one was written while it was closed; on Monday the rollover
+/// saved the week's archive before the importer ran. The week already has a
+/// day fact, so reports read it from its days: its archive must not leave the
+/// second response unread. Returns (archive outcome, the week's report total).
+private func s143MondayRelaunch(useOldGate: Bool) -> (CLILedgerLegacyWeeks.Outcome, Int64?) {
+    let root = s127TempDirectory("s143-relaunch")
+    let projects = root.appendingPathComponent("projects")
+    let session = projects.appendingPathComponent("-p/open.jsonl")
+    let sunday = "2026-09-20"
+    let sundayNoon = AccountingCalendar.date(fromDayKey: sunday)!.addingTimeInterval(12 * 3600)
+    s127Write([s127ClaudeAssistant(id: "m1", at: "2026-09-20T12:00:00.000Z", input: 50, cacheWrite: 0, cacheRead: 0, output: 50)],
+              to: session)
+    try! FileManager.default.setAttributes([.modificationDate: sundayNoon], ofItemAtPath: session.path)
+    let store = s127Store(root)
+    defer { store.close() }
+    s127Drain(s127Importer(claude: projects, codex: nil), store)
+
+    // Visualizer is closed: the session answers again, still on Sunday.
+    s127Write([s127ClaudeAssistant(id: "m2", at: "2026-09-20T13:00:00.000Z", input: 250, cacheWrite: 0, cacheRead: 0, output: 250)],
+              to: session, append: true)
+    try! FileManager.default.setAttributes([.modificationDate: sundayNoon.addingTimeInterval(3600)], ofItemAtPath: session.path)
+    // Monday relaunch: the rollover saved the week, entries and totals 600.
+    let archive = root.appendingPathComponent("weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! s127WeeklySnapshot(week: "2026-W38", totals: [
+        "totalTokens": 600, "totalCost": 1.0, "totalActiveTime": 60.0, "totalCacheRead": 0, "totalCacheCreation": 0,
+    ], summaries: [s127Summary("alpha", week: "2026-W38", tokens: 600, cost: 1.0)])
+        .write(to: archive.appendingPathComponent("2026-W38.json"))
+    let outcome = CLILedgerLegacyWeeks.importArchive(
+        directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
+    )
+    let importer = s127Importer(claude: projects, codex: nil)
+    importer.legacyWeekKeys = [.claudeCode: useOldGate ? outcome.weeksWithUsage : outcome.weeksStandingInForTranscripts]
+    s127Drain(importer, store)
+    return (outcome, s127Composed(store, try! .week("2026-W38"))["claudeCode"])
+}
+
+func testS143ASavedWeekDoesNotHideTranscriptUsageOfAWeekWithDayFacts() {
+    let (outcome, reported) = s143MondayRelaunch(useOldGate: false)
+    s127Expect(outcome.weeksWithUsage == ["2026-W38"], "the saved week carries usage (\(outcome))")
+    s127Expect(outcome.weeksStandingInForTranscripts.isEmpty,
+               "a week that already has a day fact does not stand in for its transcripts (\(outcome))")
+    s127Expect(reported == 600, "the report counts both Sunday responses from their days (\(String(describing: reported)))")
+
+    // The previous gate (every week with usage) left the second response
+    // unread for good: the report kept the first day fact only.
+    let (_, oldReported) = s143MondayRelaunch(useOldGate: true)
+    s127Expect(oldReported == 100, "the scenario reproduces the review's loss under the old gate (\(String(describing: oldReported)))")
+
+    // A week with no day fact still stands in for its transcripts.
+    let root = s127TempDirectory("s143-no-days")
+    let archive = root.appendingPathComponent("weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! s127WeeklySnapshot(week: "2026-W30", totals: ["totalTokens": 400, "totalCost": 1.0, "totalActiveTime": 1.0],
+                            summaries: []).write(to: archive.appendingPathComponent("2026-W30.json"))
+    let store = s127Store(root)
+    defer { store.close() }
+    let fresh = CLILedgerLegacyWeeks.importArchive(
+        directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
+    )
+    s127Expect(fresh.weeksStandingInForTranscripts == ["2026-W30"], "a week with no day fact stands in (\(fresh))")
+}
+
 func testS127ReportNotesNameWeeklyOnlyWeeks() {
     let root = s127TempDirectory("notes")
     let store = s127Store(root)
