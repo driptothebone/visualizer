@@ -1625,6 +1625,23 @@ extension UsageLedgerStore {
         }
     }
 
+    /// True when this installation already holds a DAY fact for `harness`
+    /// inside `week`, from any source. Reports then read that week from its
+    /// days and never from its weekly total (`UsageLedgerWeekComposition`).
+    public func hasDayFacts(installationID: String, harness: UsageHarness, week: UsageLedgerWeekSpan) throws -> Bool {
+        _ = try requireOpen()
+        return try withStatement(
+            "SELECT 1 FROM usage_fact WHERE installation_id = ? AND harness = ? AND period_grain = 'day' "
+                + "AND day_key BETWEEN ? AND ? LIMIT 1;"
+        ) { statement -> Bool in
+            try self.bind(statement, 1, installationID)
+            try self.bind(statement, 2, harness.rawValue)
+            try self.bind(statement, 3, week.firstDayKey)
+            try self.bind(statement, 4, week.lastDayKey)
+            return try self.stepRow(statement)
+        }
+    }
+
     // MARK: Receipt rows
 
     private func currentReceiptRow(

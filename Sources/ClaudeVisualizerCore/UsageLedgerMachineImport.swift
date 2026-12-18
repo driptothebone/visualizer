@@ -31,6 +31,10 @@ import SQLite3
 /// * **Week facts re-derived from the weekly JSON archives** with THIS build's
 ///   rules: Claude Code corrected for the old per-line overcount
 ///   (`UsageLedgerLegacyCorrection`, `estimated`), Codex CLI `reconstructed`.
+///   A week saved alongside the transcript ledger
+///   (`CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger`) was counted
+///   once per response, so it is never corrected and is `reconstructed` in
+///   both lanes.
 ///   A report reads a machine's harness-week from its days OR its weekly total,
 ///   never both (`UsageLedgerWeekComposition` is per installation).
 /// * **Not imported:** Hermes / OpenCode weekly archives (a Mac's Hermes and
@@ -250,7 +254,7 @@ public enum UsageLedgerMachineImport {
                     do {
                         plan = try UsageLedgerLegacyImport.plan(
                             data: data, identity: identity, installationID: installationID,
-                            importedAtMs: nowMs, options: CLILedgerLegacyWeeks.options(for: lane)
+                            importedAtMs: nowMs, options: CLILedgerLegacyWeeks.options(for: lane, archive: data)
                         )
                     } catch {
                         summary.archiveFilesSkipped.append("\(directoryName)/\(name):rejected")

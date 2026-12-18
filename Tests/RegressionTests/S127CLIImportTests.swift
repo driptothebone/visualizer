@@ -614,6 +614,268 @@ func testS127CoverageLeavesPreTranscriptWeeksToTheirWeeklyTotal() {
     s127Expect(rows.map(\.day) == ["2026-08-26"], "only the W35 day is a fact (\(rows))")
 }
 
+/// #143 review 2: a recent setup (the only transcript was last written on the
+/// ended week's Sunday). Sunday's first response was read before visualizer
+/// quit; a second one was written while it was closed; on Monday the rollover
+/// saved the week's archive before the importer ran. The week already has a
+/// day fact, so reports read it from its days: its archive must not leave the
+/// second response unread. Returns (archive outcome, the week's report total).
+private func s143MondayRelaunch(useOldGate: Bool) -> (CLILedgerLegacyWeeks.Outcome, Int64?) {
+    let root = s127TempDirectory("s143-relaunch")
+    let projects = root.appendingPathComponent("projects")
+    let session = projects.appendingPathComponent("-p/open.jsonl")
+    let sunday = "2026-09-20"
+    let sundayNoon = AccountingCalendar.date(fromDayKey: sunday)!.addingTimeInterval(12 * 3600)
+    s127Write([s127ClaudeAssistant(id: "m1", at: "2026-09-20T12:00:00.000Z", input: 50, cacheWrite: 0, cacheRead: 0, output: 50)],
+              to: session)
+    try! FileManager.default.setAttributes([.modificationDate: sundayNoon], ofItemAtPath: session.path)
+    let store = s127Store(root)
+    defer { store.close() }
+    s127Drain(s127Importer(claude: projects, codex: nil), store)
+
+    // Visualizer is closed: the session answers again, still on Sunday.
+    s127Write([s127ClaudeAssistant(id: "m2", at: "2026-09-20T13:00:00.000Z", input: 250, cacheWrite: 0, cacheRead: 0, output: 250)],
+              to: session, append: true)
+    try! FileManager.default.setAttributes([.modificationDate: sundayNoon.addingTimeInterval(3600)], ofItemAtPath: session.path)
+    // Monday relaunch: the rollover saved the week, entries and totals 600.
+    let archive = root.appendingPathComponent("weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! s127WeeklySnapshot(week: "2026-W38", totals: [
+        "totalTokens": 600, "totalCost": 1.0, "totalActiveTime": 60.0, "totalCacheRead": 0, "totalCacheCreation": 0,
+    ], summaries: [s127Summary("alpha", week: "2026-W38", tokens: 600, cost: 1.0)])
+        .write(to: archive.appendingPathComponent("2026-W38.json"))
+    let outcome = CLILedgerLegacyWeeks.importArchive(
+        directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
+    )
+    let importer = s127Importer(claude: projects, codex: nil)
+    importer.legacyWeekKeys = [.claudeCode: useOldGate ? outcome.weeksWithUsage : outcome.weeksStandingInForTranscripts]
+    s127Drain(importer, store)
+    return (outcome, s127Composed(store, try! .week("2026-W38"))["claudeCode"])
+}
+
+func testS143ASavedWeekDoesNotHideTranscriptUsageOfAWeekWithDayFacts() {
+    let (outcome, reported) = s143MondayRelaunch(useOldGate: false)
+    s127Expect(outcome.weeksWithUsage == ["2026-W38"], "the saved week carries usage (\(outcome))")
+    s127Expect(outcome.weeksStandingInForTranscripts.isEmpty,
+               "a week that already has a day fact does not stand in for its transcripts (\(outcome))")
+    s127Expect(reported == 600, "the report counts both Sunday responses from their days (\(String(describing: reported)))")
+
+    // The previous gate (every week with usage) left the second response
+    // unread for good: the report kept the first day fact only.
+    let (_, oldReported) = s143MondayRelaunch(useOldGate: true)
+    s127Expect(oldReported == 100, "the scenario reproduces the review's loss under the old gate (\(String(describing: oldReported)))")
+
+    // A week with no day fact still stands in for its transcripts.
+    let root = s127TempDirectory("s143-no-days")
+    let archive = root.appendingPathComponent("weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! s127WeeklySnapshot(week: "2026-W30", totals: ["totalTokens": 400, "totalCost": 1.0, "totalActiveTime": 1.0],
+                            summaries: []).write(to: archive.appendingPathComponent("2026-W30.json"))
+    let store = s127Store(root)
+    defer { store.close() }
+    let fresh = CLILedgerLegacyWeeks.importArchive(
+        directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
+    )
+    s127Expect(fresh.weeksStandingInForTranscripts == ["2026-W30"], "a week with no day fact stands in (\(fresh))")
+}
+
+/// #143 review 3: a week saved by this build (marked
+/// `writtenAlongsideTranscriptLedger`) with `marker` as the key's JSON value
+/// (nil leaves the key out, as every older archive does).
+private func s143SavedWeek(_ week: String, tokens: Int, marker: Any?) -> Data {
+    var totals: [String: Any] = [
+        "totalTokens": tokens, "totalCost": 1.0, "totalActiveTime": 60.0, "totalCacheRead": 0, "totalCacheCreation": 0,
+    ]
+    if let marker { totals[CLILedgerLegacyWeeks.transcriptLedgerMarkerKey] = marker }
+    return s127WeeklySnapshot(week: week, totals: totals,
+                              summaries: [s127Summary("alpha", week: week, tokens: tokens, cost: 1.0)])
+}
+
+private struct S143Replay {
+    var outcome: CLILedgerLegacyWeeks.Outcome
+    var reported: Int64?
+    var relaunchReported: Int64?
+    var relaunchFacts: Int
+}
+
+/// #143 review 3's replay: a recent Claude Code setup whose ledger has no day
+/// fact for the ended week yet. One Sunday session in the main projects root
+/// (100 tokens) and one in another supported profile home (500), both last
+/// written that Sunday. On Monday the rollover saved the week (100 tokens:
+/// visualizer saw only the main session) BEFORE the first ledger round.
+private func s143ReviewThreeReplay(marker: Any?, transcripts: Bool = true) -> S143Replay {
+    let root = s127TempDirectory("s143-review3")
+    let projects = root.appendingPathComponent("projects")
+    let profile = root.appendingPathComponent("profile-home/projects")
+    let sunday = AccountingCalendar.date(fromDayKey: "2026-09-20")!
+    if transcripts {
+        let main = projects.appendingPathComponent("-p/open.jsonl")
+        s127Write([s127ClaudeAssistant(id: "m1", at: "2026-09-20T12:00:00.000Z", input: 50, cacheWrite: 0, cacheRead: 0, output: 50)],
+                  to: main)
+        try! FileManager.default.setAttributes([.modificationDate: sunday.addingTimeInterval(12 * 3600)], ofItemAtPath: main.path)
+        let other = profile.appendingPathComponent("-q/other.jsonl")
+        s127Write([s127ClaudeAssistant(id: "p1", at: "2026-09-20T15:00:00.000Z", input: 250, cacheWrite: 0, cacheRead: 0,
+                                       output: 250, cwd: "/Users/someone/code/beta")], to: other)
+        try! FileManager.default.setAttributes([.modificationDate: sunday.addingTimeInterval(15 * 3600)], ofItemAtPath: other.path)
+    }
+    let archive = root.appendingPathComponent("weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! s143SavedWeek("2026-W38", tokens: 100, marker: marker).write(to: archive.appendingPathComponent("2026-W38.json"))
+
+    let store = s127Store(root)
+    defer { store.close() }
+    func launch(importedAtMs: Int64) -> CLILedgerLegacyWeeks.Outcome {
+        // The app's order: the archive first, then the transcript rounds.
+        let outcome = CLILedgerLegacyWeeks.importArchive(
+            directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: importedAtMs
+        )
+        let importer = s127Importer(claude: projects, codex: nil)
+        importer.configuration.additionalClaudeProjectsRoots = [profile]
+        importer.legacyWeekKeys = [.claudeCode: outcome.weeksStandingInForTranscripts]
+        s127Drain(importer, store)
+        return outcome
+    }
+    let outcome = launch(importedAtMs: 10)
+    let reported = s127Composed(store, try! .week("2026-W38"))["claudeCode"]
+    // A relaunch: a second importer instance, the archive imported again.
+    let relaunch = launch(importedAtMs: 20)
+    let facts = (try? store.ledgerFactCount(installationID: s127Installation,
+                                            measurementSource: CLILedgerMeasurementSource.claudeCode, periodGrain: .day)) ?? -1
+    s127Expect(relaunch.imported == 0 && relaunch.unchanged == 1, "an unchanged saved week imports nothing twice (\(relaunch))")
+    return S143Replay(outcome: outcome, reported: reported,
+                      relaunchReported: s127Composed(store, try! .week("2026-W38"))["claudeCode"], relaunchFacts: facts)
+}
+
+func testS143AWeekSavedAlongsideTheLedgerNeverStandsInForTranscripts() {
+    let marked = s143ReviewThreeReplay(marker: true)
+    s127Expect(marked.outcome.weeksWithUsage == ["2026-W38"] && marked.outcome.weeksStandingInForTranscripts.isEmpty,
+               "a week saved alongside the ledger never stands in, even with no day fact (\(marked.outcome))")
+    s127Expect(marked.reported == 600,
+               "both Sunday transcripts, in both roots, are read and reported (\(String(describing: marked.reported)))")
+    s127Expect(marked.relaunchReported == 600 && marked.relaunchFacts == 2,
+               "a relaunch changes nothing (\(String(describing: marked.relaunchReported)), \(marked.relaunchFacts) day facts)")
+
+    // The same replay with an archive that is not marked (any older build's)
+    // keeps today's rule: the week stands in, both transcripts are skipped,
+    // and the report shows the archive corrected for the per-line overcount.
+    let unmarked = s143ReviewThreeReplay(marker: nil)
+    s127Expect(unmarked.outcome.weeksStandingInForTranscripts == ["2026-W38"],
+               "an unmarked archive still stands in for a week with no day fact (\(unmarked.outcome))")
+    s127Expect(unmarked.reported == 42 && unmarked.relaunchReported == 42 && unmarked.relaunchFacts == 0,
+               "the unmarked replay reproduces review 3's loss: gated and corrected (\(String(describing: unmarked.reported)))")
+    // Only a JSON `true` marks an archive.
+    for value in [false, "true", 1, NSNull()] as [Any] {
+        let other = s143ReviewThreeReplay(marker: value)
+        s127Expect(other.outcome.weeksStandingInForTranscripts == ["2026-W38"] && other.reported == 42,
+                   "a marker of \(value) is read as unmarked (\(other.outcome), \(String(describing: other.reported)))")
+    }
+}
+
+func testS143AWeekSavedAlongsideTheLedgerIsAnUncorrectedFallback() {
+    // Only a top-level JSON boolean `true` marks an archive.
+    let base = s143SavedWeek("2026-W38", tokens: 100, marker: nil)
+    s127Expect(!CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(base)
+               && CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(s143SavedWeek("2026-W38", tokens: 100, marker: true))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(s143SavedWeek("2026-W38", tokens: 100, marker: false))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(s143SavedWeek("2026-W38", tokens: 100, marker: 1))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(s143SavedWeek("2026-W38", tokens: 100, marker: "true"))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(s143SavedWeek("2026-W38", tokens: 100, marker: ["x": true]))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(Data("{\"writtenAlongsideTranscriptLedger\": tru".utf8))
+               && !CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger(Data("[true]".utf8)),
+               "missing, false, numeric, string, nested and malformed markers all mean unmarked")
+    s127Expect(CLILedgerLegacyWeeks.options(for: .claudeCode, archive: base) == CLILedgerLegacyWeeks.options(for: .claudeCode),
+               "an unmarked archive keeps today's options")
+
+    // A marked week with no transcripts on disk: the report falls back to the
+    // archive's full, uncorrected total, labelled reconstructed (measured once
+    // per response, not approximate).
+    let replay = s143ReviewThreeReplay(marker: true, transcripts: false)
+    s127Expect(replay.reported == 100 && replay.relaunchReported == 100,
+               "the report shows the saved week's full total (\(String(describing: replay.reported)))")
+    let root = s127TempDirectory("s143-fallback")
+    let archive = root.appendingPathComponent("weekly-reports")
+    let codexArchive = root.appendingPathComponent("codex-weekly-reports")
+    try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+    try! FileManager.default.createDirectory(at: codexArchive, withIntermediateDirectories: true)
+    try! s143SavedWeek("2026-W38", tokens: 100, marker: true).write(to: archive.appendingPathComponent("2026-W38.json"))
+    try! s143SavedWeek("2026-W38", tokens: 300, marker: true).write(to: codexArchive.appendingPathComponent("2026-W38.json"))
+    let store = s127Store(root)
+    defer { store.close() }
+    let claude = CLILedgerLegacyWeeks.importArchive(directory: archive, lane: .claudeCode, installationID: s127Installation,
+                                                    store: store, importedAtMs: 10)
+    let codex = CLILedgerLegacyWeeks.importArchive(directory: codexArchive, lane: .codexCLI, installationID: s127Installation,
+                                                   store: store, importedAtMs: 10)
+    s127Expect(claude.imported == 1 && codex.imported == 1 && claude.weeksStandingInForTranscripts.isEmpty
+               && codex.weeksStandingInForTranscripts.isEmpty,
+               "both lanes import a marked week as a fallback that never stands in (\(claude), \(codex))")
+    let weeks = try! store.query(
+        UsageLedgerFilter(grain: .week, periodFrom: "2026-W38", periodTo: "2026-W38",
+                          measurementSources: UsageLedgerLegacyLane.allCases.map(\.measurementSource)),
+        grouping: [.harness, .quality], limit: 20
+    ).aggregates.reduce(into: [String: Int64]()) { $0["\($1.groupKey[0] ?? "-")/\($1.groupKey[1] ?? "-")"] = $1.counters.totalTokens }
+    s127Expect(weeks == ["claudeCode/reconstructed": 100, "codexCLI/reconstructed": 300],
+               "marked weeks are uncorrected and reconstructed in both lanes (\(weeks))")
+    let model = try! UsageReportLedgerSource(ledgerPath: store.databasePathForTests, measurementSources: s127AllSources)
+        .readModel(scope: .local(installation: "s127"), period: try! .week("2026-W38"), now: Date(timeIntervalSince1970: 1_900_000_000))
+    s127Expect(model.qualityWarnings.contains("weekly_total_only:claudeCode:2026-W38")
+               && !model.qualityWarnings.contains { $0.hasPrefix("approximate_weekly_total:") },
+               "the report says weekly total only, never approximate (\(model.qualityWarnings))")
+    s127Expect(!UsageReportsPresentation.coverageNotes(for: model).contains { $0.contains("over-counted") },
+               "and never says the week was corrected (\(UsageReportsPresentation.coverageNotes(for: model)))")
+
+    // Another Mac's dropped folder: its marked week is not corrected either;
+    // its unmarked week still is.
+    let local = s127TempDirectory("s143-machine")
+    let folder = local.appendingPathComponent(UsageLedgerMachineImport.importDirectoryName).appendingPathComponent("travel")
+    try! FileManager.default.createDirectory(at: folder.appendingPathComponent("weekly-reports"), withIntermediateDirectories: true)
+    try! s143SavedWeek("2026-W38", tokens: 100, marker: true)
+        .write(to: folder.appendingPathComponent("weekly-reports/2026-W38.json"))
+    try! s143SavedWeek("2026-W30", tokens: 100, marker: nil)
+        .write(to: folder.appendingPathComponent("weekly-reports/2026-W30.json"))
+    let localStore = s127Store(local)
+    defer { localStore.close() }
+    let outcomes = UsageLedgerMachineImport.importDroppedFolders(
+        importRoot: local.appendingPathComponent(UsageLedgerMachineImport.importDirectoryName), store: localStore,
+        localArchiveRoot: nil, localMachineID: "s127-machine", nowMs: 1_000
+    )
+    guard case .imported? = outcomes.first?.result, let installation = outcomes.first?.installationID else {
+        s127Expect(false, "the dropped folder imports (\(outcomes))")
+        return
+    }
+    let other = try! localStore.query(
+        UsageLedgerFilter(grain: .week, periodFrom: "2026-W30", periodTo: "2026-W38",
+                          measurementSources: [UsageLedgerLegacyLane.claude.measurementSource], installationID: installation),
+        grouping: [.week, .quality], limit: 20
+    ).aggregates.reduce(into: [String: Int64]()) { $0["\($1.groupKey[0] ?? "-")/\($1.groupKey[1] ?? "-")"] = $1.counters.totalTokens }
+    s127Expect(other == ["2026-W38/reconstructed": 100, "2026-W30/estimated": 42],
+               "another Mac's marked week is uncorrected; its older week is still corrected (\(other))")
+}
+
+func testS143TheAppMarksTheWeeksItSaves() {
+    func source(_ relative: String) -> String {
+        let url = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(relative)
+        return (try? sourceText(contentsOf: url, encoding: .utf8)) ?? ""
+    }
+    let models = "visualizer/visualizer/ClaudeVisualizer/Models/"
+    let snapshot = source(models + "WeeklySnapshot.swift")
+    let accumulator = source(models + "WeeklyAccumulator.swift")
+    let scanner = source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
+    let key = CLILedgerLegacyWeeks.transcriptLedgerMarkerKey
+    // The Swift property is the archive key (default `Codable`), optional so
+    // every older archive decodes exactly as before.
+    s127Expect(snapshot.contains("var \(key): Bool? = nil") && !snapshot.contains("case \(key) ="),
+               "WeeklySnapshot carries the marker as an optional field named like the key Core reads")
+    if let writer = accumulator.range(of: "private func writeWeeklyArchive(") {
+        let body = String(accumulator[writer.lowerBound...].prefix(2_500))
+        s127Expect(body.contains("\(key): true"), "the rollover's archive writer marks the week it saves")
+    } else {
+        s127Expect(false, "the archive writer is in WeeklyAccumulator")
+    }
+    s127Expect(scanner.contains("\(key): snapshot.\(key)"), "the Codex archive backfill keeps the marker when it rewrites a week")
+    s127Expect(snapshot.components(separatedBy: "\(key): \(key)").count - 1 == 2,
+               "the archive views rebuilt for OpenCode and Hermes keep it too")
+}
+
 func testS127ReportNotesNameWeeklyOnlyWeeks() {
     let root = s127TempDirectory("notes")
     let store = s127Store(root)
