@@ -304,6 +304,10 @@ public enum CLILedgerDiscovery {
 /// lane yet. Such a week is reported from its weekly total alone. A week that
 /// already has a day fact is reported from its days, so its transcripts are
 /// read in full (#143: a week saved at rollover after part of it was read).
+/// Only an archive written before the ledger read transcripts can stand in: a
+/// week saved by a build whose ledger reads them itself
+/// (`CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger`) never enters
+/// `legacyWeekKeys`, so its transcripts in every root are read as usual.
 public struct CLILedgerCoverage: Equatable, Sendable {
     /// First accounting day from which every session's transcript survives.
     public let completeFromDayKey: String?
@@ -1390,6 +1394,13 @@ public final class CLILedgerImporter {
 /// archive overlap); they are imported CORRECTED
 /// (`UsageLedgerLegacyCorrection.current`) and read as
 /// approximate.
+///
+/// A week saved by a build that counts each response once and whose ledger
+/// reads the transcripts itself carries `"writtenAlongsideTranscriptLedger":
+/// true` (#143). Such an archive is a FALLBACK only: it is imported as week
+/// facts, uncorrected and `reconstructed` in both lanes, so a report uses it
+/// when the ledger has no day fact for that week; it never stands in for the
+/// transcripts (`Outcome.weeksStandingInForTranscripts`).
 public enum CLILedgerLegacyWeeks {
     public struct Outcome: Equatable, Sendable {
         public var imported = 0
@@ -1398,23 +1409,60 @@ public enum CLILedgerLegacyWeeks {
         /// Weeks whose weekly total carries usage.
         public var weeksWithUsage: Set<String> = []
         /// The weeks with usage that may stand in for missing transcript days
-        /// (`CLILedgerImporter.legacyWeekKeys`): those for which the ledger
-        /// holds no day fact of this lane yet. Once a week has a day fact,
-        /// reports read it from its days, so leaving more of its transcript
-        /// unread would drop that usage from every report (#143).
+        /// (`CLILedgerImporter.legacyWeekKeys`): those whose archive was
+        /// written before the ledger read transcripts and for which the
+        /// ledger holds no day fact of this lane yet. Once a week has a day
+        /// fact, reports read it from its days, so leaving more of its
+        /// transcript unread would drop that usage from every report. A week
+        /// saved alongside the transcript ledger never stands in: it holds only
+        /// the sessions visualizer saw, and the ledger may not have read that
+        /// week yet (#143).
         public var weeksStandingInForTranscripts: Set<String> = []
         public init() {}
     }
 
+    /// The archive key (`WeeklySnapshot.writtenAlongsideTranscriptLedger`) a
+    /// build writes when it counts each response once and its ledger reads the
+    /// transcripts itself.
+    public static let transcriptLedgerMarkerKey = "writtenAlongsideTranscriptLedger"
+
+    /// The one place that decides, from the archive's own bytes, whether it
+    /// was saved alongside the transcript ledger: only a top-level JSON
+    /// boolean `true` says so. A missing key, `false`, `null`, a number, a
+    /// string or unreadable JSON means an older archive.
+    public static func isWrittenAlongsideTranscriptLedger(_ data: Data) -> Bool {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let value = object[transcriptLedgerMarkerKey] as? NSNumber,
+              CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
+        return value.boolValue
+    }
+
+    /// Import options for an archive of `lane` whose provenance is not known
+    /// to be the transcript ledger's: the old Claude per-line overcount is
+    /// corrected and labelled `estimated`.
     public static func options(for lane: CLILedgerLane) -> UsageLedgerLegacyImportOptions {
-        UsageLedgerLegacyImportOptions(
+        options(for: lane, writtenAlongsideTranscriptLedger: false)
+    }
+
+    /// Import options for this archive's bytes (both the local import and
+    /// another Mac's folder use this).
+    public static func options(for lane: CLILedgerLane, archive data: Data) -> UsageLedgerLegacyImportOptions {
+        options(for: lane, writtenAlongsideTranscriptLedger: isWrittenAlongsideTranscriptLedger(data))
+    }
+
+    private static func options(for lane: CLILedgerLane,
+                                writtenAlongsideTranscriptLedger: Bool) -> UsageLedgerLegacyImportOptions {
+        // The old Claude archive over-counted (every streamed line); its weeks
+        // are corrected and stay `estimated` (approximate). A week saved
+        // alongside the transcript ledger was counted once per response, so it
+        // is a plain `reconstructed` rollup, like Codex.
+        let overcounted = lane == .claudeCode && !writtenAlongsideTranscriptLedger
+        return UsageLedgerLegacyImportOptions(
             emitDayFacts: false,
             splitWeekByProject: true,
-            weekQuality: lane == .claudeCode ? .estimated : .reconstructed,
+            weekQuality: overcounted ? .estimated : .reconstructed,
             providerLabel: lane.provider,
-            // The Claude archive over-counted (every streamed line); its
-            // weeks are corrected and stay `estimated` (approximate).
-            correction: lane == .claudeCode ? .current : nil
+            correction: overcounted ? .current : nil
         )
     }
 
@@ -1437,18 +1485,24 @@ public enum CLILedgerLegacyWeeks {
                 sourceName: name
             )
             do {
+                let url = directory.appendingPathComponent(name)
+                guard !url.pathComponents.contains("..") else {
+                    throw UsageLedgerError.pathTraversalIdentifier(url.path)
+                }
+                let data = try Data(contentsOf: url)
+                let fallbackOnly = isWrittenAlongsideTranscriptLedger(data)
                 let plan = try UsageLedgerLegacyImport.plan(
-                    contentsOf: directory.appendingPathComponent(name),
+                    data: data,
                     identity: identity,
                     installationID: installationID,
                     importedAtMs: importedAtMs,
-                    options: options(for: lane)
+                    options: options(for: lane, writtenAlongsideTranscriptLedger: fallbackOnly)
                 )
                 if plan.facts.contains(where: { fact in
                     (fact.counts.totalTokens ?? 0) > 0 || fact.money.contains { $0.amount.value > 0 }
                 }) {
                     outcome.weeksWithUsage.insert(plan.weekKey)
-                    if let span = UsageLedgerWeekSpan(weekKey: plan.weekKey),
+                    if !fallbackOnly, let span = UsageLedgerWeekSpan(weekKey: plan.weekKey),
                        (try? store.hasDayFacts(installationID: installationID, harness: lane.harness, week: span)) == false {
                         outcome.weeksStandingInForTranscripts.insert(plan.weekKey)
                     }

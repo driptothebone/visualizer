@@ -360,7 +360,11 @@ struct WeeklyAccumulator: Codable, Equatable {
             sessionSummaries: saved.entries,
             previousWeekTokens: nil,
             previousWeekActiveTime: nil,
-            previousWeekCost: nil
+            previousWeekCost: nil,
+            // This build counts each response once and its ledger reads the
+            // transcripts itself: the ledger keeps this week as a fallback
+            // only, never in place of the transcripts and never corrected.
+            writtenAlongsideTranscriptLedger: true
         )
 
         let encoder = JSONEncoder()

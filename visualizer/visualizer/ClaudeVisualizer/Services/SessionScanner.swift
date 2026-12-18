@@ -3281,7 +3281,9 @@ class SessionScanner {
                     sessionSummaries: updatedSummaries,
                     previousWeekTokens: snapshot.previousWeekTokens ?? 0,
                     previousWeekActiveTime: snapshot.previousWeekActiveTime ?? 0,
-                    previousWeekCost: snapshot.previousWeekCost ?? 0
+                    previousWeekCost: snapshot.previousWeekCost ?? 0,
+                    // A rewrite keeps who saved the week (#143).
+                    writtenAlongsideTranscriptLedger: snapshot.writtenAlongsideTranscriptLedger
                 )
 
                 let encoder = JSONEncoder()
