@@ -191,6 +191,12 @@ public struct DesktopUsageAnalytics: Sendable {
 
     private var filterDepth = 0
     let filterDocuments: [String: [String: Data]]
+    /// #170: the documents read for one Tool/Profile/Project choice after it
+    /// was chosen (`attaching(_:for:)`), by that exact choice.
+    private var chosenDocuments: [FilterChoice: DesktopUsageAnalytics] = [:]
+    /// #170: true when the document lists its choices (`filterChoices`) and
+    /// each choice's history is read on demand rather than embedded.
+    public let readsChoicesOnDemand: Bool
     private var archivedProfileKeys: Set<String> = []
     let filterLabels: [String: [String: String]]
     let metrics: [String]
@@ -239,6 +245,20 @@ public struct DesktopUsageAnalytics: Sendable {
                 filterLabels[kind == "hermes" ? "profile" : kind, default: [:]][key] = item["label"] as? String ?? key
             }
         }
+        // #170: the current shape lists the choices only; their histories
+        // are read when chosen. Older documents embed them (`filters`).
+        var onDemand = false
+        if filterDepth == 0, let lists = root["filterChoices"] as? [String: Any] {
+            onDemand = true
+            for (field, kind) in [("tool", "tool"), ("hermes", "profile"), ("project", "project")] {
+                for raw in lists[field] as? [Any] ?? [] {
+                    guard let item = raw as? [String: Any], let key = item["key"] as? String, !key.isEmpty else { continue }
+                    if kind == "profile", item["archived"] as? Bool == true { archivedProfileKeys.insert(key) }
+                    filterLabels[kind, default: [:]][key] = item["label"] as? String ?? key
+                }
+            }
+        }
+        readsChoicesOnDemand = onDemand
         self.filterDocuments = filterDocuments
         self.filterLabels = filterLabels
         metrics = (root["metrics"] as? [Any])?.compactMap { $0 as? String } ?? []
@@ -301,6 +321,8 @@ public struct DesktopUsageAnalytics: Sendable {
 
     private init(copying source: DesktopUsageAnalytics, days: [Entry], weeks: [Entry], hours: [Entry]?) {
         filterDepth = source.filterDepth
+        chosenDocuments = source.chosenDocuments
+        readsChoicesOnDemand = source.readsChoicesOnDemand
         archivedProfileKeys = source.archivedProfileKeys
         filterDocuments = source.filterDocuments
         filterLabels = source.filterLabels
@@ -410,7 +432,53 @@ public struct DesktopUsageAnalytics: Sendable {
                 .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
     }
 
+    /// #170: one Tool, Profile and Project choice together (nil = all).
+    public struct FilterChoice: Hashable, Sendable {
+        public var tool: String?
+        public var profile: String?
+        public var project: String?
+        public init(tool: String? = nil, profile: String? = nil, project: String? = nil) {
+            self.tool = tool; self.profile = profile; self.project = project
+        }
+        public var isEmpty: Bool { tool == nil && profile == nil && project == nil }
+        /// A Profile is always Hermes: with another Tool it is empty by rule
+        /// and needs no read.
+        public var isEmptyByRule: Bool { profile != nil && tool != nil && tool != "hermes" }
+        /// The web dashboard's read route for this choice
+        /// (`/api/usage-history/filter/tool/<key>/...`).
+        public var routePath: String {
+            "/api/usage-history/filter" + [("tool", tool), ("profile", profile), ("project", project)]
+                .compactMap { kind, key in key.map { "/\(kind)/\($0)" } }.joined()
+        }
+    }
+
+    /// #170: the choice whose history must still be read before `present`
+    /// can show `selection`, or nil when it can show it now. Only documents
+    /// that list their choices read them on demand.
+    public func pendingFilter(for selection: Selection) -> FilterChoice? {
+        let choice = FilterChoice(tool: selection.tool, profile: selection.profile, project: selection.project)
+        guard readsChoicesOnDemand, !choice.isEmpty, !choice.isEmptyByRule, chosenDocuments[choice] == nil else { return nil }
+        return choice
+    }
+
+    /// #170: this document with `data`, the history read for `choice`,
+    /// attached. Throws when `data` is not a history document.
+    public func attaching(_ data: Data, for choice: FilterChoice) throws -> DesktopUsageAnalytics {
+        var copy = self
+        copy.chosenDocuments[choice] = try DesktopUsageAnalytics(data: data, filterDepth: filterDepth + 1)
+        return copy
+    }
+
+    /// #170: this document with the history `selection` still needs read by
+    /// `read` and attached; itself when nothing is pending.
+    public func resolving(_ selection: Selection, read: (FilterChoice) throws -> Data) throws -> DesktopUsageAnalytics {
+        guard let pending = pendingFilter(for: selection) else { return self }
+        return try attaching(read(pending), for: pending)
+    }
+
     public func filtered(tool: String?, profile: String?, project: String? = nil) -> DesktopUsageAnalytics {
+        let chosen = FilterChoice(tool: tool, profile: profile, project: project)
+        if !chosen.isEmptyByRule, let document = chosenDocuments[chosen] { return document }
         let choice: (String, String)? = project.map { ("project", $0) }
             ?? profile.map { ("profile", $0) } ?? tool.map { ("tool", $0) }
         guard let (kind, key) = choice else { return self }

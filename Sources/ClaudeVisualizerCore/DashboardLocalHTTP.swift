@@ -52,6 +52,9 @@ public enum DashboardLocalHTTP {
     }
 
     public typealias Asset = (String) -> Data?
+    /// #170: reads one Analytics choice's history (`UsageHistoryFilterReader`).
+    public typealias HistoryFilterReader = (DesktopUsageAnalytics.FilterChoice) -> Result<Data, UsageHistoryFilterReader.Failure>
+    public static let historyFilterRoutePrefix = "/api/usage-history/filter/"
     /// #188: Blob World's `/state` document for these export bytes at this
     /// time, or nil when it cannot be built (`BlobWorldSceneState` in the
     /// app). Plain Foundation types, so this file stays self-contained.
@@ -290,6 +293,7 @@ public enum DashboardLocalHTTP {
                                shareSessionNames: Bool = false,
                                usageSnapshot: () -> Snapshot = { .missing },
                                historySnapshot: () -> Snapshot = { .missing },
+                               historyFilter: HistoryFilterReader? = nil,
                                peerSnapshot: () -> (enabled: Bool, status: String, state: Data?) = { (false, "off", nil) },
                                peerViewerLabel: () -> String? = { nil },
                                additionalPeers: () -> [AdditionalPeerSnapshot] = { [] },
@@ -447,6 +451,7 @@ public enum DashboardLocalHTTP {
         let response = route(method: method, rawPath: parts[1], host: hosts[0], peerIsLoopback: peerIsLoopback, port: port,
                              page: page, blobAsset: blobAsset, legacyState: legacyState, stateSnapshot: stateSnapshot,
                              localSessionTitles: localSessionTitles, shareSessionNames: shareSessionNames, usageSnapshot: usageSnapshot, historySnapshot: historySnapshot,
+                             historyFilter: historyFilter,
                              peerSnapshot: peerSnapshot, peerViewerLabel: peerViewerLabel,
                              additionalPeers: additionalPeers, blobWorldState: blobWorldState,
                              blobWorldSnapshot: blobWorldSnapshot, correlatorKey: correlatorKey, now: now)
@@ -460,6 +465,7 @@ public enum DashboardLocalHTTP {
                               localSessionTitles: () -> T3DashboardTitles?, shareSessionNames: Bool,
                               usageSnapshot: () -> Snapshot,
                               historySnapshot: () -> Snapshot,
+                              historyFilter: HistoryFilterReader?,
                               peerSnapshot: () -> (enabled: Bool, status: String, state: Data?),
                               peerViewerLabel: () -> String?,
                               additionalPeers: () -> [AdditionalPeerSnapshot],
@@ -591,6 +597,25 @@ public enum DashboardLocalHTTP {
             return Response(status: 200, contentType: "application/json", body: body, headOnly: isHead, allow: nil, cacheControl: "no-cache")
         }
 
+        // #170: one Analytics Tool/Profile/Project choice's history, read
+        // when the page asks for it. Same access as `/api/usage-history`
+        // (a dashboard read); its answer goes through the same projection.
+        if decoded.hasPrefix(Self.historyFilterRoutePrefix) {
+            guard let choice = UsageHistoryFilterReader.choice(routePath: decoded) else {
+                return json(404, ["error": "filter choice not found"], head: isHead)
+            }
+            guard let historyFilter else { return json(404, ["error": "filter detail unavailable"], head: isHead) }
+            switch historyFilter(choice) {
+            case .success(let raw):
+                guard let body = DashboardReportDTO.project(raw, kind: .history) else {
+                    return json(503, ["error": "filter detail unavailable"], head: isHead)
+                }
+                return Response(status: 200, contentType: "application/json", body: body, headOnly: isHead, allow: nil, cacheControl: "no-cache")
+            case .failure(.unknownChoice): return json(404, ["error": "filter choice not found"], head: isHead)
+            case .failure(.busy): return json(503, ["error": "filter detail busy"], head: isHead)
+            case .failure(.unavailable): return json(503, ["error": "filter detail unavailable"], head: isHead)
+            }
+        }
         if decoded == "/api/usage" || decoded == "/api/usage-history" {
             let history = decoded == "/api/usage-history"
             let name = history ? "usage history" : "usage summary"

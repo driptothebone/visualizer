@@ -1051,126 +1051,253 @@ public enum UsageHistoryDocument {
                                 localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
                                 hours: hours, now: now)
         let aggregate = result
-        do {
-        // Bound the optional fan-out before issuing per-filter history/hour
-        // queries. Large aggregates already consume the budget without copies;
-        // discovering overflow after building every copy caused minute-long work.
-        guard aggregate.json.count <= min(detailByteLimit, maximumBytes / 8) else {
-            throw UsageHistoryError.overBound(aggregate.json.count)
+        // #170: the document lists the Tool, Profile and Project choices
+        // only. A choice's own history is read when it is chosen
+        // (`buildFiltered`, `UsageHistoryFilterReader`), never copied here in
+        // advance, so a long history keeps every choice and the publication's
+        // work does not grow with the number of choices.
+        let choices = try filterChoiceList(store: store, measurementSources: measurementSources, first: first, last: last,
+                                           projectAssignments: projectAssignments, projectGroups: projectGroups,
+                                           archivedProfiles: archivedProfiles)
+        result.document["filterChoices"] = choices.document(tools: Set((collection.dayModelCells + collection.weekModelCells).map(\.tool)))
+        if !choices.omitted.isEmpty {
+            result.document["filterChoicesOmitted"] = choices.omitted
+            result.document["detailNotice"] = choices.notice
         }
-        // Filter documents use the same encoder and machine slices, so filtering
-        // never attempts to recover a joint distribution from independent margins.
-        func filtered(_ input: UsageHistoryCollection, tool: String) -> UsageHistoryCollection {
-            var out = input
-            out.dayModelCells = input.dayModelCells.filter { $0.tool == tool }
-            out.dayClassCells = input.dayClassCells.filter { $0.tool == tool }
-            out.weekModelCells = input.weekModelCells.filter { $0.tool == tool }
-            out.weekClassCells = input.weekClassCells.filter { $0.tool == tool }
-            return out
-        }
-        func document(_ input: UsageHistoryCollection, hours: UsageHistoryHourCollection?) throws -> [String: Any] {
-            try encode(collection: input, firstDay: first, lastDay: last, clipped: clipped,
-                       localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
-                       hours: hours, now: now).document
-        }
-        var tools: [String: Any] = [:]
-        for tool in Set((collection.dayModelCells + collection.weekModelCells).map(\.tool)).sorted() {
-            var toolHours = hours
-            toolHours.modelCells = hours.modelCells.filter { $0.tool == tool }
-            toolHours.classCells = hours.classCells.filter { $0.tool == tool }
-            tools[UsageHistoryLabels.tool(tool).key] = ["label": UsageHistoryLabels.tool(tool).label,
-                "document": try document(filtered(collection, tool: tool), hours: toolHours)]
-        }
-        var profiles: [String: Any] = [:]
-        var profileIDs: [String] = []
-        if let first {
-            let placeholders = Array(repeating: "?", count: measurementSources.count).joined(separator: ",")
-            // Profile IDs on other tools often mean a working directory, not a
-            // Hermes profile. Never publish those as profile choices.
-            let sql = "SELECT DISTINCT profile_id FROM usage_fact WHERE harness = 'hermes' AND profile_id IS NOT NULL "
-                + "AND measurement_source IN (\(placeholders)) ORDER BY profile_id LIMIT 129;"
-            let ids: [String] = try store.withStatement(sql) { statement in
-                try store.bindAll(statement, measurementSources.map { .text($0) })
-                var ids: [String] = []
-                while try store.stepRow(statement) { if let id = store.columnText(statement, 0) { ids.append(id) } }
-                return ids
-            }
-            guard ids.count <= 128 else { throw UsageHistoryError.overBound(ids.count) }
-            profileIDs = ids
-            for id in ids {
-                let slice = try UsageHistoryCollector.collect(store: store, measurementSources: measurementSources,
-                    fromDay: first, toDay: last, harness: .hermes, profileID: id)
-                let key = ReadOnlyPseudonym.make("scope", raw: id)
-                let label = UsageHistoryLabels.safeLabel(id) ?? "Hermes profile (\(key.suffix(12)))"
-                // Existing usage_hour keys did not record profile identity. Its
-                // hours cannot truthfully be attributed to any chosen profile.
-                profiles[key] = ["label": label, "archived": archivedProfiles.contains(id.lowercased()), "document": try document(slice, hours: nil)]
-            }
-        }
-        var projects: [String: Any] = [:]
-        if let first {
-            let groups = projectGroups ?? UsageLedgerSettings.groups()
-            let assignments = projectAssignments ?? UsageLedgerSettings.assignments()
-            var choices = Set((try store.projectSettingsInventory().projects).map { $0.lowercased() })
-            choices.formUnion(groups.keys.map { $0.lowercased() })
-            choices.formUnion(groups.values.flatMap { $0 }.map { $0.lowercased() })
-            // Imported explicit identities may not exist on this Mac's filesystem.
-            for grain in [UsageLedgerPeriodGrain.day, .week] {
-                var selected = UsageLedgerFilter(grain: grain, periodFrom: grain == .day ? first : AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: first)!), periodTo: grain == .day ? last : AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: last)!), measurementSources: measurementSources)
-                selected.projectAssignments = assignments; selected.projectGroups = groups
-                choices.formUnion(try store.query(selected, grouping: [.project], limit: 128).aggregates.compactMap { $0.groupKey[0] }.filter { !$0.hasPrefix(UsageProjectAssignments.noProjectPrefix) })
-            }
-            guard choices.count <= 128 else { throw UsageHistoryError.overBound(choices.count) }
-            for id in choices.sorted() {
-                var selected = UsageLedgerFilter(projectID: id)
-                selected.projectAssignments = assignments; selected.projectGroups = groups
-                let slice = try UsageHistoryCollector.collect(store: store, measurementSources: measurementSources, fromDay: first, toDay: last, projectFilter: selected)
-                guard !(slice.dayModelCells + slice.weekModelCells).isEmpty else { continue }
-                var scoped = try document(slice, hours: nil)
-                var scopedTools: [String: Any] = [:], scopedProfiles: [String: Any] = [:]
-                for tool in Set((slice.dayModelCells + slice.weekModelCells).map(\.tool)).sorted() {
-                    scopedTools[UsageHistoryLabels.tool(tool).key] = ["label": UsageHistoryLabels.tool(tool).label, "document": try document(filtered(slice, tool: tool), hours: nil)]
-                }
-                // Only profiles with any fact for this project, day or week grain:
-                // a profile without one yields an empty slice that is skipped
-                // below anyway, so the published document is unchanged. Reading
-                // every project x profile pair was most of the rebuild time.
-                var present = Set<String>()
-                for grain in [UsageLedgerPeriodGrain.day, .week] {
-                    var probe = UsageLedgerFilter(grain: grain, periodFrom: grain == .day ? first : AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: first)!), periodTo: grain == .day ? last : AccountingCalendar.weekKey(for: AccountingCalendar.date(fromDayKey: last)!), measurementSources: measurementSources, harness: .hermes)
-                    probe.projectID = id; probe.projectAssignments = assignments; probe.projectGroups = groups
-                    present.formUnion(try store.query(probe, grouping: [.profile], limit: UsageLedgerQueryLimits.maximumLimit).aggregates.compactMap { $0.groupKey.first ?? nil })
-                }
-                for profile in profileIDs where present.contains(profile) {
-                    let profileSlice = try UsageHistoryCollector.collect(store: store, measurementSources: measurementSources, fromDay: first, toDay: last, harness: .hermes, profileID: profile, projectFilter: selected)
-                    guard !(profileSlice.dayModelCells + profileSlice.weekModelCells).isEmpty else { continue }
-                    let key = ReadOnlyPseudonym.make("scope", raw: profile)
-                    scopedProfiles[key] = ["label": UsageHistoryLabels.safeLabel(profile) ?? "Hermes profile", "archived": archivedProfiles.contains(profile.lowercased()), "document": try document(profileSlice, hours: nil)]
-                }
-                scoped["filters"] = ["tool": scopedTools, "hermes": scopedProfiles]
-                let key = ReadOnlyPseudonym.make("project", raw: id)
-                // A folder name can trip a privacy fragment ("task-" holds "sk-"); one
-                // such label must not refuse the whole document, so it falls back
-                // to a neutral name like profile labels do.
-                let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) ?? "Project (\(key.suffix(12)))"
-                projects[key] = ["label": label, "document": scoped]
-            }
-        }
-        result.document["filters"] = ["tool": tools, "hermes": profiles, "project": projects]
         let violations = ReadOnlyQueryPrivacy.scan(result.document)
         guard violations.isEmpty else { throw UsageHistoryError.privacyRefused(violations) }
         result.json = try JSONSerialization.data(withJSONObject: result.document, options: [.sortedKeys])
-        guard result.json.count <= min(maximumBytes, detailByteLimit) else { throw UsageHistoryError.overBound(result.json.count) }
-        return result
-        } catch UsageHistoryError.overBound {
-            // Optional Cartesian filter copies must never freeze the complete
-            // aggregate. Keep all days and machines, explicitly omit filters.
-            var fallback = aggregate.document
-            fallback["filters"] = [String: Any]()
-            fallback["detailNotice"] = "Filter detail omitted to keep history work and size bounded; totals include all usage."
-            let json = try JSONSerialization.data(withJSONObject: fallback, options: [.sortedKeys])
-            guard json.count <= maximumBytes else { throw UsageHistoryError.overBound(json.count) }
-            return (fallback, json)
+        guard result.json.count > min(maximumBytes, detailByteLimit) else { return result }
+        // The lists add at most a few hundred kilobytes; only a history
+        // already at its size bound can lose them, and then it says so.
+        var fallback = aggregate.document
+        fallback["filterChoices"] = [String: Any]()
+        fallback["detailNotice"] = filterChoicesOverSizeNotice
+        let json = try JSONSerialization.data(withJSONObject: fallback, options: [.sortedKeys])
+        guard json.count <= maximumBytes else { throw UsageHistoryError.overBound(json.count) }
+        return (fallback, json)
+    }
+
+    // MARK: Filter choices (#170)
+
+    /// The most choices one menu lists. A longer list keeps the choices with
+    /// the most tokens in the history and says how many it leaves out. The
+    /// dashboard projection accepts arrays of up to 1,100 entries.
+    public static let maximumFilterChoices = 1_000
+    public static let filterChoicesOverSizeNotice = "The Tool, Profile and Project lists are left out because this history is at its 4 MB size limit. Totals include all usage."
+
+    struct FilterChoiceList {
+        struct Item { let raw: String; let key: String; let label: String; var archived = false }
+        var profiles: [Item] = []
+        var projects: [Item] = []
+        /// Choices left out per menu ("hermes", "project"); a count that
+        /// could be larger is marked by `atLeast`.
+        var omitted: [String: Int] = [:]
+        var atLeast: Set<String> = []
+
+        func document(tools: Set<String>) -> [String: Any] {
+            [
+                "tool": tools.sorted().map { raw -> [String: Any] in
+                    let tool = UsageHistoryLabels.tool(raw)
+                    return ["key": tool.key, "label": tool.label]
+                },
+                // "hermes", like the old `filters`: the privacy scan refuses
+                // a field named "profile". A profile is always Hermes.
+                "hermes": profiles.map { ["key": $0.key, "label": $0.label, "archived": $0.archived] as [String: Any] },
+                "project": projects.map { ["key": $0.key, "label": $0.label] as [String: Any] },
+            ]
+        }
+
+        /// What a person reads when a list is cut: which list, by how much,
+        /// that totals still count it, and what brings a choice back.
+        var notice: String {
+            var sentences: [String] = []
+            let limit = UsageHistoryDocument.maximumFilterChoices.formatted()
+            if let count = omitted["project"] {
+                let more = (atLeast.contains("project") ? "at least " : "") + count.formatted()
+                sentences.append("The Project list shows the \(limit) projects with the most usage; \(more) more are not listed. "
+                    + "To pick one of those, group projects in Settings → Usage & reports → Projects.")
+            }
+            if let count = omitted["hermes"] {
+                let more = (atLeast.contains("hermes") ? "at least " : "") + count.formatted()
+                sentences.append("The Profile list shows the \(limit) profiles with the most usage; \(more) more are not listed. "
+                    + "Archive profiles you no longer use in Settings → Usage & reports → Projects.")
+            }
+            return (sentences + ["Totals include all usage."]).joined(separator: " ")
+        }
+    }
+
+    /// Tokens per group over the whole history, read in chunks inside the
+    /// ledger's query bounds (400 days, 64 weeks).
+    private static func rankedGroups(
+        store: UsageLedgerStore, measurementSources: [String], first: String, last: String,
+        harness: UsageHarness?, grouping: UsageLedgerGrouping,
+        projectAssignments: [String: String], projectGroups: [String: [String]], memberBreakdown: Bool = false
+    ) throws -> (tokens: [String: Int64], truncated: Bool) {
+        var tokens: [String: Int64] = [:]
+        var truncated = false
+        func read(_ filter: UsageLedgerFilter) throws {
+            var filter = filter
+            filter.projectAssignments = projectAssignments; filter.projectGroups = projectGroups
+            filter.projectMemberBreakdown = memberBreakdown
+            let result = try store.query(filter, grouping: [grouping], limit: UsageLedgerQueryLimits.maximumLimit)
+            if result.truncated { truncated = true }
+            for aggregate in result.aggregates {
+                guard let key = aggregate.groupKey.first ?? nil, !key.isEmpty else { continue }
+                tokens[key] = UsageHistoryMetrics.add(tokens[key] ?? 0, aggregate.counters.totalTokens ?? 0)
+            }
+        }
+        var start = first
+        while true {
+            let end = min(AccountingCalendar.dayKey(start, shiftedByDays: UsageLedgerQueryLimits.maximumDayRange - 1) ?? last, last)
+            try read(UsageLedgerFilter(grain: .day, periodFrom: start, periodTo: end, measurementSources: measurementSources, harness: harness))
+            guard end < last, let next = AccountingCalendar.dayKey(end, shiftedByDays: 1) else { break }
+            start = next
+        }
+        guard let firstDate = AccountingCalendar.date(fromDayKey: first), let lastDate = AccountingCalendar.date(fromDayKey: last) else {
+            throw UsageHistoryError.invalidRange
+        }
+        var week = AccountingCalendar.weekKey(for: firstDate)
+        let lastWeek = AccountingCalendar.weekKey(for: lastDate)
+        while true {
+            let end = min(AccountingCalendar.weekKey(week, shiftedByWeeks: UsageLedgerQueryLimits.maximumWeekRange - 1) ?? lastWeek, lastWeek)
+            try read(UsageLedgerFilter(grain: .week, periodFrom: week, periodTo: end, measurementSources: measurementSources, harness: harness))
+            guard end < lastWeek, let next = AccountingCalendar.weekKey(end, shiftedByWeeks: 1) else { break }
+            week = next
+        }
+        return (tokens, truncated)
+    }
+
+    /// Every Hermes profile and every project with usage in the history,
+    /// most tokens first, at most `maximumFilterChoices` each.
+    static func filterChoiceList(
+        store: UsageLedgerStore, measurementSources: [String], first: String?, last: String,
+        projectAssignments: [String: String]?, projectGroups: [String: [String]]?, archivedProfiles: Set<String>
+    ) throws -> FilterChoiceList {
+        var list = FilterChoiceList()
+        guard let first else { return list }
+        let groups = projectGroups ?? UsageLedgerSettings.groups()
+        let assignments = projectAssignments ?? UsageLedgerSettings.assignments()
+        func ranked(_ tokens: [String: Int64]) -> [String] {
+            tokens.keys.sorted { (tokens[$0] ?? 0, $1) > (tokens[$1] ?? 0, $0) }
+        }
+        func cut(_ ids: [String], kind: String, truncated: Bool) -> [String] {
+            if truncated { list.atLeast.insert(kind) }
+            guard ids.count > maximumFilterChoices || truncated else { return ids }
+            let left = max(0, ids.count - maximumFilterChoices)
+            if left > 0 || truncated { list.omitted[kind] = max(left, 1) }
+            return Array(ids.prefix(maximumFilterChoices))
+        }
+        // Profile IDs on other tools often mean a working directory, not a
+        // Hermes profile. Never publish those as profile choices.
+        let profiles = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
+                                        harness: .hermes, grouping: .profile,
+                                        projectAssignments: assignments, projectGroups: groups)
+        for id in cut(ranked(profiles.tokens), kind: "hermes", truncated: profiles.truncated) {
+            let key = ReadOnlyPseudonym.make("scope", raw: id)
+            list.profiles.append(.init(raw: id, key: key, label: UsageHistoryLabels.safeLabel(id) ?? "Hermes profile (\(key.suffix(12)))",
+                                       archived: archivedProfiles.contains(id.lowercased())))
+        }
+        // Projects as the Project filter resolves them: group names and
+        // ungrouped projects, and each group's member repositories.
+        var projects: [String: Int64] = [:]
+        var truncated = false
+        for members in [false, true] {
+            let read = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
+                                        harness: nil, grouping: .project, projectAssignments: assignments,
+                                        projectGroups: groups, memberBreakdown: members)
+            truncated = truncated || read.truncated
+            for (raw, tokens) in read.tokens where !raw.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
+                projects[raw.lowercased()] = max(projects[raw.lowercased()] ?? 0, tokens)
+            }
+        }
+        for id in cut(ranked(projects), kind: "project", truncated: truncated) {
+            let key = ReadOnlyPseudonym.make("project", raw: id)
+            // A folder name can trip a privacy fragment ("task-" holds "sk-"); one
+            // such label must not refuse the whole document, so it falls back
+            // to a neutral name like profile labels do.
+            let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) ?? "Project (\(key.suffix(12)))"
+            list.projects.append(.init(raw: id, key: key, label: label))
+        }
+        return list
+    }
+
+    /// #170: the history of one Tool, Profile and/or Project choice, in the
+    /// same shape, day range and machine keys as the whole document, read
+    /// when a person chooses it. Keys are the ones `filterChoices` lists.
+    /// Nil when a key names no choice in this history. A Profile is always
+    /// Hermes, so a Profile with another Tool is an empty history.
+    public static func buildFiltered(
+        store: UsageLedgerStore,
+        measurementSources: [String],
+        localMachineID: String?,
+        machineNames: [String: String] = [:],
+        machineSources: [String: String] = [:],
+        now: Date,
+        tool: String?,
+        profile: String?,
+        project: String?,
+        projectAssignments: [String: String]? = nil,
+        projectGroups: [String: [String]]? = nil
+    ) throws -> (document: [String: Any], json: Data)? {
+        let range = try historyRange(store: store, measurementSources: measurementSources, now: now)
+        let window = range.first.flatMap { UsageLedgerLift.Window(dayFrom: $0, dayTo: range.last) }
+        let groups = projectGroups ?? UsageLedgerSettings.groups()
+        let assignments = projectAssignments ?? UsageLedgerSettings.assignments()
+        return try store.withLiftedWindow(window, projectAssignments: assignments, projectGroups: groups) {
+            () -> (document: [String: Any], json: Data)? in
+            let rawTool: String?
+            if let tool {
+                guard let harness = UsageHarness.allCases.first(where: { UsageHistoryLabels.tool($0.rawValue).key == tool }) else { return nil }
+                rawTool = harness.rawValue
+            } else { rawTool = nil }
+            var rawProfile: String?, rawProject: String?
+            if profile != nil || project != nil {
+                let list = try filterChoiceList(store: store, measurementSources: measurementSources, first: range.first, last: range.last,
+                                                projectAssignments: assignments, projectGroups: groups, archivedProfiles: [])
+                if let profile {
+                    guard let found = list.profiles.first(where: { $0.key == profile }) else { return nil }
+                    rawProfile = found.raw
+                }
+                if let project {
+                    guard let found = list.projects.first(where: { $0.key == project }) else { return nil }
+                    rawProject = found.raw
+                }
+            }
+            var collection = UsageHistoryCollection()
+            var hours: UsageHistoryHourCollection?
+            let excluded = rawProfile != nil && rawTool != nil && rawTool != UsageHarness.hermes.rawValue
+            if let first = range.first, !excluded {
+                var selected: UsageLedgerFilter?
+                if let rawProject {
+                    var filter = UsageLedgerFilter(projectID: rawProject)
+                    filter.projectAssignments = assignments; filter.projectGroups = groups
+                    selected = filter
+                }
+                collection = try UsageHistoryCollector.collect(
+                    store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
+                    harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected)
+                // Existing usage_hour keys record neither profile nor project:
+                // their hours cannot truthfully be given to either choice.
+                if rawProfile == nil && rawProject == nil {
+                    hours = try UsageHistoryCollector.collectHours(
+                        store: store, measurementSources: measurementSources, days: UsageHistoryHours.days(endingAt: now))
+                }
+            }
+            if let rawTool {
+                collection.dayModelCells = collection.dayModelCells.filter { $0.tool == rawTool }
+                collection.dayClassCells = collection.dayClassCells.filter { $0.tool == rawTool }
+                collection.weekModelCells = collection.weekModelCells.filter { $0.tool == rawTool }
+                collection.weekClassCells = collection.weekClassCells.filter { $0.tool == rawTool }
+                if var scoped = hours {
+                    scoped.modelCells = scoped.modelCells.filter { $0.tool == rawTool }
+                    scoped.classCells = scoped.classCells.filter { $0.tool == rawTool }
+                    hours = scoped
+                }
+            }
+            return try encode(collection: collection, firstDay: range.first, lastDay: range.last, clipped: range.clipped,
+                              localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
+                              hours: hours, now: now)
         }
     }
 

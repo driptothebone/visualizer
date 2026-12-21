@@ -49,6 +49,7 @@ final class HostState {
             statePath: state,
             usagePath: dataDirectory.appendingPathComponent("usage-summary.json"),
             historyPath: dataDirectory.appendingPathComponent("usage-history.json"),
+            historyFilter: UsageHistoryFilterReader(ledgerURL: dataDirectory.appendingPathComponent("usage-ledger.db")),
             page: page, blobRoot: nil, accessLog: accessLog, ownerQueue: owner)
         peerServer = PeerStateHTTPServer(
             port: peerPort, statePath: state, keyStore: keyStore, requireKeyOnThisMac: requirement.reader,

@@ -74,6 +74,8 @@ public final class DashboardLocalHTTPServer {
     private let shareSessionNames: @Sendable () -> Bool
     private let usagePath: URL
     private let historyPath: URL
+    /// #170: reads one Analytics choice's history for `/api/usage-history/filter/...`.
+    private let historyFilter: UsageHistoryFilterReader?
     private let page: URL?
     private let blobRoot: URL?
     /// #188: the app's one Blob World document (this machine plus the other
@@ -172,6 +174,7 @@ public final class DashboardLocalHTTPServer {
                 statePath: URL = VisualizerPaths.file("state.json"),
                 usagePath: URL = VisualizerPaths.file("usage-summary.json"),
                 historyPath: URL = VisualizerPaths.file("usage-history.json"),
+                historyFilter: UsageHistoryFilterReader? = nil,
                 page: URL? = nil,
                 blobRoot: URL? = nil,
                 blobWorldScene: BlobWorldSceneState? = nil,
@@ -191,6 +194,7 @@ public final class DashboardLocalHTTPServer {
         self.shareSessionNames = shareSessionNames
         self.usagePath = usagePath
         self.historyPath = historyPath
+        self.historyFilter = historyFilter
         self.page = page
         self.blobRoot = blobRoot
         self.blobWorldScene = blobWorldScene
@@ -629,6 +633,12 @@ public final class DashboardLocalHTTPServer {
                     shareSessionNames: shareSessionNames(),
                     usageSnapshot: { [usagePath] in Self.readSnapshot(usagePath, limit: DashboardLocalHTTP.maximumUsageBytes) },
                     historySnapshot: { [historyPath] in Self.readHistorySnapshot(historyPath) },
+                    historyFilter: historyFilter.map { reader in
+                        { choice in
+                            do { return .success(try reader.document(for: choice)) }
+                            catch { return .failure(error as? UsageHistoryFilterReader.Failure ?? .unavailable) }
+                        }
+                    },
                     peerSnapshot: { self.peerSnapshot() }, peerViewerLabel: { self.peerViewerLabel() },
                     additionalPeers: { self.additionalPeerSnapshots() },
                     blobWorldState: self.blobWorldScene?.dashboardStateBuilder,
