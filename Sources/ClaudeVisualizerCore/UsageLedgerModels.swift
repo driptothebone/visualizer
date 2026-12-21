@@ -919,6 +919,8 @@ public struct UsageLedgerStoredFactState: Equatable, Sendable {
     /// The stored fact's quality, so an accruing lane never upgrades a day it
     /// already marked weaker (an `estimated` spread stays `estimated`).
     public let quality: MeasurementQuality?
+    /// The stored fact's project, so a read that cannot resolve one keeps it.
+    public let projectID: String?
 
     public init(
         revision: Int64,
@@ -926,8 +928,10 @@ public struct UsageLedgerStoredFactState: Equatable, Sendable {
         counts: UsageLedgerCounts,
         money: [UsageLedgerMoneyAmount],
         pricingSnapshotID: String? = nil,
-        quality: MeasurementQuality? = nil
+        quality: MeasurementQuality? = nil,
+        projectID: String? = nil
     ) {
+        self.projectID = projectID
         self.revision = revision
         self.contentDigest = contentDigest
         self.counts = counts

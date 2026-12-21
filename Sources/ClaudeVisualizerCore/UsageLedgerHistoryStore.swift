@@ -87,6 +87,8 @@ extension UsageLedgerStore {
             || key == "git_only_project_cutoff_v1" || key.hasPrefix("self_hosted_route.") || key.hasPrefix("self_hosted_peer.")
             || key.hasPrefix("session_attribution.") || key.hasPrefix("session_attribution_stamp.")
             || key == "legacy_project_max_fact_id" || key.hasPrefix("git_project.") || key.hasPrefix("git_resolution.")
+            || key == CLILedgerProjectRepair.progressKey || key == CLILedgerProjectRepair.t3ProgressKey
+            || key.hasPrefix(HermesProjectRepair.progressPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.labelMetadataPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.liveMetadataPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.sourceMetadataPrefix)

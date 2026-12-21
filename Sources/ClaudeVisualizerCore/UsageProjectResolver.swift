@@ -40,7 +40,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// that later becomes a repository is still picked up.
     private var rawAnswers: [String: (label: String?, checkedAt: Date)] = [:]
     static let missingRecheckInterval: TimeInterval = 10 * 60
-    static let automountRoots = ["/home", "/net", "/Network"]
+    /// Automounter roots: every lookup under them can wait on autofs (~0.15 s
+    /// on macOS), and they are never walked. On a Mac `/home` is one too, and
+    /// paths there come from Linux machines (remote shells, VPS agents). On
+    /// Linux `/home` holds every home folder, so it is walked there (#168);
+    /// `/net` and `/Network` can be automount points on Linux too.
+    #if os(macOS)
+    public static let automountRoots = ["/home", "/net", "/Network"]
+    #else
+    public static let automountRoots = ["/net", "/Network"]
+    #endif
     private var repositories: [String: String] = [:]
 
     private let searchBoundary: String?
@@ -48,8 +57,29 @@ public final class UsageProjectResolver: @unchecked Sendable {
     private let temporaryRoots: [String]
     private let configuredHomes: [String]?
     private let sourceRegistry: SourceRegistry
+    /// Roots never walked (`automountRoots` by default; tests pass their own).
+    private let skippedRoots: [String]
+    /// #176: T3 Code's records of its worktree folders (this home's T3 Code).
+    /// Tests point the shared resolver at a synthetic T3 home.
+    public internal(set) var t3Worktrees: T3WorktreeProjects {
+        get { lock.lock(); defer { lock.unlock() }; return t3Storage }
+        set { lock.lock(); defer { lock.unlock() }; t3Storage = newValue; sessionAnswers.removeAll() }
+    }
+    private var t3Storage: T3WorktreeProjects
+    /// Session-directory answers that needed T3 Code's records, by raw path.
+    private var sessionAnswers: [String: (label: String?, checkedAt: TimeInterval)] = [:]
+    /// Checkout folders walked for the T3 read `checkoutReadID`.
+    private var checkoutAnswers: [String: String?] = [:]
+    private var checkoutReadID = -1
+    /// Disk checks and T3 Code lookups made for session folders (tests).
+    private(set) var sessionFolderChecks = 0
+    private(set) var sessionT3Lookups = 0
     public init(searchBoundary: URL? = nil, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-                terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]) {
+                terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
+                skippedRoots: [String] = UsageProjectResolver.automountRoots,
+                t3Worktrees: T3WorktreeProjects? = nil) {
+        self.skippedRoots = skippedRoots
+        self.t3Storage = t3Worktrees ?? T3WorktreeProjects(home: homeDirectory)
         self.searchBoundary = searchBoundary?.standardizedFileURL.path
         self.home = homeDirectory.standardizedFileURL
         self.configuredHomes = terminalHomes
@@ -106,12 +136,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return terminalHomes.contains { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path == path }
     }
 
+    /// `projectID` already answers only repositories. #168: this used to read
+    /// `cache` after it, which is cleared at 4096 folders while the raw-path
+    /// answer stays, so on a machine with more Hermes folders than that most
+    /// sessions lost their repository.
     public func hermesProjectID(forWorkingDirectory raw: String?) -> String? {
-        guard let raw else { return nil }
-        _ = projectID(forWorkingDirectory: raw)
-        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
-        lock.lock(); defer { lock.unlock() }
-        return cache[path]?.git == true ? cache[path]?.label : nil
+        projectID(forWorkingDirectory: raw)
     }
 
     public var gitProjectNames: [String] {
@@ -123,6 +153,13 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard PeerUsageExchange.safeName(name) != nil else { return }
         lock.lock(); defer { lock.unlock() }
         if repositories[name.lowercased()] == nil { repositories[name.lowercased()] = name }
+    }
+
+    /// The repository name `label` is already known as, or nil. A folder's
+    /// base name alone never names a repository unless the walk recorded it.
+    public func knownProject(_ label: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return repositories[label.lowercased()]
     }
 
     public func fold(_ label: String, worktree: Bool = false) -> String {
@@ -139,14 +176,70 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return fold(name)
     }
 
+    /// What T3 Code's records say about a session folder that is gone.
+    public enum T3WorktreeAnswer: Equatable, Sendable {
+        /// T3 Code's records could not be read.
+        case unavailable
+        /// T3 Code records no thread in this exact folder.
+        case notNamed
+        /// T3 Code records this folder for two or more projects.
+        case reusedPath
+        /// The project's checkout is gone, outside Git, or not recorded.
+        case checkoutGone
+        /// The repository the project's checkout resolves to through Git now.
+        case repository(String)
+    }
+
+    /// T3 Code's records now (cached; see `T3WorktreeProjects.snapshot()`).
+    public func t3Snapshot() -> T3WorktreeProjects.Snapshot {
+        t3Worktrees.snapshot()
+    }
+
+    /// #176: the repository of a gone session folder, from T3 Code's own
+    /// record of that exact folder, joined with its project's checkout,
+    /// which must exist and resolve through Git on disk now. Never inferred
+    /// from the folder's name or place.
+    public func t3WorktreeAnswer(forGoneDirectory raw: String, in snapshot: T3WorktreeProjects.Snapshot) -> T3WorktreeAnswer {
+        guard snapshot.availability == .read else { return .unavailable }
+        guard let record = snapshot.record(forFolder: raw) else { return .notNamed }
+        guard record.projects == 1 else { return .reusedPath }
+        guard let checkout = record.checkout,
+              let name = checkoutRepository(checkout, readID: snapshot.readID) else { return .checkoutGone }
+        return .repository(name)
+    }
+
+    /// The project of a Claude Code or Codex session's recorded folder: the
+    /// repository it resolves to through Git, or (#176) when the folder is
+    /// gone, the repository T3 Code's records name for that exact folder.
+    /// Answers that needed T3 Code are kept for `missingRecheckInterval`.
+    public func projectID(forSessionDirectory raw: String?) -> String? {
+        if let name = projectID(forWorkingDirectory: raw) { return name }
+        guard let raw, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
+              !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        if let answer = sessionAnswers[raw], now - answer.checkedAt < Self.missingRecheckInterval {
+            lock.unlock(); return answer.label
+        }
+        lock.unlock()
+        var label: String?
+        lock.lock(); sessionFolderChecks += 1; lock.unlock()
+        if !FileManager.default.fileExists(atPath: URL(fileURLWithPath: raw).standardizedFileURL.path) {
+            lock.lock(); sessionT3Lookups += 1; lock.unlock()
+            if case .repository(let name) = t3WorktreeAnswer(forGoneDirectory: raw, in: t3Snapshot()) { label = name }
+        }
+        lock.lock(); defer { lock.unlock() }
+        if sessionAnswers.count >= 16384 { sessionAnswers.removeAll(keepingCapacity: true) }
+        sessionAnswers[raw] = (label, now)
+        return label
+    }
+
     public func projectID(forWorkingDirectory raw: String?) -> String? {
         // Real paths are short and never start with `//`; anything else is
         // text that slipped through and must not be walked on disk.
         guard let raw, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n") else { return nil }
-        // /home and /net are automounter roots on macOS: every lookup under
-        // them waits ~0.15 s on autofs. Paths there come from Linux machines
-        // (remote shells, VPS agents) and can never be a local repository.
-        if Self.automountRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) { return nil }
+        // macOS automounter roots (`automountRoots`); none on Linux.
+        if skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) { return nil }
         lock.lock(); defer { lock.unlock() }
         if let answer = rawAnswers[raw],
            answer.label != nil || Date().timeIntervalSince(answer.checkedAt) < Self.missingRecheckInterval {
@@ -162,7 +255,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
         let path = URL(fileURLWithPath: raw).standardizedFileURL.path
         if let cached = cache[path], cached.git { return cached.label.map { fold($0) } }
         if cache.count >= 4096 { cache.removeAll(keepingCapacity: true) }
+        if let name = walkToRepository(path) { return name }
+        if let identity = recorded[pathKey(path)] { cache[path] = (identity.name, true); return identity.name }
+        cache[path] = (nil, false)
+        return nil
+    }
 
+    /// The repository `path` is in, found by walking the disk now: never a
+    /// remembered answer. Records the opaque identity, as every walk does.
+    /// Call with `lock` held.
+    private func walkToRepository(_ path: String) -> String? {
         let fm = FileManager.default
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         // A newly-written or removed file still belongs to its existing Git
@@ -198,9 +300,22 @@ public final class UsageProjectResolver: @unchecked Sendable {
                 directory.deleteLastPathComponent()
             }
         }
-        if let identity = recorded[pathKey(path)] { cache[path] = (identity.name, true); return identity.name }
-        cache[path] = (nil, false)
         return nil
+    }
+
+    /// #176: the repository a T3 Code project's checkout folder is in, by a
+    /// walk of the disk, never a remembered answer (a refilled or cached
+    /// resolution would outlive a removed `.git`). Kept for one T3 read.
+    private func checkoutRepository(_ raw: String, readID: Int) -> String? {
+        guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
+              !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if checkoutReadID != readID { checkoutAnswers.removeAll(); checkoutReadID = readID }
+        if let answer = checkoutAnswers[raw] { return answer }
+        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
+        let name = FileManager.default.fileExists(atPath: path) ? walkToRepository(path) : nil
+        checkoutAnswers[raw] = .some(name)
+        return name
     }
 }
 

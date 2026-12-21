@@ -79,7 +79,7 @@ public final class UsageSessionMetadata: @unchecked Sendable {
               let id = payload["id"] as? String else { return nil }
         return .init(rawID: id, tool: "Codex CLI", group: nil, title: nil,
                      startedAt: date(payload["timestamp"] ?? row["timestamp"]), isDelegated: false,
-                     project: UsageProjectResolver.shared.projectID(forWorkingDirectory: payload["cwd"] as? String))
+                     project: UsageProjectResolver.shared.projectID(forSessionDirectory: payload["cwd"] as? String))
     }
 
     /// Claude Code repeats its title records through the transcript; a custom
@@ -96,7 +96,7 @@ public final class UsageSessionMetadata: @unchecked Sendable {
         let cwd = head.lazy.compactMap { $0["cwd"] as? String }.first
         return .init(rawID: id, tool: "Claude Code", group: nil, title: title,
                      startedAt: date(first?["timestamp"]), isDelegated: false,
-                     project: UsageProjectResolver.shared.projectID(forWorkingDirectory: cwd))
+                     project: UsageProjectResolver.shared.projectID(forSessionDirectory: cwd))
     }
 
     /// Hermes keeps its own session title (user-set or generated) in each

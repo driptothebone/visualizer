@@ -288,10 +288,19 @@ final class ProjectsScopeTests: XCTestCase {
         let encoded = try UsageHistoryDocument.build(store: store, measurementSources: [source], localMachineID: "mac", now: Date(timeIntervalSince1970: Double(ms) / 1000), projectAssignments: ["builder": "suite"], projectGroups: ["suite": ["repo-a", "repo-b"]])
         let analytics = try DesktopUsageAnalytics(data: encoded.json)
         let projectKey = try XCTUnwrap(analytics.filterOptions("project").first { $0.label == "repo-b" }?.key)
-        XCTAssertEqual(analytics.present(.init(range: .all, metric: .tokens, project: projectKey), now: Date(timeIntervalSince1970: Double(ms) / 1000)).rangeTotal, 150)
+        // #170: a chosen Project/Profile is read when chosen, with the same settings.
+        func chosen(_ selection: DesktopUsageAnalytics.Selection) throws -> Double {
+            let at = Date(timeIntervalSince1970: Double(ms) / 1000)
+            return try analytics.resolving(selection) { choice in
+                try XCTUnwrap(UsageHistoryDocument.buildFiltered(store: store, measurementSources: [source], localMachineID: "mac", now: at,
+                    tool: choice.tool, profile: choice.profile, project: choice.project,
+                    projectAssignments: ["builder": "suite"], projectGroups: ["suite": ["repo-a", "repo-b"]])).json
+            }.present(selection, now: at).rangeTotal
+        }
+        XCTAssertEqual(try chosen(.init(range: .all, metric: .tokens, project: projectKey)), 150)
         XCTAssertEqual(analytics.filterOptions("project").first?.label, "All projects")
         let profileKey = try XCTUnwrap(analytics.filterOptions("profile").dropFirst().first?.key)
-        XCTAssertEqual(analytics.present(.init(range: .all, metric: .tokens, tool: "hermes", profile: profileKey, project: projectKey), now: Date(timeIntervalSince1970: Double(ms) / 1000)).rangeTotal, 150)
+        XCTAssertEqual(try chosen(.init(range: .all, metric: .tokens, tool: "hermes", profile: profileKey, project: projectKey)), 150)
         XCTAssertFalse(String(decoding: encoded.json, as: UTF8.self).contains(root.path))
         XCTAssertEqual(analytics.filterOptions("profile", archivedProfiles: ["builder"]).count, 1)
         XCTAssertEqual(analytics.filterOptions("profile", includeArchived: true, archivedProfiles: ["builder"]).count, 2)

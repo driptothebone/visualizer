@@ -8,6 +8,17 @@ final class UsageHistoryPublisher {
     nonisolated static let fileName = UsageHistoryDocument.fileName
     static let refreshInterval = UsageHistoryPublication.interval
     nonisolated static var liveFileURL: URL { VisualizerPaths.liveDirectory.appendingPathComponent(fileName) }
+    /// #170: reads one Analytics Tool/Profile/Project choice's history when
+    /// it is chosen, for the native Analytics section and the web dashboard's
+    /// filter route. One instance, so both share its cache and its
+    /// one-read-at-a-time gate. Same ledger, sources and machine names as the
+    /// publication.
+    nonisolated static let filterReader = UsageHistoryFilterReader(
+        ledgerURL: FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(String(UsageLedgerStore.reservedLivePath.dropFirst(2))),
+        sources: UsageHistoryPublication.sources,
+        localMachineID: UsageReportCoordinator.localLedgerMachineID,
+        firstMachineName: { FirstMachineName.shared.current })
     nonisolated static var peerUsageFileURL: URL {
         liveFileURL.deletingLastPathComponent().appendingPathComponent(PeerUsageExchange.fileName)
     }

@@ -78,6 +78,8 @@ public enum PeerUsageExchange {
         public var selfHostedPrices: [String: SelfHostedModels.Resolution] = [:]
         /// Facts in the received document this build could not read (decode only).
         public let skippedFacts: Int
+        /// The Linux collector's name rule (`PeerUsageNameGate`); nil on a Mac.
+        public var nameGate: PeerUsageNameGate?
 
         public init(
             installationID: String,
@@ -111,7 +113,8 @@ public enum PeerUsageExchange {
 
     /// This Mac's own facts, read from its ledger. Only the pinned installation,
     /// and never an imported fact.
-    public static func document(store: UsageLedgerStore, machineName: String?, shareNames: Bool = UserDefaults.standard.bool(forKey: PeerUsageExchange.shareNamesDefaultsKey), defaults: UserDefaults = .standard) throws -> Document {
+    public static func document(store: UsageLedgerStore, machineName: String?, shareNames: Bool = UserDefaults.standard.bool(forKey: PeerUsageExchange.shareNamesDefaultsKey), defaults: UserDefaults = .standard,
+                                nameGate: PeerUsageNameGate? = nil) throws -> Document {
         guard let pinned = try store.metadataValue(forKey: UsageLedgerStore.localInstallationKey),
               let machine = try store.installationMachineID(pinned) else {
             throw ExchangeError.noPinnedInstallation
@@ -129,6 +132,7 @@ public enum PeerUsageExchange {
             shareNames: shareNames,
             accountingZone: try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)
         )
+        document.nameGate = nameGate
         for fact in facts where fact.billingClass == .localSelfHosted {
             guard let price = try selfHostedPrice(fact, store: store, defaults: defaults) else { continue }
             document.selfHostedPrices[priceKey(fact)] = price
@@ -167,7 +171,8 @@ public enum PeerUsageExchange {
         let object = wireObject(installationID: document.installationID, machineID: document.machineID,
                                 ledgerSchema: document.ledgerSchema, accountingZone: document.accountingZone,
                                 pseudonymize: pseudonymize, facts: document.facts.map { fact -> [String: Any] in
-            wireFact(fact, price: document.selfHostedPrices[priceKey(fact)], pseudonymize: pseudonymize, shareNames: document.shareNames)
+            wireFact(fact, price: document.selfHostedPrices[priceKey(fact)], pseudonymize: pseudonymize, shareNames: document.shareNames,
+                     nameGate: document.nameGate)
         })
         return try compressedWire(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]))
     }
@@ -196,8 +201,9 @@ public enum PeerUsageExchange {
     }
 
     /// One fact's wire object with the price kept for its (source, event).
-    static func wireFact(_ fact: UsageLedgerFact, price: SelfHostedModels.Resolution?, pseudonymize: Bool, shareNames: Bool) -> [String: Any] {
-        var object = factObject(fact, pseudonymize: pseudonymize, shareNames: shareNames)
+    static func wireFact(_ fact: UsageLedgerFact, price: SelfHostedModels.Resolution?, pseudonymize: Bool, shareNames: Bool,
+                         nameGate: PeerUsageNameGate? = nil) -> [String: Any] {
+        var object = factObject(fact, pseudonymize: pseudonymize, shareNames: shareNames, nameGate: nameGate)
         if let price, let value = wirePrice(price) {
             object["selfHostedPrice"] = value
         }
@@ -438,7 +444,8 @@ public enum PeerUsageExchange {
         return true
     }
 
-    private static func factObject(_ fact: UsageLedgerFact, pseudonymize: Bool, shareNames: Bool) -> [String: Any] {
+    private static func factObject(_ fact: UsageLedgerFact, pseudonymize: Bool, shareNames: Bool,
+                                   nameGate: PeerUsageNameGate?) -> [String: Any] {
         func identity(_ kind: String, _ value: String) -> String {
             pseudonymize ? pseudonym(kind, value) : value
         }
@@ -457,7 +464,10 @@ public enum PeerUsageExchange {
         ]
         if let value = fact.profileID { object["profile"] = identity("profile", value) }
         if let value = fact.projectID { object["project"] = identity("project", value) }
-        if shareNames {
+        if shareNames, let gate = nameGate {
+            if let name = gate.profile(pseudonymize ? fact.profileID : fact.profileName, harness: fact.harness) { object["profileName"] = name }
+            if let name = gate.project(pseudonymize ? fact.projectID : fact.projectName) { object["projectName"] = name }
+        } else if shareNames {
             if let name = safeName(pseudonymize ? fact.profileID : fact.profileName) { object["profileName"] = name }
             if let name = safeName(pseudonymize ? fact.projectID : fact.projectName) { object["projectName"] = name }
         }
