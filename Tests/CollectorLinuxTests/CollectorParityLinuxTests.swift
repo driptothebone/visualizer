@@ -59,11 +59,54 @@ final class CollectorParityLinuxTests: XCTestCase {
         let usage = try Self.usage(ledgerPath: ledger.ledgerURL.path)
 
         let actual = CollectorParity.flatten(rows: rows, usage: usage)
-        let failures = CollectorParity.failures(actual: actual, side: "linux", expected: try CollectorParity.load())
+        let expected: CollectorParity.Expected
+        do { expected = try CollectorParity.load() } catch { return XCTFail("\(error)") }
+        let failures = CollectorParity.failures(actual: actual, side: "linux", expected: expected)
         for failure in failures { XCTFail(failure) }
         if !failures.isEmpty {
             print("collector-parity linux reading:\n\(CollectorParity.render(actual))")
         }
+    }
+
+    // MARK: The expected-answers file itself
+
+    private func file(_ known: String, questioned: String = "") -> Data {
+        Data("""
+        {"expected": {"a": "1", "b": "2"}, "knownDifferences": [\(known)]\(questioned)}
+        """.utf8)
+    }
+
+    private func problem(_ data: Data) -> String {
+        do {
+            _ = try CollectorParity.load(data)
+            return ""
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    func testTheExpectedFileIsCheckedForMistakes() throws {
+        XCTAssertTrue(problem(file(#"{"side": "Linux", "key": "a", "actual": "9", "issue": 1}"#))
+            .contains(#"side "Linux""#), "a misspelled side is refused, not ignored")
+        XCTAssertTrue(problem(file(#"{"side": "linux", "key": "a", "actual": "9", "issue": 1},"#))
+            .contains("not valid JSON"), "a trailing comma names the file as invalid JSON")
+        XCTAssertTrue(problem(file("", questioned: #", "questionedExpected": [{"key": "z", "issue": 5}]"#))
+            .contains("questioned value z"), "a questioned key must be an expected key")
+        XCTAssertEqual(problem(file("", questioned: #", "questionedExpected": [{"key": "a", "issue": 5}]"#)), "")
+    }
+
+    func testEachKnownDifferenceStandsForItsOwnValue() throws {
+        let expected = try CollectorParity.load(file("""
+            {"side": "linux", "key": "a", "actual": "8", "issue": 1},
+            {"side": "linux", "key": "a", "actual": "9", "issue": 2}
+            """, questioned: #", "questionedExpected": [{"key": "b", "issue": 7}]"#))
+        let stale = CollectorParity.failures(actual: ["a": "9", "b": "2"], side: "linux", expected: expected)
+        XCTAssertEqual(stale.count, 1)
+        XCTAssertTrue(stale[0].contains("a = 8 (#1) no longer happens"), "the other value's entry is stale")
+        let mac = CollectorParity.failures(actual: ["a": "1", "b": "3"], side: "mac", expected: expected)
+        XCTAssertEqual(mac.count, 1)
+        XCTAssertTrue(mac[0].contains("update this value under expected"), "Mac advice: the Mac defines expected")
+        XCTAssertTrue(mac[0].contains("questioned in #7"))
     }
 
     private static func row(_ session: CollectorSession) -> ParityRow {

@@ -100,7 +100,9 @@ final class CollectorParityMacTests: XCTestCase {
 
         // Rows: wait for both tools' roots, then for two equal readings a full
         // scan apart (grouped children attach in the full scan).
-        let wanted = Set(try CollectorParity.load().expected.keys.filter { $0.hasSuffix(".roots") })
+        let expected: CollectorParity.Expected
+        do { expected = try CollectorParity.load() } catch { return XCTFail("\(error)") }
+        let wanted = Set(expected.expected.keys.filter { $0.hasSuffix(".roots") })
         var rows: [String: String] = [:]
         let rowsDeadline = Date().addingTimeInterval(60)
         while Date() < rowsDeadline {
@@ -126,7 +128,7 @@ final class CollectorParityMacTests: XCTestCase {
         }
 
         let actual = rows.merging(CollectorParity.flatten(rows: [], usage: usage)) { first, _ in first }
-        let failures = CollectorParity.failures(actual: actual, side: "mac", expected: try CollectorParity.load())
+        let failures = CollectorParity.failures(actual: actual, side: "mac", expected: expected)
         for failure in failures { XCTFail(failure) }
         if !failures.isEmpty {
             print("collector-parity mac reading:\n\(CollectorParity.render(actual))")

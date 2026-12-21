@@ -14,6 +14,21 @@ import Foundation
 //
 // Foundation only, no Core: each side turns its own rows into `ParityRow`s.
 // Every value here is synthetic.
+//
+// What it compares: the root session list, each root's name, status, model,
+// total and weekly tokens, each child's name, kind, status, model and tokens,
+// and daily usage-ledger tokens per tool, session and model with the project
+// they count under.
+//
+// What it does NOT compare (so nobody assumes more): a row's project or
+// folder, context used and limit, costs, start and last-activity times,
+// operational state, background shell and monitor counts (#64), backend
+// provider and route, a child's weekly tokens, grandchildren, usage by week,
+// month or project, cost, active time, limits, an unreadable tool versus an
+// empty scan (#65), process discovery on Linux (the Linux side uses a fixed
+// process table and a dummy Codex executable; the Mac uses real processes),
+// Hermes, OpenCode and Antigravity, the collector's HTTP output and the Mac's
+// peer view of it, `/home` paths (#168), and Codex spawned agents' own usage.
 
 /// One sample tool home: a Git repository in a plain checkout, a worktree of
 /// it, and a temporary folder, with Claude Code and Codex sessions in them.
@@ -73,42 +88,82 @@ public final class CollectorParityHome {
     /// - Parameters:
     ///   - parent: a private temporary folder; the home is made inside it.
     ///   - now: the clock the sample times count back from.
-    public init(in parent: URL, now: Date = Date()) throws {
+    public init(in parent: URL, now: Date? = nil) throws {
         root = parent.appendingPathComponent("collector-parity-\(UUID().uuidString)", isDirectory: true)
             .resolvingSymlinksInPath()
         home = root.appendingPathComponent("home", isDirectory: true)
-        self.now = now
+        self.now = now ?? Self.settledNow()
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
     }
 
     /// The sample written straight into `home` (the Mac's isolated child
     /// process, whose own home folder this is).
-    public init(home: URL, now: Date = Date()) {
+    public init(home: URL, now: Date? = nil) {
         self.home = home.resolvingSymlinksInPath()
         root = self.home
-        self.now = now
+        self.now = now ?? Self.settledNow()
     }
 
     public func remove() { try? FileManager.default.removeItem(at: root) }
+
+    /// The time zones whose day and week boundaries the two readers use: the
+    /// test's own (New York in `check-all.sh`, UTC in the Linux job), UTC,
+    /// and New York (the ledger's accounting day).
+    private static var boundaryZones: [TimeZone] {
+        [TimeZone.current, TimeZone(identifier: "UTC")!, TimeZone(identifier: "America/New_York")!]
+    }
+
+    /// The latest day start (any boundary zone) at or before `date`, and the
+    /// next week start (Monday 00:00, any boundary zone) after it.
+    static func boundaries(around date: Date) -> (lastDayStart: Date, nextWeekStart: Date) {
+        var lastDay = Date.distantPast
+        var nextWeek = Date.distantFuture
+        for zone in boundaryZones {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            calendar.firstWeekday = 2
+            lastDay = max(lastDay, calendar.startOfDay(for: date))
+            if let week = calendar.dateInterval(of: .weekOfYear, for: date) {
+                nextWeek = min(nextWeek, week.end)
+            }
+        }
+        return (lastDay, nextWeek)
+    }
+
+    /// Seconds a run needs clear of a boundary: sample times are squeezed
+    /// after a day start (see `ago`), and a week start during the run (the
+    /// Mac reads up to a few minutes after building) would reset the weekly
+    /// totals between building and reading.
+    static let dayMargin: TimeInterval = 30
+    static let weekMargin: TimeInterval = 5 * 60
+
+    /// Now, once it is far enough from a boundary: within `dayMargin` after a
+    /// day start every sample time would collapse onto `now` (equal stamps
+    /// change which session reads working), and within `weekMargin` before a
+    /// week start the week would end mid-run. Either case waits it out (at
+    /// most about five minutes, a few times a week) instead of scaling.
+    public static func settledNow() -> Date {
+        while true {
+            let now = Date()
+            let (lastDay, nextWeek) = boundaries(around: now)
+            let sinceDay = now.timeIntervalSince(lastDay)
+            let untilWeek = nextWeek.timeIntervalSince(now)
+            if sinceDay < dayMargin {
+                Thread.sleep(forTimeInterval: dayMargin - sinceDay + 0.5)
+            } else if untilWeek < weekMargin {
+                Thread.sleep(forTimeInterval: untilWeek + dayMargin + 0.5)
+            } else {
+                return now
+            }
+        }
+    }
 
     /// A time `seconds` before `now`, squeezed so every sample time stays in
     /// the current week however close to Monday midnight the test runs (in
     /// any time zone the two jobs use).
     public func ago(_ seconds: TimeInterval) -> Date {
-        var calendar = Calendar(identifier: .gregorian)
-        var latestMonday = Date.distantPast
-        for zone in [TimeZone.current, TimeZone(identifier: "UTC")!, TimeZone(identifier: "America/New_York")!] {
-            calendar.timeZone = zone
-            calendar.firstWeekday = 2
-            if let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start, week > latestMonday {
-                latestMonday = week
-            }
-            // Accounting days (New York) as well: the ledger keys facts by day.
-            let day = calendar.startOfDay(for: now)
-            if day > latestMonday { latestMonday = day }
-        }
-        let room = now.timeIntervalSince(latestMonday) - 2
+        let room = now.timeIntervalSince(Self.boundaries(around: now).lastDayStart) - 2
         let scale = min(1, max(0, room) / 1_000)
         return now.addingTimeInterval(-seconds * scale)
     }
@@ -196,8 +251,8 @@ public final class CollectorParityHome {
 
     private func writeClaudeTranscripts() throws {
         // The worktree session: one finished turn in Sonnet, then a turn in
-        // Opus that is still running a tool, and an agent (Haiku) it started
-        // that has finished.
+        // Opus that is still running a tool, after an agent (Haiku) it
+        // started in the foreground has finished.
         let w = Self.claudeWorktree
         try write([
             try user("start", at: ago(900), session: w, cwd: worktree),
@@ -206,12 +261,17 @@ public final class CollectorParityHome {
             try user("next", at: ago(120), session: w, cwd: worktree),
             try assistant("msg_w2", model: Self.opus, at: ago(110), session: w, cwd: worktree,
                           input: 2_000, cacheWrite: 0, cacheRead: 500, output: 250,
-                          content: [["type": "tool_use", "id": "toolu_w_task", "name": "Task",
+                          content: [["type": "tool_use", "id": "toolu_w_agent", "name": "Agent",
                                      "input": ["description": "Scout the parser", "subagent_type": "Explore",
                                                "prompt": "look"]]]),
+            // A foreground agent's result, as Claude Code writes it (the shape
+            // of the parser's own regression samples): the text names the
+            // agent (`agentId: <id>`), which links it to the call above and
+            // marks it finished.
             try Self.line(["type": "user", "timestamp": Self.iso(ago(60)), "sessionId": w, "cwd": worktree,
-                           "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_w_task",
-                                                                    "content": "found it"]]],
+                           "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_w_agent",
+                                                                    "content": [["type": "text", "text":
+                                                                        "found it\nagentId: \(Self.claudeAgent) (use SendMessage to continue this agent)"]]]]],
                            "toolUseResult": ["agentId": Self.claudeAgent, "status": "completed"]]),
             try assistant("msg_w3", model: Self.opus, at: ago(50), session: w, cwd: worktree,
                           input: 2_600, cacheWrite: 0, cacheRead: 700, output: 40,
@@ -424,9 +484,11 @@ public enum CollectorParity {
             .appendingPathComponent("Fixtures/collector-parity/expected.json")
     }
 
-    /// One value a side reads that is not the expected answer, accepted
-    /// while the issue that tracks it is open. Fixing it means deleting its
-    /// line: an entry whose difference no longer happens fails the build too.
+    /// One value the Linux collector reads that is not the expected answer,
+    /// accepted while the issue that tracks it is open. Fixing it means
+    /// deleting its line: an entry whose difference no longer happens fails
+    /// the build too. Only Linux has known differences: the Mac's reading is
+    /// what `expected` records.
     public struct KnownDifference: Decodable {
         public let side: String
         public let key: String
@@ -434,13 +496,88 @@ public enum CollectorParity {
         public let issue: Int
     }
 
+    /// An expected value (the Mac's reading) believed wrong, with the issue
+    /// that tracks it. It stays the expected answer until that issue is
+    /// settled; any failure on its key names the issue.
+    public struct QuestionedValue: Decodable {
+        public let key: String
+        public let issue: Int
+    }
+
     public struct Expected: Decodable {
         public let expected: [String: String]
         public let knownDifferences: [KnownDifference]
+        public let questionedExpected: [QuestionedValue]
+
+        enum CodingKeys: String, CodingKey { case expected, knownDifferences, questionedExpected }
+
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            expected = try container.decode([String: String].self, forKey: .expected)
+            knownDifferences = try container.decode([KnownDifference].self, forKey: .knownDifferences)
+            questionedExpected = try container.decodeIfPresent([QuestionedValue].self, forKey: .questionedExpected) ?? []
+        }
     }
 
+    /// A problem with `expected.json` itself, in words a reader can act on.
+    public struct FileProblem: Error, CustomStringConvertible {
+        public let description: String
+    }
+
+    /// The sides a known difference may name.
+    static let differenceSides: Set<String> = ["linux"]
+
     public static func load() throws -> Expected {
-        try JSONDecoder().decode(Expected.self, from: Data(contentsOf: expectedFile))
+        try load(Data(contentsOf: expectedFile))
+    }
+
+    public static func load(_ data: Data) throws -> Expected {
+        // Strict JSON: some Foundation versions accept a trailing comma, which
+        // the other system's would then refuse. The file holds no strings
+        // with a comma before a bracket, so a plain scan finds them.
+        let text = String(decoding: data, as: UTF8.self)
+        if let range = text.range(of: #",\s*[\]}]"#, options: .regularExpression) {
+            let line = text[..<range.lowerBound].reduce(into: 1) { count, character in
+                if character == "\n" { count += 1 }
+            }
+            throw FileProblem(description: "\(expectedFile.lastPathComponent) is not valid JSON: a trailing comma "
+                + "on line \(line) (after the last entry of a list or object).")
+        }
+        do {
+            _ = try JSONSerialization.jsonObject(with: data)
+        } catch {
+            let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String ?? "\(error)"
+            throw FileProblem(description: "\(expectedFile.lastPathComponent) is not valid JSON: \(detail) "
+                + "(a trailing comma after the last entry of a list is a common cause).")
+        }
+        let file: Expected
+        do {
+            file = try JSONDecoder().decode(Expected.self, from: data)
+        } catch {
+            throw FileProblem(description: "\(expectedFile.lastPathComponent) does not have the expected shape: \(error)")
+        }
+        var problems: [String] = []
+        var seen = Set<String>()
+        for entry in file.knownDifferences {
+            if !differenceSides.contains(entry.side) {
+                problems.append("known difference \(entry.key) names side \"\(entry.side)\"; the only side is \"linux\" "
+                    + "(the Mac's reading is the expected answer).")
+            }
+            if entry.issue <= 0 { problems.append("known difference \(entry.key) has no issue number.") }
+            if !seen.insert("\(entry.side)\u{1F}\(entry.key)\u{1F}\(entry.actual)").inserted {
+                problems.append("known difference \(entry.key) = \(entry.actual) is listed twice.")
+            }
+        }
+        for entry in file.questionedExpected {
+            if file.expected[entry.key] == nil {
+                problems.append("questioned value \(entry.key) is not a key of expected.")
+            }
+            if entry.issue <= 0 { problems.append("questioned value \(entry.key) has no issue number.") }
+        }
+        guard problems.isEmpty else {
+            throw FileProblem(description: "\(expectedFile.lastPathComponent): " + problems.joined(separator: " "))
+        }
+        return file
     }
 
     static let absent = "<absent>"
@@ -488,26 +625,37 @@ public enum CollectorParity {
         return map
     }
 
-    /// The failures for one side: every value that differs from the expected
-    /// answer and is not a listed known difference, and every listed known
-    /// difference of this side that no longer happens.
+    /// The failures for one side (`"mac"` or `"linux"`): every value that
+    /// differs from the expected answer and is not a listed known difference,
+    /// and every listed known difference of this side that no longer happens.
     public static func failures(actual: [String: String], side: String, expected: Expected) -> [String] {
         var failures: [String] = []
         let known = expected.knownDifferences.filter { $0.side == side }
         var used = Set<String>()
+        func identity(_ entry: KnownDifference) -> String { "\(entry.key)\u{1F}\(entry.actual)" }
         for key in Set(actual.keys).union(expected.expected.keys).sorted() {
             let want = expected.expected[key] ?? absent
             let got = actual[key] ?? absent
             guard want != got else { continue }
             if let entry = known.first(where: { $0.key == key && $0.actual == got }) {
-                used.insert(entry.key)
+                used.insert(identity(entry))
                 continue
             }
-            failures.append("\(side) reads \(key) = \(got), expected \(want). A new difference: list it in "
-                + "expected.json under knownDifferences with the issue that tracks it, or fix it.")
+            var message = "\(side) reads \(key) = \(got), expected \(want)."
+            if side == "mac" {
+                message += " The expected answers are the Mac's reading: if the Mac's behaviour changed on purpose, "
+                    + "update this value under expected in expected.json; the Linux job then shows whether Linux agrees."
+            } else {
+                message += " A new Mac/Linux difference: list it under knownDifferences in expected.json with the "
+                    + "issue that tracks it, or fix the collector."
+            }
+            if let questioned = expected.questionedExpected.first(where: { $0.key == key }) {
+                message += " The expected value itself is questioned in #\(questioned.issue)."
+            }
+            failures.append(message)
         }
-        for entry in known where !used.contains(entry.key) {
-            failures.append("\(side): known difference \(entry.key) (#\(entry.issue)) no longer happens "
+        for entry in known where !used.contains(identity(entry)) {
+            failures.append("\(side): known difference \(entry.key) = \(entry.actual) (#\(entry.issue)) no longer happens "
                 + "(reads \(actual[entry.key] ?? absent)). Delete its line from expected.json.")
         }
         return failures

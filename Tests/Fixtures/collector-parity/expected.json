@@ -17,10 +17,10 @@
     "claude.plain.tokens.total": "10720",
     "claude.plain.tokens.week": "10720",
     "claude.roots": "plain, worktree",
-    "claude.worktree.child.agent.kind": "child",
+    "claude.worktree.child.agent.kind": "Explore",
     "claude.worktree.child.agent.model": "claude-haiku-4-5",
     "claude.worktree.child.agent.name": "Agent 1",
-    "claude.worktree.child.agent.status": "working",
+    "claude.worktree.child.agent.status": "dead",
     "claude.worktree.child.agent.tokens": "460",
     "claude.worktree.children": "agent",
     "claude.worktree.model": "claude-opus-4-7",
@@ -68,5 +68,8 @@
     {"side": "linux", "key": "claude.plain.name", "actual": "parity-repo", "issue": 178},
     {"side": "linux", "key": "codex.worktree.name", "actual": "parity-repo-feature", "issue": 178},
     {"side": "linux", "key": "codex.plain.child.agent.tokens", "actual": "<absent>", "issue": 179}
+  ],
+  "questionedExpected": [
+    {"key": "codex.plain.child.agent.tokens", "issue": 179}
   ]
 }
