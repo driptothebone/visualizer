@@ -40,15 +40,15 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// that later becomes a repository is still picked up.
     private var rawAnswers: [String: (label: String?, checkedAt: Date)] = [:]
     static let missingRecheckInterval: TimeInterval = 10 * 60
-    /// macOS only: `/home`, `/net` and `/Network` are automounter roots there,
-    /// and every lookup under them waits ~0.15 s on autofs. On a Mac, paths
-    /// there come from Linux machines (remote shells, VPS agents) and can never
-    /// be a local repository. On Linux `/home` holds every home folder, so the
-    /// shortcut would hide every local repository (#168): none apply there.
+    /// Automounter roots: every lookup under them can wait on autofs (~0.15 s
+    /// on macOS), and they are never walked. On a Mac `/home` is one too, and
+    /// paths there come from Linux machines (remote shells, VPS agents). On
+    /// Linux `/home` holds every home folder, so it is walked there (#168);
+    /// `/net` and `/Network` can be automount points on Linux too.
     #if os(macOS)
     public static let automountRoots = ["/home", "/net", "/Network"]
     #else
-    public static let automountRoots: [String] = []
+    public static let automountRoots = ["/net", "/Network"]
     #endif
     private var repositories: [String: String] = [:]
 

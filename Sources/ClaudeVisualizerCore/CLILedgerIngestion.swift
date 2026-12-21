@@ -635,11 +635,10 @@ public enum CLILedgerReader {
                         dayKey: AccountingCalendar.dayKey(forMs: atMs),
                         model: model,
                         label: position?.carryLabel,
-                        // #168: the carried label is a folder's base name; it
-                        // names a project only when it is a known repository.
-                        // Otherwise the line's own cwd (or the stored fact)
+                        // #168: the carried label is a folder's base name, never
+                        // a project. The line's own cwd, else the stored fact,
                         // decides.
-                        projectID: position?.carryLabel.flatMap { UsageProjectResolver.shared.knownProject($0) }
+                        projectID: nil
                     ),
                     atMs: atMs
                 )
@@ -805,8 +804,9 @@ public enum CLILedgerReader {
             total = basis.totalTokens ?? 0
             model = position?.carryModel
             label = position?.carryLabel
-            // #168: as for Claude Code, a base name alone is no project.
-            project = position?.carryLabel.flatMap { UsageProjectResolver.shared.knownProject($0) }
+            // #168: as for Claude Code, a base name alone is no project; the
+            // next turn_context's cwd, else the stored fact, decides.
+            project = nil
             parentThread = position?.carryIdentity
         }
 
@@ -1375,12 +1375,13 @@ public final class CLILedgerImporter {
                 outcome.failedFiles += 1
             }
         }
-        // Bounded by its own byte budget; it does not poll `isCancelled`
-        // (callers count those calls), but never runs in a cancelled round.
+        // #168: a bounded share of the one-off repair (its own byte and
+        // session caps). Once done it only reads its marker.
         if !outcome.cancelled, configuration.projectRepairByteBudget > 0 {
             outcome.projectRepair = try? CLILedgerProjectRepair.run(
                 store: store, files: files, installationID: configuration.installationID,
-                byteBudget: configuration.projectRepairByteBudget)
+                byteBudget: configuration.projectRepairByteBudget, isCancelled: isCancelled)
+            if outcome.projectRepair?.cancelled == true { outcome.cancelled = true }
         }
         return outcome
     }
