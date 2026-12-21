@@ -103,6 +103,11 @@ public enum CLILedgerProjectRepair {
         var key: String { harness + "\u{1F}" + sessionID }
     }
 
+    /// Whether the repair has finished on this ledger.
+    public static func isDone(store: UsageLedgerStore) -> Bool {
+        (try? loadState(store).done) == true
+    }
+
     static func loadState(_ store: UsageLedgerStore) throws -> State {
         guard let value = try store.metadataValue(forKey: progressKey),
               let state = try? JSONDecoder().decode(State.self, from: Data(value.utf8)) else { return State() }
@@ -317,6 +322,22 @@ public enum CLILedgerProjectRepair {
     }
 }
 
+/// The repairs' statements on `usage_fact`, named so tests can check their
+/// query plans: every one reaches rows by primary key or an index, never by
+/// scanning the table (there is no session index).
+enum UsageProjectRepairSQL {
+    /// One row-id window (the `+` keeps every other index out).
+    static let candidates = "SELECT fact_id, harness, child_session_id, project_id FROM usage_fact "
+        + "WHERE fact_id > ?2 AND fact_id <= ?3 AND +installation_id = ?1 AND +harness IN ('claudeCode','codexCLI') "
+        + "AND +period_grain = 'day' AND source_event_id NOT LIKE 'peer-%' AND +project_id IS NOT NULL "
+        + "AND child_session_id IS NOT NULL ORDER BY fact_id;"
+    static let move = "UPDATE usage_fact SET project_id = ? WHERE fact_id = ? AND project_id = ?;"
+    static let hermesRows = "SELECT fact_id, coalesce(child_session_id, parent_session_id) FROM usage_fact "
+        + "WHERE installation_id = ? AND harness = 'hermes' AND profile_id = ? AND project_id IS NULL "
+        + "AND source_event_id NOT LIKE 'peer-%' AND fact_id > ? ORDER BY fact_id LIMIT ?;"
+    static let hermesFill = "UPDATE usage_fact SET project_id = ? WHERE fact_id = ? AND project_id IS NULL;"
+}
+
 /// One log line of counts. Never a name or a path.
 enum UsageProjectRepairLog {
     static func line(round moved: Int, left: [String: Int], sessions: Int, bytes: Int64,
@@ -338,11 +359,7 @@ extension UsageLedgerStore {
     /// installation, or `peer-`) are never candidates.
     func projectRepairCandidates(installationID: String, after: Int64, through: Int64) throws
         -> [CLILedgerProjectRepair.Candidate] {
-        let sql = "SELECT fact_id, harness, child_session_id, project_id FROM usage_fact "
-            + "WHERE fact_id > ?2 AND fact_id <= ?3 AND +installation_id = ?1 AND +harness IN ('claudeCode','codexCLI') "
-            + "AND +period_grain = 'day' AND source_event_id NOT LIKE 'peer-%' AND +project_id IS NOT NULL "
-            + "AND child_session_id IS NOT NULL ORDER BY fact_id;"
-        return try withStatement(sql) { statement in
+        try withStatement(UsageProjectRepairSQL.candidates) { statement in
             try bind(statement, 1, installationID)
             try bindInt64(statement, 2, after)
             try bindInt64(statement, 3, through)
@@ -366,7 +383,7 @@ extension UsageLedgerStore {
 
     /// Moves one day fact from `label` to `name`, by its id. Attribution only.
     func moveProject(factID: Int64, from label: String, to name: String) throws -> Int {
-        try withStatement("UPDATE usage_fact SET project_id = ? WHERE fact_id = ? AND project_id = ?;") { statement in
+        try withStatement(UsageProjectRepairSQL.move) { statement in
             try bind(statement, 1, name)
             try bindInt64(statement, 2, factID)
             try bind(statement, 3, label)
@@ -578,9 +595,7 @@ extension UsageLedgerStore {
     /// `after` in row-id order. Imported facts are never included.
     func hermesRowsWithoutProject(installationID: String, profileID: String, after: Int64, limit: Int) throws
         -> [(factID: Int64, session: String?)] {
-        try withStatement("SELECT fact_id, coalesce(child_session_id, parent_session_id) FROM usage_fact "
-            + "WHERE installation_id = ? AND harness = 'hermes' AND profile_id = ? AND project_id IS NULL "
-            + "AND source_event_id NOT LIKE 'peer-%' AND fact_id > ? ORDER BY fact_id LIMIT ?;") { statement in
+        try withStatement(UsageProjectRepairSQL.hermesRows) { statement in
             try bind(statement, 1, installationID)
             try bind(statement, 2, profileID)
             try bindInt64(statement, 3, after)
@@ -596,7 +611,7 @@ extension UsageLedgerStore {
 
     /// Gives one Hermes fact with no project `project`.
     func fillHermesProject(factID: Int64, project: String) throws -> Int {
-        try withStatement("UPDATE usage_fact SET project_id = ? WHERE fact_id = ? AND project_id IS NULL;") { statement in
+        try withStatement(UsageProjectRepairSQL.hermesFill) { statement in
             try bind(statement, 1, project)
             try bindInt64(statement, 2, factID)
             try stepToCompletion(statement)

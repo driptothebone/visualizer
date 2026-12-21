@@ -662,9 +662,27 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         XCTAssertEqual(try projects(ledger, session: sessions[0]), ["nofile-wt-0"])
     }
 
-    /// A large ledger: the window query reads rows by id, and moves go by
-    /// id, so a round's write lock stays short however many rows there are.
-    func testRepairHoldsTheWriteLockBrieflyOnALargeLedger() throws {
+    /// How SQLite reaches `usage_fact` for `statement`, one line per step.
+    private func queryPlan(_ path: String, _ statement: String) throws -> [String] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { throw CocoaError(.fileReadUnknown) }
+        defer { sqlite3_close(db) }
+        var prepared: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + statement, -1, &prepared, nil) == SQLITE_OK, let prepared else {
+            throw NSError(domain: String(cString: sqlite3_errmsg(db)), code: 1)
+        }
+        defer { sqlite3_finalize(prepared) }
+        var lines: [String] = []
+        while sqlite3_step(prepared) == SQLITE_ROW { lines.append(String(cString: sqlite3_column_text(prepared, 3))) }
+        return lines
+    }
+
+    /// A large ledger: every repair statement reaches rows by primary key or
+    /// an index, never by scanning the table, so a round's write lock grows
+    /// with the rows it moves, not with the ledger. Checked by query plan, not
+    /// by timing (a busy machine must not fail it); the rows on this large
+    /// ledger still all move.
+    func testRepairStatementsNeverScanTheTable() throws {
         let ledger = try openLedger()
         defer { ledger.store.close() }
         // 300 sessions recorded under worktree folder names, two rows each...
@@ -680,21 +698,28 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         // Inserted behind the store's back: stand for rows whose weekly totals
         // were made long ago, not 120 000 rows the next commit must total.
         _ = try sql(ledger.path, "DELETE FROM weekly_dirty;")
+        // Statistics as a long-lived ledger may have them.
+        _ = try sql(ledger.path, "ANALYZE;")
+        for statement in [UsageProjectRepairSQL.candidates, UsageProjectRepairSQL.move, UsageProjectRepairSQL.hermesFill] {
+            let plan = try queryPlan(ledger.path, statement)
+            XCTAssertTrue(plan.contains { $0.contains("INTEGER PRIMARY KEY") }, "by row id: \(plan)")
+            XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN") }, "never the whole table: \(plan)")
+        }
+        let hermesPlan = try queryPlan(ledger.path, UsageProjectRepairSQL.hermesRows)
+        XCTAssertFalse(hermesPlan.contains { $0.hasPrefix("SCAN usage_fact") && !$0.contains("INDEX") },
+                       "a profile's rows through an index, never the whole table: \(hermesPlan)")
         let files = ledger.importer.discover()
-        var worst: TimeInterval = 0
         var finished = false
         var runs = 0
         var moved = 0
         while !finished, runs < 50 {
             let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
-            worst = max(worst, outcome.lockSeconds)
             moved += outcome.rowsMoved
             finished = outcome.finished
             runs += 1
         }
         XCTAssertTrue(finished)
         XCTAssertEqual(moved, 300)
-        XCTAssertLessThan(worst, 1.0, "the write lock is held briefly")
         for session in many.sessions { XCTAssertEqual(try projects(ledger, session: session), [many.repo.lastPathComponent]) }
     }
 

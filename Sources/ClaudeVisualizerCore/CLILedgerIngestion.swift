@@ -1220,6 +1220,8 @@ public final class CLILedgerImporter {
     public var legacyWeekKeys: [CLILedgerLane: Set<String>] = [:]
     private var cursors: [String: CachedCursor] = [:]
     private var loadedCursorIDs: Set<String> = []
+    /// #168: when the repair last said it is waiting on a backlog.
+    private var repairWaitLoggedAt: Date?
 
     public init(configuration: Configuration) {
         self.configuration = configuration
@@ -1386,6 +1388,12 @@ public final class CLILedgerImporter {
                 store: store, files: files, installationID: configuration.installationID,
                 byteBudget: configuration.projectRepairByteBudget, isCancelled: isCancelled)
             if outcome.projectRepair?.cancelled == true { outcome.cancelled = true }
+        } else if outcome.hasBacklog, configuration.projectRepairByteBudget > 0,
+                  repairWaitLoggedAt.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true,
+                  !CLILedgerProjectRepair.isDone(store: store) {
+            // Seen at most once an hour, so a repair that never gets its turn shows.
+            repairWaitLoggedAt = Date()
+            NSLog("Usage project repair (Claude Code, Codex): waiting, %d files of new usage still to read", outcome.backlogFiles)
         }
         return outcome
     }
