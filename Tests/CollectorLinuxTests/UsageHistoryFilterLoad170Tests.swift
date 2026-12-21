@@ -52,52 +52,87 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
         try body(try XCTUnwrap(server.boundPort), reader, projects)
     }
 
-    private static func get(_ path: String, port: UInt16) -> (status: Int?, seconds: TimeInterval) {
-        let start = Date()
-        let reply = DaemonHarness.http("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n",
-                                       host: "127.0.0.1", port: port)
-        return (reply?.status, Date().timeIntervalSince(start))
+    /// One GET on its own connection. `timeout` only stops a broken test
+    /// from hanging; no assertion depends on how long an answer takes.
+    private static func get(_ path: String, port: UInt16, timeout: Int = 120) -> Int? {
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        guard fd >= 0 else { return nil }
+        defer { Glibc.close(fd) }
+        var limit = timeval(tv_sec: timeout, tv_usec: 0)
+        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        inet_pton(AF_INET, "127.0.0.1", &address.sin_addr)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard connected == 0 else { return nil }
+        let request = Array("GET \(path) HTTP/1.1\r\nHost: 127.0.0.1:\(port)\r\nConnection: close\r\n\r\n".utf8)
+        guard send(fd, request, request.count, Int32(MSG_NOSIGNAL)) == request.count else { return nil }
+        var response = Data()
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            let count = recv(fd, &chunk, chunk.count, 0)
+            guard count > 0 else { break }
+            response.append(contentsOf: chunk[0..<count])
+        }
+        guard let line = String(data: response.prefix(32), encoding: .utf8)?.split(separator: " ").dropFirst().first else { return nil }
+        return Int(line)
     }
 
-    /// The reviewer's flood: sixteen filter requests at once, each for a
-    /// different project. Before, they filled every request slot for up to
-    /// 20 s each: the history route was refused and the app's own read
-    /// waited 20 s for "busy". Now one remote read runs and the others are
-    /// told "busy" at once; the history route and the app's read answer
-    /// while the flood runs.
+    /// Holds the FIRST read that reaches its ledger work (the reader's
+    /// test hook) until `release()`; later reads pass. Signals, not sleeps.
+    private final class Hold: @unchecked Sendable {
+        private let lock = NSLock()
+        private var used = false
+        let entered = DispatchSemaphore(value: 0)
+        private let gate = DispatchSemaphore(value: 0)
+        func pass() {
+            lock.lock(); let first = !used; used = true; lock.unlock()
+            guard first else { return }
+            entered.signal()
+            gate.wait()
+        }
+        func release() { gate.signal() }
+    }
+
+    /// The reviewer's flood: sixteen filter requests, each for a different
+    /// project. Before, they filled every request slot for up to 20 s each:
+    /// the history route was refused and the app's own read waited 20 s for
+    /// "busy". Now, while one read holds the line, every other request is
+    /// told "busy" (with Retry-After) without waiting for it, and the
+    /// history route and the app's own read are answered. The held read is
+    /// held by a signal, so nothing here depends on how fast the machine is.
     func testFilterFloodLeavesTheListenerAndTheAppsOwnReadFree() throws {
         try serve { port, reader, projects in
-            let burst = Array(projects.prefix(16))
-            var answers = [(status: Int?, seconds: TimeInterval)](repeating: (nil, 0), count: burst.count)
+            let hold = Hold()
+            reader.beforeBuild = { hold.pass() }
+            var first: Int?
+            let held = DispatchGroup()
+            DispatchQueue.global().async(group: held) {
+                first = Self.get("/api/usage-history/filter/project/\(projects[0])", port: port)
+            }
+            XCTAssertEqual(hold.entered.wait(timeout: .now() + 120), .success, "the first read holds the line")
+            // Fifteen more, at once, while the line is held.
+            var statuses = [Int?](repeating: nil, count: 15)
             let lock = NSLock()
             let flood = DispatchGroup()
-            for (index, key) in burst.enumerated() {
+            for index in 0..<15 {
                 DispatchQueue.global().async(group: flood) {
-                    let answer = Self.get("/api/usage-history/filter/project/\(key)", port: port)
-                    lock.lock(); answers[index] = answer; lock.unlock()
+                    let status = Self.get("/api/usage-history/filter/project/\(projects[index + 1])", port: port)
+                    lock.lock(); statuses[index] = status; lock.unlock()
                 }
             }
-            Thread.sleep(forTimeInterval: 0.2)
-            // While the flood runs: the whole history, and the app's own read
-            // of yet another choice.
-            let history = Self.get("/api/usage-history", port: port)
-            let appStart = Date()
-            let appRead = Result { try reader.document(for: .init(project: projects[20])) }
-            let appSeconds = Date().timeIntervalSince(appStart)
-            XCTAssertEqual(flood.wait(timeout: .now() + 30), .success)
-
-            XCTAssertEqual(history.status, 200, "the history route is never refused by a filter flood")
-            XCTAssertLessThan(history.seconds, 2)
-            XCTAssertNoThrow(try appRead.get(), "the app's own read never waits behind web readers")
-            XCTAssertLessThan(appSeconds, 15)
-            let statuses = answers.map(\.status)
-            XCTAssertTrue(statuses.allSatisfy { $0 == 200 || $0 == 503 }, "\(statuses)")
-            XCTAssertGreaterThanOrEqual(statuses.filter { $0 == 503 }.count, burst.count - 2, "\(statuses)")
-            XCTAssertTrue(answers.filter { $0.status == 503 }.allSatisfy { $0.seconds < 2 }, "busy is said at once: \(answers)")
-            XCTAssertLessThanOrEqual(reader.buildCount, 3, "at most one remote read and the app's own read ran")
-            print("FLOOD_170 history=\(String(format: "%.2f", history.seconds))s app=\(String(format: "%.2f", appSeconds))s "
-                  + "ok=\(statuses.filter { $0 == 200 }.count) busy=\(statuses.filter { $0 == 503 }.count) "
-                  + "slowest=\(String(format: "%.2f", answers.map(\.seconds).max() ?? 0))s")
+            XCTAssertEqual(flood.wait(timeout: .now() + 120), .success, "busy answers never wait for the held read")
+            XCTAssertEqual(statuses, [Int?](repeating: 503, count: 15))
+            // The history route and the app's own read, while the line is held.
+            XCTAssertEqual(Self.get("/api/usage-history", port: port), 200, "the history route is never refused by a filter flood")
+            XCTAssertNoThrow(try reader.document(for: .init(project: projects[20])), "the app's own read never waits behind web readers")
+            hold.release()
+            XCTAssertEqual(held.wait(timeout: .now() + 120), .success)
+            XCTAssertEqual(first, 200)
+            XCTAssertEqual(reader.buildCount, 2, "the held read and the app's read; no busy request read anything")
         }
     }
 
@@ -125,11 +160,16 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
                 XCTAssertEqual(send(fd, request, request.count, Int32(MSG_NOSIGNAL)), request.count)
                 Glibc.close(fd)
             }
-            // Give the server time to notice; a full read here takes seconds.
-            Thread.sleep(forTimeInterval: 3)
-            XCTAssertEqual(reader.buildCount, 0, "no read finished for a client that had gone")
-            XCTAssertEqual(Self.get("/api/usage-history/filter/project/\(projects[5])", port: port).status, 200)
-            XCTAssertEqual(reader.buildCount, 1)
+            // Ask until the line is free: a read for a client that had gone
+            // stops, so the line frees; one that ran on would be counted.
+            var status: Int?
+            for _ in 0..<600 {
+                status = Self.get("/api/usage-history/filter/project/\(projects[5])", port: port)
+                if status != 503 { break }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            XCTAssertEqual(status, 200)
+            XCTAssertEqual(reader.buildCount, 1, "only the last read finished; none for a client that had gone")
         }
     }
 
@@ -224,18 +264,47 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
         var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
     }
 
+    /// The three lines are separate: while a remote read holds the remote
+    /// line, another remote address is told "busy", but a browser on this
+    /// Mac and the app's own Analytics still read. Signals, not timing.
+    func testEachLineIsSeparate() throws {
+        let (ledger, keys) = try seeded()
+        let reader = reader(ledger)
+        let hold = Hold()
+        reader.beforeBuild = { hold.pass() }
+        var remote: Result<Data, Error>?
+        let held = DispatchGroup()
+        DispatchQueue.global().async(group: held) {
+            remote = Result { try reader.document(for: .init(project: keys[0]), caller: .remote("192.0.2.10")) }
+        }
+        XCTAssertEqual(hold.entered.wait(timeout: .now() + 120), .success)
+        XCTAssertThrowsError(try reader.document(for: .init(project: keys[1]), caller: .remote("192.0.2.11"))) {
+            XCTAssertEqual($0 as? UsageHistoryFilterReader.Failure, .busy, "other devices share the remote line")
+        }
+        XCTAssertNoThrow(try reader.document(for: .init(project: keys[2]), caller: .thisMac), "this Mac's browser has its own line")
+        XCTAssertNoThrow(try reader.document(for: .init(project: keys[3]), caller: .app), "the app has its own line")
+        hold.release()
+        XCTAssertEqual(held.wait(timeout: .now() + 120), .success)
+        XCTAssertNoThrow(try remote?.get())
+        XCTAssertEqual(reader.buildCount, 3)
+    }
+
     /// One remote client asking for a different choice back to back used to
     /// keep every web reader, this Mac's browser included, on "busy" and one
     /// core busy. This Mac's browser now has its own line, and the remote
     /// address may start only a few reads.
-    func testThisMacStaysFreeAndALoopingRemoteReaderIsLimited() throws {
+    /// Measurement only (VISUALIZER_MEASURE_170=1): prints what the PR
+    /// states. The same rules are checked without timing in
+    /// `testEachLineIsSeparate` and `testRemoteAddressAllowanceAndRetryAfter`.
+    func testMeasureLoopingRemoteReader() throws {
+        guard ProcessInfo.processInfo.environment["VISUALIZER_MEASURE_170"] == "1" else { throw XCTSkip("measurement only") }
         let (ledger, keys) = try seeded()
         let reader = reader(ledger)
         let counts = Counter()
         let looping = DispatchGroup()
         let start = Date()
         var loopBusySeconds = 0.0, loopSlowest = 0.0
-        let duration: TimeInterval = ProcessInfo.processInfo.environment["VISUALIZER_MEASURE_170"] == "1" ? 60 : 15
+        let duration: TimeInterval = 60
         DispatchQueue.global().async(group: looping) {
             var index = 0
             while !counts.isStopped {
@@ -335,6 +404,19 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
         XCTAssertEqual(readFresh(7), .limited(retryAfter: 3), "Retry-After counts down")
         clock.now += 3
         XCTAssertNil(readFresh(7))
+        // One device rotating IPv6 addresses inside its /64 shares one budget.
+        for index in 0..<6 { _ = readFresh(index) }  // cached by now: free
+        let rotating = UsageHistoryFilterReader(ledgerURL: ledger, sources: UsageHistoryFilters170Tests.sources,
+                                                settings: { Data() }, projectAssignments: [:], projectGroups: [:], clock: { clock.now })
+        for index in 0..<6 {
+            XCTAssertNoThrow(try rotating.document(for: .init(project: keys[index]), now: now, caller: .remote("fd00:1:2:3::\(index + 1)")))
+        }
+        XCTAssertThrowsError(try rotating.document(for: .init(project: keys[6]), now: now, caller: .remote("fd00:1:2:3::99"))) {
+            XCTAssertEqual($0 as? UsageHistoryFilterReader.Failure, .limited(retryAfter: 1), "same /64, same budget")
+        }
+        XCTAssertNoThrow(try rotating.document(for: .init(project: keys[6]), now: now, caller: .remote("fd00:1:2:4::1")), "another /64")
+        XCTAssertEqual(rotating.trackedAddressCount, 2)
+
         // Many addresses, each charged for a read: memory stays bounded.
         for address in 0..<200 {
             _ = try? fresh.document(for: .init(project: "project-000000000000"), now: now, caller: .remote("198.51.100.\(address)"))
@@ -356,20 +438,72 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
         XCTAssertTrue(String(decoding: limited.body, as: UTF8.self).contains("filter detail limited"))
     }
 
-    /// A read stops soon after its client hangs up, also while it is still
-    /// ranking the choices (the first part of every Profile/Project read).
-    func testHangUpStopsTheReadWithinTheRanking() throws {
+    /// Asking stores nothing: twenty thousand devices told "busy" while one
+    /// read holds the remote line leave no entries, and the list stays at its
+    /// bound after real reads.
+    func testBusyAddressesAreNotRemembered() throws {
+        let ledger = folder.appendingPathComponent("usage-ledger.db")
+        do {
+            let store = try UsageLedgerStore(path: ledger.path)
+            defer { store.close() }
+            try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            let day = UsageHistoryFilters170Tests.lastDay
+            let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
+            _ = try store.apply(facts: try (0..<3).map { index in
+                UsageLedgerFact(installationID: "inst-desk", measurementSource: "f170-claude", sourceEventID: "e\(index)", sourceRevision: 1,
+                    harness: UsageHistoryFilters170Tests.anthropicTool, projectID: "repo-\(index)", provider: "anthropic", model: "claude-opus-5-5",
+                    billingClass: .subscriptionIncluded, quality: .exactSourceRecorded, periodGrain: .day, dayKey: day,
+                    counts: .init(totalTokens: 10), money: [], sourceAtMs: ms, observedAtMs: ms)
+            }, cursor: nil)
+        }
+        let reader = reader(ledger)
+        let keys = (0..<3).map { ReadOnlyPseudonym.make("project", raw: "repo-\($0)") }
+        let now = AccountingCalendar.date(fromDayKey: UsageHistoryFilters170Tests.lastDay)!.addingTimeInterval(3600)
+        let hold = Hold()
+        reader.beforeBuild = { hold.pass() }
+        let held = DispatchGroup()
+        DispatchQueue.global().async(group: held) {
+            _ = try? reader.document(for: .init(project: keys[0]), now: now, caller: .remote("192.0.2.40"))
+        }
+        XCTAssertEqual(hold.entered.wait(timeout: .now() + 120), .success)
+        var busy = 0
+        for index in 0..<20_000 {
+            // Distinct /64s, so each is its own budget.
+            let address = String(format: "fd00:%x:%x::1", index >> 16, index & 0xffff)
+            do { _ = try reader.document(for: .init(project: keys[1]), now: now, caller: .remote(address)) }
+            catch UsageHistoryFilterReader.Failure.busy { busy += 1 }
+        }
+        XCTAssertEqual(busy, 20_000)
+        XCTAssertEqual(reader.trackedAddressCount, 0, "an address that was only told busy is not remembered")
+        hold.release()
+        XCTAssertEqual(held.wait(timeout: .now() + 120), .success)
+        XCTAssertEqual(reader.trackedAddressCount, 1)
+        for index in 0..<200 {
+            _ = try? reader.document(for: .init(project: "project-000000000000"), now: now,
+                                     caller: .remote(String(format: "fd01:%x::1", index)))
+        }
+        XCTAssertLessThanOrEqual(reader.trackedAddressCount, UsageHistoryFilterReader.trackedAddresses)
+    }
+
+    /// A read stops within a few checks of its client hanging up, also in
+    /// the middle of SQLite work (the lift and the ranking run as long
+    /// statements). Counted in checks, not seconds: the hang-up is noticed
+    /// on the 200th check, well inside the read's SQL.
+    func testHangUpStopsTheReadWithinAFewChecks() throws {
         let (ledger, keys) = try seeded()
         let reader = reader(ledger)
-        let start = Date()
-        var stopped: TimeInterval = 0
-        XCTAssertThrowsError(try reader.document(for: .init(project: keys[3]), caller: .remote("192.0.2.30"),
-                                                 isCancelled: { Date().timeIntervalSince(start) > 0.1 })) {
+        let lock = NSLock()
+        var checks = 0, checksAfterHangUp = 0
+        XCTAssertThrowsError(try reader.document(for: .init(project: keys[3]), caller: .remote("192.0.2.30"), isCancelled: {
+            lock.lock(); defer { lock.unlock() }
+            checks += 1
+            if checks > 200 { checksAfterHangUp += 1; return true }
+            return false
+        })) {
             XCTAssertEqual($0 as? UsageHistoryFilterReader.Failure, .cancelled)
-            stopped = Date().timeIntervalSince(start)
         }
-        print("HANGUP_170 stopped \(String(format: "%.2f", stopped - 0.1))s after the hang-up")
-        XCTAssertLessThan(stopped, 0.9)
+        XCTAssertGreaterThan(checks, 200, "the read was still running when its client went")
+        XCTAssertLessThanOrEqual(checksAfterHangUp, 10, "it stopped at once, not at the end of a long statement")
         XCTAssertEqual(reader.buildCount, 0)
     }
 }

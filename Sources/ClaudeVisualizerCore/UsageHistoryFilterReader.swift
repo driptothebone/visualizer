@@ -16,7 +16,10 @@ import Foundation
 /// `remoteShare` of a second per second. Every read it starts spends its
 /// duration (at least `minimumCharge`); with nothing left it gets `limited`,
 /// so one client can use at most about a fifth of one core, however fast or
-/// slow a read is. At most `trackedAddresses` addresses are remembered, in
+/// slow a read is. An IPv6 address counts by its /64 (one device rotating
+/// addresses shares one budget), as the sign-in back-off does; IPv4 and
+/// Tailscale addresses count by themselves. Only an address that has read is
+/// remembered, at most `trackedAddresses` of them. At most `trackedAddresses` addresses are remembered, in
 /// memory only. The last `cacheLimit` answers are kept for the same ledger
 /// file, accounting hour and settings, so switching back and forth or a page
 /// refresh reads nothing new, and a cached answer costs no read. A web read
@@ -113,19 +116,21 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         case .app: gate = appGate; entered = gate.lock(before: Date().addingTimeInterval(Self.waitLimit))
         case .thisMac: gate = thisMacGate; entered = gate.try()
         case .remote(let address):
-            if let wait = waitBeforeRead(address) { throw Failure.limited(retryAfter: wait) }
+            if let wait = waitBeforeRead(Self.budgetKey(address)) { throw Failure.limited(retryAfter: wait) }
             gate = remoteGate; entered = gate.try()
         }
         guard entered else { throw Failure.busy }
         defer { gate.unlock() }
         if let hit = cached(key) { return hit }
         if isCancelled() { throw Failure.cancelled }
+        beforeBuild?()
         if case .remote(let address) = caller {
             // The read's time is charged to its address, even when it fails
             // or its client hangs up.
-            if let wait = waitBeforeRead(address) { throw Failure.limited(retryAfter: wait) }
+            let budget = Self.budgetKey(address)
+            if let wait = waitBeforeRead(budget) { throw Failure.limited(retryAfter: wait) }
             let started = clock()
-            defer { charge(address, Swift.max(Self.minimumCharge, clock().timeIntervalSince(started))) }
+            defer { charge(budget, Swift.max(Self.minimumCharge, clock().timeIntervalSince(started))) }
             return try build(choice, key: key, now: now, firstMachine: firstMachine, isCancelled: isCancelled)
         }
         return try build(choice, key: key, now: now, firstMachine: firstMachine, isCancelled: isCancelled)
@@ -191,12 +196,21 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
     /// Remote addresses with a counted budget (tests).
     var trackedAddressCount: Int { cacheLock.lock(); defer { cacheLock.unlock() }; return allowance.count }
 
+    /// Tests only: runs once a caller holds its line, before its read.
+    var beforeBuild: (() -> Void)?
+
+    /// The budget an address reads from: an IPv6 address's /64, otherwise
+    /// the address itself, in one canonical spelling.
+    static func budgetKey(_ address: String) -> String {
+        DashboardLoginBackoff.subnetKey(address) ?? DashboardLoginBackoff.clientKey(address)
+    }
+
     /// Seconds `address` must wait before it may start a read, or nil when it
-    /// may.
+    /// may. Asking stores nothing: an address that has not read has its full
+    /// budget, so only `charge` adds to the list.
     private func waitBeforeRead(_ address: String) -> Int? {
         cacheLock.lock(); defer { cacheLock.unlock() }
         let entry = refilled(address)
-        allowance[address] = entry
         guard entry.seconds <= 0 else { return nil }
         return Swift.max(1, Int(((-entry.seconds + 0.001) / Self.remoteShare - 1e-9).rounded(.up)))
     }
@@ -206,10 +220,16 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         var entry = refilled(address)
         entry.seconds -= seconds
         allowance[address] = entry
-        if allowance.count > Self.trackedAddresses,
-           let oldest = allowance.min(by: { $0.value.at < $1.value.at })?.key {
-            // Forget the address counted longest ago: by then its budget has
-            // usually refilled, which is the same as never having been seen.
+        // An address whose budget has refilled is the same as one never seen.
+        if allowance.count > Self.trackedAddresses {
+            let now = clock()
+            allowance = allowance.filter { key, value in
+                key == address || value.seconds + Swift.max(0, now.timeIntervalSince(value.at)) * Self.remoteShare < Self.remoteBudgetSeconds
+            }
+        }
+        // Still too many: forget the addresses counted longest ago.
+        while allowance.count > Self.trackedAddresses,
+              let oldest = allowance.filter({ $0.key != address }).min(by: { $0.value.at < $1.value.at })?.key {
             allowance[oldest] = nil
         }
     }
