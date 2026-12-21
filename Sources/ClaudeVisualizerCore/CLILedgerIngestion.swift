@@ -541,6 +541,13 @@ public enum CLILedgerReader {
                 coveredEvents += 1
                 return
             }
+            // Bucket equality ignores the project: a bucket first met without
+            // one (a resumed read's carried response) takes the first project
+            // a later line of it resolves (#168).
+            if key.projectID != nil, let index = buckets.index(forKey: key), buckets[index].key.projectID == nil {
+                let value = buckets.remove(at: index).value
+                buckets[key] = value
+            }
             var delta = buckets[key] ?? CLILedgerBucketDelta()
             change(&delta)
             delta.lastAtMs = max(delta.lastAtMs, atMs)
@@ -628,7 +635,10 @@ public enum CLILedgerReader {
                         dayKey: AccountingCalendar.dayKey(forMs: atMs),
                         model: model,
                         label: position?.carryLabel,
-                        projectID: position?.carryLabel.map { UsageProjectResolver.shared.fold($0) }
+                        // #168: the carried label is a folder's base name, never
+                        // a project. The line's own cwd, else the stored fact,
+                        // decides.
+                        projectID: nil
                     ),
                     atMs: atMs
                 )
@@ -700,6 +710,7 @@ public enum CLILedgerReader {
                 prior.cacheRead = step.merged.cacheRead
                 prior.output = step.merged.output
                 prior.reasoning = step.merged.reasoning
+                if prior.bucket.projectID == nil { prior.bucket.projectID = project }
                 sink.add(prior.bucket, atMs: atMs, hourAtMs: prior.atMs) { bucket in
                     bucket.input += delta.input
                     bucket.cacheWrite += delta.cacheWrite
@@ -793,7 +804,9 @@ public enum CLILedgerReader {
             total = basis.totalTokens ?? 0
             model = position?.carryModel
             label = position?.carryLabel
-            project = position?.carryLabel.map { UsageProjectResolver.shared.fold($0) }
+            // #168: as for Claude Code, a base name alone is no project; the
+            // next turn_context's cwd, else the stored fact, decides.
+            project = nil
             parentThread = position?.carryIdentity
         }
 
@@ -1091,7 +1104,9 @@ public enum CLILedgerPlanner {
                 sourceEventID: eventID,
                 sourceRevision: (stored?.revision).map { $0 + 1 } ?? 0,
                 harness: lane.harness,
-                projectID: key.projectID ?? key.label,
+                // #168: a bucket with no resolved project keeps the project the
+                // day fact already holds; only a new fact falls back to the label.
+                projectID: key.projectID ?? stored?.projectID ?? key.label,
                 parentSessionID: parent,
                 childSessionID: file.sessionID,
                 provider: lane.provider,
@@ -1131,10 +1146,16 @@ public struct CLILedgerRoundOutcome: Equatable, Sendable {
     /// Changed files the budget did not reach (or reached only part of).
     public var backlogFiles = 0
     public var cancelled = false
+    /// #168: this round's share of the one-off project repair, nil when it
+    /// did not run (cancelled, failed or switched off).
+    public var projectRepair: CLILedgerProjectRepair.Outcome?
 
     public init() {}
 
     public var hasBacklog: Bool { backlogFiles > 0 }
+
+    /// The round changed the ledger: files committed or rows the repair moved.
+    public var committed: Bool { filesCommitted > 0 || (projectRepair?.rowsMoved ?? 0) > 0 }
 }
 
 /// The CLI transcript importer: discovers files, reads each changed one from
@@ -1158,6 +1179,9 @@ public final class CLILedgerImporter {
         public var pricing: UsageLedgerPricingSnapshot
         /// Bytes per read call (tests shrink it to force mid-file resumes).
         public var readChunkBytes: Int = JSONLChunkReader.defaultChunkBytes
+        /// Transcript bytes the one-off project repair reads per round
+        /// (`CLILedgerProjectRepair`); 0 switches it off.
+        public var projectRepairByteBudget: Int64 = CLILedgerProjectRepair.defaultByteBudget
 
         public init(registry: SourceRegistry, installationID: String, roundByteBudget: Int64 = CLILedgerTiming.roundByteBudget) {
             self.init(claudeProjectsRoot: registry.primary(.claude).root.appendingPathComponent("projects"),
@@ -1196,6 +1220,8 @@ public final class CLILedgerImporter {
     public var legacyWeekKeys: [CLILedgerLane: Set<String>] = [:]
     private var cursors: [String: CachedCursor] = [:]
     private var loadedCursorIDs: Set<String> = []
+    /// #168: when the repair last said it is waiting on a backlog.
+    private var repairWaitLoggedAt: Date?
 
     public init(configuration: Configuration) {
         self.configuration = configuration
@@ -1353,6 +1379,21 @@ public final class CLILedgerImporter {
                 loadedCursorIDs.remove(file.cursorID)
                 outcome.failedFiles += 1
             }
+        }
+        // #168: a bounded share of the one-off repair (its own byte, session
+        // and row caps), only once new usage is caught up: live usage always
+        // goes first. Once done it only reads its marker.
+        if !outcome.cancelled, !outcome.hasBacklog, configuration.projectRepairByteBudget > 0 {
+            outcome.projectRepair = try? CLILedgerProjectRepair.run(
+                store: store, files: files, installationID: configuration.installationID,
+                byteBudget: configuration.projectRepairByteBudget, isCancelled: isCancelled)
+            if outcome.projectRepair?.cancelled == true { outcome.cancelled = true }
+        } else if outcome.hasBacklog, configuration.projectRepairByteBudget > 0,
+                  repairWaitLoggedAt.map({ Date().timeIntervalSince($0) >= 3600 }) ?? true,
+                  !CLILedgerProjectRepair.isDone(store: store) {
+            // Seen at most once an hour, so a repair that never gets its turn shows.
+            repairWaitLoggedAt = Date()
+            NSLog("Usage project repair (Claude Code, Codex): waiting, %d files of new usage still to read", outcome.backlogFiles)
         }
         return outcome
     }

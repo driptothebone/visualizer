@@ -109,6 +109,19 @@ public enum RegistryLedgerIngestion {
             for batch in settledBatches { batch.commit() }
             for read in sourceReads { HermesIncrementalLedgerReader.shared.commit(read) }
         }
+        // #168: a bounded share of the one-off repair: facts recorded with no
+        // project take the project their session's recorded folder resolves
+        // to now. Once every profile is done it only reads its markers.
+        let ready = profiles.filter { result.readySources.contains($0.id) }
+            .map { (profileID: $0.profileName ?? "default", databasePath: $0.root.appendingPathComponent("state.db").path) }
+        if store.isAutocommitting, HermesProjectRepair.hasWork(store: store, profileIDs: ready.map(\.profileID)) {
+            guard !isCancelled() else { return result }
+            if let repair = try? HermesProjectRepair.run(store: store, profiles: ready, installationID: result.installationID,
+                                                         isCancelled: isCancelled) {
+                if repair.rowsMoved > 0 { result.committed = true }
+                if repair.cancelled { return result }
+            }
+        }
         let today = AccountingCalendar.dayKey(forMs: nowMs)
         let start = AccountingCalendar.dayKey(today, shiftedByDays: -(DomainTiming.OpenCode.ledgerWindowDays - 1)) ?? today
         for source in openCodes {

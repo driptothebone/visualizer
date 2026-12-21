@@ -271,7 +271,7 @@ public final class CollectorUsageLedger {
             }
             if let importer, !isCancelled() {
                 let round = importer.runRound(store: store, nowMs: nowMs, isCancelled: isCancelled)
-                outcome.committed = outcome.committed || round.filesCommitted > 0
+                outcome.committed = outcome.committed || round.committed
                 outcome.hasBacklog = round.hasBacklog
                 outcome.cliFailedFiles = round.failedFiles
             }

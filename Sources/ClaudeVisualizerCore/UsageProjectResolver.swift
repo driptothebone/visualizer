@@ -40,7 +40,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// that later becomes a repository is still picked up.
     private var rawAnswers: [String: (label: String?, checkedAt: Date)] = [:]
     static let missingRecheckInterval: TimeInterval = 10 * 60
-    static let automountRoots = ["/home", "/net", "/Network"]
+    /// Automounter roots: every lookup under them can wait on autofs (~0.15 s
+    /// on macOS), and they are never walked. On a Mac `/home` is one too, and
+    /// paths there come from Linux machines (remote shells, VPS agents). On
+    /// Linux `/home` holds every home folder, so it is walked there (#168);
+    /// `/net` and `/Network` can be automount points on Linux too.
+    #if os(macOS)
+    public static let automountRoots = ["/home", "/net", "/Network"]
+    #else
+    public static let automountRoots = ["/net", "/Network"]
+    #endif
     private var repositories: [String: String] = [:]
 
     private let searchBoundary: String?
@@ -48,8 +57,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
     private let temporaryRoots: [String]
     private let configuredHomes: [String]?
     private let sourceRegistry: SourceRegistry
+    /// Roots never walked (`automountRoots` by default; tests pass their own).
+    private let skippedRoots: [String]
     public init(searchBoundary: URL? = nil, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
-                terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"]) {
+                terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
+                skippedRoots: [String] = UsageProjectResolver.automountRoots) {
+        self.skippedRoots = skippedRoots
         self.searchBoundary = searchBoundary?.standardizedFileURL.path
         self.home = homeDirectory.standardizedFileURL
         self.configuredHomes = terminalHomes
@@ -106,12 +119,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return terminalHomes.contains { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath().path == path }
     }
 
+    /// `projectID` already answers only repositories. #168: this used to read
+    /// `cache` after it, which is cleared at 4096 folders while the raw-path
+    /// answer stays, so on a machine with more Hermes folders than that most
+    /// sessions lost their repository.
     public func hermesProjectID(forWorkingDirectory raw: String?) -> String? {
-        guard let raw else { return nil }
-        _ = projectID(forWorkingDirectory: raw)
-        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
-        lock.lock(); defer { lock.unlock() }
-        return cache[path]?.git == true ? cache[path]?.label : nil
+        projectID(forWorkingDirectory: raw)
     }
 
     public var gitProjectNames: [String] {
@@ -123,6 +136,13 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard PeerUsageExchange.safeName(name) != nil else { return }
         lock.lock(); defer { lock.unlock() }
         if repositories[name.lowercased()] == nil { repositories[name.lowercased()] = name }
+    }
+
+    /// The repository name `label` is already known as, or nil. A folder's
+    /// base name alone never names a repository unless the walk recorded it.
+    public func knownProject(_ label: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        return repositories[label.lowercased()]
     }
 
     public func fold(_ label: String, worktree: Bool = false) -> String {
@@ -143,10 +163,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
         // Real paths are short and never start with `//`; anything else is
         // text that slipped through and must not be walked on disk.
         guard let raw, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n") else { return nil }
-        // /home and /net are automounter roots on macOS: every lookup under
-        // them waits ~0.15 s on autofs. Paths there come from Linux machines
-        // (remote shells, VPS agents) and can never be a local repository.
-        if Self.automountRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) { return nil }
+        // macOS automounter roots (`automountRoots`); none on Linux.
+        if skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) { return nil }
         lock.lock(); defer { lock.unlock() }
         if let answer = rawAnswers[raw],
            answer.label != nil || Date().timeIntervalSince(answer.checkedAt) < Self.missingRecheckInterval {
