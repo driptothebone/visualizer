@@ -61,6 +61,10 @@ final class CollectorDaemonPartsTests: XCTestCase {
         XCTAssertFalse(fresh.shareLAN || fresh.shareTailscale, "a fresh install shares nothing")
         XCTAssertTrue(fresh.requireKeyOnLAN && fresh.requireKeyOnTailscale, "a key is required from day one")
         XCTAssertFalse(fresh.requireKeyOnThisMachine || fresh.shareSessionNames)
+        XCTAssertFalse(fresh.shareUsageNames, "profile and project names stay off until the owner turns them on")
+        XCTAssertEqual(CollectorSettings.spec("peer.share-names")?.defaultValue, .bool(false))
+        XCTAssertEqual(CollectorSettings.spec("peer.share-names")?.page, "network")
+        XCTAssertNil(AppControlGate.accessOpeningSettings["peer.share-names"], "names open no network")
         XCTAssertEqual(CollectorSettings.spec("network.other-mac.tailscale-require-key")?.defaultValue, .bool(true))
         XCTAssertEqual(CollectorSettings.spec("network.other-mac.share-tailscale")?.defaultValue, .bool(false))
         XCTAssertNil(CollectorSettings.spec("network.dashboard"), "the collector holds no dashboard setting")
@@ -74,11 +78,16 @@ final class CollectorDaemonPartsTests: XCTestCase {
         var chosen = CollectorSettings()
         chosen.set("network.other-mac.share-tailscale", true)
         chosen.set("network.other-mac.lan-require-key", false)
+        XCTAssertTrue(chosen.set("peer.share-names", true))
+        XCTAssertEqual(chosen.peerNetwork, PeerNetworkSettings(lan: false, tailscale: true, requireKeyOnLAN: false,
+                                                               requireKeyOnTailscale: true),
+                       "names change no network or key requirement")
         try chosen.save(to: url)
         XCTAssertEqual(CollectorSettings.load(from: url).settings, chosen)
         XCTAssertEqual(DaemonHarness.mode(url), 0o600)
 
         for (text, why) in [("{", "not JSON"), (#"{"shareLAN": 1}"#, "a number is not a switch"),
+                            (#"{"shareUsageNames": "yes"}"#, "a string is not a switch"),
                             (#"["shareLAN"]"#, "not an object")] {
             try Data(text.utf8).write(to: url)
             let loaded = CollectorSettings.load(from: url)

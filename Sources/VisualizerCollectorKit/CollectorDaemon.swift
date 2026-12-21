@@ -18,7 +18,8 @@ import Glibc
 ///   `collectInterval` seconds; the listener serves it through
 ///   `NetworkStateProjection`, as a Mac does.
 /// - The usage ledger (P5, when configured): a round right after the first
-///   pass, then every `ledgerInterval` seconds, publishing `peer-usage.bin`,
+///   pass, then every `ledgerInterval` seconds, publishing `peer-usage.bin`
+///   (with profile and project names only while `peer.share-names` is on),
 ///   which the listener serves at `/api/usage-facts` (same wire version;
 ///   unchanged bytes keep their ETag). Rounds run on `collectQueue`, the
 ///   session passes' queue, so the two never overlap (P7).
@@ -91,6 +92,8 @@ public final class CollectorDaemon: @unchecked Sendable {
     let collectQueue = DispatchQueue(label: "visualizer.collector.collect", qos: .utility)
     private let requirement: LocalKeyRequirement
     private let shareNames: LocalKeyRequirement
+    /// `peer.share-names`: read by the ledger lane at each publication.
+    private let shareUsageNames: LocalKeyRequirement
     private let settingsURL: URL
     // Set once in `init`; implicitly unwrapped only because its address
     // callback captures `self`.
@@ -124,6 +127,8 @@ public final class CollectorDaemon: @unchecked Sendable {
         settingsProblem = loaded.problem
         requirement = LocalKeyRequirement(loaded.settings.requireKeyOnThisMachine)
         shareNames = LocalKeyRequirement(loaded.settings.shareSessionNames)
+        let shareUsageNames = LocalKeyRequirement(loaded.settings.shareUsageNames)
+        self.shareUsageNames = shareUsageNames
         keyStore = AccessKeyStore(directory: dataDirectory)
         accessLog = ServerAccessLog(url: dataDirectory.appendingPathComponent(CollectorDataFolder.accessLogPath))
         writer = CollectorStateWriter(stateURL: dataDirectory.appendingPathComponent(CollectorDataFolder.stateFileName),
@@ -136,7 +141,9 @@ public final class CollectorDaemon: @unchecked Sendable {
             var ledgerConfiguration = ledgerConfiguration
             ledgerConfiguration.dataDirectory = configuration.dataDirectory.standardizedFileURL
             ledgerConfiguration.verifiedBytes = verifiedBytes
-            return CollectorLedgerLane(ledgerConfiguration)
+            // The owner's setting, not the configuration's, decides names.
+            ledgerConfiguration.shareNames = shareUsageNames.isOn
+            return CollectorLedgerLane(ledgerConfiguration, shareNames: shareUsageNames.reader)
         }
         let owner = self.owner
         let usageFacts = ledger?.usageFactsURL
@@ -348,6 +355,7 @@ public final class CollectorDaemon: @unchecked Sendable {
         settingsProblem = nil
         requirement.isOn = next.requireKeyOnThisMachine
         shareNames.isOn = next.shareSessionNames
+        shareUsageNames.isOn = next.shareUsageNames
         if serving { peerServer.update(network: next.peerNetwork) }
         peerServer.refreshAccess()
         configuration.log("visualizer-collector: \(id) \(on ? "on" : "off")")

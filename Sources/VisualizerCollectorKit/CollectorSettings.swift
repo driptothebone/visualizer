@@ -1,7 +1,7 @@
 import ClaudeVisualizerCore
 import Foundation
 
-/// The collector's own network settings, kept in the data folder as
+/// The collector's own sharing settings, kept in the data folder as
 /// `collector-settings.json` (0600, written atomically) so a restart keeps
 /// what the owner chose. They are the Mac's Other Mac settings, under the
 /// same ids, so the existing commands change them over the control socket:
@@ -20,6 +20,11 @@ import Foundation
 /// apply only to an enabled network; with zero keys an enabled, key-required
 /// network stays closed (`no_key`). Turning one off is an explicit owner
 /// choice for that network alone.
+///
+/// Names: two separate switches, both off on a fresh folder. Session names
+/// (`network.other-mac.share-session-names`) label the live rows; profile
+/// and project names (`peer.share-names`) label the usage the Mac counts.
+/// Neither opens a network or changes a key requirement.
 public struct CollectorSettings: Equatable, Sendable {
     public var shareLAN = false
     public var shareTailscale = false
@@ -29,6 +34,11 @@ public struct CollectorSettings: Equatable, Sendable {
     public var requireKeyOnThisMachine = false
     /// Privacy-filtered session labels on the wire; off sends generic ones.
     public var shareSessionNames = false
+    /// Validated profile and project names in the usage this collector
+    /// publishes (`peer-usage.bin`); off sends only pseudonyms, as a fresh
+    /// Mac does. The Mac's own `peer.share-names`, under the same id. It is
+    /// a usage setting: it opens no network and changes no key requirement.
+    public var shareUsageNames = false
 
     public init() {}
 
@@ -41,6 +51,7 @@ public struct CollectorSettings: Equatable, Sendable {
         "network.other-mac.tailscale-require-key",
         "network.require-key-on-this-mac",
         "network.other-mac.share-session-names",
+        "peer.share-names",
     ]
 
     /// The catalogue's spec, with the collector's own default (the two
@@ -59,6 +70,7 @@ public struct CollectorSettings: Equatable, Sendable {
         case "network.other-mac.tailscale-require-key": requireKeyOnTailscale
         case "network.require-key-on-this-mac": requireKeyOnThisMachine
         case "network.other-mac.share-session-names": shareSessionNames
+        case "peer.share-names": shareUsageNames
         default: nil
         }
     }
@@ -73,6 +85,7 @@ public struct CollectorSettings: Equatable, Sendable {
         case "network.other-mac.tailscale-require-key": requireKeyOnTailscale = on
         case "network.require-key-on-this-mac": requireKeyOnThisMachine = on
         case "network.other-mac.share-session-names": shareSessionNames = on
+        case "peer.share-names": shareUsageNames = on
         default: return false
         }
         return true
@@ -87,7 +100,7 @@ public struct CollectorSettings: Equatable, Sendable {
     // MARK: - File
 
     private enum Key: String, CodingKey {
-        case shareLAN, shareTailscale, requireKeyOnLAN, requireKeyOnTailscale, requireKeyOnThisMachine, shareSessionNames
+        case shareLAN, shareTailscale, requireKeyOnLAN, requireKeyOnTailscale, requireKeyOnThisMachine, shareSessionNames, shareUsageNames
     }
 
     /// The file's bytes: one JSON object, sorted keys, every field written.
@@ -97,6 +110,7 @@ public struct CollectorSettings: Equatable, Sendable {
             Key.requireKeyOnLAN.rawValue: requireKeyOnLAN, Key.requireKeyOnTailscale.rawValue: requireKeyOnTailscale,
             Key.requireKeyOnThisMachine.rawValue: requireKeyOnThisMachine,
             Key.shareSessionNames.rawValue: shareSessionNames,
+            Key.shareUsageNames.rawValue: shareUsageNames,
         ]
         return (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
     }
@@ -125,6 +139,7 @@ public struct CollectorSettings: Equatable, Sendable {
             && read(.requireKeyOnTailscale) { settings.requireKeyOnTailscale = $0 }
             && read(.requireKeyOnThisMachine) { settings.requireKeyOnThisMachine = $0 }
             && read(.shareSessionNames) { settings.shareSessionNames = $0 }
+            && read(.shareUsageNames) { settings.shareUsageNames = $0 }
         guard readable else {
             return (CollectorSettings(), "the settings file could not be read; every network stays off until set again")
         }

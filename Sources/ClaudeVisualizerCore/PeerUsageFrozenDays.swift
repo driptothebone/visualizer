@@ -216,6 +216,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         let epoch: Data
         let installation: Data
         let shareNames: Bool
+        /// A changed gate (a newly confirmed repository) re-encodes every part.
+        let nameGate: PeerUsageNameGate?
     }
 
     /// Why a cycle took main's full path. `dropsParts`: the parts can no
@@ -325,7 +327,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
     /// returns for the store's current snapshot, with changed periods only
     /// read and encoded again. Throws exactly what that path throws.
     public func publishedWire(store: UsageLedgerStore, machineName: String?, shareNames: Bool,
-                              defaults: UserDefaults = .standard, now: Date = Date()) throws -> PeerUsageExchange.PublishedWire {
+                              defaults: UserDefaults = .standard, now: Date = Date(),
+                              nameGate: PeerUsageNameGate? = nil) throws -> PeerUsageExchange.PublishedWire {
         cycleLock.lock(); defer { cycleLock.unlock() }
         let ownsSnapshot = store.isAutocommitting
         if ownsSnapshot { try store.withStatement("BEGIN DEFERRED") { try store.stepToCompletion($0) } }
@@ -333,7 +336,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         count { $0.cycles += 1 }
         func fullPath() throws -> PeerUsageExchange.PublishedWire {
             try PeerUsageExchange.publishedWire(
-                PeerUsageExchange.document(store: store, machineName: machineName, shareNames: shareNames, defaults: defaults))
+                PeerUsageExchange.document(store: store, machineName: machineName, shareNames: shareNames, defaults: defaults,
+                                           nameGate: nameGate))
         }
         lock.lock(); let asked = forced; forced = false; lock.unlock()
         let due = asked || recheckDue(now: now)
@@ -342,7 +346,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
 
         let assembly: Assembly
         do {
-            assembly = try assemble(store: store, shareNames: shareNames, defaults: defaults, reuse: true)
+            assembly = try assemble(store: store, shareNames: shareNames, nameGate: nameGate, defaults: defaults, reuse: true)
         } catch {
             let fallback = error as? Fallback ?? Fallback(reason: "part_error", dropsParts: true)
             if fallback.dropsParts { parts = [:]; context = nil; needsFullCheck = true }
@@ -362,7 +366,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
             count { $0.rechecks += 1 }
             lock.lock(); lastFullCheck = now; lock.unlock()
             let oracle = try fullPath()
-            let fresh = try? assemble(store: store, shareNames: shareNames, defaults: defaults, reuse: false)
+            let fresh = try? assemble(store: store, shareNames: shareNames, nameGate: nameGate, defaults: defaults, reuse: false)
             var differing = 0
             for (id, part) in assembly.parts {
                 if let rebuilt = fresh?.parts[id], rebuilt.sameContent(part) { continue }
@@ -399,7 +403,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
 
     // MARK: Assembly
 
-    private func assemble(store: UsageLedgerStore, shareNames: Bool, defaults: UserDefaults, reuse: Bool) throws -> Assembly {
+    private func assemble(store: UsageLedgerStore, shareNames: Bool, nameGate: PeerUsageNameGate?, defaults: UserDefaults, reuse: Bool) throws -> Assembly {
         guard store.rollupsReadable(), let revision = try store.publicationContentRevision() else {
             throw Fallback(reason: "no_exact_revision", dropsParts: true)
         }
@@ -410,7 +414,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         let schema = try store.schemaVersion()
         let current = Context(incarnation: Data(revision.split(separator: ":").dropLast().joined(separator: ":").utf8),
                               format: Data(UsageLedgerRollups.format.utf8), epoch: Data(UsageLedgerRollups.epoch.utf8),
-                              installation: Data(pinned.utf8), shareNames: shareNames)
+                              installation: Data(pinned.utf8), shareNames: shareNames, nameGate: nameGate)
         let cache: [PartID: Part] = reuse && current == context ? parts : [:]
         if reuse, current != context {
             parts = [:]; context = current; needsFullCheck = true
@@ -459,7 +463,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         var all = kept
         for (id, item) in read {
             all[id] = try Self.build(id, item.facts, revision: item.revision, rows: item.rows, prices: prices,
-                                     shareNames: shareNames, installation: installationWire)
+                                     shareNames: shareNames, nameGate: nameGate, installation: installationWire)
         }
         SettledWork.shared.add(.peerUsagePartBuilds, read.count)
 
@@ -536,7 +540,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
     /// encodes it inside the array, and checked by the decoder's own
     /// per-fact function on those very bytes.
     static func build(_ id: PartID, _ facts: [UsageLedgerFact], revision: Int64?, rows: Int,
-                      prices: [String: WirePrice], shareNames: Bool, installation: String) throws -> Part {
+                      prices: [String: WirePrice], shareNames: Bool, nameGate: PeerUsageNameGate? = nil,
+                      installation: String) throws -> Part {
         var blob = Data()
         var entries: [Entry] = []
         entries.reserveCapacity(facts.count)
@@ -545,7 +550,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         for fact in facts {
             let price = prices[PeerUsageExchange.priceKey(fact)]
             if let price { attached.append(Attachment(index: entries.count, bytes: price.bytes)) }
-            let object = PeerUsageExchange.wireFact(fact, price: price?.resolution, pseudonymize: true, shareNames: shareNames)
+            let object = PeerUsageExchange.wireFact(fact, price: price?.resolution, pseudonymize: true, shareNames: shareNames,
+                                                    nameGate: nameGate)
             let bytes = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             var verdict: PricedVerdict?
             do {
