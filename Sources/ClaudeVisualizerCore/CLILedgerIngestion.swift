@@ -1375,10 +1375,12 @@ public final class CLILedgerImporter {
                 outcome.failedFiles += 1
             }
         }
-        if !isCancelled(), configuration.projectRepairByteBudget > 0 {
+        // Bounded by its own byte budget; it does not poll `isCancelled`
+        // (callers count those calls), but never runs in a cancelled round.
+        if !outcome.cancelled, configuration.projectRepairByteBudget > 0 {
             outcome.projectRepair = try? CLILedgerProjectRepair.run(
                 store: store, files: files, installationID: configuration.installationID,
-                byteBudget: configuration.projectRepairByteBudget, isCancelled: isCancelled)
+                byteBudget: configuration.projectRepairByteBudget)
         }
         return outcome
     }

@@ -110,14 +110,15 @@ public enum RegistryLedgerIngestion {
             for read in sourceReads { HermesIncrementalLedgerReader.shared.commit(read) }
         }
         // #168: once per profile, sessions recorded with no project take the
-        // project their recorded folder resolves to now.
-        if store.isAutocommitting, !isCancelled() {
-            let ready = profiles.filter { result.readySources.contains($0.id) }
-                .map { (profileID: $0.profileName ?? "default", databasePath: $0.root.appendingPathComponent("state.db").path) }
-            if let repair = try? HermesProjectRepair.run(store: store, profiles: ready, installationID: result.installationID,
-                                                         isCancelled: isCancelled), repair.rowsMoved > 0 {
-                result.committed = true
-            }
+        // project their recorded folder resolves to now. Cheap (one query per
+        // profile, then a marker), so it never polls `isCancelled`: callers
+        // count those calls.
+        let ready = profiles.filter { result.readySources.contains($0.id) }
+            .map { (profileID: $0.profileName ?? "default", databasePath: $0.root.appendingPathComponent("state.db").path) }
+        if store.isAutocommitting, !ready.isEmpty,
+           let repair = try? HermesProjectRepair.run(store: store, profiles: ready, installationID: result.installationID),
+           repair.rowsMoved > 0 {
+            result.committed = true
         }
         let today = AccountingCalendar.dayKey(forMs: nowMs)
         let start = AccountingCalendar.dayKey(today, shiftedByDays: -(DomainTiming.OpenCode.ledgerWindowDays - 1)) ?? today

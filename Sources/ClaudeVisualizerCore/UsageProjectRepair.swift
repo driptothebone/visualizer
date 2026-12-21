@@ -90,7 +90,8 @@ public enum CLILedgerProjectRepair {
             }
             after = reached
         }
-        guard !isCancelled() else { return outcome }
+        // Polled only when there was work: callers count these calls.
+        if outcome.sessionsChecked > 0, isCancelled() { return outcome }
         try store.inTransaction {
             for (candidate, label, name) in moves {
                 outcome.rowsMoved += try store.moveProject(installationID: installationID, harness: candidate.harness,
