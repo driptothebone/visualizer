@@ -74,6 +74,8 @@ public final class DashboardLocalHTTPServer {
     private let shareSessionNames: @Sendable () -> Bool
     private let usagePath: URL
     private let historyPath: URL
+    /// #170: reads one Analytics choice's history for `/api/usage-history/filter/...`.
+    private let historyFilter: UsageHistoryFilterReader?
     private let page: URL?
     private let blobRoot: URL?
     /// #188: the app's one Blob World document (this machine plus the other
@@ -172,6 +174,7 @@ public final class DashboardLocalHTTPServer {
                 statePath: URL = VisualizerPaths.file("state.json"),
                 usagePath: URL = VisualizerPaths.file("usage-summary.json"),
                 historyPath: URL = VisualizerPaths.file("usage-history.json"),
+                historyFilter: UsageHistoryFilterReader? = nil,
                 page: URL? = nil,
                 blobRoot: URL? = nil,
                 blobWorldScene: BlobWorldSceneState? = nil,
@@ -191,6 +194,7 @@ public final class DashboardLocalHTTPServer {
         self.shareSessionNames = shareSessionNames
         self.usagePath = usagePath
         self.historyPath = historyPath
+        self.historyFilter = historyFilter
         self.page = page
         self.blobRoot = blobRoot
         self.blobWorldScene = blobWorldScene
@@ -629,6 +633,22 @@ public final class DashboardLocalHTTPServer {
                     shareSessionNames: shareSessionNames(),
                     usageSnapshot: { [usagePath] in Self.readSnapshot(usagePath, limit: DashboardLocalHTTP.maximumUsageBytes) },
                     historySnapshot: { [historyPath] in Self.readHistorySnapshot(historyPath) },
+                    historyFilter: historyFilter.map { reader in
+                        // This Mac's own browser (a loopback peer on the
+                        // loopback listener, from the socket, never a
+                        // header) has its own line; every other reader is
+                        // counted by its address.
+                        let caller: UsageHistoryFilterReader.Caller =
+                            scope == .loopback && peer.flatMap(DashboardNetworkScope.classify) == .loopback
+                            ? .thisMac : .remote(peer ?? "unknown")
+                        return { choice in
+                            // A web reader never waits for another read, and
+                            // its read stops once the client has hung up.
+                            do { return .success(try reader.document(for: choice, caller: caller,
+                                                                     isCancelled: { Self.clientHasGone(fd) })) }
+                            catch { return .failure(error as? UsageHistoryFilterReader.Failure ?? .unavailable) }
+                        }
+                    },
                     peerSnapshot: { self.peerSnapshot() }, peerViewerLabel: { self.peerViewerLabel() },
                     additionalPeers: { self.additionalPeerSnapshots() },
                     blobWorldState: self.blobWorldScene?.dashboardStateBuilder,
@@ -695,6 +715,14 @@ public final class DashboardLocalHTTPServer {
               let size = attrs[.size] as? NSNumber, size.intValue <= limit,
               let data = try? Data(contentsOf: resolved), data.count <= limit else { return nil }
         return data
+    }
+
+    /// True once the client closed its end: a non-blocking peek reads the
+    /// end of the stream (or an error other than "no data yet").
+    static func clientHasGone(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        let count = recv(fd, &byte, 1, Int32(MSG_PEEK | MSG_DONTWAIT))
+        return count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
     }
 
     private func write(_ fd: Int32, _ data: Data) {

@@ -41,20 +41,29 @@ func runCPU156HistoryTests() {
         let now = AccountingCalendar.date(fromDayKey: "2026-10-28")!
         let built = try UsageHistoryDocument.build(store: store, measurementSources: [source], localMachineID: "local-machine",
                                                    now: now, projectAssignments: [:], projectGroups: [:], archivedProfiles: [])
-        let filters = built.document["filters"] as? [String: Any]
-        let projects = (filters?["project"] as? [String: Any] ?? [:]).values.compactMap { $0 as? [String: Any] }
+        // #170: the document lists the choices; a choice's history is read
+        // when it is chosen (`buildFiltered`).
+        let choices = built.document["filterChoices"] as? [String: Any]
+        let projects = (choices?["project"] as? [[String: Any]]) ?? []
         check(projects.count == 3, "every project with usage is published: \(projects.count)")
         let labels = Set(projects.compactMap { $0["label"] as? String })
         check(labels.contains("alpha-app") && labels.contains("other-repo"), "plain project names keep their label: \(labels)")
         check(!labels.contains("task-runner") && labels.contains { $0.hasPrefix("Project (") },
               "a name holding a privacy fragment gets a neutral label instead of refusing the document: \(labels)")
-        func profileCount(_ project: [String: Any]) -> Int {
-            ((project["document"] as? [String: Any])?["filters"] as? [String: Any])?["hermes"].flatMap { $0 as? [String: Any] }?.count ?? -1
+        let profiles = ((choices?["hermes"] as? [[String: Any]]) ?? []).compactMap { $0["key"] as? String }
+        check(profiles.count == 3, "every Hermes profile is a choice: \(profiles.count)")
+        func profileCount(_ project: [String: Any]) throws -> Int {
+            try profiles.filter { profile in
+                let read = try UsageHistoryDocument.buildFiltered(store: store, measurementSources: [source], localMachineID: "local-machine",
+                    now: now, tool: nil, profile: profile, project: project["key"] as? String, projectAssignments: [:], projectGroups: [:])
+                return !((read?.document["days"] as? [Any]) ?? []).isEmpty
+            }.count
         }
         for project in projects {
             let label = project["label"] as? String ?? ""
             let expected = label == "alpha-app" ? 2 : 1
-            check(profileCount(project) == expected, "\(label) lists exactly its own profiles: \(profileCount(project))")
+            let count = try profileCount(project)
+            check(count == expected, "\(label) has exactly its own profiles: \(count)")
         }
         check(built.json.count > 0, "document encodes")
 

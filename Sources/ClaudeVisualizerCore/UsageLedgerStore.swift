@@ -43,6 +43,8 @@ public final class UsageLedgerStore {
     }
 
     private var handle: OpaquePointer?
+    /// #170: the active `withInterrupt` check, if any.
+    private var interrupt: Unmanaged<UsageLedgerInterrupt>?
     private let lock = NSLock()
     private var liveStatementCount = 0
     private var savepointDepth = 0
@@ -94,8 +96,31 @@ public final class UsageLedgerStore {
             let deadline = Unmanaged<UsageLedgerRollupDeadline>.fromOpaque(context).takeUnretainedValue()
             return deadline.clock() >= deadline.limit ? 1 : 0
         }, box.toOpaque())
-        defer { sqlite3_progress_handler(database, 0, nil, nil); box.release() }
+        defer {
+            if let interrupt { Self.install(interrupt, on: database) } else { sqlite3_progress_handler(database, 0, nil, nil) }
+            box.release()
+        }
         return try body()
+    }
+
+    /// #170: runs `body` with SQLite interrupting any running statement once
+    /// `cancelled()` is true (a web reader that hung up). For a read-only
+    /// connection that is closed afterwards: an interrupted statement throws,
+    /// and the caller then reports the cancellation.
+    func withInterrupt<T>(when cancelled: @escaping () -> Bool, _ body: () throws -> T) rethrows -> T {
+        guard let database = handle, interrupt == nil else { return try body() }
+        let box = Unmanaged.passRetained(UsageLedgerInterrupt(cancelled))
+        interrupt = box
+        Self.install(box, on: database)
+        defer { sqlite3_progress_handler(database, 0, nil, nil); interrupt = nil; box.release() }
+        return try body()
+    }
+
+    private static func install(_ box: Unmanaged<UsageLedgerInterrupt>, on database: OpaquePointer) {
+        sqlite3_progress_handler(database, 1000, { context in
+            guard let context else { return 0 }
+            return Unmanaged<UsageLedgerInterrupt>.fromOpaque(context).takeUnretainedValue().cancelled() ? 1 : 0
+        }, box.toOpaque())
     }
     private let databasePath: String
     /// The ledger file this store opened (for in-memory skip caches).
@@ -1840,4 +1865,10 @@ extension UsageLedgerStore {
             }
         }
     }
+}
+
+/// `UsageLedgerStore.withInterrupt`'s context.
+final class UsageLedgerInterrupt {
+    let cancelled: () -> Bool
+    init(_ cancelled: @escaping () -> Bool) { self.cancelled = cancelled }
 }

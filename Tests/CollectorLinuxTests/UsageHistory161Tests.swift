@@ -176,20 +176,26 @@ final class UsageHistory161Tests: XCTestCase {
             defer { store.close() }
             let full = try UsageHistoryDocument.build(store: store, measurementSources: [source], localMachineID: nil, now: now)
             let bounded = try UsageHistoryDocument.build(store: store, measurementSources: [source], localMachineID: nil, now: now, detailByteLimit: 1)
-            XCTAssertNotNil(bounded.document["detailNotice"])
-            XCTAssertEqual((bounded.document["filters"] as? [String: Any])?.count, 0)
+            // #170: only a history at its size bound can lose the choice
+            // lists, and it says so; the totals never move.
+            XCTAssertEqual(bounded.document["detailNotice"] as? String, UsageHistoryDocument.filterChoicesOverSizeNotice)
+            XCTAssertEqual((bounded.document["filterChoices"] as? [String: Any])?.count, 0)
+            XCTAssertEqual((full.document["filterChoices"] as? [String: Any])?.count, 3)
             XCTAssertEqual(try DesktopUsageAnalytics(data: full.json).present(.init(), now: now).rangeTotal,
                            try DesktopUsageAnalytics(data: bounded.json).present(.init(), now: now).rangeTotal)
             XCTAssertEqual(bounded.document["lastDay"] as? String, "2026-11-14")
         }
     }
-    func testOptionalFilterCardinalityCannotFreezeCompleteAggregate() throws {
+    /// #170: more than 128 profiles no longer drops every choice; each is
+    /// listed and the totals are unchanged.
+    func testManyProfilesKeepEveryChoiceAndTheTotals() throws {
         try fixture { ledger, history in
             try add(ledger, count: 129, profiles: true)
             let lane = UsageHistoryPublication(ledgerURL: ledger, fileURL: history, sources: [source])
             XCTAssertTrue(lane.refresh(now: now))
             let analytics = try DesktopUsageAnalytics(data: response(history).body)
-            XCTAssertNotNil(analytics.detailNotice)
+            XCTAssertNil(analytics.detailNotice)
+            XCTAssertEqual(analytics.filterOptions("profile", archivedProfiles: []).count, 130)
             XCTAssertEqual(analytics.present(.init(), now: now).rangeTotal, 129)
         }
     }
@@ -227,6 +233,51 @@ final class UsageHistory161Tests: XCTestCase {
         try Data("broken".utf8).write(to: paths.1)
         await model.refresh()
         XCTAssertNil(model.presentation); XCTAssertTrue(model.summary.contains("unknown"))
+    }
+    /// #170 review: a publication while a Tool is chosen keeps that Tool's
+    /// last chart on screen until its new answer arrives: no "Loading…",
+    /// no blank chart, then the new numbers.
+    @MainActor func testChosenFilterKeepsItsLastAnswerAcrossAPublication() async throws {
+        final class Gate: @unchecked Sendable {
+            let lock = NSLock(); var holds = false; let release = DispatchSemaphore(value: 0)
+            func pass() { lock.lock(); let wait = holds; lock.unlock(); if wait { release.wait() } }
+            func hold(_ value: Bool) { lock.lock(); holds = value; lock.unlock() }
+        }
+        func waitUntil(_ condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(20)
+            while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vzh161-chosen-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appendingPathComponent("usage-ledger.db"), history = root.appendingPathComponent(UsageHistoryDocument.fileName)
+        try add(ledger)
+        let lane = UsageHistoryPublication(ledgerURL: ledger, fileURL: history, sources: [source])
+        XCTAssertTrue(lane.refresh(now: now))
+        let gate = Gate()
+        defer { gate.hold(false); gate.release.signal() }
+        let reader = UsageHistoryFilterReader(ledgerURL: ledger, sources: [source],
+                                              settings: { gate.pass(); return Data() }, projectAssignments: [:], projectGroups: [:])
+        let model = UsageAnalyticsModel(historyURL: history, filterReader: reader, clock: { self.now })
+        await model.refresh()
+        XCTAssertEqual(model.presentation?.rangeTotal, 7)
+        model.selection.tool = "hermes"
+        XCTAssertNil(model.presentation, "a first read has nothing to show yet")
+        await waitUntil { model.presentation != nil }
+        XCTAssertEqual(model.presentation?.rangeTotal, 7)
+
+        try add(ledger, count: 1, suffix: "new")
+        XCTAssertTrue(lane.refresh(now: now.addingTimeInterval(60)))
+        gate.hold(true)
+        await model.refresh()
+        XCTAssertEqual(model.selection.tool, "hermes")
+        XCTAssertEqual(model.presentation?.rangeTotal, 7, "the last answer stays while the new one is read")
+        XCTAssertFalse(model.summary.contains("Loading"), model.summary)
+        XCTAssertNotNil(model.loadingFilter, "the choice is read again for the new history")
+        gate.hold(false); gate.release.signal()
+        await waitUntil { model.presentation?.rangeTotal == 8 }
+        XCTAssertEqual(model.presentation?.rangeTotal, 8, "then the new answer")
+        XCTAssertNil(model.filterNotice)
     }
 #endif
 }

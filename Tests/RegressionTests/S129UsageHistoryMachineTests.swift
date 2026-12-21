@@ -109,8 +109,17 @@ func runS129UsageHistoryMachineTests() {
     let now = Date(timeIntervalSince1970: 1_790_244_000)
     let alpha = analytics.filterOptions("profile").first { $0.label == "Alpha" }!.key!
     let beta = analytics.filterOptions("profile").first { $0.label == "Beta" }!.key!
+    // #170: a chosen Tool/Profile is read when chosen, from the same ledger.
+    func chosen(_ selection: DesktopUsageAnalytics.Selection) -> DesktopUsageAnalytics {
+        try! analytics.resolving(selection) { choice in
+            try UsageHistoryDocument.buildFiltered(
+                store: store, measurementSources: ["s129-claude-probe", "legacy-claude-weekly", HermesLedgerMeasurementSource.sessionModelUsage],
+                localMachineID: "mac-s129desk", now: now, tool: choice.tool, profile: choice.profile, project: choice.project)!.json
+        }
+    }
     func tokens(tool: String? = nil, profile: String? = nil, machine: String? = nil) -> Double {
-        analytics.present(.init(range: .all, metric: .tokens, machine: machine, tool: tool, profile: profile), now: now).rangeTotal
+        let selection = DesktopUsageAnalytics.Selection(range: .all, metric: .tokens, machine: machine, tool: tool, profile: profile)
+        return chosen(selection).present(selection, now: now).rangeTotal
     }
     s129HistoryExpect(tokens(profile: alpha) == 300 && tokens(profile: beta) == 400, "Hermes profile filters retain exact fact identity")
     s129HistoryExpect(tokens(tool: "hermes", profile: alpha) == 300, "Tool and Profile filters intersect")
@@ -118,9 +127,11 @@ func runS129UsageHistoryMachineTests() {
     s129HistoryExpect(tokens(tool: "hermes") == 700, "Tool filter includes all Hermes profiles")
     let local = analytics.machineOptions.first { $0.label == "This Mac" }!.key!
     s129HistoryExpect(tokens(profile: alpha, machine: local) == 100, "Profile intersects This Mac")
-    s129HistoryExpect(analytics.present(.init(range: .all, metric: .total, profile: alpha), now: now).rangeTotal == 0.0003,
+    let totalAlpha = DesktopUsageAnalytics.Selection(range: .all, metric: .total, profile: alpha)
+    s129HistoryExpect(chosen(totalAlpha).present(totalAlpha, now: now).rangeTotal == 0.0003,
                       "Profile also filters API-price SQL, not only token counters")
-    s129HistoryExpect(analytics.present(.init(range: .today, metric: .tokens, profile: alpha),
+    let todayAlpha = DesktopUsageAnalytics.Selection(range: .today, metric: .tokens, profile: alpha)
+    s129HistoryExpect(chosen(todayAlpha).present(todayAlpha,
                                       now: AccountingCalendar.date(fromDayKey: "2026-08-18")!).hourly?.chartUnavailable != nil, "old hourly rows never invent a profile allocation")
     let doc = built.document
     let tokensIndex = (doc["metrics"] as? [String] ?? []).firstIndex(of: "tokens") ?? 0

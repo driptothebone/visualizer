@@ -390,6 +390,8 @@ final class ExternalServicesController {
             self?.accessKeysRevision &+= 1
         }, keyStore: accessKeys, requireKeyOnThisMac: requireKeyProvider,
            shareSessionNames: peerSessionNames.reader,
+           // #170: one Analytics choice's history, read when the page asks.
+           historyFilter: UsageHistoryPublisher.filterReader,
            page: Bundle.main.url(forResource: "index", withExtension: "html"),
            blobRoot: Bundle.main.resourceURL?.appendingPathComponent("BlobWorldWeb", isDirectory: true),
            blobWorldScene: blobWorldScene,
