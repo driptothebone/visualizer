@@ -90,6 +90,12 @@ public enum DashboardLocalHTTP {
         let body = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
         return Response(status: status, contentType: "application/json", body: body, headOnly: head, allow: nil, cacheControl: "no-cache")
     }
+    /// A 503 that says when to ask again (the filter route's busy line).
+    private static func retryLater(_ object: [String: Any], seconds: Int) -> Response {
+        let body = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
+        return Response(status: 503, contentType: "application/json", body: body, headOnly: false, allow: nil,
+                        cacheControl: "no-cache", additionalHeaders: [("Retry-After", String(seconds))])
+    }
     private static func projectedState(_ snapshot: Snapshot, head: Bool, correlatorKey: Data, peerNameSharing: Bool?) -> (Response?, DashboardStateDTO?) {
         switch snapshot {
         case .missing: return (json(404, ["error": "state.json not found"], head: head), nil)
@@ -614,7 +620,10 @@ public enum DashboardLocalHTTP {
                 }
                 return Response(status: 200, contentType: "application/json", body: body, headOnly: isHead, allow: nil, cacheControl: "no-cache")
             case .failure(.unknownChoice): return json(404, ["error": "filter choice not found"], head: isHead)
-            case .failure(.busy): return json(503, ["error": "filter detail busy"], head: isHead)
+            case .failure(.busy):
+                return retryLater(["error": "filter detail busy"], seconds: UsageHistoryFilterReader.busyRetrySeconds)
+            case .failure(.limited(let seconds)):
+                return retryLater(["error": "filter detail limited"], seconds: seconds)
             case .failure(.unavailable), .failure(.cancelled): return json(503, ["error": "filter detail unavailable"], head: isHead)
             }
         }

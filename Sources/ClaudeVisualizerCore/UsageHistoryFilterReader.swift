@@ -5,32 +5,50 @@ import Foundation
 /// web dashboard's `/api/usage-history/filter/...` route. The published
 /// history document only lists the choices (`filterChoices`).
 ///
-/// Bounded work: at most one read for this Mac's own Analytics (`.app`,
-/// which waits up to `waitLimit` for its turn) and one for web dashboard
-/// readers (`.remote`, which never waits: a second remote caller gets `busy`
-/// at once, so a burst of requests holds no listener slots and never delays
-/// the app's own read). The last `cacheLimit` answers are kept for the same
-/// ledger file, accounting hour and settings, so switching back and forth or
-/// a page refresh reads nothing new. A remote read stops between ledger
-/// chunks once its client has gone. Nothing runs unless a choice is made; an
-/// idle app does no filter work at all.
+/// Bounded work: at most three reads at once, one per line:
+/// - this Mac's own Analytics (`.app`), which waits up to `waitLimit`;
+/// - a browser on this Mac (`.thisMac`: a loopback peer on the loopback
+///   listener, decided by the listener, never by a header);
+/// - every other web reader together (`.remote(address)`).
+/// A web caller never waits: while its line is in use it gets `busy` at once,
+/// so a burst of requests holds no listener slots. Each remote address also
+/// has a budget of read time: `remoteBudgetSeconds` at once, refilled at
+/// `remoteShare` of a second per second. Every read it starts spends its
+/// duration (at least `minimumCharge`); with nothing left it gets `limited`,
+/// so one client can use at most about a fifth of one core, however fast or
+/// slow a read is. At most `trackedAddresses` addresses are remembered, in
+/// memory only. The last `cacheLimit` answers are kept for the same ledger
+/// file, accounting hour and settings, so switching back and forth or a page
+/// refresh reads nothing new, and a cached answer costs no read. A web read
+/// stops between ledger chunks once its client has gone. Nothing runs unless
+/// a choice is made; an idle app does no filter work at all.
 public final class UsageHistoryFilterReader: @unchecked Sendable {
     public enum Failure: Error, Equatable {
         /// The key names no choice in this history.
         case unknownChoice
-        /// Another choice is being read; try again shortly.
+        /// Another choice is being read on this caller's line; try again
+        /// in `busyRetrySeconds`.
         case busy
+        /// This address started its share of reads; try again after the
+        /// given number of seconds.
+        case limited(retryAfter: Int)
         /// The ledger could not be read or the answer is over its bound.
         case unavailable
         /// The caller went away before the answer was ready.
         case cancelled
     }
 
-    /// Who is asking: this Mac's own Analytics, or a web dashboard reader.
-    public enum Caller: Sendable { case app, remote }
+    /// Who is asking: this Mac's own Analytics, a browser on this Mac, or
+    /// another web reader (by its network address).
+    public enum Caller: Sendable, Equatable { case app, thisMac, remote(String) }
 
     public static let cacheLimit = 4
     public static let waitLimit: TimeInterval = 20
+    public static let busyRetrySeconds = 2
+    public static let remoteBudgetSeconds = 6.0
+    public static let remoteShare = 0.2
+    public static let minimumCharge = 1.0
+    public static let trackedAddresses = 64
 
     public let ledgerURL: URL
     private let sources: [String]
@@ -40,7 +58,12 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
     private let projectAssignments: [String: String]?
     private let projectGroups: [String: [String]]?
     private let appGate = NSLock()
+    private let thisMacGate = NSLock()
     private let remoteGate = NSLock()
+    private let clock: () -> Date
+    /// Read time left per remote address (seconds; negative after a long
+    /// read) and when it was last counted.
+    private var allowance: [String: (seconds: Double, at: Date)] = [:]
     private let cacheLock = NSLock()
     private var cache: [(key: String, data: Data)] = []
     private var builds = 0
@@ -55,7 +78,9 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
                 firstMachineName: @escaping () -> String? = { nil },
                 settings: @escaping () throws -> Data = { try UsageReportLedgerSource.publicationSettings() },
                 projectAssignments: [String: String]? = nil,
-                projectGroups: [String: [String]]? = nil) {
+                projectGroups: [String: [String]]? = nil,
+                clock: @escaping () -> Date = Date.init) {
+        self.clock = clock
         self.ledgerURL = ledgerURL
         self.sources = sources
         self.localMachineID = localMachineID
@@ -82,12 +107,32 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         let key = [stamp, String(hour), settingsBytes, firstMachine ?? "", choice.tool ?? "", choice.profile ?? "", choice.project ?? ""]
             .map { "\($0.utf8.count):\($0)" }.joined()
         if let hit = cached(key) { return hit }
-        let gate = caller == .app ? appGate : remoteGate
-        let entered = caller == .app ? gate.lock(before: Date().addingTimeInterval(Self.waitLimit)) : gate.try()
+        let gate: NSLock
+        let entered: Bool
+        switch caller {
+        case .app: gate = appGate; entered = gate.lock(before: Date().addingTimeInterval(Self.waitLimit))
+        case .thisMac: gate = thisMacGate; entered = gate.try()
+        case .remote(let address):
+            if let wait = waitBeforeRead(address) { throw Failure.limited(retryAfter: wait) }
+            gate = remoteGate; entered = gate.try()
+        }
         guard entered else { throw Failure.busy }
         defer { gate.unlock() }
         if let hit = cached(key) { return hit }
         if isCancelled() { throw Failure.cancelled }
+        if case .remote(let address) = caller {
+            // The read's time is charged to its address, even when it fails
+            // or its client hangs up.
+            if let wait = waitBeforeRead(address) { throw Failure.limited(retryAfter: wait) }
+            let started = clock()
+            defer { charge(address, Swift.max(Self.minimumCharge, clock().timeIntervalSince(started))) }
+            return try build(choice, key: key, now: now, firstMachine: firstMachine, isCancelled: isCancelled)
+        }
+        return try build(choice, key: key, now: now, firstMachine: firstMachine, isCancelled: isCancelled)
+    }
+
+    private func build(_ choice: DesktopUsageAnalytics.FilterChoice, key: String, now: Date, firstMachine: String?,
+                       isCancelled: @escaping () -> Bool) throws -> Data {
         let built: (document: [String: Any], json: Data)?
         do {
             let store = try UsageLedgerStore.openReadOnly(path: ledgerURL.path)
@@ -96,16 +141,17 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
             defer { try? store.withStatement("ROLLBACK") { try store.stepToCompletion($0) } }
             let imported = try UsageLedgerMachineImport.importedMachines(store: store)
             let names = PeerMachineNaming.importedNames(imported, firstMachineName: firstMachine)
-            built = try UsageHistoryDocument.buildFiltered(
+            built = try store.withInterrupt(when: isCancelled) { try UsageHistoryDocument.buildFiltered(
                 store: store, measurementSources: sources, localMachineID: localMachineID,
                 machineNames: names, machineSources: imported.sources, now: now,
                 tool: choice.tool, profile: choice.profile, project: choice.project,
                 projectAssignments: projectAssignments, projectGroups: projectGroups,
-                checkpoint: { if isCancelled() { throw Failure.cancelled } })
+                checkpoint: { if isCancelled() { throw Failure.cancelled } }) }
             cacheLock.lock(); builds += 1; cacheLock.unlock()
-        } catch Failure.cancelled {
-            throw Failure.cancelled
         } catch {
+            // An interrupted statement throws its own error: a reader that
+            // has gone is a cancellation, never "unavailable".
+            if error as? Failure == .cancelled || isCancelled() { throw Failure.cancelled }
             throw Failure.unavailable
         }
         guard let built else { throw Failure.unknownChoice }
@@ -140,6 +186,40 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
             }
         }
         return choice
+    }
+
+    /// Remote addresses with a counted budget (tests).
+    var trackedAddressCount: Int { cacheLock.lock(); defer { cacheLock.unlock() }; return allowance.count }
+
+    /// Seconds `address` must wait before it may start a read, or nil when it
+    /// may.
+    private func waitBeforeRead(_ address: String) -> Int? {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        let entry = refilled(address)
+        allowance[address] = entry
+        guard entry.seconds <= 0 else { return nil }
+        return Swift.max(1, Int(((-entry.seconds + 0.001) / Self.remoteShare - 1e-9).rounded(.up)))
+    }
+
+    private func charge(_ address: String, _ seconds: Double) {
+        cacheLock.lock(); defer { cacheLock.unlock() }
+        var entry = refilled(address)
+        entry.seconds -= seconds
+        allowance[address] = entry
+        if allowance.count > Self.trackedAddresses,
+           let oldest = allowance.min(by: { $0.value.at < $1.value.at })?.key {
+            // Forget the address counted longest ago: by then its budget has
+            // usually refilled, which is the same as never having been seen.
+            allowance[oldest] = nil
+        }
+    }
+
+    /// `address`'s budget as of now (caller holds `cacheLock`).
+    private func refilled(_ address: String) -> (seconds: Double, at: Date) {
+        let now = clock()
+        guard let entry = allowance[address] else { return (Self.remoteBudgetSeconds, now) }
+        let gained = Swift.max(0, now.timeIntervalSince(entry.at)) * Self.remoteShare
+        return (Swift.min(Self.remoteBudgetSeconds, entry.seconds + gained), now)
     }
 
     private func cached(_ key: String) -> Data? {

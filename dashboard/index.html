@@ -3964,41 +3964,87 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
   section.addEventListener("pointerleave", () => showTip(null));
 
   /* #170: reads one choice's history from the app when it is chosen. One
-     read at a time; the last few answers are kept until the next refresh. */
+     request at a time: a newer choice cancels the request it supersedes (the
+     app then stops that read). A busy line answers 503 with Retry-After; the
+     page asks again by itself a few times, and then every few seconds while
+     the choice stays chosen, so a person switching filters never has to. The
+     last few answers are kept until the next refresh. */
+  const HISTORY_FILTER_QUICK_RETRIES = 5;
+  const HISTORY_FILTER_SLOW_RETRY_MS = 15000;
+  const historyFilterBusy = "Another reader is using this dashboard\u2019s usage history right now. This choice is tried again by itself in a few seconds; totals for all usage are not affected.";
+  let filterRequest = null;
+  let filterRetry = null;
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function loadFilter(path) {
     if (!path || state.loading === path) return;
+    if (filterRequest) filterRequest.controller.abort();
+    clearTimeout(filterRetry);
+    const request = {path, controller: new AbortController()};
+    filterRequest = request;
     state.loading = path;
-    state.filterNotice = "";
-    let failure = "", gone = false;
-    try {
-      const response = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(30000)});
-      if (!response.ok) {
-        gone = response.status === 404;
-        let reason = "";
-        try { reason = ((await response.json()) || {}).error || ""; } catch (error) { reason = ""; }
-        failure = response.status === 404
-          ? "That choice is not in the usage history any more, or this dashboard service cannot read one choice at a time. Totals for all usage are not affected."
-          : reason === "filter detail busy"
-            ? "The app is reading another Analytics choice right now. Choose this one again in a moment; it is also tried again at the next refresh. Totals for all usage are not affected."
-            : `This choice\u2019s history could not be read (HTTP ${response.status}). It is tried again at the next refresh; totals for all usage are not affected.`;
-        if (state.last[path] && response.status !== 404) failure += " Its last copy is shown.";
-      } else {
-        const next = await response.json();
-        if (!next || !Array.isArray(next.days) || !next.dimensions) throw new Error("invalid history");
-        const keys = Object.keys(state.chosen);
-        if (keys.length >= 4) delete state.chosen[keys[0]];
-        state.chosen[path] = next;
-        delete state.last[path];
+    const signal = typeof AbortSignal.any === "function"
+      ? AbortSignal.any([request.controller.signal, AbortSignal.timeout(30000)]) : request.controller.signal;
+    let failure = "", gone = false, busy = false;
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      try {
+        response = await fetch(path, {cache: "no-store", signal});
+      } catch (error) {
+        if (request.controller.signal.aborted) return; // a newer choice owns the read now
+        failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected.";
+        break;
       }
-    } catch (error) {
-      failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected."
-        + (state.last[path] ? " Its last copy is shown." : "");
+      if (response.ok) {
+        try {
+          const next = await response.json();
+          if (!next || !Array.isArray(next.days) || !next.dimensions) throw new Error("invalid history");
+          const keys = Object.keys(state.chosen);
+          if (keys.length >= 4) delete state.chosen[keys[0]];
+          state.chosen[path] = next;
+          delete state.last[path];
+        } catch (error) {
+          if (request.controller.signal.aborted) return;
+          failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected.";
+        }
+        break;
+      }
+      let reason = "";
+      try { reason = ((await response.json()) || {}).error || ""; } catch (error) { reason = ""; }
+      busy = response.status === 503 && (reason === "filter detail busy" || reason === "filter detail limited");
+      if (busy && attempt < HISTORY_FILTER_QUICK_RETRIES) {
+        const header = response.headers && typeof response.headers.get === "function" ? Number(response.headers.get("Retry-After")) : NaN;
+        await pause(1000 * (Number.isFinite(header) ? Math.min(10, Math.max(0, header)) : 2));
+        if (request.controller.signal.aborted) return;
+        continue;
+      }
+      gone = response.status === 404;
+      failure = gone
+        ? "That choice is not in the usage history any more, or this dashboard service cannot read one choice at a time. Totals for all usage are not affected."
+        : busy ? historyFilterBusy
+          : `This choice\u2019s history could not be read (HTTP ${response.status}). It is tried again at the next refresh; totals for all usage are not affected.`;
+      break;
     }
+    if (filterRequest === request) filterRequest = null;
     if (state.loading === path) state.loading = null;
-    if (failure && path === historyFilterPath(state.tool, state.profile, state.project)) {
+    const current = path === historyFilterPath(state.tool, state.profile, state.project);
+    if (current && !failure) {
+      // A read that succeeds clears whatever an earlier attempt said.
+      state.failed = null;
+      state.filterNotice = "";
+    }
+    if (failure && current) {
       if (gone) delete state.last[path];
+      if (state.last[path] && !gone) failure += " Its last copy is shown.";
       state.failed = path;
       state.filterNotice = failure;
+      if (busy) {
+        filterRetry = setTimeout(() => {
+          if (state.failed === path && path === historyFilterPath(state.tool, state.profile, state.project)) {
+            state.failed = null;
+            render();
+          }
+        }, HISTORY_FILTER_SLOW_RETRY_MS);
+      }
     }
     render();
   }

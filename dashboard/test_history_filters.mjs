@@ -28,22 +28,34 @@ const chosen = {...history, filterChoices: undefined, days: [day(dayKey(1), 250)
 
 function page(filterAnswer) {
   let section, poll;
-  const asked = [];
+  const asked = [], signals = [], delays = [], slow = [];
+  // Short waits (the page's busy retries) run at once; the long wait (its
+  // slow retry) runs only when a test calls `runSlowTimers`.
+  const timer = (callback, ms) => {
+    delays.push(ms);
+    if (ms >= 10000) { slow.push(callback); return -slow.length; }
+    return setTimeout(callback, 0);
+  };
+  const clear = id => { if (typeof id === "number" && id < 0) slow[-id - 1] = null; else clearTimeout(id); };
   const make = () => ({hidden: true, clientWidth: 900, html: "", listeners: {},
     set innerHTML(value) { this.html = value; }, get innerHTML() { return this.html; },
     addEventListener(kind, handler) { this.listeners[kind] = handler; },
     querySelector() { const owner = this; return {insertAdjacentHTML(_, value) { owner.html = value + owner.html; }}; }});
-  const context = {AbortSignal, Date, Math, JSON, Object, Array, Set, Number, String, Intl, Boolean, encodeURIComponent,
-    COST_ESTIMATE_HELP: "help", setTimeout, clearTimeout, setInterval(callback) { poll = callback; },
+  const context = {AbortSignal, AbortController, Date, Math, JSON, Object, Array, Set, Number, String, Intl, Boolean, encodeURIComponent,
+    COST_ESTIMATE_HELP: "help", setTimeout: timer, clearTimeout: clear, setInterval(callback) { poll = callback; },
     window: {addEventListener() {}},
     document: {getElementById: id => id === "usageHistory" ? (section = section || make()) : null, addEventListener() {}},
-    fetch: async url => {
+    fetch: async (url, options = {}) => {
       asked.push(url);
-      return url === "/api/usage-history" ? {ok: true, status: 200, json: async () => history} : filterAnswer(url);
+      if (url === "/api/usage-history") return {ok: true, status: 200, json: async () => history};
+      signals.push(options.signal);
+      return filterAnswer(url, options.signal);
     }};
   vm.createContext(context);
   vm.runInContext(`${contract}\n${script}`, context);
-  return {asked, get section() { return section; }, refresh: () => poll(), choose(kind, value) {
+  return {asked, signals, delays, get section() { return section; }, refresh: () => poll(),
+    runSlowTimers() { const due = slow.splice(0).filter(Boolean); due.forEach(callback => callback()); return due.length; },
+    choose(kind, value) {
     section.listeners.change({target: {id: `historyFilter-${kind}`, value}});
   }};
 }
@@ -105,21 +117,75 @@ test("a refresh keeps the chosen chart on screen until the choice is read again"
   assert.match(view.section.innerHTML, /3 of 7 days with usage/, "then the new answer");
 });
 
-test("a busy answer asks to try again and keeps the last copy", async () => {
-  let answer = async () => ({ok: true, status: 200, json: async () => chosen});
+const busyAnswer = (seconds = "1") => ({ok: false, status: 503, headers: {get: name => name === "Retry-After" ? seconds : null},
+  json: async () => ({error: "filter detail busy"})});
+const okAnswer = doc => ({ok: true, status: 200, json: async () => doc});
+
+test("a busy answer is retried by itself, after Retry-After, and the person never sees it", async () => {
+  let answer = async () => okAnswer(chosen);
   const view = page(url => answer(url));
   await settle();
   view.choose("project", "project-000000000007");
   await settle();
-  answer = async () => ({ok: false, status: 503, json: async () => ({error: "filter detail busy"})});
+  const later = {...chosen, days: [day(dayKey(2), 10), day(dayKey(1), 20), day(dayKey(0), 30)]};
+  let calls = 0;
+  const seen = [];
+  answer = async () => { calls += 1; seen.push(view.section.innerHTML); return calls <= 2 ? busyAnswer("1") : okAnswer(later); };
   await view.refresh();
+  await settle(); await settle();
+  assert.equal(calls, 3, "two busy answers, then the read");
+  assert.ok(view.delays.filter(ms => ms === 1000).length >= 2, "each retry waits the Retry-After the app sent");
+  for (const html of seen.concat([view.section.innerHTML])) assert.doesNotMatch(html, /Another reader|busy|could not/);
+  assert.match(view.section.innerHTML, /3 of 7 days with usage/);
+});
+
+test("a line that stays busy says so plainly, keeps the last copy, and tries again by itself", async () => {
+  let answer = async () => okAnswer(chosen);
+  const view = page(url => answer(url));
   await settle();
-  assert.match(view.section.innerHTML, /history-notice">The app is reading another Analytics choice right now\. Choose this one again in a moment/);
-  assert.match(view.section.innerHTML, /Its last copy is shown\./);
+  view.choose("project", "project-000000000007");
+  await settle();
+  answer = async () => busyAnswer("0");
+  await view.refresh();
+  await settle(); await settle();
+  assert.equal(view.asked.filter(url => url.includes("/filter/")).length, 1 + 6, "five quick retries after the first answer");
+  assert.match(view.section.innerHTML, /history-notice">Another reader is using this dashboard’s usage history right now\. This choice is tried again by itself in a few seconds; totals for all usage are not affected\. Its last copy is shown\./);
+  assert.doesNotMatch(view.section.innerHTML, /Choose this one again|The app is reading/);
   assert.match(view.section.innerHTML, /1 of 7 days with usage/, "the last copy, not a blank chart");
-  // A first choice that is busy says the same, with nothing to show yet.
-  view.choose("project", "project-000000000008");
+  // The slow retry succeeds: the chart updates and the notice goes.
+  const later = {...chosen, days: [day(dayKey(2), 10), day(dayKey(1), 20), day(dayKey(0), 30)]};
+  answer = async () => okAnswer(later);
+  assert.equal(view.runSlowTimers(), 1);
+  await settle(); await settle();
+  assert.match(view.section.innerHTML, /3 of 7 days with usage/);
+  assert.doesNotMatch(view.section.innerHTML, /history-notice/, "a read that succeeds clears the notice");
+});
+
+test("switching quickly cancels the superseded request and never shows busy", async () => {
+  let toolRequest = null;
+  let projectCalls = 0;
+  const later = {...chosen, days: [day(dayKey(2), 10), day(dayKey(1), 20), day(dayKey(0), 30)]};
+  const view = page(async (url, signal) => {
+    if (!url.includes("/project/")) {
+      // The Tool's read is slow; the page must cancel it when a newer
+      // choice supersedes it.
+      return new Promise((resolve, reject) => {
+        toolRequest = signal;
+        signal.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    projectCalls += 1;
+    return projectCalls === 1 ? busyAnswer("1") : okAnswer(later);
+  });
   await settle();
-  assert.match(view.section.innerHTML, /This choice could not be shown\./);
-  assert.match(view.section.innerHTML, /Choose this one again in a moment/);
+  view.choose("tool", "claudeCode");
+  await settle();
+  assert.ok(toolRequest && !toolRequest.aborted);
+  view.choose("project", "project-000000000007");
+  assert.equal(toolRequest.aborted, true, "the Tool's request is cancelled");
+  await settle(); await settle();
+  assert.equal(projectCalls, 2, "the busy answer was retried by itself");
+  assert.equal(view.asked.at(-1), "/api/usage-history/filter/tool/claudeCode/project/project-000000000007");
+  assert.doesNotMatch(view.section.innerHTML, /Another reader|could not|history-notice/);
+  assert.match(view.section.innerHTML, /3 of 7 days with usage/);
 });

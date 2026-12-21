@@ -53,6 +53,9 @@ final class UsageAnalyticsModel {
     /// on screen, like the history keeps its last good copy (no blanking).
     @ObservationIgnored private var lastChosen: (choice: DesktopUsageAnalytics.FilterChoice, document: DesktopUsageAnalytics)?
     @ObservationIgnored private var filterRead: Task<Void, Never>?
+    /// #170: counts history documents read; a choice read for an older one
+    /// is shown as its last copy and read again, never as current.
+    @ObservationIgnored private var historyGeneration = 0
     private(set) var isLoading = false
     var selection = DesktopUsageAnalytics.Selection() {
         didSet { if selection != oldValue { recompute() } }
@@ -143,6 +146,7 @@ final class UsageAnalyticsModel {
         filterNotice = nil
         let reader = filterReader
         let now = clock()
+        let generation = historyGeneration
         filterRead = Task { [weak self] in
             // Read and parse off the main actor: a Tool's answer can be
             // several hundred kilobytes.
@@ -160,7 +164,11 @@ final class UsageAnalyticsModel {
                 : "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
             switch result {
             case .success(let parsed):
-                if let parsed, let analytics = self.analytics {
+                if let parsed, generation != self.historyGeneration {
+                    // Read for an older history: keep it on screen as the
+                    // last copy; `recompute` reads the choice again.
+                    self.lastChosen = (choice, parsed)
+                } else if let parsed, let analytics = self.analytics {
                     self.analytics = analytics.attaching(parsed: parsed, for: choice)
                     self.lastChosen = (choice, parsed)
                 } else {
@@ -176,7 +184,9 @@ final class UsageAnalyticsModel {
                     if showsLast { self.lastChosen = nil }
                     self.selection.tool = nil; self.selection.profile = nil; self.selection.project = nil
                 case .busy:
-                    self.filterNotice = "Another Analytics choice is still being read. Use the reload button in a moment."
+                    self.filterNotice = showsLast
+                        ? "Another Analytics choice is still being read, so this chart is the choice's last copy. Use the reload button in a moment."
+                        : "Another Analytics choice is still being read. Use the reload button in a moment."
                 default:
                     self.filterNotice = unreadable
                 }
@@ -211,6 +221,7 @@ final class UsageAnalyticsModel {
         switch result {
         case .success(let value):
             analytics = value
+            historyGeneration += 1
             // #170: a notice no longer clears the choices; a choice that left
             // the lists is cleared by `recompute`, and a failed read is
             // tried again with the new document.

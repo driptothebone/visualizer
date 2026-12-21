@@ -92,6 +92,7 @@ public enum DesktopUsageAnalytics {
     }
 }
 public final class UsageHistoryFilterReader {
-    public enum Failure: Error, Equatable { case unknownChoice, busy, unavailable, cancelled }
+    public enum Failure: Error, Equatable { case unknownChoice, busy, limited(retryAfter: Int), unavailable, cancelled }
+    public static let busyRetrySeconds = 2
     public static func choice(routePath path: String) -> DesktopUsageAnalytics.FilterChoice? { nil }
 }

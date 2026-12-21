@@ -634,10 +634,17 @@ public final class DashboardLocalHTTPServer {
                     usageSnapshot: { [usagePath] in Self.readSnapshot(usagePath, limit: DashboardLocalHTTP.maximumUsageBytes) },
                     historySnapshot: { [historyPath] in Self.readHistorySnapshot(historyPath) },
                     historyFilter: historyFilter.map { reader in
-                        { choice in
+                        // This Mac's own browser (a loopback peer on the
+                        // loopback listener, from the socket, never a
+                        // header) has its own line; every other reader is
+                        // counted by its address.
+                        let caller: UsageHistoryFilterReader.Caller =
+                            scope == .loopback && peer.flatMap(DashboardNetworkScope.classify) == .loopback
+                            ? .thisMac : .remote(peer ?? "unknown")
+                        return { choice in
                             // A web reader never waits for another read, and
                             // its read stops once the client has hung up.
-                            do { return .success(try reader.document(for: choice, caller: .remote,
+                            do { return .success(try reader.document(for: choice, caller: caller,
                                                                      isCancelled: { Self.clientHasGone(fd) })) }
                             catch { return .failure(error as? UsageHistoryFilterReader.Failure ?? .unavailable) }
                         }

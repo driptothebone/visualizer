@@ -201,4 +201,175 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
             tool: nil, profile: quiet, project: nil, projectAssignments: [:], projectGroups: [:]))
         XCTAssertEqual(try DesktopUsageAnalytics(data: read.json).present(.init(range: .all, metric: .tokens), now: now).rangeTotal, 105)
     }
+
+    // MARK: Review round 2
+
+    /// The large fixture's ledger, unpublished, and its project keys.
+    private func seeded() throws -> (URL, [String]) {
+        let ledger = folder.appendingPathComponent("usage-ledger.db")
+        try UsageHistoryFilters170Tests.seed(ledger)
+        let keys = (0..<UsageHistoryFilters170Tests.projects).map {
+            ReadOnlyPseudonym.make("project", raw: UsageHistoryFilters170Tests.project($0))
+        }
+        return (ledger, keys)
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var values: [String: Int] = [:]
+        private var stopped = false
+        func add(_ name: String) { lock.lock(); values[name, default: 0] += 1; lock.unlock() }
+        subscript(_ name: String) -> Int { lock.lock(); defer { lock.unlock() }; return values[name] ?? 0 }
+        func stop() { lock.lock(); stopped = true; lock.unlock() }
+        var isStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    }
+
+    /// One remote client asking for a different choice back to back used to
+    /// keep every web reader, this Mac's browser included, on "busy" and one
+    /// core busy. This Mac's browser now has its own line, and the remote
+    /// address may start only a few reads.
+    func testThisMacStaysFreeAndALoopingRemoteReaderIsLimited() throws {
+        let (ledger, keys) = try seeded()
+        let reader = reader(ledger)
+        let counts = Counter()
+        let looping = DispatchGroup()
+        let start = Date()
+        var loopBusySeconds = 0.0, loopSlowest = 0.0
+        let duration: TimeInterval = ProcessInfo.processInfo.environment["VISUALIZER_MEASURE_170"] == "1" ? 60 : 15
+        DispatchQueue.global().async(group: looping) {
+            var index = 0
+            while !counts.isStopped {
+                let began = Date()
+                do {
+                    _ = try reader.document(for: .init(project: keys[index % 200]), caller: .remote("192.0.2.10"))
+                    counts.add("loop-read")
+                    loopBusySeconds += Date().timeIntervalSince(began)
+                    loopSlowest = max(loopSlowest, Date().timeIntervalSince(began))
+                } catch UsageHistoryFilterReader.Failure.limited(let seconds) {
+                    counts.add("loop-limited")
+                    XCTAssertGreaterThanOrEqual(seconds, 1)
+                    Thread.sleep(forTimeInterval: 0.05)  // a client that asks again at once
+                } catch {
+                    counts.add("loop-other")
+                }
+                index += 1
+            }
+        }
+        // A browser on this Mac asks for a different choice once a second.
+        var index = 200
+        var thisMacSlowest = 0.0
+        while Date().timeIntervalSince(start) < duration {
+            let began = Date()
+            do {
+                _ = try reader.document(for: .init(project: keys[index]), caller: .thisMac)
+                counts.add("mac-read")
+            } catch UsageHistoryFilterReader.Failure.busy { counts.add("mac-busy") } catch { counts.add("mac-other") }
+            thisMacSlowest = max(thisMacSlowest, Date().timeIntervalSince(began))
+            index += 1
+            Thread.sleep(forTimeInterval: max(0, 1 - Date().timeIntervalSince(began)))
+        }
+        counts.stop()
+        XCTAssertEqual(looping.wait(timeout: .now() + 30), .success)
+        let elapsed = Date().timeIntervalSince(start)
+        print("LOOP_170 elapsed=\(String(format: "%.1f", elapsed))s loop: reads=\(counts["loop-read"]) limited=\(counts["loop-limited"]) "
+              + "core=\(String(format: "%.0f", 100 * loopBusySeconds / elapsed))% · this Mac: reads=\(counts["mac-read"]) "
+              + "busy=\(counts["mac-busy"]) slowest=\(String(format: "%.2f", thisMacSlowest))s")
+        XCTAssertEqual(counts["mac-busy"], 0, "this Mac's browser is never told busy by a remote reader")
+        XCTAssertEqual(counts["mac-other"], 0)
+        XCTAssertGreaterThan(counts["mac-read"], 3)
+        XCTAssertEqual(counts["loop-other"], 0)
+        // Six seconds of reading at once, then a fifth of a second per second
+        // (one read may overrun what was left).
+        XCTAssertLessThanOrEqual(loopBusySeconds, UsageHistoryFilterReader.remoteBudgetSeconds
+                                 + UsageHistoryFilterReader.remoteShare * elapsed + loopSlowest + 0.5)
+        XCTAssertGreaterThan(counts["loop-limited"], 0)
+    }
+
+    /// The per-address allowance: a few reads, then `limited` with the
+    /// seconds until the next; other addresses, this Mac and cached answers
+    /// are not counted against it, and memory stays bounded.
+    func testRemoteAddressAllowanceAndRetryAfter() throws {
+        let ledger = folder.appendingPathComponent("usage-ledger.db")
+        do {
+            let store = try UsageLedgerStore(path: ledger.path)
+            defer { store.close() }
+            try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            let day = UsageHistoryFilters170Tests.lastDay
+            let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
+            _ = try store.apply(facts: try (0..<8).map { index in
+                UsageLedgerFact(installationID: "inst-desk", measurementSource: "f170-claude", sourceEventID: "e\(index)", sourceRevision: 1,
+                    harness: UsageHistoryFilters170Tests.anthropicTool, projectID: "repo-\(index)", provider: "anthropic", model: "claude-opus-5-5",
+                    billingClass: .subscriptionIncluded, quality: .exactSourceRecorded, periodGrain: .day, dayKey: day,
+                    counts: .init(totalTokens: 10), money: [], sourceAtMs: ms, observedAtMs: ms)
+            }, cursor: nil)
+        }
+        final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+        let clock = Clock()
+        let reader = UsageHistoryFilterReader(ledgerURL: ledger, sources: UsageHistoryFilters170Tests.sources,
+                                              settings: { Data() }, projectAssignments: [:], projectGroups: [:],
+                                              clock: { clock.now })
+        let keys = (0..<8).map { ReadOnlyPseudonym.make("project", raw: "repo-\($0)") }
+        let now = AccountingCalendar.date(fromDayKey: UsageHistoryFilters170Tests.lastDay)!.addingTimeInterval(3600)
+        func read(_ index: Int, _ caller: UsageHistoryFilterReader.Caller) -> UsageHistoryFilterReader.Failure? {
+            do { _ = try reader.document(for: .init(project: keys[index]), now: now, caller: caller); return nil }
+            catch { return error as? UsageHistoryFilterReader.Failure ?? .unavailable }
+        }
+        let remote = UsageHistoryFilterReader.Caller.remote("192.0.2.20")
+        // Six seconds of read time; each read here costs the minimum second.
+        for index in 0..<6 { XCTAssertNil(read(index, remote), "read \(index)") }
+        XCTAssertEqual(read(6, remote), .limited(retryAfter: 1))
+        XCTAssertNil(read(5, remote), "a cached answer costs no read")
+        XCTAssertNil(read(6, .remote("192.0.2.21")), "another address has its own budget")
+        XCTAssertNil(read(7, .thisMac), "this Mac's browser is not limited")
+        let fresh = UsageHistoryFilterReader(ledgerURL: ledger, sources: UsageHistoryFilters170Tests.sources,
+                                             settings: { Data() }, projectAssignments: [:], projectGroups: [:], clock: { clock.now })
+        func readFresh(_ index: Int) -> UsageHistoryFilterReader.Failure? {
+            do { _ = try fresh.document(for: .init(project: keys[index]), now: now, caller: remote); return nil }
+            catch { return error as? UsageHistoryFilterReader.Failure ?? .unavailable }
+        }
+        for index in 0..<6 { XCTAssertNil(readFresh(index)) }
+        clock.now += 1
+        XCTAssertNil(readFresh(6), "a fifth of a second per second comes back")
+        XCTAssertEqual(readFresh(7), .limited(retryAfter: 5))
+        clock.now += 2
+        XCTAssertEqual(readFresh(7), .limited(retryAfter: 3), "Retry-After counts down")
+        clock.now += 3
+        XCTAssertNil(readFresh(7))
+        // Many addresses, each charged for a read: memory stays bounded.
+        for address in 0..<200 {
+            _ = try? fresh.document(for: .init(project: "project-000000000000"), now: now, caller: .remote("198.51.100.\(address)"))
+        }
+        XCTAssertLessThanOrEqual(fresh.trackedAddressCount, UsageHistoryFilterReader.trackedAddresses)
+
+        // The route says when to ask again.
+        func answer(_ failure: UsageHistoryFilterReader.Failure) -> DashboardLocalHTTP.Response {
+            DashboardLocalHTTP.respond(to: Data("GET /api/usage-history/filter/project/\(keys[0]) HTTP/1.1\r\nHost: localhost:8077".utf8),
+                peerIsLoopback: true, page: { _ in nil }, blobAsset: { _ in nil }, legacyState: { nil },
+                historyFilter: { _ in .failure(failure) })
+        }
+        let busy = answer(.busy), limited = answer(.limited(retryAfter: 5))
+        XCTAssertEqual(busy.status, 503)
+        XCTAssertTrue(String(decoding: busy.bytes, as: UTF8.self).contains("\r\nRetry-After: 2\r\n"))
+        XCTAssertTrue(String(decoding: busy.body, as: UTF8.self).contains("filter detail busy"))
+        XCTAssertEqual(limited.status, 503)
+        XCTAssertTrue(String(decoding: limited.bytes, as: UTF8.self).contains("\r\nRetry-After: 5\r\n"))
+        XCTAssertTrue(String(decoding: limited.body, as: UTF8.self).contains("filter detail limited"))
+    }
+
+    /// A read stops soon after its client hangs up, also while it is still
+    /// ranking the choices (the first part of every Profile/Project read).
+    func testHangUpStopsTheReadWithinTheRanking() throws {
+        let (ledger, keys) = try seeded()
+        let reader = reader(ledger)
+        let start = Date()
+        var stopped: TimeInterval = 0
+        XCTAssertThrowsError(try reader.document(for: .init(project: keys[3]), caller: .remote("192.0.2.30"),
+                                                 isCancelled: { Date().timeIntervalSince(start) > 0.1 })) {
+            XCTAssertEqual($0 as? UsageHistoryFilterReader.Failure, .cancelled)
+            stopped = Date().timeIntervalSince(start)
+        }
+        print("HANGUP_170 stopped \(String(format: "%.2f", stopped - 0.1))s after the hang-up")
+        XCTAssertLessThan(stopped, 0.9)
+        XCTAssertEqual(reader.buildCount, 0)
+    }
 }

@@ -1139,11 +1139,13 @@ public enum UsageHistoryDocument {
     private static func rankedGroups(
         store: UsageLedgerStore, measurementSources: [String], first: String, last: String,
         harness: UsageHarness?, grouping: UsageLedgerGrouping,
-        projectAssignments: [String: String], projectGroups: [String: [String]], memberBreakdown: Bool = false
+        projectAssignments: [String: String], projectGroups: [String: [String]], memberBreakdown: Bool = false,
+        checkpoint: () throws -> Void = {}
     ) throws -> (tokens: [String: Int64], truncated: Bool) {
         var tokens: [String: Int64] = [:]
         var truncated = false
         func read(_ filter: UsageLedgerFilter) throws {
+            try checkpoint()
             var filter = filter
             filter.projectAssignments = projectAssignments; filter.projectGroups = projectGroups
             filter.projectMemberBreakdown = memberBreakdown
@@ -1201,7 +1203,7 @@ public enum UsageHistoryDocument {
         try checkpoint()
         let profiles = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
                                         harness: .hermes, grouping: .profile,
-                                        projectAssignments: assignments, projectGroups: groups)
+                                        projectAssignments: assignments, projectGroups: groups, checkpoint: checkpoint)
         // Archived profiles come after every other one, so archiving makes
         // room in a cut list (the notice says so).
         let isArchived = { (id: String) in archivedProfiles.contains(id.lowercased()) }
@@ -1222,7 +1224,7 @@ public enum UsageHistoryDocument {
             try checkpoint()
             let read = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
                                         harness: nil, grouping: .project, projectAssignments: assignments,
-                                        projectGroups: groups, memberBreakdown: members)
+                                        projectGroups: groups, memberBreakdown: members, checkpoint: checkpoint)
             truncated = truncated || read.truncated
             for (raw, tokens) in read.tokens where !raw.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
                 projects[raw.lowercased()] = max(projects[raw.lowercased()] ?? 0, tokens)

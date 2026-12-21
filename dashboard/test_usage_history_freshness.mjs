@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import test from 'node:test';
 const html = fs.readFileSync(new URL('./index.html', import.meta.url), 'utf8');
 const fn = html.match(/  async function fetchHistory\(\) \{[\s\S]*?\n  \}\n  let resizeTimer/)[0].replace(/\n  let resizeTimer$/, '');
-const loadFilterFn = html.match(/  async function loadFilter\(path\) \{[\s\S]*?\n  \}\n/)[0];
+const loadFilterFn = html.match(/  const HISTORY_FILTER_QUICK_RETRIES[\s\S]*?\n  async function loadFilter\(path\) \{[\s\S]*?\n  \}\n/)[0];
 const contract = html.match(/\/\* history-contract:start \*\/([\s\S]*?)\/\* history-contract:end \*\//)[1];
 async function fetchDocument(response, state = {doc: {days: [], dimensions: {}}, notice: '', tool: 'hermes', profile: 'builder', project: null, chosen: {}}) {
   const context = {state, fetch: async () => response, AbortSignal, render() {}};
@@ -15,7 +15,7 @@ async function fetchDocument(response, state = {doc: {days: [], dimensions: {}},
 async function loadChoice(path, response, state) {
   const asked = [];
   state.last = state.last || {};
-  const context = {state, fetch: async url => { asked.push(url); return response; }, AbortSignal, render() {}};
+  const context = {state, fetch: async url => { asked.push(url); return response; }, AbortSignal, AbortController, setTimeout, clearTimeout, render() {}};
   vm.createContext(context);
   await vm.runInContext(`${contract}; ${loadFilterFn}; loadFilter(${JSON.stringify(path)})`, context);
   return asked;
