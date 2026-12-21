@@ -30,8 +30,21 @@ import SQLite3
 /// nothing. When the last window is done it records `done` and never runs
 /// again. Counts, money, revisions and cursors are untouched: only
 /// `project_id` changes.
+///
+/// #176: a recorded folder that is gone moves only when T3 Code's own records
+/// name that exact folder as a worktree of one project whose checkout exists
+/// and resolves through Git now (`UsageProjectResolver.t3WorktreeAnswer`). T3
+/// Code's records are read at most once per round, and only when a gone
+/// folder needs them. A ledger whose repair began before T3 Code's records
+/// were consulted, or that met a gone folder while they could not be read,
+/// gets one more walk (`t3ProgressKey`) once the first is done. It reads only
+/// sessions with a folder name T3 Code records (the name only selects what to
+/// read; the move still needs the exact folder in the transcript), and waits
+/// quietly while T3 Code's database cannot be read. With no T3 Code database
+/// at all it is done at once.
 public enum CLILedgerProjectRepair {
     static let progressKey = "cli_project_repair.v1"
+    static let t3ProgressKey = "cli_project_repair.t3.v1"
     public static let defaultByteBudget: Int64 = CLILedgerTiming.roundByteBudget
     public static let defaultMaximumSessionsPerRound = 256
     public static let defaultMaximumRowsMovedPerRound = 200
@@ -43,10 +56,17 @@ public enum CLILedgerProjectRepair {
     public enum Reason: String, Codable, CaseIterable, Sendable {
         case temporaryFolder, alreadyRepository, noTranscript, noMatchingFolder,
              folderGone, outsideGit, ambiguous, cutShort
+        /// #176: T3 Code names the gone folder, but its project's checkout is
+        /// gone or no longer resolves through Git.
+        case t3CheckoutGone
+        /// #176: T3 Code names the gone folder for two or more projects.
+        case t3ReusedPath
     }
 
     public struct Totals: Codable, Equatable, Sendable {
         public var rowsMoved = 0
+        /// #176: of `rowsMoved`, rows whose folder only T3 Code's records named.
+        public var rowsMovedByT3: Int?
         public var rowsLeft: [String: Int] = [:]
         public var sessionsChecked = 0
         public var bytesRead: Int64 = 0
@@ -66,9 +86,16 @@ public enum CLILedgerProjectRepair {
         var names: Set<String> = []
         var gone = false
         var outsideGit = false
+        /// #176 (optional: a scan saved by an earlier build decodes as before).
+        /// Repositories only T3 Code's records named.
+        var t3Names: Set<String>?
+        var t3CheckoutGone: Bool?
+        var t3ReusedPath: Bool?
 
         /// Nothing read later can make this folder name move.
-        var settled: Bool { gone || outsideGit || names.count > 1 }
+        var settled: Bool {
+            gone || outsideGit || names.count > 1 || t3CheckoutGone == true || t3ReusedPath == true
+        }
     }
 
     /// The session being read across rounds.
@@ -93,6 +120,10 @@ public enum CLILedgerProjectRepair {
         var afterKey: String?
         var scan: Scan?
         var totals = Totals()
+        /// #176: this walk consulted T3 Code's records from its first round.
+        var t3FromStart: Bool?
+        /// #176: a gone folder was decided while T3 Code's records could not be read.
+        var t3Missed: Bool?
     }
 
     struct Candidate: Equatable {
@@ -105,13 +136,19 @@ public enum CLILedgerProjectRepair {
 
     /// Whether the repair has finished on this ledger.
     public static func isDone(store: UsageLedgerStore) -> Bool {
-        (try? loadState(store).done) == true
+        guard let first = try? loadState(store), first.done else { return false }
+        return !needsT3Walk(first) || (try? loadState(store, key: t3ProgressKey).done) == true
     }
 
-    static func loadState(_ store: UsageLedgerStore) throws -> State {
-        guard let value = try store.metadataValue(forKey: progressKey),
+    static func loadState(_ store: UsageLedgerStore, key: String = progressKey) throws -> State {
+        guard let value = try store.metadataValue(forKey: key),
               let state = try? JSONDecoder().decode(State.self, from: Data(value.utf8)) else { return State() }
         return state
+    }
+
+    /// #176: the first walk may have left rows T3 Code's records could move.
+    static func needsT3Walk(_ first: State) -> Bool {
+        first.t3FromStart != true || first.t3Missed == true
     }
 
     public static func run(
@@ -125,15 +162,67 @@ public enum CLILedgerProjectRepair {
         resolver: UsageProjectResolver = .shared,
         isCancelled: () -> Bool = { false }
     ) throws -> Outcome {
+        let first = try loadState(store)
+        if !first.done {
+            return try walk(store: store, key: progressKey, labels: nil, files: files, installationID: installationID,
+                            byteBudget: byteBudget, maximumSessions: maximumSessions, maximumRowsMoved: maximumRowsMoved,
+                            windowRows: windowRows, resolver: resolver, isCancelled: isCancelled)
+        }
         var outcome = Outcome()
-        var state = try loadState(store)
+        outcome.finished = true
+        guard needsT3Walk(first), try !loadState(store, key: t3ProgressKey).done else { return outcome }
+        outcome.finished = false
+        let snapshot = resolver.t3Snapshot()
+        switch snapshot.availability {
+        case .unreadable:
+            // Quiet: the cached answer is asked again after its rest.
+            return outcome
+        case .absent:
+            // No T3 Code here: nothing it could name.
+            if isCancelled() { outcome.cancelled = true; return outcome }
+            var done = try loadState(store, key: t3ProgressKey)
+            done.done = true
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+            try store.writeMetadata(key: t3ProgressKey, value: String(decoding: try encoder.encode(done), as: UTF8.self))
+            outcome.finished = true
+            NSLog("Usage project repair (Claude Code, Codex; T3 Code worktrees): finished, no T3 Code records on this machine")
+            return outcome
+        case .read:
+            return try walk(store: store, key: t3ProgressKey, labels: snapshot.folderLabels.subtracting(["tmp"]), snapshot: snapshot,
+                            files: files, installationID: installationID,
+                            byteBudget: byteBudget, maximumSessions: maximumSessions, maximumRowsMoved: maximumRowsMoved,
+                            windowRows: windowRows, resolver: resolver, isCancelled: isCancelled)
+        }
+    }
+
+    /// One round of one walk. `labels`, when given, limits the walk to rows
+    /// under those folder names (the T3 Code walk); others are not counted.
+    static func walk(
+        store: UsageLedgerStore, key: String, labels only: Set<String>?, snapshot given: T3WorktreeProjects.Snapshot? = nil,
+        files: [CLILedgerSourceFile], installationID: String, byteBudget: Int64, maximumSessions: Int,
+        maximumRowsMoved: Int, windowRows: Int64, resolver: UsageProjectResolver, isCancelled: () -> Bool
+    ) throws -> Outcome {
+        var outcome = Outcome()
+        var state = try loadState(store, key: key)
         if state.done { outcome.finished = true; return outcome }
         let end: Int64
-        if let saved = state.end { end = saved } else { end = try store.lastFactID(); state.end = end }
+        if let saved = state.end { end = saved } else {
+            end = try store.lastFactID(); state.end = end
+            // A walk this build starts consults T3 Code's records from its first round.
+            state.t3FromStart = true
+        }
+        // Read at most once per round, and only when a gone folder needs it.
+        var snapshot = given
+        func t3() -> T3WorktreeProjects.Snapshot {
+            if let snapshot { return snapshot }
+            let taken = resolver.t3Snapshot()
+            snapshot = taken
+            return taken
+        }
         var bySession: [String: [CLILedgerSourceFile]] = [:]
         for file in files { bySession[file.lane.harness.rawValue + "\u{1F}" + file.sessionID, default: []].append(file) }
 
-        var moves: [(ids: [Int64], label: String, name: String)] = []
+        var moves: [(ids: [Int64], label: String, name: String, byT3: Bool)] = []
         var plannedRows = 0
         var roundTotals = Totals()
         var budget = max(0, byteBudget)
@@ -150,10 +239,13 @@ public enum CLILedgerProjectRepair {
                 var left: [Reason: Int] = [:]
                 var labels: Set<String> = []
                 for (label, rows) in candidate.rows {
+                    if let only, !only.contains(label) { continue }
                     if label == "tmp" { left[.temporaryFolder, default: 0] += rows.count }
                     else if resolver.knownProject(label) != nil { left[.alreadyRepository, default: 0] += rows.count }
                     else { labels.insert(label) }
                 }
+                // The T3 Code walk looks only at the names it may move.
+                if only != nil, labels.isEmpty, left.isEmpty { state.afterKey = candidate.key; continue }
                 let sorted = labels.sorted()
                 var scan = state.scan.flatMap {
                     $0.harness == candidate.harness && $0.sessionID == candidate.sessionID && $0.labels == sorted ? $0 : nil
@@ -180,7 +272,22 @@ public enum CLILedgerProjectRepair {
                             } else if FileManager.default.fileExists(atPath: URL(fileURLWithPath: directory).standardizedFileURL.path) {
                                 scan.evidence[label, default: Evidence()].outsideGit = true
                             } else {
-                                scan.evidence[label, default: Evidence()].gone = true
+                                // #176: T3 Code's own record of this exact folder.
+                                let records = t3()
+                                switch resolver.t3WorktreeAnswer(forGoneDirectory: directory, in: records) {
+                                case .repository(let name):
+                                    scan.evidence[label, default: Evidence()].names.insert(name)
+                                    scan.evidence[label, default: Evidence()].t3Names = (scan.evidence[label]?.t3Names ?? []).union([name])
+                                case .checkoutGone:
+                                    scan.evidence[label, default: Evidence()].t3CheckoutGone = true
+                                case .reusedPath:
+                                    scan.evidence[label, default: Evidence()].t3ReusedPath = true
+                                case .unavailable:
+                                    if records.availability == .unreadable { state.t3Missed = true }
+                                    scan.evidence[label, default: Evidence()].gone = true
+                                case .notNamed:
+                                    scan.evidence[label, default: Evidence()].gone = true
+                                }
                             }
                             return settled()
                         }
@@ -207,6 +314,8 @@ public enum CLILedgerProjectRepair {
                     let reason: Reason?
                     if sessionFiles.isEmpty { reason = .noTranscript }
                     else if evidence.gone { reason = .folderGone }
+                    else if evidence.t3ReusedPath == true { reason = .t3ReusedPath }
+                    else if evidence.t3CheckoutGone == true { reason = .t3CheckoutGone }
                     else if evidence.outsideGit { reason = .outsideGit }
                     else if evidence.names.count > 1 { reason = .ambiguous }
                     else if cutShort { reason = .cutShort }
@@ -215,7 +324,10 @@ public enum CLILedgerProjectRepair {
                     if let reason { left[reason, default: 0] += rows.count }
                     else if let name = evidence.names.first {
                         if name == label { left[.alreadyRepository, default: 0] += rows.count }
-                        else { moves.append((rows, label, name)); plannedRows += rows.count }
+                        else {
+                            moves.append((rows, label, name, evidence.t3Names?.contains(name) == true))
+                            plannedRows += rows.count
+                        }
                     }
                 }
                 for (reason, rows) in left { roundTotals.rowsLeft[reason.rawValue, default: 0] += rows }
@@ -233,24 +345,31 @@ public enum CLILedgerProjectRepair {
         try store.inTransaction {
             for move in moves {
                 for id in move.ids {
-                    roundTotals.rowsMoved += try store.moveProject(factID: id, from: move.label, to: move.name)
+                    let moved = try store.moveProject(factID: id, from: move.label, to: move.name)
+                    roundTotals.rowsMoved += moved
+                    if move.byT3 { roundTotals.rowsMovedByT3 = (roundTotals.rowsMovedByT3 ?? 0) + moved }
                 }
             }
             if !moves.isEmpty { try store.reconcileProjectNames() }
             state.totals.rowsMoved += roundTotals.rowsMoved
+            if let byT3 = roundTotals.rowsMovedByT3 { state.totals.rowsMovedByT3 = (state.totals.rowsMovedByT3 ?? 0) + byT3 }
             state.totals.sessionsChecked += roundTotals.sessionsChecked
             state.totals.bytesRead += roundTotals.bytesRead
             for (reason, rows) in roundTotals.rowsLeft { state.totals.rowsLeft[reason, default: 0] += rows }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            try store.writeMetadata(key: progressKey, value: String(decoding: try encoder.encode(state), as: UTF8.self))
+            try store.writeMetadata(key: key, value: String(decoding: try encoder.encode(state), as: UTF8.self))
         }
         outcome.lockSeconds = Date().timeIntervalSince(locked)
         outcome.rowsMoved = roundTotals.rowsMoved
-        outcome.finished = state.done
+        // The first walk is finished for the caller only when no T3 Code walk follows.
+        outcome.finished = state.done && (key != progressKey || !needsT3Walk(state))
         if roundTotals.sessionsChecked > 0 || state.done {
-            NSLog("Usage project repair (Claude Code, Codex): %@", UsageProjectRepairLog.line(
-                round: roundTotals.rowsMoved, left: roundTotals.rowsLeft, sessions: roundTotals.sessionsChecked,
-                bytes: roundTotals.bytesRead, totals: state.done ? (state.totals.rowsMoved, state.totals.rowsLeft) : nil))
+            NSLog(key == progressKey ? "Usage project repair (Claude Code, Codex): %@"
+                                     : "Usage project repair (Claude Code, Codex; T3 Code worktrees): %@",
+                  UsageProjectRepairLog.line(
+                      round: roundTotals.rowsMoved, left: roundTotals.rowsLeft, sessions: roundTotals.sessionsChecked,
+                      bytes: roundTotals.bytesRead, byT3: roundTotals.rowsMovedByT3,
+                      totals: state.done ? (state.totals.rowsMoved, state.totals.rowsLeft, state.totals.rowsMovedByT3) : nil))
         }
         return outcome
     }
@@ -340,13 +459,14 @@ enum UsageProjectRepairSQL {
 
 /// One log line of counts. Never a name or a path.
 enum UsageProjectRepairLog {
-    static func line(round moved: Int, left: [String: Int], sessions: Int, bytes: Int64,
-                     totals: (moved: Int, left: [String: Int])?) -> String {
+    static func line(round moved: Int, left: [String: Int], sessions: Int, bytes: Int64, byT3: Int? = nil,
+                     totals: (moved: Int, left: [String: Int], byT3: Int?)?) -> String {
         func describe(_ left: [String: Int]) -> String {
             left.isEmpty ? "none" : left.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
         }
-        var text = "this round \(moved) rows moved, left: \(describe(left)) (\(sessions) sessions, \(bytes) bytes read)"
-        if let totals { text += "; finished: \(totals.moved) rows moved in all, left: \(describe(totals.left))" }
+        func t3(_ rows: Int?) -> String { rows.map { " (\($0) by T3 Code records)" } ?? "" }
+        var text = "this round \(moved) rows moved\(t3(byT3)), left: \(describe(left)) (\(sessions) sessions, \(bytes) bytes read)"
+        if let totals { text += "; finished: \(totals.moved) rows moved in all\(t3(totals.byT3)), left: \(describe(totals.left))" }
         return text
     }
 }
@@ -538,7 +658,7 @@ public enum HermesProjectRepair {
                 NSLog("Usage project repair (Hermes, one profile): %@", UsageProjectRepairLog.line(
                     round: moved, left: Dictionary(uniqueKeysWithValues: left.map { ($0.key.rawValue, $0.value) }),
                     sessions: Set(rows.compactMap(\.session)).count, bytes: 0,
-                    totals: finished ? (state.rowsMoved, state.rowsLeft) : nil))
+                    totals: finished ? (state.rowsMoved, state.rowsLeft, nil) : nil))
             }
         }
         return outcome

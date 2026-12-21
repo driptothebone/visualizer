@@ -55,6 +55,14 @@ when no exact title is available. Unrelated OpenCode labels are unchanged.
 The web dashboard applies its safe-label rules, and peers receive T3 titles
 only when the source machine opts in to **Share session names**.
 
+To file usage from a deleted T3 Code worktree under its repository, visualizer
+reads, from the same database and in the same read-only way, only each thread's
+worktree folder and project, and that project's folder. It reads this at most
+once every ten minutes, and only while a Claude Code or Codex session's folder
+is missing. Only the repository name that project's folder resolves to through
+Git is kept; folders, projects, thread ids and titles are not stored, logged
+or shared.
+
 ## Local storage and the usage ledger
 
 Visualizer-owned data lives in `~/Library/Application Support/visualizer`.

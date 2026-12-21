@@ -658,7 +658,7 @@ public enum CLILedgerReader {
             let type = json["type"] as? String
             guard let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
-            let project = UsageProjectResolver.shared.projectID(forWorkingDirectory: json["cwd"] as? String)
+            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String)
 
             if type == "system", json["subtype"] as? String == "turn_duration" {
                 guard let duration = CLILedgerText.int64(json["durationMs"]), duration > 0 else { return }
@@ -841,7 +841,7 @@ public enum CLILedgerReader {
             case "session_meta":
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd)
-                    project = UsageProjectResolver.shared.projectID(forWorkingDirectory: cwd)
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd)
                 }
                 let parent = (payload["parent_thread_id"] as? String)
                     ?? (((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"]
@@ -856,7 +856,7 @@ public enum CLILedgerReader {
                 if let value = payload["model"] as? String { model = CLILedgerText.boundedIdentifier(value) ?? model }
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd) ?? label
-                    project = UsageProjectResolver.shared.projectID(forWorkingDirectory: cwd) ?? project
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd) ?? project
                 }
                 return
             default:

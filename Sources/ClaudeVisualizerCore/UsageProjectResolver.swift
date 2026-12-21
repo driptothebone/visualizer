@@ -59,10 +59,21 @@ public final class UsageProjectResolver: @unchecked Sendable {
     private let sourceRegistry: SourceRegistry
     /// Roots never walked (`automountRoots` by default; tests pass their own).
     private let skippedRoots: [String]
+    /// #176: T3 Code's records of its worktree folders (this home's T3 Code).
+    /// Tests point the shared resolver at a synthetic T3 home.
+    public internal(set) var t3Worktrees: T3WorktreeProjects {
+        get { lock.lock(); defer { lock.unlock() }; return t3Storage }
+        set { lock.lock(); defer { lock.unlock() }; t3Storage = newValue; sessionAnswers.removeAll() }
+    }
+    private var t3Storage: T3WorktreeProjects
+    /// Session-directory answers that needed T3 Code's records, by raw path.
+    private var sessionAnswers: [String: (label: String?, checkedAt: TimeInterval)] = [:]
     public init(searchBoundary: URL? = nil, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
                 terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
-                skippedRoots: [String] = UsageProjectResolver.automountRoots) {
+                skippedRoots: [String] = UsageProjectResolver.automountRoots,
+                t3Worktrees: T3WorktreeProjects? = nil) {
         self.skippedRoots = skippedRoots
+        self.t3Storage = t3Worktrees ?? T3WorktreeProjects(home: homeDirectory)
         self.searchBoundary = searchBoundary?.standardizedFileURL.path
         self.home = homeDirectory.standardizedFileURL
         self.configuredHomes = terminalHomes
@@ -157,6 +168,64 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard let raw, raw.hasPrefix("/"), let name = PeerUsageExchange.safeName(URL(fileURLWithPath: raw).lastPathComponent), !name.isEmpty else { return nil }
         registerGitProject(name)
         return fold(name)
+    }
+
+    /// What T3 Code's records say about a session folder that is gone.
+    public enum T3WorktreeAnswer: Equatable, Sendable {
+        /// T3 Code's records could not be read.
+        case unavailable
+        /// T3 Code records no thread in this exact folder.
+        case notNamed
+        /// T3 Code records this folder for two or more projects.
+        case reusedPath
+        /// The project's checkout is gone, outside Git, or not recorded.
+        case checkoutGone
+        /// The repository the project's checkout resolves to through Git now.
+        case repository(String)
+    }
+
+    /// T3 Code's records now (cached; see `T3WorktreeProjects.snapshot()`).
+    public func t3Snapshot() -> T3WorktreeProjects.Snapshot {
+        t3Worktrees.snapshot()
+    }
+
+    /// #176: the repository of a gone session folder, from T3 Code's own
+    /// record of that exact folder, joined with its project's checkout,
+    /// which must exist and resolve through Git on disk now. Never inferred
+    /// from the folder's name or place.
+    public func t3WorktreeAnswer(forGoneDirectory raw: String, in snapshot: T3WorktreeProjects.Snapshot) -> T3WorktreeAnswer {
+        guard snapshot.availability == .read else { return .unavailable }
+        guard let record = snapshot.record(forFolder: raw) else { return .notNamed }
+        guard record.projects == 1 else { return .reusedPath }
+        guard let checkout = record.checkout, checkout.hasPrefix("/"),
+              FileManager.default.fileExists(atPath: URL(fileURLWithPath: checkout).standardizedFileURL.path),
+              let name = projectID(forWorkingDirectory: checkout) else { return .checkoutGone }
+        return .repository(name)
+    }
+
+    /// The project of a Claude Code or Codex session's recorded folder: the
+    /// repository it resolves to through Git, or (#176) when the folder is
+    /// gone, the repository T3 Code's records name for that exact folder.
+    /// Answers that needed T3 Code are kept for `missingRecheckInterval`.
+    public func projectID(forSessionDirectory raw: String?) -> String? {
+        if let name = projectID(forWorkingDirectory: raw) { return name }
+        guard let raw, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
+              !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock()
+        if let answer = sessionAnswers[raw], now - answer.checkedAt < Self.missingRecheckInterval {
+            lock.unlock(); return answer.label
+        }
+        lock.unlock()
+        var label: String?
+        if !FileManager.default.fileExists(atPath: URL(fileURLWithPath: raw).standardizedFileURL.path),
+           case .repository(let name) = t3WorktreeAnswer(forGoneDirectory: raw, in: t3Snapshot()) {
+            label = name
+        }
+        lock.lock(); defer { lock.unlock() }
+        if sessionAnswers.count >= 16384 { sessionAnswers.removeAll(keepingCapacity: true) }
+        sessionAnswers[raw] = (label, now)
+        return label
     }
 
     public func projectID(forWorkingDirectory raw: String?) -> String? {

@@ -1,0 +1,159 @@
+import Foundation
+
+/// #176: the worktree folders T3 Code records for its threads, and the
+/// project each belongs to, from `~/.t3/userdata/statev2.sqlite` on this
+/// machine (the same file `T3ThreadTitles` reads, on macOS and Linux).
+///
+/// Fields read, and nothing else:
+/// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
+///   (the folder T3 Code created for the thread) and `project_id`;
+/// - `projection_projects.workspace_root` of that project (its checkout).
+///
+/// Read like `T3ThreadTitles`: read-only, no sidecars created, immutable only
+/// without a WAL or journal and with the file generation bracketing the read.
+/// The statement is pinned to T3's own worktree-path index with `INDEXED BY`;
+/// a T3 database without it (another T3 layout) fails to prepare and is
+/// "not available", never scanned. Thread titles, ids and paths stay in
+/// memory: callers only ever learn the checkout folder, which they resolve
+/// through Git themselves.
+///
+/// Read at most once per `refreshInterval` (monotonic clock), and only when
+/// asked. A missing database is `absent`; a locked or unreadable one is
+/// `unreadable` (the last good read is kept), both quiet.
+public final class T3WorktreeProjects: @unchecked Sendable {
+    public enum Availability: Equatable, Sendable {
+        /// No T3 Code database on this machine: nothing can be named.
+        case absent
+        /// There is one, but it could not be read safely (locked, another
+        /// layout, unreadable) and there is no earlier good read.
+        case unreadable
+        case read
+    }
+
+    public struct Record: Equatable, Sendable {
+        /// Distinct T3 projects that name this folder (more than one: a reused path).
+        public let projects: Int
+        /// The project's checkout folder, when exactly one project names it.
+        public let checkout: String?
+    }
+
+    public struct Snapshot: Equatable, Sendable {
+        public let availability: Availability
+        let records: [String: Record]
+
+        public static let absent = Snapshot(availability: .absent, records: [:])
+
+        public func record(forFolder raw: String) -> Record? {
+            records[T3WorktreeProjects.key(raw)]
+        }
+
+        /// Base names (as the ledger labels folders) of every named folder.
+        public var folderLabels: Set<String> {
+            Set(records.keys.compactMap(PathFormatting.projectLabel(fromWorkingDirectory:)))
+        }
+    }
+
+    public static let refreshInterval: TimeInterval = 10 * 60
+
+    private let databaseURL: URL
+    private let lock = NSLock()
+    private var cached: Snapshot?
+    private var readAt: TimeInterval?
+    private var reads = 0
+    /// Monotonic seconds (test seam).
+    var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+
+    public init(home: URL) {
+        databaseURL = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+    }
+
+    /// Database reads attempted (tests).
+    var readCount: Int { lock.lock(); defer { lock.unlock() }; return reads }
+
+    /// The current records: the cached read, refreshed when it is older than
+    /// `refreshInterval`.
+    public func snapshot() -> Snapshot {
+        lock.lock(); defer { lock.unlock() }
+        let now = clock()
+        if let cached, let readAt, now - readAt < Self.refreshInterval { return cached }
+        readAt = now
+        let generation = T3ThreadTitles.Generation(databaseURL.path)
+        guard generation.hasSource else { cached = .absent; return .absent }
+        reads += 1
+        if let records = read(startingAt: generation) {
+            cached = Snapshot(availability: .read, records: records)
+        } else if cached?.availability != .read {
+            cached = Snapshot(availability: .unreadable, records: [:])
+        }
+        return cached!
+    }
+
+    /// Exact path, without a trailing slash. No case folding, no symlinks,
+    /// no `..`: only the very folder T3 recorded matches.
+    static func key(_ raw: String) -> String {
+        var path = raw
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
+    }
+
+    private struct Row: Decodable {
+        let worktree: String
+        let projects: Int
+        let checkout: String?
+    }
+
+    private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
+        typealias Generation = T3ThreadTitles.Generation
+        let path = databaseURL.path
+        guard case .regular = before.database else { return nil }
+        func run(immutable: Bool) -> [String: Record]? {
+            guard let json = ReadOnlySQLiteQuery.queryWithoutCreatingSidecars(
+                databaseURL: databaseURL, sql: Self.query, parameterBatches: [[]], immutable: immutable),
+                  let first = json.first,
+                  let rows = try? JSONDecoder().decode([Row].self, from: Data(first.utf8)) else { return nil }
+            var records: [String: Record] = [:]
+            for row in rows where row.worktree.hasPrefix("/") && !row.worktree.hasPrefix("//") {
+                let key = Self.key(row.worktree)
+                // Two spellings of one folder (a trailing slash): their projects add up.
+                if let known = records[key] {
+                    let same = known.projects == 1 && row.projects == 1 && known.checkout == row.checkout && row.checkout != nil
+                    records[key] = Record(projects: same ? 1 : 2, checkout: same ? known.checkout : nil)
+                } else {
+                    records[key] = Record(projects: row.projects, checkout: row.projects == 1 ? row.checkout : nil)
+                }
+            }
+            return records
+        }
+        var lockedStart = before
+        if before.permitsImmutableRead {
+            let result = run(immutable: true)
+            lockedStart = Generation(path)
+            if let result, lockedStart == before, T3ThreadTitles.FileState(path) == before.database { return result }
+        }
+        guard let result = run(immutable: false) else { return nil }
+        let after = Generation(path)
+        guard lockedStart.database.sameFile(as: after.database), lockedStart.wal.sameFile(as: after.wal) else { return nil }
+        return result
+    }
+
+    /// One row per recorded worktree folder: how many distinct projects name
+    /// it and, when exactly one does, that project's checkout folder. Every
+    /// thread counts, archived or deleted too: its record of the folder and
+    /// the project stays true. Distinct projects are counted by id, so two
+    /// projects with one checkout still count as a reused path.
+    static let query = """
+        SELECT t.worktree AS worktree,
+               COUNT(DISTINCT t.project_id) AS projects,
+               CASE WHEN COUNT(DISTINCT t.project_id) = 1 AND COUNT(p.project_id) = COUNT(*)
+                    THEN MIN(CASE WHEN typeof(p.workspace_root) = 'text' THEN p.workspace_root END) END AS checkout
+        FROM (
+            SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree,
+                   project_id
+            FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
+            WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END) IS NOT NULL
+        ) t
+        LEFT JOIN projection_projects p ON p.project_id = t.project_id
+        WHERE typeof(t.worktree) = 'text' AND typeof(t.project_id) = 'text'
+        GROUP BY t.worktree
+        """
+}
