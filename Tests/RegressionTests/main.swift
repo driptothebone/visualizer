@@ -32148,6 +32148,7 @@ private struct RecentSessionEventStoreSelfTest {
         }
         runLaneA143Tests()
         runProject144Tests()
+        runWorktree168MacTests()
         runCPU156HistoryTests()
         runPricingResolutionTests()
         runUsageLedgerBackupTests()
