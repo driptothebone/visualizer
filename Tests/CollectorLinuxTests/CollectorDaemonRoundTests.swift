@@ -466,6 +466,57 @@ final class CollectorDaemonRoundTests: XCTestCase {
         }
     }
 
+    /// Hermes' own record of the repository a session ran in
+    /// (`sessions.git_repo_root`), set on the fixture's Hermes profile.
+    private func recordHermesRepositoryRoot(_ home: FourToolHome, _ root: String) throws {
+        let writer = try FixtureDatabases.Writer(home.agentDatabase)
+        defer { writer.close() }
+        let quoted = root.replacingOccurrences(of: "'", with: "''")
+        try writer.execute(["ALTER TABLE sessions ADD COLUMN git_repo_root TEXT;",
+                            "UPDATE sessions SET git_repo_root = '\(quoted)';"])
+    }
+
+    /// The second review's cases. Hermes records a session's repository root
+    /// itself; that path is only a claim. Its folder name goes out only when
+    /// a real `.git` is found there on disk: never for a worktree's own
+    /// folder, a folder with no `.git`, or the home folder.
+    func testShareNamesTrustsAHermesRepositoryRootOnlyWithAGitFolderOnDisk() throws {
+        let worktree = "t3-ed072be0-b2fc24503f269e59"
+        enum Root { case path(String), repository(String) }
+        let cases: [(String, Root, String?)] = [
+            ("worktree-style root", .path("/home/probeuser/.t3/worktrees/visualizer/\(worktree)"), nil),
+            ("root with no .git", .path("/home/probeuser/notarepo-scratch"), nil),
+            ("the home folder as root", .path("/home/probeuser"), nil),
+            ("root that is a repository on disk", .repository("hermes-repo"), "hermes-repo"),
+        ]
+        for (label, root, expected) in cases {
+            let home = try FourToolHome()
+            switch root {
+            case .path(let path): try recordHermesRepositoryRoot(home, path)
+            case .repository(let name):
+                let repository = home.usage.root.appendingPathComponent("repos/\(name)", isDirectory: true)
+                try FileManager.default.createDirectory(at: repository.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+                try recordHermesRepositoryRoot(home, repository.path)
+            }
+            let harness = try start(home)
+            XCTAssertEqual(harness.cli(["settings", "set", "peer.share-names", "on"]).exit, .ok)
+            XCTAssertTrue(harness.waitForLedgerRound())
+            harness.daemon.runLedgerRoundNow()
+            let now = try published(harness)
+            let hermes = now.document.facts.filter { $0.harness == agentHarness }
+            XCTAssertFalse(hermes.isEmpty, "\(label): Hermes' usage is still published")
+            if expected == nil {
+                XCTAssertTrue(hermes.allSatisfy { $0.projectID != nil }, "\(label): the ledger holds the claimed project")
+            }
+            XCTAssertEqual(Set(hermes.map(\.projectName)), [expected], "\(label)")
+            for word in [worktree, "notarepo-scratch", "probeuser"] {
+                XCTAssertFalse(now.text.contains(word), "\(label): \(word) is nowhere on the wire")
+            }
+            XCTAssertEqual(names(now.document)["profile"], ["alpha"], "\(label): the profile name still goes")
+            harness.close()
+        }
+    }
+
     /// A name that fails the Mac's own validation (too long, a home-relative
     /// or backslash path, a pseudonym look-alike, a control character) never
     /// goes out, even as a repository folder's name.
