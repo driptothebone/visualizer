@@ -281,6 +281,184 @@ final class CollectorDaemonRoundTests: XCTestCase {
         XCTAssertEqual(UsageFixtureHome.stamp(home.home), before)
     }
 
+    // MARK: Profile and project names in usage (#169)
+
+    /// The published document's text (inflated) and its decoded form.
+    private func published(_ harness: DaemonHarness) throws -> (body: Data, text: String, document: PeerUsageExchange.Document) {
+        let body = try Data(contentsOf: usageFactsFile(harness))
+        let json = try PeerUsageExchange.inflateForTesting(body, limit: PeerUsageExchange.maximumDocumentBytes)
+        return (body, String(decoding: json, as: UTF8.self), try PeerUsageExchange.decode(body))
+    }
+
+    private func names(_ document: PeerUsageExchange.Document) -> [String: Set<String>] {
+        var names: [String: Set<String>] = [:]
+        for fact in document.facts {
+            if let name = fact.projectName { names["project", default: []].insert(name) }
+            if let name = fact.profileName { names["profile", default: []].insert(name) }
+        }
+        return names
+    }
+
+    /// Codex's rollout, with its working folder set to `cwd`.
+    private func writeCodex(_ home: FourToolHome, cwd: String) throws {
+        let lines: [[String: Any]] = [
+            ["timestamp": UsageFixtureHome.iso(home.now.addingTimeInterval(-1_200)), "type": "session_meta",
+             "payload": ["id": "22222222-aaaa-4bbb-8ccc-000000000002", "model": "gpt-5.2-codex", "cwd": cwd]],
+            ["timestamp": UsageFixtureHome.iso(home.now.addingTimeInterval(-1_100)), "type": "event_msg",
+             "payload": ["type": "token_count",
+                         "info": ["total_token_usage": ["input_tokens": 2_000, "cached_input_tokens": 500,
+                                                        "output_tokens": 300, "total_tokens": 2_300]]]],
+        ]
+        try home.usage.write(lines.map(UsageFixtureHome.jsonLine).joined(separator: "\n") + "\n", to: home.usage.codexRollout)
+    }
+
+    /// `peer.share-names` on the collector: off by default (no names on the
+    /// wire), turned on with `visualizer settings set` while the daemon runs
+    /// (the next publication carries validated names, the identities stay
+    /// pseudonyms, no network or key requirement moves), and off again (the
+    /// very bytes published before it was turned on). A restart keeps it.
+    func testShareNamesSettingNamesTheNextPublicationWithoutARestart() throws {
+        let home = try FourToolHome()
+        let harness = try start(home)
+        XCTAssertTrue(harness.waitForLedgerRound())
+
+        // Off by default: listed, off, and no name on the wire.
+        let list = harness.cli(["settings", "list"])
+        XCTAssertEqual(list.exit, .ok)
+        let row = try XCTUnwrap((list.result["settings"] as? [[String: Any]])?.first { $0["id"] as? String == "peer.share-names" })
+        XCTAssertEqual(row["value"] as? Bool, false)
+        XCTAssertEqual(row["default"] as? Bool, false)
+        XCTAssertEqual(harness.setting("peer.share-names"), false)
+        let off = try published(harness)
+        XCTAssertEqual(names(off.document), [:])
+        XCTAssertFalse(off.text.contains("\"projectName\"") || off.text.contains("\"profileName\""), "off: no name keys at all: \(off.text.prefix(600))")
+        // Off publishes exactly what a collector without the setting published.
+        let lane = try XCTUnwrap(harness.daemon.ledger)
+        let defaults = lane.ledger.configuration.selfHostedDefaults
+        let store = try UsageLedgerStore.openReadOnly(path: lane.ledger.ledgerURL.path, selfHostedDefaults: defaults)
+        let oracle = try PeerUsageExchange.publishedWire(PeerUsageExchange.document(
+            store: store, machineName: "linux-fixture", shareNames: false, defaults: defaults))
+        store.close()
+        XCTAssertEqual(off.body, oracle.bytes, "off: byte-identical to the document with names off")
+
+        let networksBefore = harness.networks()
+        let keysBefore = harness.cli(["keys", "list"]).result["keys"] as? [[String: Any]] ?? []
+
+        // On, while running: the next round names projects and profiles.
+        let set = harness.cli(["settings", "set", "peer.share-names", "on"])
+        XCTAssertEqual(set.exit, .ok)
+        XCTAssertEqual(set.result["changed"] as? Bool, true)
+        XCTAssertEqual(harness.setting("peer.share-names"), true)
+        guard case .written? = harness.daemon.runLedgerRoundNow()?.publication else {
+            return XCTFail("turning names on writes a new document")
+        }
+        let on = try published(harness)
+        let shared = names(on.document)
+        XCTAssertTrue(shared["project"]?.contains("beta") ?? false, "Codex's project by name: \(shared)")
+        XCTAssertEqual(shared["profile"], ["alpha"], "Hermes' profile by name")
+        XCTAssertEqual(on.document.facts.count, off.document.facts.count, "the same facts, only named")
+        // Identities stay pseudonyms: no session, event, installation or machine id.
+        for raw in [FourToolHome.transcriptSession, FourToolHome.openCodeSession, "22222222-aaaa-4bbb-8ccc-000000000002",
+                    "linux-h-1", Self.installationID, Self.machineID, "linux-fixture", "msg_p7_1"] {
+            XCTAssertFalse(on.text.contains(raw), "\(raw) stays pseudonymized")
+        }
+        XCTAssertEqual(on.document.installationID, off.document.installationID)
+        XCTAssertEqual(on.document.machineID, off.document.machineID)
+        XCTAssertEqual(Set(on.document.facts.map(\.sourceEventID)), Set(off.document.facts.map(\.sourceEventID)))
+        // No listener, network switch or key requirement moved.
+        let networksAfter = harness.networks()
+        for network in ["lan", "tailscale"] {
+            for field in ["wanted", "open", "closedReason"] {
+                XCTAssertEqual("\(networksAfter[network]?[field] ?? "-")", "\(networksBefore[network]?[field] ?? "-")",
+                               "\(network) \(field) unchanged")
+            }
+        }
+        XCTAssertEqual((harness.cli(["keys", "list"]).result["keys"] as? [[String: Any]] ?? []).count, keysBefore.count)
+        for id in CollectorSettings.ids where id != "peer.share-names" {
+            XCTAssertEqual(harness.setting(id), CollectorSettings().flag(id), "\(id) unchanged")
+        }
+        // Served as published.
+        XCTAssertTrue(harness.daemon.peerServer.waitForPreparedUsageFacts())
+        let served = try XCTUnwrap(harness.get(PeerUsageExchange.route))
+        XCTAssertEqual(served.status, 200)
+        XCTAssertEqual(names(try PeerUsageExchange.decode(served.body)), shared)
+
+        // A restart keeps the owner's choice.
+        try harness.restart()
+        XCTAssertEqual(harness.setting("peer.share-names"), true)
+
+        // Off again: the very bytes published before it was turned on (the
+        // restarted daemon's own first round may already have written them).
+        XCTAssertEqual(harness.cli(["settings", "set", "peer.share-names", "off"]).exit, .ok)
+        XCTAssertNotNil(harness.daemon.runLedgerRoundNow()?.publication)
+        XCTAssertEqual(try published(harness).body, off.body)
+    }
+
+    /// A name that fails the Mac's validation (too long, a home-relative or
+    /// backslash path, a pseudonym look-alike, a control character) is left
+    /// off the wire; the fact keeps its
+    /// pseudonymous project, so it still counts, under the generic label.
+    func testShareNamesLeavesOutANameThatFailsValidation() throws {
+        // A control character never reaches the ledger as a project (the
+        // Codex reader drops it); the others do, and stop at the wire.
+        for (bad, inLedger) in [(String(repeating: "p", count: 120), true), ("~beta", true), ("pu2-lookalike", true),
+                                ("back\\slash", true), ("beta\u{07}bell", false)] {
+            XCTAssertNil(PeerUsageExchange.safeName(bad), "the Mac's own rule refuses it")
+            let home = try FourToolHome()
+            try writeCodex(home, cwd: "/srv/accounts/fixture/" + bad)
+            let harness = try start(home)
+            XCTAssertEqual(harness.cli(["settings", "set", "peer.share-names", "on"]).exit, .ok)
+            XCTAssertTrue(harness.waitForLedgerRound())
+            harness.daemon.runLedgerRoundNow()
+            let now = try published(harness)
+            let codex = now.document.facts.filter { $0.harness == .codexCLI }
+            XCTAssertFalse(codex.isEmpty, "\(bad.prefix(8)): Codex's usage is still published")
+            if inLedger {
+                XCTAssertTrue(codex.allSatisfy { $0.projectID != nil }, "\(bad.prefix(8)): each fact keeps its pseudonymous project")
+            }
+            XCTAssertTrue(codex.allSatisfy { $0.projectName == nil }, "\(bad.prefix(8)): the name fails validation and is not sent")
+            XCTAssertFalse(now.text.contains(bad), "\(bad.prefix(8)): nowhere on the wire")
+            XCTAssertEqual(names(now.document)["profile"], ["alpha"], "\(bad.prefix(8)): other names still go")
+            harness.close()
+        }
+    }
+
+    /// The reading side: a Mac importing a document published with names on
+    /// stores the collector's facts under those project and profile names.
+    func testMacImportKeepsTheSharedNames() throws {
+        let home = try FourToolHome()
+        let harness = try start(home)
+        XCTAssertTrue(harness.waitForLedgerRound())
+        XCTAssertEqual(harness.cli(["settings", "set", "peer.share-names", "on"]).exit, .ok)
+        harness.daemon.runLedgerRoundNow()
+        let on = try published(harness)
+
+        let macFolder = home.usage.root.appendingPathComponent("mac-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: macFolder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        let mac = try UsageLedgerStore(path: macFolder.appendingPathComponent("usage-ledger.db").path)
+        defer { mac.close() }
+        let macMachine = UsageLedgerMachineIdentity.machineID(platformUUID: "the-office-mac")
+        _ = try mac.adoptLocalInstallation(proposedInstallationID: HermesLedgerInstallationIdentity.installationID(machineID: macMachine),
+                                           machineID: macMachine, createdAtMs: 1_000)
+        guard case .imported = PeerUsageExchange.importDocument(body: on.body, store: mac, localMachineID: macMachine, nowMs: 2_000) else {
+            return XCTFail("the Mac imports the document")
+        }
+        let imported = try mac.dayFacts(measurementSources: CollectorUsageLedgerTests.measurementSources + CLILedgerMeasurementSource.all,
+                                        eventIDPrefix: UsageLedgerMachineImport.eventIDPrefix)
+            .filter { $0.installationID == on.document.installationID }
+        XCTAssertFalse(imported.isEmpty)
+        // The Mac keeps a shared name as the imported fact's project (and a
+        // Hermes profile name as its profile); without one it is the generic
+        // "Other Mac project" (shown as Other machine project).
+        let codex = imported.filter { $0.harness == .codexCLI }
+        XCTAssertFalse(codex.isEmpty)
+        XCTAssertTrue(codex.allSatisfy { $0.projectID == "beta" },
+                      "Codex's usage under its project name: \(codex.map { $0.projectID ?? "-" })")
+        XCTAssertTrue(imported.contains { $0.harness == agentHarness && $0.profileID == "alpha" }, "Hermes' usage under its profile name")
+        XCTAssertFalse(imported.contains { $0.projectID == "Other Mac project" && $0.harness == .codexCLI })
+    }
+
     // MARK: Registration
 
     func testTheStandardReadersAreTheFiveTools() {

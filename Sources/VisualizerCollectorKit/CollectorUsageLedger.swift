@@ -65,8 +65,9 @@ public final class CollectorUsageLedger {
         /// Kept in the document for this machine's own use; the wire always
         /// says "Other Mac" (`PeerUsageExchange.encode`).
         public var machineName: String?
-        /// Profile and project names on the wire. Off, as on a fresh Mac
-        /// (`peer.share-names`); no collector setting turns it on yet.
+        /// Profile and project names on the wire. Off, as on a fresh Mac.
+        /// A daemon replaces it with its own `peer.share-names` setting
+        /// (`CollectorSettings.shareUsageNames`), read at each publication.
         public var shareNames: Bool
         /// Bytes of transcripts read per round (the CLI lane's bound).
         public var roundByteBudget: Int64

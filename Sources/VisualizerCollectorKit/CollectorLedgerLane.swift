@@ -27,14 +27,19 @@ final class CollectorLedgerLane: @unchecked Sendable {
     }
 
     let ledger: CollectorUsageLedger
+    /// Read once per publication, so a changed `peer.share-names` reaches
+    /// the next document without a restart. Defaults to the configuration's.
+    private let shareNames: () -> Bool
     /// Held for a whole round, and by `close()` once it has cancelled.
     private let roundLock = NSLock()
     private let stateLock = NSLock()
     private var closed = false
     private var current = Status()
 
-    init(_ configuration: CollectorUsageLedger.Configuration) {
+    init(_ configuration: CollectorUsageLedger.Configuration, shareNames: (() -> Bool)? = nil) {
         ledger = CollectorUsageLedger(configuration)
+        let configured = configuration.shareNames
+        self.shareNames = shareNames ?? { configured }
     }
 
     var usageFactsURL: URL { ledger.usageFactsURL }
@@ -63,7 +68,7 @@ final class CollectorLedgerLane: @unchecked Sendable {
         let configuration = ledger.configuration
         outcome.publication = CollectorUsageLedger.publish(
             ledgerURL: ledger.ledgerURL, fileURL: ledger.usageFactsURL, machineName: configuration.machineName,
-            shareNames: configuration.shareNames, selfHostedDefaults: configuration.selfHostedDefaults,
+            shareNames: shareNames(), selfHostedDefaults: configuration.selfHostedDefaults,
             verifiedBytes: configuration.verifiedBytes, frozenDays: configuration.frozenDays, now: now)
         stateLock.lock()
         current.outcome = outcome

@@ -21,7 +21,7 @@ When both addresses are set, visualizer tries local network first and falls back
 
 Usage sharing refreshes separately from live sessions, roughly every 15 minutes. Check the usage-sharing status and the machine breakdown in reports. Reimporting the same Mac replaces its previous imported facts rather than adding another copy. Matching account readings can be shared without adding the same subscription limit twice, and such a limit carries no machine badge. If the two Macs are signed in to different accounts of one provider, each keeps its own limits; see [two accounts of the same provider](USER_GUIDE.md#two-accounts-of-the-same-provider).
 
-**Share profile and project names with other machines** is a separate, default-off usage setting (`peer.share-names`). When enabled on the publishing Mac, its next usage document includes validated display labels; event/session/installation/machine identities stay pseudonymized. With it off (or with an older peer), reports use **Other machine · profile …** / **Other machine project**. It changes no listener, network switch or key requirement. Usage refresh is roughly every 15 minutes, so changing this setting is not an immediate refresh of an already-published document.
+**Share profile and project names with other machines** is a separate, default-off usage setting (`peer.share-names`). When enabled on the publishing machine (a Mac, or a [Linux collector](#a-linux-machine-as-the-other-machine)), its next usage document includes validated display labels; event/session/installation/machine identities stay pseudonymized. With it off (or with an older peer), reports use **Other machine · profile …** / **Other machine project**. It changes no listener, network switch or key requirement. Usage refresh is roughly every 15 minutes, so changing this setting is not an immediate refresh of an already-published document.
 
 Routine usage status and the port sit in collapsed **Connection details**. **Share session names** is off by default: off retains generic session names; on shares only existing approved safe display labels through the peer listener. It does not open a network or change keys. The local **Blob World** switch does not stop Other machines sharing. **Require a key from this Mac too** is local listener protection, not pairing.
 
@@ -61,6 +61,15 @@ visualizer network status
 Use `visualizer network other-machines lan on --yes` instead for a trusted LAN. Unlike the Mac app, the Linux collector requires a key on newly enabled networks by default. It serves read-only sessions on port **8078** by default. On the Mac, enter the collector’s IP address and save the key under **Key created on that machine**. To view the collector and another Mac together, add one under **Another machine to view** (below).
 
 On the Linux machine, `visualizer limits` and `visualizer status` show the Codex limits the collector last read from Codex's own session logs, checked for freshness when you run them; see [Limits on a Linux collector](CLI.md#read). They read nothing new and need no sign-in.
+
+**Project and profile names in usage.** By default the Mac counts a Linux machine's usage under **Other machine project** and **Other machine · profile …**. To show its project and Hermes profile names instead, run this on the Linux machine:
+
+```sh
+visualizer settings set peer.share-names on
+visualizer settings get peer.share-names
+```
+
+It is the same default-off setting a Mac has, under the same id, and it is separate from **Share session names** (`network.other-mac.share-session-names`), which names live session rows. The collector applies it at its next usage publication, without a restart; the Mac picks the names up at its next usage refresh (roughly 15 minutes). Names pass the same checks as a Mac's (bounded, no paths or control characters); a name that fails them is left out, and that usage still counts under the generic label. Session, event, installation and machine identities stay pseudonymized. It opens no network and changes no key requirement, so it needs no `--yes`. Turn it off with `visualizer settings set peer.share-names off`; the next document is again exactly what it was before.
 
 You can restart the collector on the same port as soon as it stops, even if it just answered a request. If another program is listening on that address and port, the collector reports the port is in use.
 
