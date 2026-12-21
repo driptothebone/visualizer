@@ -12,7 +12,7 @@
     "claude.plain.child.subprocess.tokens": "1030",
     "claude.plain.children": "same-folder, subprocess",
     "claude.plain.model": "claude-opus-4-7",
-    "claude.plain.name": "parity-repo",
+    "claude.plain.name": "parity-repo 2",
     "claude.plain.status": "available",
     "claude.plain.tokens.total": "10720",
     "claude.plain.tokens.week": "10720",
@@ -32,6 +32,7 @@
     "codex.plain.child.agent.model": "gpt-5.5",
     "codex.plain.child.agent.name": "Scout",
     "codex.plain.child.agent.status": "dead",
+    "codex.plain.child.agent.tokens": "0",
     "codex.plain.children": "agent",
     "codex.plain.model": "gpt-5.5",
     "codex.plain.name": "parity-repo",
@@ -40,7 +41,7 @@
     "codex.plain.tokens.week": "8900",
     "codex.roots": "plain, worktree",
     "codex.worktree.model": "gpt-5.4",
-    "codex.worktree.name": "parity-repo-feature",
+    "codex.worktree.name": "parity-repo-feature 2",
     "codex.worktree.status": "working",
     "codex.worktree.tokens.total": "13500",
     "codex.worktree.tokens.week": "13500",
@@ -64,5 +65,8 @@
     "usage.codexCLI.worktree.gpt-5.4.tokens": "13500"
   },
   "knownDifferences": [
+    {"side": "linux", "key": "claude.plain.name", "actual": "parity-repo", "issue": 178},
+    {"side": "linux", "key": "codex.worktree.name", "actual": "parity-repo-feature", "issue": 178},
+    {"side": "linux", "key": "codex.plain.child.agent.tokens", "actual": "<absent>", "issue": 179}
   ]
 }
