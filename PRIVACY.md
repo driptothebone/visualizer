@@ -59,9 +59,11 @@ To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
 worktree folder and project, and that project's folder. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
-is missing. Only the repository name that project's folder resolves to through
-Git is kept; folders, projects, thread ids and titles are not stored, logged
-or shared.
+is missing. The one-time catch-up of older usage also reads it, at most once
+every ten minutes while it runs, even when no session is being read. The
+repository name that project's folder resolves to through Git is kept, along
+with the same opaque Git identity kept for any folder visualizer resolves;
+folders, projects, thread ids and titles are not stored, logged or shared.
 
 ## Local storage and the usage ledger
 

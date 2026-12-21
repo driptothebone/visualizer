@@ -40,8 +40,10 @@ public final class T3WorktreeProjects: @unchecked Sendable {
     public struct Snapshot: Equatable, Sendable {
         public let availability: Availability
         let records: [String: Record]
+        /// Which read this is (answers derived from it may be kept until the next).
+        let readID: Int
 
-        public static let absent = Snapshot(availability: .absent, records: [:])
+        public static let absent = Snapshot(availability: .absent, records: [:], readID: 0)
 
         public func record(forFolder raw: String) -> Record? {
             records[T3WorktreeProjects.key(raw)]
@@ -81,9 +83,9 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         guard generation.hasSource else { cached = .absent; return .absent }
         reads += 1
         if let records = read(startingAt: generation) {
-            cached = Snapshot(availability: .read, records: records)
+            cached = Snapshot(availability: .read, records: records, readID: reads)
         } else if cached?.availability != .read {
-            cached = Snapshot(availability: .unreadable, records: [:])
+            cached = Snapshot(availability: .unreadable, records: [:], readID: reads)
         }
         return cached!
     }

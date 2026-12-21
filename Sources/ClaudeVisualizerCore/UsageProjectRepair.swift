@@ -124,7 +124,17 @@ public enum CLILedgerProjectRepair {
         var t3FromStart: Bool?
         /// #176: a gone folder was decided while T3 Code's records could not be read.
         var t3Missed: Bool?
+        /// #176, the T3 Code walk: app starts that found no T3 Code database.
+        var absentStarts: Int?
     }
+
+    /// #176: the T3 Code walk gives up on a missing database after this many app starts.
+    static let maximumAbsentStarts = 3
+    /// Ledgers whose T3 Code walk found no database in this process.
+    private static let absentLock = NSLock()
+    nonisolated(unsafe) private static var absentThisProcess: Set<String> = []
+    /// Tests: a new app start.
+    static func forgetAbsentChecks() { absentLock.lock(); absentThisProcess.removeAll(); absentLock.unlock() }
 
     struct Candidate: Equatable {
         let harness: String
@@ -178,14 +188,23 @@ public enum CLILedgerProjectRepair {
             // Quiet: the cached answer is asked again after its rest.
             return outcome
         case .absent:
-            // No T3 Code here: nothing it could name.
+            // No T3 Code database now. It may be replacing its file, or be
+            // installed later: try again at the next app start, and give up
+            // after `maximumAbsentStarts` starts. Within one start, nothing more.
+            absentLock.lock()
+            let seen = !absentThisProcess.insert(store.path).inserted
+            absentLock.unlock()
+            if seen { outcome.finished = true; return outcome }
             if isCancelled() { outcome.cancelled = true; return outcome }
-            var done = try loadState(store, key: t3ProgressKey)
-            done.done = true
+            var state = try loadState(store, key: t3ProgressKey)
+            state.absentStarts = (state.absentStarts ?? 0) + 1
+            if state.absentStarts! >= maximumAbsentStarts { state.done = true }
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            try store.writeMetadata(key: t3ProgressKey, value: String(decoding: try encoder.encode(done), as: UTF8.self))
+            try store.writeMetadata(key: t3ProgressKey, value: String(decoding: try encoder.encode(state), as: UTF8.self))
             outcome.finished = true
-            NSLog("Usage project repair (Claude Code, Codex; T3 Code worktrees): finished, no T3 Code records on this machine")
+            if state.done {
+                NSLog("Usage project repair (Claude Code, Codex; T3 Code worktrees): finished, no T3 Code records on this machine")
+            }
             return outcome
         case .read:
             return try walk(store: store, key: t3ProgressKey, labels: snapshot.folderLabels.subtracting(["tmp"]), snapshot: snapshot,

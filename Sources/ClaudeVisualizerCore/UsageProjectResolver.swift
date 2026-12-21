@@ -68,6 +68,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
     private var t3Storage: T3WorktreeProjects
     /// Session-directory answers that needed T3 Code's records, by raw path.
     private var sessionAnswers: [String: (label: String?, checkedAt: TimeInterval)] = [:]
+    /// Checkout folders walked for the T3 read `checkoutReadID`.
+    private var checkoutAnswers: [String: String?] = [:]
+    private var checkoutReadID = -1
+    /// Disk checks and T3 Code lookups made for session folders (tests).
+    private(set) var sessionFolderChecks = 0
+    private(set) var sessionT3Lookups = 0
     public init(searchBoundary: URL? = nil, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
                 terminalHomes: [String]? = nil, registry: SourceRegistry? = nil, temporaryRoots: [String] = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders"],
                 skippedRoots: [String] = UsageProjectResolver.automountRoots,
@@ -197,9 +203,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard snapshot.availability == .read else { return .unavailable }
         guard let record = snapshot.record(forFolder: raw) else { return .notNamed }
         guard record.projects == 1 else { return .reusedPath }
-        guard let checkout = record.checkout, checkout.hasPrefix("/"),
-              FileManager.default.fileExists(atPath: URL(fileURLWithPath: checkout).standardizedFileURL.path),
-              let name = projectID(forWorkingDirectory: checkout) else { return .checkoutGone }
+        guard let checkout = record.checkout,
+              let name = checkoutRepository(checkout, readID: snapshot.readID) else { return .checkoutGone }
         return .repository(name)
     }
 
@@ -218,9 +223,10 @@ public final class UsageProjectResolver: @unchecked Sendable {
         }
         lock.unlock()
         var label: String?
-        if !FileManager.default.fileExists(atPath: URL(fileURLWithPath: raw).standardizedFileURL.path),
-           case .repository(let name) = t3WorktreeAnswer(forGoneDirectory: raw, in: t3Snapshot()) {
-            label = name
+        lock.lock(); sessionFolderChecks += 1; lock.unlock()
+        if !FileManager.default.fileExists(atPath: URL(fileURLWithPath: raw).standardizedFileURL.path) {
+            lock.lock(); sessionT3Lookups += 1; lock.unlock()
+            if case .repository(let name) = t3WorktreeAnswer(forGoneDirectory: raw, in: t3Snapshot()) { label = name }
         }
         lock.lock(); defer { lock.unlock() }
         if sessionAnswers.count >= 16384 { sessionAnswers.removeAll(keepingCapacity: true) }
@@ -249,7 +255,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
         let path = URL(fileURLWithPath: raw).standardizedFileURL.path
         if let cached = cache[path], cached.git { return cached.label.map { fold($0) } }
         if cache.count >= 4096 { cache.removeAll(keepingCapacity: true) }
+        if let name = walkToRepository(path) { return name }
+        if let identity = recorded[pathKey(path)] { cache[path] = (identity.name, true); return identity.name }
+        cache[path] = (nil, false)
+        return nil
+    }
 
+    /// The repository `path` is in, found by walking the disk now: never a
+    /// remembered answer. Records the opaque identity, as every walk does.
+    /// Call with `lock` held.
+    private func walkToRepository(_ path: String) -> String? {
         let fm = FileManager.default
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         // A newly-written or removed file still belongs to its existing Git
@@ -285,9 +300,22 @@ public final class UsageProjectResolver: @unchecked Sendable {
                 directory.deleteLastPathComponent()
             }
         }
-        if let identity = recorded[pathKey(path)] { cache[path] = (identity.name, true); return identity.name }
-        cache[path] = (nil, false)
         return nil
+    }
+
+    /// #176: the repository a T3 Code project's checkout folder is in, by a
+    /// walk of the disk, never a remembered answer (a refilled or cached
+    /// resolution would outlive a removed `.git`). Kept for one T3 read.
+    private func checkoutRepository(_ raw: String, readID: Int) -> String? {
+        guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
+              !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        if checkoutReadID != readID { checkoutAnswers.removeAll(); checkoutReadID = readID }
+        if let answer = checkoutAnswers[raw] { return answer }
+        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
+        let name = FileManager.default.fileExists(atPath: path) ? walkToRepository(path) : nil
+        checkoutAnswers[raw] = .some(name)
+        return name
     }
 }
 

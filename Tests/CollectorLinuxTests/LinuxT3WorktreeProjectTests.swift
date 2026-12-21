@@ -25,6 +25,7 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         // Ingestion uses the shared resolver: point it at this test's T3 Code.
         sharedT3 = UsageProjectResolver.shared.t3Worktrees
         UsageProjectResolver.shared.t3Worktrees = T3WorktreeProjects(home: root)
+        CLILedgerProjectRepair.forgetAbsentChecks()
     }
 
     override func tearDown() {
@@ -226,7 +227,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
 
     func testT3RecordsAnswerOnlyForTheExactFolderTheyName() throws {
         let scene = try makeScene()
-        let (resolver, t3) = resolver()
+        var now: TimeInterval = 1_000
+        let (resolver, t3) = resolver(clock: { now })
         let snapshot = resolver.t3Snapshot()
         XCTAssertEqual(snapshot.availability, .read)
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: snapshot), .repository(scene.repo.lastPathComponent))
@@ -239,15 +241,47 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named.uppercased(), in: snapshot), .notNamed)
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.checkoutGone, in: snapshot), .checkoutGone)
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.reused, in: snapshot), .reusedPath)
-        // A checkout that exists but is no longer in Git does not count either.
+        // A checkout that exists but is no longer in Git does not count, even
+        // for a resolver that remembers its repository: cached in this process,
+        // or refilled from the ledger's recorded identities as every ledger
+        // open does (the production shared resolver is always refilled).
+        let repo = scene.repo.lastPathComponent
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: scene.repo.path), repo)
+        let (refilled, _) = self.resolver()
+        refilled.restoreRecordedRepositories(resolver.recordedRepositories)
         try FileManager.default.removeItem(at: scene.repo.appendingPathComponent(".git"))
-        let (fresh, _) = self.resolver()
-        XCTAssertEqual(fresh.t3WorktreeAnswer(forGoneDirectory: scene.named, in: fresh.t3Snapshot()), .checkoutGone)
-        // A checkout deleted after this resolver already knew its repository:
-        // the remembered answer is not proof the checkout is still there.
+        XCTAssertEqual(refilled.projectID(forWorkingDirectory: scene.repo.path), repo, "the refilled resolver remembers it")
+        XCTAssertEqual(refilled.t3WorktreeAnswer(forGoneDirectory: scene.named, in: refilled.t3Snapshot()), .checkoutGone)
+        now += T3WorktreeProjects.refreshInterval
+        let next = resolver.t3Snapshot()
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: scene.repo.path), repo, "this resolver remembers it too")
+        XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: next), .checkoutGone)
+        // A checkout deleted entirely.
         try FileManager.default.removeItem(at: scene.repo)
-        XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: snapshot), .checkoutGone)
+        now += T3WorktreeProjects.refreshInterval
+        XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()), .checkoutGone)
+        XCTAssertEqual(t3.readCount, 3)
+    }
+
+    /// A session folder's answer is kept per raw path: repeated transcript
+    /// lines cost one disk check and one T3 Code lookup, not one each.
+    func testASessionFolderIsCheckedOnceAndOnlyAGoneFolderAsksT3() throws {
+        let scene = try makeScene()
+        let (resolver, t3) = resolver()
+        for _ in 0..<5 {
+            XCTAssertEqual(resolver.projectID(forSessionDirectory: scene.named), scene.repo.lastPathComponent)
+        }
+        XCTAssertEqual(resolver.sessionFolderChecks, 1)
+        XCTAssertEqual(resolver.sessionT3Lookups, 1)
         XCTAssertEqual(t3.readCount, 1)
+        // A folder that exists but is outside Git never asks T3 Code.
+        let plain = work.appendingPathComponent("plain-folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let (other, otherT3) = self.resolver()
+        for _ in 0..<3 { XCTAssertNil(other.projectID(forSessionDirectory: plain.path)) }
+        XCTAssertEqual(other.sessionFolderChecks, 1)
+        XCTAssertEqual(other.sessionT3Lookups, 0)
+        XCTAssertEqual(otherT3.readCount, 0)
     }
 
     /// Read at most once per refresh interval (monotonic), however often asked;
@@ -402,16 +436,62 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
     }
 
     /// With no T3 Code database at all, the T3 Code walk is done at once.
-    func testNoT3DatabaseFinishesTheT3WalkAtOnce() throws {
+    /// With no T3 Code database, the T3 Code walk does nothing more in this
+    /// app start, tries again at the next, and gives up after three starts.
+    func testAMissingT3DatabaseIsRetriedAtTheNextStartsThenGivenUp() throws {
         let ledger = try openLedger()
         defer { ledger.store.close() }
-        try ledger.store.writeMetadata(key: CLILedgerProjectRepair.progressKey,
-                                       value: "{\"done\":true,\"end\":0,\"windowStart\":0,\"totals\":{\"rowsMoved\":0,\"rowsLeft\":{},\"sessionsChecked\":0,\"bytesRead\":0}}")
+        try writeOldBuildFinishedRepair(ledger)
         let (resolver, t3) = resolver()
-        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: [], installationID: installation, resolver: resolver)
-        XCTAssertTrue(outcome.finished)
+        func start() throws -> CLILedgerProjectRepair.Outcome {
+            CLILedgerProjectRepair.forgetAbsentChecks()
+            return try CLILedgerProjectRepair.run(store: ledger.store, files: [], installationID: installation, resolver: resolver)
+        }
+        for count in 1...2 {
+            XCTAssertTrue(try start().finished)
+            for _ in 0..<3 {
+                _ = try CLILedgerProjectRepair.run(store: ledger.store, files: [], installationID: installation, resolver: resolver)
+            }
+            XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.t3ProgressKey)?["absentStarts"] as? Int, count, "once per start")
+            XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))
+        }
+        _ = try start()
         XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
         XCTAssertEqual(t3.readCount, 0)
+    }
+
+    /// A T3 Code database missing at one start but there at the next: the
+    /// T3 Code walk runs then.
+    func testAT3DatabaseThatAppearsLaterIsStillWalked() throws {
+        let scene = try makeScene()
+        try FileManager.default.removeItem(at: t3Database)
+        UsageProjectResolver.shared.t3Worktrees = T3WorktreeProjects(home: root)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let named = "c1760000-0000-4000-8000-000000000041"
+        try writeClaude(ledger, session: named, cwd: scene.named)
+        ingestWithoutT3(ledger)
+        try writeOldBuildFinishedRepair(ledger)
+        var now: TimeInterval = 100
+        let (resolver, _) = resolver(clock: { now })
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        _ = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(), installationID: installation, resolver: resolver)
+        XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))
+        try writeSceneT3(scene)
+        now += T3WorktreeProjects.refreshInterval
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(), installationID: installation, resolver: resolver)
+        XCTAssertTrue(outcome.finished)
+        XCTAssertEqual(outcome.rowsMoved, 1)
+        XCTAssertEqual(try projects(ledger, session: named), [scene.repo.lastPathComponent])
+        XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
+    }
+
+    /// What #182's build saved when its walk finished (no #176 fields).
+    private func writeOldBuildFinishedRepair(_ ledger: Ledger) throws {
+        let end = try sql(ledger.path, "SELECT coalesce(max(fact_id), 0) FROM usage_fact;").first!!
+        try ledger.store.writeMetadata(key: CLILedgerProjectRepair.progressKey,
+                                       value: "{\"done\":true,\"end\":\(end),\"windowStart\":\(end),\"totals\":{\"rowsMoved\":0,\"rowsLeft\":{},\"sessionsChecked\":0,\"bytesRead\":0}}")
     }
 
     /// An unreadable T3 Code database is a quiet "not available": the row
