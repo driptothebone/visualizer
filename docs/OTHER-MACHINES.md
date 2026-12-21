@@ -62,14 +62,14 @@ Use `visualizer network other-machines lan on --yes` instead for a trusted LAN. 
 
 On the Linux machine, `visualizer limits` and `visualizer status` show the Codex limits the collector last read from Codex's own session logs, checked for freshness when you run them; see [Limits on a Linux collector](CLI.md#read). They read nothing new and need no sign-in.
 
-**Project and profile names in usage.** By default the Mac counts a Linux machine's usage under **Other machine project** and **Other machine · profile …**. To show its project and Hermes profile names instead, run this on the Linux machine:
+**Project and profile names in usage.** By default the Mac counts a Linux machine's usage under **Other machine project** and **Other machine · profile …**. To show its repository and Hermes profile names instead, run this on the Linux machine:
 
 ```sh
 visualizer settings set peer.share-names on
 visualizer settings get peer.share-names
 ```
 
-It is the same default-off setting a Mac has, under the same id, and it is separate from **Share session names** (`network.other-mac.share-session-names`), which names live session rows. The collector applies it at its next usage publication, without a restart; the Mac picks the names up at its next usage refresh (roughly 15 minutes). Names pass the same checks as a Mac's (bounded, no paths or control characters); a name that fails them is left out, and that usage still counts under the generic label. Session, event, installation and machine identities stay pseudonymized. It opens no network and changes no key requirement, so it needs no `--yes`. Turn it off with `visualizer settings set peer.share-names off`; the next document is again exactly what it was before.
+It is the same default-off setting a Mac has, under the same id, and it is separate from **Share session names** (`network.other-mac.share-session-names`), which names live session rows. The collector applies it at its next usage publication, without a restart; the Mac picks the names up at its next usage refresh (roughly 15 minutes). Only Git repository names are shared as project names: usage in a folder that is not inside a Git repository stays **Other machine project**, and so does a repository named like the home folder, the account, a key or a hash. Hermes profile names are shared as they are named in Hermes, with the same exceptions. Names also pass the same checks as a Mac's (bounded, no paths or control characters). Anything left out still counts, under the generic label. Session, event, installation and machine identities stay pseudonymized. It opens no network and changes no key requirement, so it needs no `--yes`. Turn it off with `visualizer settings set peer.share-names off`; the next document is again exactly what it was before.
 
 You can restart the collector on the same port as soon as it stops, even if it just answered a request. If another program is listening on that address and port, the collector reports the port is in use.
 

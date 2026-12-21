@@ -105,6 +105,14 @@ public final class CollectorUsageLedger {
         }
     }
 
+    /// Names a shared document never carries: the home folder's own name and
+    /// the account's (a working folder that is the home must not publish it).
+    public static func refusedNames(homeURL: URL) -> [String] {
+        [homeURL.standardizedFileURL.lastPathComponent, NSUserName(),
+         ProcessInfo.processInfo.environment["USER"] ?? "", ProcessInfo.processInfo.environment["LOGNAME"] ?? ""]
+            .filter { !$0.isEmpty && $0 != "/" }
+    }
+
     /// This machine's ledger identity, as the Mac derives its own: a digest of
     /// the stable machine id (on Linux, systemd's `/etc/machine-id`; never
     /// stored raw), with the host name only as the fallback.
@@ -215,6 +223,7 @@ public final class CollectorUsageLedger {
         outcome.publication = Self.publish(ledgerURL: ledgerURL, fileURL: usageFactsURL,
                                            machineName: configuration.machineName,
                                            shareNames: configuration.shareNames,
+                                           refusedNames: Self.refusedNames(homeURL: configuration.homeURL),
                                            selfHostedDefaults: configuration.selfHostedDefaults,
                                            verifiedBytes: configuration.verifiedBytes,
                                            frozenDays: configuration.frozenDays, now: now)
@@ -299,6 +308,7 @@ public final class CollectorUsageLedger {
     /// `document` + `publishedWire`). No default: both call sites (the
     /// standalone round and `CollectorLedgerLane`) must pass the daemon's own.
     public static func publish(ledgerURL: URL, fileURL: URL, machineName: String?, shareNames: Bool,
+                               refusedNames: [String] = [],
                                selfHostedDefaults: UserDefaults,
                                verifiedBytes: PeerUsageVerifiedBytes,
                                frozenDays: PeerUsageFrozenDays, now: Date) -> Publication {
@@ -311,14 +321,18 @@ public final class CollectorUsageLedger {
         let published: PeerUsageExchange.PublishedWire
         let registered: Bool
         do {
+            // Names on: only confirmed repository names and Hermes profile
+            // names, never the home or account name or a key-shaped name
+            // (`PeerUsageNameGate`). Off: no gate, the bytes of before.
+            let gate = shareNames ? try PeerUsageNameGate.confirmed(in: store, refused: refusedNames) : nil
             let cycle = try frozenDays.publishedWire(store: store, machineName: machineName, shareNames: shareNames,
-                                                     defaults: selfHostedDefaults, now: now)
+                                                     defaults: selfHostedDefaults, now: now, nameGate: gate)
             // #205: the full check (first splice after a full build, every
             // re-check) runs here, before the equal-file return below.
             (published, registered) = try frozenDays.registerFullCheck(cycle, in: verifiedBytes) {
                 try PeerUsageExchange.publishedWire(
                     PeerUsageExchange.document(store: store, machineName: machineName, shareNames: shareNames,
-                                               defaults: selfHostedDefaults))
+                                               defaults: selfHostedDefaults, nameGate: gate))
             }
         } catch PeerUsageExchange.ExchangeError.noPinnedInstallation {
             return .notPublished("no_pinned_installation")

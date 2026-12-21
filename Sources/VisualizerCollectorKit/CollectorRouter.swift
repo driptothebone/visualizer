@@ -229,7 +229,7 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
     private func settingsList(_ daemon: CollectorDaemon, _ args: [String: Any]) -> ControlReply {
         if let page = string(args, "page"), page != "network" {
             return .failure(ControlFailure(code: Self.unavailableCode,
-                                           message: "The Linux collector holds only its Other machines settings (network page).",
+                                           message: "The Linux collector has only the settings on the network page; list them with: visualizer settings list.",
                                            exit: .unavailable))
         }
         let rows = CollectorSettings.ids.compactMap(CollectorSettings.spec).map { row(daemon, $0) }

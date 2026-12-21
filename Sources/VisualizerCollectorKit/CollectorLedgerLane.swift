@@ -68,7 +68,8 @@ final class CollectorLedgerLane: @unchecked Sendable {
         let configuration = ledger.configuration
         outcome.publication = CollectorUsageLedger.publish(
             ledgerURL: ledger.ledgerURL, fileURL: ledger.usageFactsURL, machineName: configuration.machineName,
-            shareNames: shareNames(), selfHostedDefaults: configuration.selfHostedDefaults,
+            shareNames: shareNames(), refusedNames: CollectorUsageLedger.refusedNames(homeURL: configuration.homeURL),
+            selfHostedDefaults: configuration.selfHostedDefaults,
             verifiedBytes: configuration.verifiedBytes, frozenDays: configuration.frozenDays, now: now)
         stateLock.lock()
         current.outcome = outcome
