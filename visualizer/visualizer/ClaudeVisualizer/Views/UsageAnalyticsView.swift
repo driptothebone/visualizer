@@ -38,7 +38,17 @@ final class UsageAnalyticsModel {
     private(set) var analytics: DesktopUsageAnalytics?
     private(set) var presentation: DesktopUsageAnalytics.Presentation?
     /// Why there is no chart, or why the chart shown is the last good copy.
-    private(set) var notice: String?
+    var notice: String? {
+        let parts = [historyNotice, filterNotice].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+    private(set) var historyNotice: String?
+    /// #170: why the chosen Tool/Profile/Project could not be shown.
+    private(set) var filterNotice: String?
+    /// #170: the choice whose history is being read, if any.
+    private(set) var loadingFilter: DesktopUsageAnalytics.FilterChoice?
+    @ObservationIgnored private var failedFilter: DesktopUsageAnalytics.FilterChoice?
+    @ObservationIgnored private var filterRead: Task<Void, Never>?
     private(set) var isLoading = false
     var selection = DesktopUsageAnalytics.Selection() {
         didSet { if selection != oldValue { recompute() } }
@@ -49,6 +59,8 @@ final class UsageAnalyticsModel {
     static let refreshInterval: Duration = .seconds(5 * 60)
 
     @ObservationIgnored private let historyURL: URL
+    /// #170: reads one choice's history when it is chosen.
+    @ObservationIgnored private let filterReader: UsageHistoryFilterReader
     /// This Mac's own name ("Studio Mac"), so the machine menu says
     /// which Mac "This Mac" is (round 4).
     @ObservationIgnored private let localMachineName: String? = Host.current().localizedName
@@ -61,8 +73,14 @@ final class UsageAnalyticsModel {
     init(historyURL: URL = UsageHistoryPublisher.liveFileURL,
          fixture: DesktopUsageAnalytics? = nil,
          selection: DesktopUsageAnalytics.Selection = .init(),
+         filterReader: UsageHistoryFilterReader? = nil,
          clock: @escaping @Sendable () -> Date = { Date() }) {
         self.historyURL = historyURL
+        self.filterReader = filterReader ?? (historyURL == UsageHistoryPublisher.liveFileURL
+            ? UsageHistoryPublisher.filterReader
+            : UsageHistoryFilterReader(ledgerURL: historyURL.deletingLastPathComponent().appendingPathComponent("usage-ledger.db"),
+                                       localMachineID: UsageReportCoordinator.localLedgerMachineID,
+                                       firstMachineName: { FirstMachineName.shared.current }))
         self.clock = clock
         self.analytics = fixture
         self.selection = selection
@@ -75,7 +93,7 @@ final class UsageAnalyticsModel {
     var summary: String {
         if analytics == nil, notice != nil { return "History unavailable — totals unknown" }
         if let presentation { return (analytics?.isStale == true ? "Stale · " : "") + presentation.compactSummary }
-        return isLoading ? String(localized: "Loading…", bundle: VisualizerLocalization.bundle) : VisualizerLocalization.text("unavailable")
+        return isLoading || loadingFilter != nil ? String(localized: "Loading…", bundle: VisualizerLocalization.bundle) : VisualizerLocalization.text("unavailable")
     }
 
     func recompute() {
@@ -88,7 +106,63 @@ final class UsageAnalyticsModel {
             selection.machine = nil  // that Mac left the document; didSet recomputes
             return
         }
+        // #170: a Tool or Project that left the lists reads as all of them.
+        if let tool = selection.tool, analytics?.filterOptions("tool").contains(where: { $0.key == tool }) == false {
+            selection.tool = nil; return
+        }
+        if let project = selection.project, analytics?.filterOptions("project").contains(where: { $0.key == project }) == false {
+            selection.project = nil; return
+        }
+        // #170: the chosen Tool/Profile/Project is read when chosen. Until it
+        // arrives there is no chart, never another choice's numbers.
+        if let pending = analytics?.pendingFilter(for: selection) {
+            presentation = nil
+            if pending != failedFilter { readFilter(pending) }
+            return
+        }
+        filterNotice = nil
         presentation = analytics?.present(selection, now: clock())
+    }
+
+    /// #170: reads one choice's history off the main actor, then attaches it
+    /// to the document and shows it. A failure says so and is not retried
+    /// until the next history read (the reload button, the poll).
+    private func readFilter(_ choice: DesktopUsageAnalytics.FilterChoice) {
+        guard loadingFilter != choice else { return }
+        filterRead?.cancel()
+        loadingFilter = choice
+        filterNotice = nil
+        let reader = filterReader
+        let now = clock()
+        filterRead = Task { [weak self] in
+            let result = await Task.detached(priority: .utility) { () -> Result<Data, Error> in
+                do { return .success(try reader.document(for: choice, now: now)) } catch { return .failure(error) }
+            }.value
+            guard let self, !Task.isCancelled, self.loadingFilter == choice else { return }
+            self.loadingFilter = nil
+            switch result {
+            case .success(let data):
+                if let attached = try? self.analytics?.attaching(data, for: choice) {
+                    self.analytics = attached
+                } else {
+                    self.failedFilter = choice
+                    self.filterNotice = "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
+                }
+            case .failure(let error):
+                self.failedFilter = choice
+                switch error as? UsageHistoryFilterReader.Failure {
+                case .unknownChoice:
+                    self.filterNotice = "That choice is no longer in the history, so all usage is shown."
+                    self.failedFilter = nil
+                    self.selection.tool = nil; self.selection.profile = nil; self.selection.project = nil
+                case .busy:
+                    self.filterNotice = "Another Analytics choice is still being read. Use the reload button in a moment."
+                default:
+                    self.filterNotice = "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
+                }
+            }
+            self.recompute()
+        }
     }
 
     /// A read that starts after this call (the button, the five-minute poll,
@@ -117,23 +191,26 @@ final class UsageAnalyticsModel {
         switch result {
         case .success(let value):
             analytics = value
-            if value.detailNotice != nil { selection.tool = nil; selection.profile = nil; selection.project = nil }
-            notice = value.isStale ? "Usage history is stale; these are the last projected totals, not current usage." : value.detailNotice
+            // #170: a notice no longer clears the choices; a choice that left
+            // the lists is cleared by `recompute`, and a failed read is
+            // tried again with the new document.
+            failedFilter = nil
+            historyNotice = value.isStale ? "Usage history is stale; these are the last projected totals, not current usage." : value.detailNotice
         case .failure(let error):
             analytics = nil
             presentation = nil
             if error is UsageHistoryPublication.FreshnessError {
-                notice = "Usage history is stale; totals are unknown until the ledger projection succeeds."
+                historyNotice = "Usage history is stale; totals are unknown until the ledger projection succeeds."
                 break
             }
             let missing = (error as? CocoaError)?.code == .fileReadNoSuchFile
             if analytics == nil {
-                notice = missing
+                historyNotice = missing
                     ? String(localized: "No usage history yet — Visualizer writes it after its first ledger read.", bundle: VisualizerLocalization.bundle)
                     : (error as? DesktopUsageAnalytics.Failure)?.explanation
                         ?? String(localized: "Usage history is unavailable because its file could not be read.", bundle: VisualizerLocalization.bundle)
             } else {
-                notice = missing ? nil : String(localized: "History refresh failed; showing the last good copy.", bundle: VisualizerLocalization.bundle)
+                historyNotice = missing ? nil : String(localized: "History refresh failed; showing the last good copy.", bundle: VisualizerLocalization.bundle)
             }
         }
         recompute()

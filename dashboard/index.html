@@ -542,6 +542,9 @@ button.provider-header:focus-visible { outline: 2px solid var(--chrome); outline
 .history-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 11px 13px; border-bottom: 1px solid var(--line); }
 .history-group { display: flex; align-items: center; gap: 7px; color: var(--quiet); font-size: 10px; letter-spacing: 1.2px; text-transform: uppercase; }
 .history-group select { padding: 5px 24px 5px 8px; }
+/* #170: a long project name never widens its menu past a phone screen. */
+.history-group { max-width: 100%; min-width: 0; }
+.history-group select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
 .history-summary { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 10px 13px 0; color: var(--muted); font-size: 11px; }
 .history-summary strong { color: var(--text); font: 11px/1.2 var(--pixel); }
 .history-chart { position: relative; margin-top: 6px; overflow: hidden; touch-action: pan-y; }
@@ -3660,10 +3663,36 @@ function historyForMachine(doc, identity) {
     hours: doc.hours ? Object.assign({}, doc.hours, {entries: slice && Array.isArray(slice.hours) ? slice.hours : []}) : doc.hours,
   });
 }
-/* Additive keyed-document filters: a profile is always Hermes. A future
-   explicit projectID uses the same contract, not a guessed working directory. */
-function historyForFilters(doc, tool, profile, project = null) {
+/* #170: the Tool, Profile and Project choices the document lists
+   (`filterChoices`; older documents embedded a copy per choice in `filters`),
+   by label. A profile is always Hermes. */
+function historyFilterChoices(doc, kind) {
+  const field = kind === "profile" ? "hermes" : kind;
+  const listed = doc && doc.filterChoices && Array.isArray(doc.filterChoices[field]) ? doc.filterChoices[field]
+    : Object.entries((doc && doc.filters && doc.filters[field]) || {}).map(([key, item]) => ({key, label: item && item.label}));
+  return listed.filter(item => item && typeof item.key === "string" && item.key)
+    .map(item => ({key: item.key, label: String(item.label || item.key), archived: item.archived === true}))
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+/* #170: the route that reads one choice's history when it is chosen; null
+   for no choice, or for a Profile with another Tool (empty by rule). */
+function historyFilterPath(tool, profile, project) {
+  if ((!tool && !profile && !project) || (profile && tool && tool !== "hermes")) return null;
+  return HISTORY_API + "/filter" + [["tool", tool], ["profile", profile], ["project", project]]
+    .filter(([, key]) => key).map(([kind, key]) => `/${kind}/${encodeURIComponent(key)}`).join("");
+}
+/* #170: true while the chosen history has still to be read. */
+function historyFilterPending(doc, tool, profile, project, chosen) {
+  const path = historyFilterPath(tool, profile, project);
+  return Boolean(doc && doc.filterChoices && path && !(chosen && chosen[path]));
+}
+/* Keyed-document filters: a profile is always Hermes. A document that lists
+   its choices (#170) uses the histories read for them (`chosen`, by route);
+   an older one embeds them. A choice with nothing read is an empty history. */
+function historyForFilters(doc, tool, profile, project = null, chosen = null) {
   if (!doc || (!tool && !profile && !project)) return doc;
+  const path = historyFilterPath(tool, profile, project);
+  if (doc.filterChoices && path && chosen && chosen[path]) return chosen[path];
   const kind = project ? "project" : profile ? "hermes" : "tool";
   const key = project || profile || tool;
   const item = doc.filters && doc.filters[kind] && doc.filters[kind][key];
@@ -3677,7 +3706,10 @@ function historyForFilters(doc, tool, profile, project = null) {
   const section = document.getElementById("usageHistory");
   if (!section) return;
   const state = {doc: null, notice: "", metric: HISTORY_DEFAULT_METRIC, dimension: "provider", range: HISTORY_DEFAULT_RANGE,
-                 grain: null, tool: null, profile: null, hidden: new Set(), hover: null};
+                 grain: null, tool: null, profile: null, project: null, hidden: new Set(), hover: null,
+                 // #170: histories read for chosen filters, by route; the read
+                 // in flight; a route whose read failed; why.
+                 chosen: {}, loading: null, failed: null, filterNotice: ""};
   const escape = value => String(value).replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
   let view = null;
   // A metric label inside a sentence: "Total at API prices" → "total at API
@@ -3691,7 +3723,10 @@ function historyForFilters(doc, tool, profile, project = null) {
 
   function render() {
     const identity = typeof selectedMachineIdentity === "function" ? selectedMachineIdentity() : null;
-    const doc = historyForMachine(historyForFilters(state.doc, state.tool, state.profile), identity);
+    const path = historyFilterPath(state.tool, state.profile, state.project);
+    const waiting = historyFilterPending(state.doc, state.tool, state.profile, state.project, state.chosen);
+    if (waiting && state.failed !== path) loadFilter(path);
+    const doc = historyForMachine(historyForFilters(state.doc, state.tool, state.profile, state.project, state.chosen), identity);
     section.hidden = false;
     const scope = identity ? escape(identity.name || "this machine") : "all machines";
     const head = `<div class="section-title"><strong>Usage history</strong><span>every tool · every provider · ${scope}</span></div>`;
@@ -3744,9 +3779,9 @@ function historyForFilters(doc, tool, profile, project = null) {
 
     // Range first: it is the question ("how much today / this month?"); the
     // grain picker only exists where there is more than one day to bucket.
-    const filterMenu = (kind, title, selected) => `<label class="history-group">${title} <select id="historyFilter-${kind}" aria-label="${title}"><option value="">All ${kind === "tool" ? "tools" : "profiles"}</option>${Object.entries(state.doc.filters?.[kind === "profile" ? "hermes" : kind] || {}).sort((a, b) => a[1].label.localeCompare(b[1].label)).map(([key, item]) => `<option value="${escape(key)}"${key === selected ? " selected" : ""}>${escape(item.label)}</option>`).join("")}</select></label>`;
+    const filterMenu = (kind, title, selected) => `<label class="history-group">${title} <select id="historyFilter-${kind}" aria-label="${title}"><option value="">All ${kind === "tool" ? "tools" : kind === "project" ? "projects" : "profiles"}</option>${historyFilterChoices(state.doc, kind).map(item => `<option value="${escape(item.key)}"${item.key === selected ? " selected" : ""}>${escape(item.label)}</option>`).join("")}</select></label>`;
     const controls = `<div class="history-controls">
-      ${filterMenu("tool", "Tool", state.tool)}${filterMenu("profile", "Profile", state.profile)}
+      ${filterMenu("tool", "Tool", state.tool)}${filterMenu("profile", "Profile", state.profile)}${filterMenu("project", "Project", state.project)}
       ${segmented("range", HISTORY_RANGE_ORDER.map(key => [key, HISTORY_RANGE_LABELS[key]]), state.range)}
       ${single ? "" : segmented("grain", HISTORY_GRAINS.map(value => [value, value[0].toUpperCase() + value.slice(1)]), grain)}
       ${segmented("metric", Object.entries(HISTORY_METRICS).map(([key, value]) => [key, value.label]), state.metric)}
@@ -3771,12 +3806,18 @@ function historyForFilters(doc, tool, profile, project = null) {
       ? `<div class="history-quiet history-hourly-empty">${escape(hourly.detail.chartUnavailable)}</div>`
       : `<div class="history-chart" id="historyChart">${chartSVG(stacks, scale, hourly ? "hour" : grain, geometry)}<div class="history-tip" id="historyTip" role="status" hidden></div></div>`;
     const tableStacks = hourly ? stacks.concat([hourly.detail.unplaced]) : stacks;
-    section.innerHTML = `${head}<div class="history-panel">${controls}${summary}
+    // #170: until the chosen history is read (or when it cannot be), the
+    // controls stay and the chart says so: never a zero for an unread choice.
+    section.innerHTML = waiting
+      ? `${head}<div class="history-panel">${controls}<div class="history-quiet history-filter-wait">${escape(state.failed === path ? "This choice could not be shown." : "Reading this choice\u2019s history\u2026")}</div></div>`
+      : `${head}<div class="history-panel">${controls}${summary}
       ${body}
       ${legend}
       <details class="history-table"><summary>Table view</summary>${tableHTML(tableStacks, series)}</details>
     </div>`;
-    if (state.notice) section.querySelector(".history-panel").insertAdjacentHTML("afterbegin", `<div class="history-notice">${escape(state.notice)}</div>`);
+    if (waiting) view = null;
+    const notice = [state.notice, state.filterNotice].filter(Boolean).join(" ");
+    if (notice) section.querySelector(".history-panel").insertAdjacentHTML("afterbegin", `<div class="history-notice">${escape(notice)}</div>`);
   }
 
   function chartSVG(stacks, scale, grain, geometry) {
@@ -3893,7 +3934,9 @@ function historyForFilters(doc, tool, profile, project = null) {
   section.addEventListener("change", event => {
     if (event.target && event.target.id.startsWith("historyFilter-")) {
       const kind = event.target.id.slice("historyFilter-".length);
-      if (kind === "tool" || kind === "profile") state[kind] = event.target.value || null;
+      if (kind === "tool" || kind === "profile" || kind === "project") state[kind] = event.target.value || null;
+      state.filterNotice = "";
+      state.failed = null;
       render();
       return;
     }
@@ -3915,6 +3958,37 @@ function historyForFilters(doc, tool, profile, project = null) {
   });
   section.addEventListener("pointerleave", () => showTip(null));
 
+  /* #170: reads one choice's history from the app when it is chosen. One
+     read at a time; the last few answers are kept until the next refresh. */
+  async function loadFilter(path) {
+    if (!path || state.loading === path) return;
+    state.loading = path;
+    state.filterNotice = "";
+    let failure = "";
+    try {
+      const response = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(30000)});
+      if (!response.ok) {
+        failure = response.status === 404
+          ? "That choice is not in the usage history any more, or this dashboard service cannot read one choice at a time. Totals for all usage are not affected."
+          : `This choice\u2019s history could not be read (HTTP ${response.status}). It is tried again at the next refresh; totals for all usage are not affected.`;
+      } else {
+        const next = await response.json();
+        if (!next || !Array.isArray(next.days) || !next.dimensions) throw new Error("invalid history");
+        const keys = Object.keys(state.chosen);
+        if (keys.length >= 4) delete state.chosen[keys[0]];
+        state.chosen[path] = next;
+      }
+    } catch (error) {
+      failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected.";
+    }
+    if (state.loading === path) state.loading = null;
+    if (failure && path === historyFilterPath(state.tool, state.profile, state.project)) {
+      state.failed = path;
+      state.filterNotice = failure;
+    }
+    render();
+  }
+
   async function fetchHistory() {
     try {
       const response = await fetch(HISTORY_API, {cache: "no-store", signal: AbortSignal.timeout(6000)});
@@ -3929,7 +4003,15 @@ function historyForFilters(doc, tool, profile, project = null) {
       const next = await response.json();
       if (!next || !Array.isArray(next.days) || !next.dimensions) throw new Error("invalid history");
       state.doc = next;
-      if (next.detailNotice) { state.tool = null; state.profile = null; }
+      // #170: a notice no longer clears the choices. A choice that left the
+      // lists reads as all of them; the chosen history is read again with
+      // the new document, and a failed read is tried again.
+      for (const kind of ["tool", "profile", "project"]) {
+        if (state[kind] && !historyFilterChoices(next, kind).some(item => item.key === state[kind])) state[kind] = null;
+      }
+      state.chosen = {};
+      state.failed = null;
+      state.filterNotice = "";
       state.notice = next.freshness === "stale" ? "Usage history is stale; these are the last projected totals, not current usage." : (next.detailNotice || "");
       render();
     } catch (error) {

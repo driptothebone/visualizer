@@ -17,6 +17,7 @@ return { HISTORY_API, HISTORY_DEFAULT_METRIC, HISTORY_PALETTE, HISTORY_OTHER_COL
   historyAutoGrain, historyNiceScale, historyFormat, historyCoverageText, historyAddDays,
   historyMetricEstimate, historyMetricAvailable, historyToday, historyIsSingleDay, historyBreakdown,
   HISTORY_RANGE_ORDER, HISTORY_RANGE_LABELS, HISTORY_DEFAULT_RANGE, historyMachineKey, historyForMachine, historyForFilters,
+  historyFilterChoices, historyFilterPath, historyFilterPending,
   historyHourly, historyHourlyNote, historyHourTitle, historyHourLabel, HISTORY_UNPLACED_LABEL, historyWeekOnlyTotal };
 })()`);
 
@@ -94,6 +95,29 @@ assert.deepEqual(h.historyForFilters(filters, "claudeCode", "scope-example").day
 assert.deepEqual(h.historyForFilters(filters, null, "missing").days, []);
 assert.deepEqual(h.historyForMachine(h.historyForFilters(filters, "hermes", "scope-example"), "peer").days, []);
 assert.ok(html.includes('filterMenu("tool", "Tool"') && html.includes('filterMenu("profile", "Profile"'));
+
+// #170: the document lists its choices; each choice's history is read from
+// its own route when chosen, never embedded. Every listed choice is offered.
+const listed = {...doc, filterChoices: {
+  tool: [{key: "hermes", label: "Hermes"}, {key: "claudeCode", label: "Claude Code"}],
+  hermes: [{key: "scope-example", label: "Example", archived: false}],
+  project: Array.from({length: 431}, (_, i) => ({key: `project-${String(i).padStart(12, "0")}`, label: `repo-${String(i).padStart(3, "0")}`}))}};
+assert.equal(h.historyFilterChoices(listed, "project").length, 431, "every listed project is a choice, past the old 128");
+assert.deepEqual(h.historyFilterChoices(listed, "tool").map(item => item.label), ["Claude Code", "Hermes"], "by label");
+assert.deepEqual(h.historyFilterChoices(listed, "profile").map(item => item.key), ["scope-example"], "profiles are the hermes list");
+assert.deepEqual(h.historyFilterChoices(filters, "profile").map(item => item.label), ["Example"], "older embedded documents still list");
+assert.equal(h.historyFilterPath(null, null, null), null);
+assert.equal(h.historyFilterPath("claudeCode", "scope-example", null), null, "a profile with another tool is empty by rule");
+assert.equal(h.historyFilterPath("hermes", "scope-example", "project-a"), "/api/usage-history/filter/tool/hermes/profile/scope-example/project/project-a");
+const projectPath = h.historyFilterPath(null, null, "project-000000000430");
+assert.equal(h.historyFilterPending(listed, null, null, "project-000000000430", {}), true, "unread: pending, not zero");
+assert.deepEqual(h.historyForFilters(listed, null, null, "project-000000000430", {}).days, [], "never another choice's numbers");
+assert.equal(h.historyFilterPending(listed, null, null, "project-000000000430", {[projectPath]: localOnly}), false);
+assert.equal(h.historyForFilters(listed, null, null, "project-000000000430", {[projectPath]: localOnly}), localOnly);
+assert.equal(h.historyFilterPending(listed, "claudeCode", "scope-example", null, {}), false, "empty by rule needs no read");
+assert.deepEqual(h.historyForFilters(listed, "claudeCode", "scope-example", null, {}).days, []);
+assert.equal(h.historyFilterPending(filters, "hermes", null, null, {}), false, "an older document never reads on demand");
+assert.ok(html.includes('filterMenu("project", "Project"'), "the web page has a Project menu like the app");
 
 // --- 4. Metrics read by NAME, money in dollars, kinds never silently merged --
 assert.equal(h.historyMetricValue(doc, doc.days[1].total, "tokens"), 300);
