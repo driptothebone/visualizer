@@ -83,3 +83,15 @@ public enum PeerMachineName {
 
 // OpenCode label selection is not part of this peer-auth fixture.
 public enum OpenCodeSessionRules { public static let subagentType = "opencode_subagent" }
+
+// One Analytics choice's history (#170) is read by the app's history reader,
+// which this fixture does not build; DashboardLocalHTTP only names its types.
+public enum DesktopUsageAnalytics {
+    public struct FilterChoice: Hashable, Sendable {
+        public var tool: String?, profile: String?, project: String?
+    }
+}
+public final class UsageHistoryFilterReader {
+    public enum Failure: Error, Equatable { case unknownChoice, busy, unavailable, cancelled }
+    public static func choice(routePath path: String) -> DesktopUsageAnalytics.FilterChoice? { nil }
+}

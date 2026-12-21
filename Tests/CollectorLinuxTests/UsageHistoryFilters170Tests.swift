@@ -242,9 +242,8 @@ final class UsageHistoryFilters170Tests: XCTestCase {
         XCTAssertNotNil(analytics.filterOptions("project", archivedProfiles: []).first { $0.label == String(format: "repo-%04d", count - 1) })
         XCTAssertNil(analytics.filterOptions("project", archivedProfiles: []).first { $0.label == "repo-0000" })
         let notice = try XCTUnwrap(analytics.detailNotice)
-        XCTAssertTrue(notice.contains("37 more are not listed"), notice)
-        XCTAssertTrue(notice.contains("Settings → Usage & reports → Projects"), notice)
-        XCTAssertTrue(notice.contains("Totals include all usage"), notice)
+        XCTAssertTrue(notice.contains("The Project list shows the 1,000 busiest. Not listed: 37 projects; totals include them."), notice)
+        XCTAssertFalse(notice.contains("Settings"), "no setting shortens the Project list, so none is named: \(notice)")
         XCTAssertEqual((built.document["filterChoicesOmitted"] as? [String: Int])?["project"], 37)
         // The dashboard projection keeps the list (its arrays stop at 1,100).
         let history = root.appendingPathComponent(UsageHistoryDocument.fileName)

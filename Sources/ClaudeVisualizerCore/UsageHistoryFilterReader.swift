@@ -5,11 +5,15 @@ import Foundation
 /// web dashboard's `/api/usage-history/filter/...` route. The published
 /// history document only lists the choices (`filterChoices`).
 ///
-/// Bounded work: one read at a time (a second caller waits up to
-/// `waitLimit`, then gets `busy`), and the last `cacheLimit` answers are kept
-/// for the same ledger file, accounting hour and settings, so switching back
-/// and forth or a page refresh reads nothing new. Nothing runs unless a
-/// choice is made; an idle app does no filter work at all.
+/// Bounded work: at most one read for this Mac's own Analytics (`.app`,
+/// which waits up to `waitLimit` for its turn) and one for web dashboard
+/// readers (`.remote`, which never waits: a second remote caller gets `busy`
+/// at once, so a burst of requests holds no listener slots and never delays
+/// the app's own read). The last `cacheLimit` answers are kept for the same
+/// ledger file, accounting hour and settings, so switching back and forth or
+/// a page refresh reads nothing new. A remote read stops between ledger
+/// chunks once its client has gone. Nothing runs unless a choice is made; an
+/// idle app does no filter work at all.
 public final class UsageHistoryFilterReader: @unchecked Sendable {
     public enum Failure: Error, Equatable {
         /// The key names no choice in this history.
@@ -18,7 +22,12 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         case busy
         /// The ledger could not be read or the answer is over its bound.
         case unavailable
+        /// The caller went away before the answer was ready.
+        case cancelled
     }
+
+    /// Who is asking: this Mac's own Analytics, or a web dashboard reader.
+    public enum Caller: Sendable { case app, remote }
 
     public static let cacheLimit = 4
     public static let waitLimit: TimeInterval = 20
@@ -30,11 +39,13 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
     private let settings: () throws -> Data
     private let projectAssignments: [String: String]?
     private let projectGroups: [String: [String]]?
-    private let gate = NSLock()
+    private let appGate = NSLock()
+    private let remoteGate = NSLock()
     private let cacheLock = NSLock()
     private var cache: [(key: String, data: Data)] = []
+    private var builds = 0
     /// Ledger reads actually made (tests and measurements).
-    public private(set) var buildCount = 0
+    public var buildCount: Int { cacheLock.lock(); defer { cacheLock.unlock() }; return builds }
 
     /// - Parameters:
     ///   - projectAssignments, projectGroups: fixed settings for tests; nil
@@ -55,8 +66,10 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
     }
 
     /// The choice's history document (JSON), same shape and day range as the
-    /// published one. Safe from any thread.
-    public func document(for choice: DesktopUsageAnalytics.FilterChoice, now: Date = Date()) throws -> Data {
+    /// published one. Safe from any thread. `isCancelled` is asked between
+    /// ledger chunks; true stops the read with `.cancelled`.
+    public func document(for choice: DesktopUsageAnalytics.FilterChoice, now: Date = Date(),
+                         caller: Caller = .app, isCancelled: @escaping () -> Bool = { false }) throws -> Data {
         guard !choice.isEmpty, [choice.tool, choice.profile, choice.project].allSatisfy({ $0.map(Self.isValidKey) ?? true }) else {
             throw Failure.unknownChoice
         }
@@ -69,9 +82,12 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         let key = [stamp, String(hour), settingsBytes, firstMachine ?? "", choice.tool ?? "", choice.profile ?? "", choice.project ?? ""]
             .map { "\($0.utf8.count):\($0)" }.joined()
         if let hit = cached(key) { return hit }
-        guard gate.lock(before: Date().addingTimeInterval(Self.waitLimit)) else { throw Failure.busy }
+        let gate = caller == .app ? appGate : remoteGate
+        let entered = caller == .app ? gate.lock(before: Date().addingTimeInterval(Self.waitLimit)) : gate.try()
+        guard entered else { throw Failure.busy }
         defer { gate.unlock() }
         if let hit = cached(key) { return hit }
+        if isCancelled() { throw Failure.cancelled }
         let built: (document: [String: Any], json: Data)?
         do {
             let store = try UsageLedgerStore.openReadOnly(path: ledgerURL.path)
@@ -84,8 +100,11 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
                 store: store, measurementSources: sources, localMachineID: localMachineID,
                 machineNames: names, machineSources: imported.sources, now: now,
                 tool: choice.tool, profile: choice.profile, project: choice.project,
-                projectAssignments: projectAssignments, projectGroups: projectGroups)
-            buildCount += 1
+                projectAssignments: projectAssignments, projectGroups: projectGroups,
+                checkpoint: { if isCancelled() { throw Failure.cancelled } })
+            cacheLock.lock(); builds += 1; cacheLock.unlock()
+        } catch Failure.cancelled {
+            throw Failure.cancelled
         } catch {
             throw Failure.unavailable
         }

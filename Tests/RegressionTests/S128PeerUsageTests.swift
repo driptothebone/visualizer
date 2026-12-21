@@ -203,12 +203,28 @@ private func testS128LiveImportReplacesNeverAddsAndSupersedesTheDroppedFolder() 
     let analytics = try! DesktopUsageAnalytics(data: history.json)
     let thisMac = analytics.machineOptions.first { $0.label == "This Mac" }!
     let otherMac = analytics.machineOptions.first { $0.label == "Other machine" }!  // #138: the stored "Other Mac" shows neutral
-    for tool in [nil, "claudeCode", "codexCLI"] as [String?] {
+    // #170: a Tool choice is read when chosen (the reader's path), so it is
+    // resolved here exactly as Analytics resolves it.
+    let names = try! UsageLedgerMachineImport.importedMachineNames(store: local)
+    for (tool, expected) in [(nil, 12_300), ("claudeCode", 12_000), ("codexCLI", 300)] as [(String?, Double)] {
         func total(_ machine: String?) -> Double {
-            analytics.present(.init(range: .all, metric: .tokens, machine: machine, tool: tool), now: now).rangeTotal
+            let selection = DesktopUsageAnalytics.Selection(range: .all, metric: .tokens, machine: machine, tool: tool)
+            // Unread, a choice is an empty history on every machine, never
+            // one machine's unfiltered numbers.
+            if analytics.pendingFilter(for: selection) != nil {
+                s128UsageExpect(analytics.present(selection, now: now).rangeTotal == 0,
+                                "an unread Tool choice shows nothing, on any machine (tool=\(tool ?? "all"))")
+            }
+            let resolved = try! analytics.resolving(selection) { choice in
+                try UsageHistoryDocument.buildFiltered(store: local, measurementSources: s128Sources,
+                    localMachineID: s128LocalMachine, machineNames: names, now: now,
+                    tool: choice.tool, profile: choice.profile, project: choice.project)!.json
+            }
+            return resolved.present(selection, now: now).rangeTotal
         }
         s128UsageExpect(total(nil) == total(thisMac.key) + total(otherMac.key),
                         "All machines = This Mac + Other Mac after a real peer import (tool=\(tool ?? "all"))")
+        s128UsageExpect(total(nil) == expected, "the Tool's total counts imported peer usage (tool=\(tool ?? "all"), \(total(nil)))")
     }
     s128UsageExpect(analytics.present(.init(range: .all, metric: .tokens), now: now).rangeTotal == 12_300,
                     "Analytics includes 10,000 local plus 2,300 imported peer tokens")

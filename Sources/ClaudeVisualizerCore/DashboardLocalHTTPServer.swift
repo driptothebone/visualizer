@@ -635,7 +635,10 @@ public final class DashboardLocalHTTPServer {
                     historySnapshot: { [historyPath] in Self.readHistorySnapshot(historyPath) },
                     historyFilter: historyFilter.map { reader in
                         { choice in
-                            do { return .success(try reader.document(for: choice)) }
+                            // A web reader never waits for another read, and
+                            // its read stops once the client has hung up.
+                            do { return .success(try reader.document(for: choice, caller: .remote,
+                                                                     isCancelled: { Self.clientHasGone(fd) })) }
                             catch { return .failure(error as? UsageHistoryFilterReader.Failure ?? .unavailable) }
                         }
                     },
@@ -705,6 +708,14 @@ public final class DashboardLocalHTTPServer {
               let size = attrs[.size] as? NSNumber, size.intValue <= limit,
               let data = try? Data(contentsOf: resolved), data.count <= limit else { return nil }
         return data
+    }
+
+    /// True once the client closed its end: a non-blocking peek reads the
+    /// end of the stream (or an error other than "no data yet").
+    static func clientHasGone(_ fd: Int32) -> Bool {
+        var byte: UInt8 = 0
+        let count = recv(fd, &byte, 1, Int32(MSG_PEEK | MSG_DONTWAIT))
+        return count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
     }
 
     private func write(_ fd: Int32, _ data: Data) {

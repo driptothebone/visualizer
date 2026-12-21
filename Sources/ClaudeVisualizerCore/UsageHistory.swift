@@ -423,7 +423,8 @@ public enum UsageHistoryCollector {
         harness: UsageHarness? = nil,
         billing: BillingClass? = nil,
         profileID: String? = nil,
-        projectFilter: UsageLedgerFilter? = nil
+        projectFilter: UsageLedgerFilter? = nil,
+        checkpoint: () throws -> Void = {}
     ) throws -> UsageHistoryCollection {
         guard let span = AccountingCalendar.dayKeyDistance(from: fromDay, to: toDay), span >= 0 else {
             throw UsageHistoryError.invalidRange
@@ -431,6 +432,7 @@ public enum UsageHistoryCollector {
         var collection = UsageHistoryCollection()
         var start = fromDay
         while true {
+            try checkpoint()
             let end = min(AccountingCalendar.dayKey(start, shiftedByDays: chunkDays - 1) ?? toDay, toDay)
             try readDays(store: store, sources: measurementSources, from: start, to: end,
                          harness: harness, billing: billing, profileID: profileID, projectFilter: projectFilter, into: &collection)
@@ -1109,21 +1111,26 @@ public enum UsageHistoryDocument {
         }
 
         /// What a person reads when a list is cut: which list, by how much,
-        /// that totals still count it, and what brings a choice back.
+        /// that totals still count it, and the one setting that makes room
+        /// (archived profiles come last). No setting shortens the Project
+        /// list, so none is named for it. At most 256 bytes: the privacy
+        /// scan's bound for one text value.
         var notice: String {
-            var sentences: [String] = []
             let limit = UsageHistoryDocument.maximumFilterChoices.formatted()
-            if let count = omitted["project"] {
-                let more = (atLeast.contains("project") ? "at least " : "") + count.formatted()
-                sentences.append("The Project list shows the \(limit) projects with the most usage; \(more) more are not listed. "
-                    + "To pick one of those, group projects in Settings → Usage & reports → Projects.")
+            func count(_ kind: String, _ noun: String) -> String? {
+                guard let value = omitted[kind] else { return nil }
+                return (atLeast.contains(kind) ? "at least " : "") + value.formatted() + " " + noun + (value == 1 ? "" : "s")
             }
-            if let count = omitted["hermes"] {
-                let more = (atLeast.contains("hermes") ? "at least " : "") + count.formatted()
-                sentences.append("The Profile list shows the \(limit) profiles with the most usage; \(more) more are not listed. "
-                    + "Archive profiles you no longer use in Settings → Usage & reports → Projects.")
+            let projects = count("project", "project"), profiles = count("hermes", "profile")
+            let lists = projects != nil && profiles != nil ? "The Project and Profile lists show"
+                : projects != nil ? "The Project list shows" : "The Profile list shows"
+            let missing = [projects, profiles].compactMap { $0 }.joined(separator: " and ")
+            var sentences = ["\(lists) the \(limit) busiest.", "Not listed: \(missing); totals include them."]
+            let remedy = "Archived profiles come last, so archiving unused ones in Settings → Usage & reports → Projects makes room."
+            if profiles != nil, (sentences + [remedy]).joined(separator: " ").utf8.count <= ReadOnlyPrivacyRules.maximumStringValueBytes {
+                sentences.append(remedy)
             }
-            return (sentences + ["Totals include all usage."]).joined(separator: " ")
+            return sentences.joined(separator: " ")
         }
     }
 
@@ -1172,7 +1179,8 @@ public enum UsageHistoryDocument {
     /// most tokens first, at most `maximumFilterChoices` each.
     static func filterChoiceList(
         store: UsageLedgerStore, measurementSources: [String], first: String?, last: String,
-        projectAssignments: [String: String]?, projectGroups: [String: [String]]?, archivedProfiles: Set<String>
+        projectAssignments: [String: String]?, projectGroups: [String: [String]]?, archivedProfiles: Set<String>,
+        limit: Int = maximumFilterChoices, checkpoint: () throws -> Void = {}
     ) throws -> FilterChoiceList {
         var list = FilterChoiceList()
         guard let first else { return list }
@@ -1183,26 +1191,35 @@ public enum UsageHistoryDocument {
         }
         func cut(_ ids: [String], kind: String, truncated: Bool) -> [String] {
             if truncated { list.atLeast.insert(kind) }
-            guard ids.count > maximumFilterChoices || truncated else { return ids }
-            let left = max(0, ids.count - maximumFilterChoices)
+            guard ids.count > limit || truncated else { return ids }
+            let left = max(0, ids.count - limit)
             if left > 0 || truncated { list.omitted[kind] = max(left, 1) }
-            return Array(ids.prefix(maximumFilterChoices))
+            return Array(ids.prefix(limit))
         }
         // Profile IDs on other tools often mean a working directory, not a
         // Hermes profile. Never publish those as profile choices.
+        try checkpoint()
         let profiles = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
                                         harness: .hermes, grouping: .profile,
                                         projectAssignments: assignments, projectGroups: groups)
-        for id in cut(ranked(profiles.tokens), kind: "hermes", truncated: profiles.truncated) {
+        // Archived profiles come after every other one, so archiving makes
+        // room in a cut list (the notice says so).
+        let isArchived = { (id: String) in archivedProfiles.contains(id.lowercased()) }
+        let liveProfiles = profiles.tokens.filter { !isArchived($0.key) }, oldProfiles = profiles.tokens.filter { isArchived($0.key) }
+        for id in cut(ranked(liveProfiles) + ranked(oldProfiles), kind: "hermes", truncated: profiles.truncated) {
             let key = ReadOnlyPseudonym.make("scope", raw: id)
             list.profiles.append(.init(raw: id, key: key, label: UsageHistoryLabels.safeLabel(id) ?? "Hermes profile (\(key.suffix(12)))",
-                                       archived: archivedProfiles.contains(id.lowercased())))
+                                       archived: isArchived(id)))
         }
         // Projects as the Project filter resolves them: group names and
-        // ungrouped projects, and each group's member repositories.
+        // ungrouped projects, and each group's member repositories. No
+        // setting shortens this list (a group only gathers Hermes profile
+        // work; a repository's own sessions stay its own), so the notice
+        // names no remedy for it.
         var projects: [String: Int64] = [:]
         var truncated = false
         for members in [false, true] {
+            try checkpoint()
             let read = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
                                         harness: nil, grouping: .project, projectAssignments: assignments,
                                         projectGroups: groups, memberBreakdown: members)
@@ -1238,8 +1255,10 @@ public enum UsageHistoryDocument {
         profile: String?,
         project: String?,
         projectAssignments: [String: String]? = nil,
-        projectGroups: [String: [String]]? = nil
+        projectGroups: [String: [String]]? = nil,
+        checkpoint: () throws -> Void = {}
     ) throws -> (document: [String: Any], json: Data)? {
+        try checkpoint()
         let range = try historyRange(store: store, measurementSources: measurementSources, now: now)
         let window = range.first.flatMap { UsageLedgerLift.Window(dayFrom: $0, dayTo: range.last) }
         let groups = projectGroups ?? UsageLedgerSettings.groups()
@@ -1253,8 +1272,11 @@ public enum UsageHistoryDocument {
             } else { rawTool = nil }
             var rawProfile: String?, rawProject: String?
             if profile != nil || project != nil {
+                // Every choice, uncut: a key the publication listed always
+                // resolves, whatever its place in the list.
                 let list = try filterChoiceList(store: store, measurementSources: measurementSources, first: range.first, last: range.last,
-                                                projectAssignments: assignments, projectGroups: groups, archivedProfiles: [])
+                                                projectAssignments: assignments, projectGroups: groups, archivedProfiles: [],
+                                                limit: .max, checkpoint: checkpoint)
                 if let profile {
                     guard let found = list.profiles.first(where: { $0.key == profile }) else { return nil }
                     rawProfile = found.raw
@@ -1276,7 +1298,8 @@ public enum UsageHistoryDocument {
                 }
                 collection = try UsageHistoryCollector.collect(
                     store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
-                    harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected)
+                    harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
+                    checkpoint: checkpoint)
                 // Existing usage_hour keys record neither profile nor project:
                 // their hours cannot truthfully be given to either choice.
                 if rawProfile == nil && rawProject == nil {

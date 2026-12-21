@@ -48,6 +48,10 @@ final class UsageAnalyticsModel {
     /// #170: the choice whose history is being read, if any.
     private(set) var loadingFilter: DesktopUsageAnalytics.FilterChoice?
     @ObservationIgnored private var failedFilter: DesktopUsageAnalytics.FilterChoice?
+    /// #170: the last history read for a choice. A new publication carries no
+    /// choice histories; until the choice is read again its last answer stays
+    /// on screen, like the history keeps its last good copy (no blanking).
+    @ObservationIgnored private var lastChosen: (choice: DesktopUsageAnalytics.FilterChoice, document: DesktopUsageAnalytics)?
     @ObservationIgnored private var filterRead: Task<Void, Never>?
     private(set) var isLoading = false
     var selection = DesktopUsageAnalytics.Selection() {
@@ -114,9 +118,14 @@ final class UsageAnalyticsModel {
             selection.project = nil; return
         }
         // #170: the chosen Tool/Profile/Project is read when chosen. Until it
-        // arrives there is no chart, never another choice's numbers.
-        if let pending = analytics?.pendingFilter(for: selection) {
-            presentation = nil
+        // arrives the chart shows that choice's last answer, if one was read,
+        // and otherwise nothing: never another choice's numbers.
+        if let analytics, let pending = analytics.pendingFilter(for: selection) {
+            if let last = lastChosen, last.choice == pending {
+                presentation = analytics.attaching(parsed: last.document, for: pending).present(selection, now: clock())
+            } else {
+                presentation = nil
+            }
             if pending != failedFilter { readFilter(pending) }
             return
         }
@@ -135,18 +144,28 @@ final class UsageAnalyticsModel {
         let reader = filterReader
         let now = clock()
         filterRead = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) { () -> Result<Data, Error> in
-                do { return .success(try reader.document(for: choice, now: now)) } catch { return .failure(error) }
+            // Read and parse off the main actor: a Tool's answer can be
+            // several hundred kilobytes.
+            let result = await Task.detached(priority: .utility) { () -> Result<DesktopUsageAnalytics?, Error> in
+                do {
+                    let data = try reader.document(for: choice, now: now)
+                    return .success(try? DesktopUsageAnalytics.chosenDocument(data))
+                } catch { return .failure(error) }
             }.value
             guard let self, !Task.isCancelled, self.loadingFilter == choice else { return }
             self.loadingFilter = nil
+            let showsLast = self.lastChosen?.choice == choice
+            let unreadable = showsLast
+                ? "This choice's history could not be refreshed; its last copy is shown. Use the reload button to try again."
+                : "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
             switch result {
-            case .success(let data):
-                if let attached = try? self.analytics?.attaching(data, for: choice) {
-                    self.analytics = attached
+            case .success(let parsed):
+                if let parsed, let analytics = self.analytics {
+                    self.analytics = analytics.attaching(parsed: parsed, for: choice)
+                    self.lastChosen = (choice, parsed)
                 } else {
                     self.failedFilter = choice
-                    self.filterNotice = "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
+                    self.filterNotice = unreadable
                 }
             case .failure(let error):
                 self.failedFilter = choice
@@ -154,11 +173,12 @@ final class UsageAnalyticsModel {
                 case .unknownChoice:
                     self.filterNotice = "That choice is no longer in the history, so all usage is shown."
                     self.failedFilter = nil
+                    if showsLast { self.lastChosen = nil }
                     self.selection.tool = nil; self.selection.profile = nil; self.selection.project = nil
                 case .busy:
                     self.filterNotice = "Another Analytics choice is still being read. Use the reload button in a moment."
                 default:
-                    self.filterNotice = "This choice's history could not be read. Totals for all usage are not affected; use the reload button to try again."
+                    self.filterNotice = unreadable
                 }
             }
             self.recompute()

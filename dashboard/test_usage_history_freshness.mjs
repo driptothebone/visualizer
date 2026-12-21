@@ -14,6 +14,7 @@ async function fetchDocument(response, state = {doc: {days: [], dimensions: {}},
 }
 async function loadChoice(path, response, state) {
   const asked = [];
+  state.last = state.last || {};
   const context = {state, fetch: async url => { asked.push(url); return response; }, AbortSignal, render() {}};
   vm.createContext(context);
   await vm.runInContext(`${contract}; ${loadFilterFn}; loadFilter(${JSON.stringify(path)})`, context);
@@ -33,10 +34,10 @@ test('failed freshness read cannot retain a current-looking cached zero', async 
 test('a cut list discloses what it omits while totals and listed choices survive', async () => {
   const lists = {tool: [{key: 'hermes', label: 'Hermes'}], hermes: [{key: 'scope-a', label: 'builder'}], project: [{key: 'project-a', label: 'repo-a'}]};
   const state = await fetchDocument({ok: true, json: async () => ({days: [{day: '2026-11-14'}], dimensions: {}, filterChoices: lists,
-    detailNotice: 'The Project list shows the 1,000 projects with the most usage; 37 more are not listed. Totals include all usage.'})},
+    detailNotice: 'The Project list shows the 1,000 busiest. Not listed: 37 projects; totals include them.'})},
     {doc: null, notice: '', tool: 'hermes', profile: 'gone', project: 'project-a', chosen: {old: {}}, failed: '/x', filterNotice: 'old'});
   assert.equal(state.doc.days[0].day, '2026-11-14');
-  assert.match(state.notice, /37 more are not listed.*Totals include all usage/);
+  assert.match(state.notice, /Not listed: 37 projects; totals include them/);
   assert.equal(state.tool, 'hermes', 'a listed choice survives a notice (#170)');
   assert.equal(state.project, 'project-a');
   assert.equal(state.profile, null, 'a choice that left the lists reads as all');

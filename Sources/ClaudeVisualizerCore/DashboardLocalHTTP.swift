@@ -605,6 +605,8 @@ public enum DashboardLocalHTTP {
                 return json(404, ["error": "filter choice not found"], head: isHead)
             }
             guard let historyFilter else { return json(404, ["error": "filter detail unavailable"], head: isHead) }
+            // A read costs a second or more of ledger work; HEAD never runs it.
+            guard !isHead else { return answer(405, "Method Not Allowed", allow: "GET") }
             switch historyFilter(choice) {
             case .success(let raw):
                 guard let body = DashboardReportDTO.project(raw, kind: .history) else {
@@ -613,7 +615,7 @@ public enum DashboardLocalHTTP {
                 return Response(status: 200, contentType: "application/json", body: body, headOnly: isHead, allow: nil, cacheControl: "no-cache")
             case .failure(.unknownChoice): return json(404, ["error": "filter choice not found"], head: isHead)
             case .failure(.busy): return json(503, ["error": "filter detail busy"], head: isHead)
-            case .failure(.unavailable): return json(503, ["error": "filter detail unavailable"], head: isHead)
+            case .failure(.unavailable), .failure(.cancelled): return json(503, ["error": "filter detail unavailable"], head: isHead)
             }
         }
         if decoded == "/api/usage" || decoded == "/api/usage-history" {

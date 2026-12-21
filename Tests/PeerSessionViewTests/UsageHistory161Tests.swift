@@ -234,5 +234,50 @@ final class UsageHistory161Tests: XCTestCase {
         await model.refresh()
         XCTAssertNil(model.presentation); XCTAssertTrue(model.summary.contains("unknown"))
     }
+    /// #170 review: a publication while a Tool is chosen keeps that Tool's
+    /// last chart on screen until its new answer arrives: no "Loading…",
+    /// no blank chart, then the new numbers.
+    @MainActor func testChosenFilterKeepsItsLastAnswerAcrossAPublication() async throws {
+        final class Gate: @unchecked Sendable {
+            let lock = NSLock(); var holds = false; let release = DispatchSemaphore(value: 0)
+            func pass() { lock.lock(); let wait = holds; lock.unlock(); if wait { release.wait() } }
+            func hold(_ value: Bool) { lock.lock(); holds = value; lock.unlock() }
+        }
+        func waitUntil(_ condition: () -> Bool) async {
+            let deadline = Date().addingTimeInterval(20)
+            while !condition() && Date() < deadline { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("vzh161-chosen-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = root.appendingPathComponent("usage-ledger.db"), history = root.appendingPathComponent(UsageHistoryDocument.fileName)
+        try add(ledger)
+        let lane = UsageHistoryPublication(ledgerURL: ledger, fileURL: history, sources: [source])
+        XCTAssertTrue(lane.refresh(now: now))
+        let gate = Gate()
+        defer { gate.hold(false); gate.release.signal() }
+        let reader = UsageHistoryFilterReader(ledgerURL: ledger, sources: [source],
+                                              settings: { gate.pass(); return Data() }, projectAssignments: [:], projectGroups: [:])
+        let model = UsageAnalyticsModel(historyURL: history, filterReader: reader, clock: { self.now })
+        await model.refresh()
+        XCTAssertEqual(model.presentation?.rangeTotal, 7)
+        model.selection.tool = "hermes"
+        XCTAssertNil(model.presentation, "a first read has nothing to show yet")
+        await waitUntil { model.presentation != nil }
+        XCTAssertEqual(model.presentation?.rangeTotal, 7)
+
+        try add(ledger, count: 1, suffix: "new")
+        XCTAssertTrue(lane.refresh(now: now.addingTimeInterval(60)))
+        gate.hold(true)
+        await model.refresh()
+        XCTAssertEqual(model.selection.tool, "hermes")
+        XCTAssertEqual(model.presentation?.rangeTotal, 7, "the last answer stays while the new one is read")
+        XCTAssertFalse(model.summary.contains("Loading"), model.summary)
+        XCTAssertNotNil(model.loadingFilter, "the choice is read again for the new history")
+        gate.hold(false); gate.release.signal()
+        await waitUntil { model.presentation?.rangeTotal == 8 }
+        XCTAssertEqual(model.presentation?.rangeTotal, 8, "then the new answer")
+        XCTAssertNil(model.filterNotice)
+    }
 #endif
 }

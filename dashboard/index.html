@@ -3709,7 +3709,10 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
                  grain: null, tool: null, profile: null, project: null, hidden: new Set(), hover: null,
                  // #170: histories read for chosen filters, by route; the read
                  // in flight; a route whose read failed; why.
-                 chosen: {}, loading: null, failed: null, filterNotice: ""};
+                 chosen: {}, loading: null, failed: null, filterNotice: "",
+                 // the answers read before the last refresh, shown until
+                 // their choice is read again (no blanking on refresh).
+                 last: {}};
   const escape = value => String(value).replace(/[&<>"']/g, ch => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[ch]));
   let view = null;
   // A metric label inside a sentence: "Total at API prices" → "total at API
@@ -3724,9 +3727,11 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
   function render() {
     const identity = typeof selectedMachineIdentity === "function" ? selectedMachineIdentity() : null;
     const path = historyFilterPath(state.tool, state.profile, state.project);
-    const waiting = historyFilterPending(state.doc, state.tool, state.profile, state.project, state.chosen);
-    if (waiting && state.failed !== path) loadFilter(path);
-    const doc = historyForMachine(historyForFilters(state.doc, state.tool, state.profile, state.project, state.chosen), identity);
+    const pending = historyFilterPending(state.doc, state.tool, state.profile, state.project, state.chosen);
+    if (pending && state.failed !== path) loadFilter(path);
+    const shown = pending && state.last[path] ? {[path]: state.last[path]} : state.chosen;
+    const waiting = pending && !state.last[path];
+    const doc = historyForMachine(historyForFilters(state.doc, state.tool, state.profile, state.project, shown), identity);
     section.hidden = false;
     const scope = identity ? escape(identity.name || "this machine") : "all machines";
     const head = `<div class="section-title"><strong>Usage history</strong><span>every tool · every provider · ${scope}</span></div>`;
@@ -3964,25 +3969,34 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
     if (!path || state.loading === path) return;
     state.loading = path;
     state.filterNotice = "";
-    let failure = "";
+    let failure = "", gone = false;
     try {
       const response = await fetch(path, {cache: "no-store", signal: AbortSignal.timeout(30000)});
       if (!response.ok) {
+        gone = response.status === 404;
+        let reason = "";
+        try { reason = ((await response.json()) || {}).error || ""; } catch (error) { reason = ""; }
         failure = response.status === 404
           ? "That choice is not in the usage history any more, or this dashboard service cannot read one choice at a time. Totals for all usage are not affected."
-          : `This choice\u2019s history could not be read (HTTP ${response.status}). It is tried again at the next refresh; totals for all usage are not affected.`;
+          : reason === "filter detail busy"
+            ? "The app is reading another Analytics choice right now. Choose this one again in a moment; it is also tried again at the next refresh. Totals for all usage are not affected."
+            : `This choice\u2019s history could not be read (HTTP ${response.status}). It is tried again at the next refresh; totals for all usage are not affected.`;
+        if (state.last[path] && response.status !== 404) failure += " Its last copy is shown.";
       } else {
         const next = await response.json();
         if (!next || !Array.isArray(next.days) || !next.dimensions) throw new Error("invalid history");
         const keys = Object.keys(state.chosen);
         if (keys.length >= 4) delete state.chosen[keys[0]];
         state.chosen[path] = next;
+        delete state.last[path];
       }
     } catch (error) {
-      failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected.";
+      failure = "This choice\u2019s history could not be read (request failed). It is tried again at the next refresh; totals for all usage are not affected."
+        + (state.last[path] ? " Its last copy is shown." : "");
     }
     if (state.loading === path) state.loading = null;
     if (failure && path === historyFilterPath(state.tool, state.profile, state.project)) {
+      if (gone) delete state.last[path];
       state.failed = path;
       state.filterNotice = failure;
     }
@@ -4009,6 +4023,8 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
       for (const kind of ["tool", "profile", "project"]) {
         if (state[kind] && !historyFilterChoices(next, kind).some(item => item.key === state[kind])) state[kind] = null;
       }
+      // The answers read so far stay on screen until read again.
+      state.last = Object.fromEntries(Object.entries(Object.assign({}, state.last, state.chosen)).slice(-4));
       state.chosen = {};
       state.failed = null;
       state.filterNotice = "";

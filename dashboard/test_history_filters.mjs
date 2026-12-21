@@ -27,14 +27,14 @@ const history = {schemaVersion: 1, generator: "visualizer.usage-history", metric
 const chosen = {...history, filterChoices: undefined, days: [day(dayKey(1), 250)]};
 
 function page(filterAnswer) {
-  let section;
+  let section, poll;
   const asked = [];
   const make = () => ({hidden: true, clientWidth: 900, html: "", listeners: {},
     set innerHTML(value) { this.html = value; }, get innerHTML() { return this.html; },
     addEventListener(kind, handler) { this.listeners[kind] = handler; },
     querySelector() { const owner = this; return {insertAdjacentHTML(_, value) { owner.html = value + owner.html; }}; }});
   const context = {AbortSignal, Date, Math, JSON, Object, Array, Set, Number, String, Intl, Boolean, encodeURIComponent,
-    COST_ESTIMATE_HELP: "help", setTimeout, clearTimeout, setInterval() {},
+    COST_ESTIMATE_HELP: "help", setTimeout, clearTimeout, setInterval(callback) { poll = callback; },
     window: {addEventListener() {}},
     document: {getElementById: id => id === "usageHistory" ? (section = section || make()) : null, addEventListener() {}},
     fetch: async url => {
@@ -43,7 +43,7 @@ function page(filterAnswer) {
     }};
   vm.createContext(context);
   vm.runInContext(`${contract}\n${script}`, context);
-  return {asked, get section() { return section; }, choose(kind, value) {
+  return {asked, get section() { return section; }, refresh: () => poll(), choose(kind, value) {
     section.listeners.change({target: {id: `historyFilter-${kind}`, value}});
   }};
 }
@@ -82,4 +82,44 @@ test("a choice that cannot be read says so and is not retried in a loop", async 
   view.choose("tool", "");
   assert.doesNotMatch(view.section.innerHTML, /history-notice/);
   assert.match(view.section.innerHTML, /2 of 7 days with usage/);
+});
+
+test("a refresh keeps the chosen chart on screen until the choice is read again", async () => {
+  let answer = async () => ({ok: true, status: 200, json: async () => chosen});
+  const view = page(url => answer(url));
+  await settle();
+  view.choose("project", "project-000000000007");
+  await settle();
+  assert.match(view.section.innerHTML, /1 of 7 days with usage/);
+  // The next read is slow: until it arrives the last answer stays, never
+  // "Reading…" and never a blank chart.
+  let release;
+  const later = {...chosen, days: [day(dayKey(2), 10), day(dayKey(1), 20), day(dayKey(0), 30)]};
+  answer = () => new Promise(resolve => { release = () => resolve({ok: true, status: 200, json: async () => later}); });
+  await view.refresh();
+  assert.doesNotMatch(view.section.innerHTML, /Reading this choice/);
+  assert.match(view.section.innerHTML, /1 of 7 days with usage/, "the last answer, while the new one is read");
+  assert.equal(view.asked.filter(url => url.includes("/filter/")).length, 2, "the choice is read again for the new history");
+  release();
+  await settle();
+  assert.match(view.section.innerHTML, /3 of 7 days with usage/, "then the new answer");
+});
+
+test("a busy answer asks to try again and keeps the last copy", async () => {
+  let answer = async () => ({ok: true, status: 200, json: async () => chosen});
+  const view = page(url => answer(url));
+  await settle();
+  view.choose("project", "project-000000000007");
+  await settle();
+  answer = async () => ({ok: false, status: 503, json: async () => ({error: "filter detail busy"})});
+  await view.refresh();
+  await settle();
+  assert.match(view.section.innerHTML, /history-notice">The app is reading another Analytics choice right now\. Choose this one again in a moment/);
+  assert.match(view.section.innerHTML, /Its last copy is shown\./);
+  assert.match(view.section.innerHTML, /1 of 7 days with usage/, "the last copy, not a blank chart");
+  // A first choice that is busy says the same, with nothing to show yet.
+  view.choose("project", "project-000000000008");
+  await settle();
+  assert.match(view.section.innerHTML, /This choice could not be shown\./);
+  assert.match(view.section.innerHTML, /Choose this one again in a moment/);
 });

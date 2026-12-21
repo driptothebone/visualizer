@@ -319,7 +319,9 @@ public struct DesktopUsageAnalytics: Sendable {
         generatedHour = Self.hourKey(isoTimestamp: root["generatedAt"] as? String, zone: accountingZone)
     }
 
-    private init(copying source: DesktopUsageAnalytics, days: [Entry], weeks: [Entry], hours: [Entry]?) {
+    /// - Parameter slices: false for an empty history: its machine slices go
+    ///   too, so no machine of it shows the whole document's numbers.
+    private init(copying source: DesktopUsageAnalytics, days: [Entry], weeks: [Entry], hours: [Entry]?, slices: Bool = true) {
         filterDepth = source.filterDepth
         chosenDocuments = source.chosenDocuments
         readsChoicesOnDemand = source.readsChoicesOnDemand
@@ -334,7 +336,7 @@ public struct DesktopUsageAnalytics: Sendable {
         lastDay = source.lastDay
         accountingZone = source.accountingZone
         coverageReasons = source.coverageReasons
-        machineSlices = source.machineSlices
+        machineSlices = slices ? source.machineSlices : source.machineSlices.map { _ in [:] }
         localMachineKey = source.localMachineKey
         self.hours = source.hours.map {
             Hours(days: $0.days, tools: $0.tools, entries: hours ?? $0.entries, recordedSince: $0.recordedSince)
@@ -464,9 +466,26 @@ public struct DesktopUsageAnalytics: Sendable {
     /// #170: this document with `data`, the history read for `choice`,
     /// attached. Throws when `data` is not a history document.
     public func attaching(_ data: Data, for choice: FilterChoice) throws -> DesktopUsageAnalytics {
+        attaching(parsed: try Self.chosenDocument(data), for: choice)
+    }
+
+    /// #170: parses one choice's history (`UsageHistoryFilterReader`), so a
+    /// caller can do it off the main actor and attach it with
+    /// `attaching(parsed:for:)`.
+    public static func chosenDocument(_ data: Data) throws -> DesktopUsageAnalytics {
+        try DesktopUsageAnalytics(data: data, filterDepth: 1)
+    }
+
+    /// #170: this document with an already parsed choice history attached.
+    public func attaching(parsed document: DesktopUsageAnalytics, for choice: FilterChoice) -> DesktopUsageAnalytics {
         var copy = self
-        copy.chosenDocuments[choice] = try DesktopUsageAnalytics(data: data, filterDepth: filterDepth + 1)
+        copy.chosenDocuments[choice] = document
         return copy
+    }
+
+    /// #170: the history read for `choice`, if one is attached.
+    public func chosenDocument(for choice: FilterChoice) -> DesktopUsageAnalytics? {
+        chosenDocuments[choice]
     }
 
     /// #170: this document with the history `selection` still needs read by
@@ -484,7 +503,9 @@ public struct DesktopUsageAnalytics: Sendable {
         guard let (kind, key) = choice else { return self }
         guard !(profile != nil && tool != nil && tool != "hermes"),
               let data = filterDocuments[kind]?[key], let doc = try? DesktopUsageAnalytics(data: data, filterDepth: filterDepth + 1) else {
-            return DesktopUsageAnalytics(copying: self, days: [], weeks: [], hours: [])
+            // An empty history for every machine too: an unread or empty
+            // choice never shows one machine's unfiltered numbers.
+            return DesktopUsageAnalytics(copying: self, days: [], weeks: [], hours: [], slices: false)
         }
         return project == nil ? doc : doc.filtered(tool: tool, profile: profile)
     }
