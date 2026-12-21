@@ -159,7 +159,7 @@ actor CLILedgerIngestionService {
                         return false
                     }
                 }
-                return (committed || outcome.filesCommitted > 0, outcome.hasBacklog)
+                return (committed || outcome.committed, outcome.hasBacklog)
             } catch {
                 // An unavailable ledger publishes nothing and is retried on the
                 // next interval; transcripts are never touched either way.

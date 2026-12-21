@@ -17,17 +17,26 @@ import SQLite3
 /// line too long to read in one round, or a row already named after a known
 /// repository: the row stays as it is. Nothing is inferred from names.
 ///
-/// Bounded per round: at most `maximumSessionsPerRound` sessions and
-/// `byteBudget` transcript bytes (a hard limit: a session larger than that is
-/// read across rounds, its read position and the repositories seen so far kept
-/// in `progressKey`, never a path). One candidate query per round. Cancellable
-/// between sessions and between reads; a cancelled round commits nothing.
-/// When no session is left it records `done` and never runs again. Counts,
-/// money, revisions and cursors are untouched: only `project_id` changes.
+/// The ledger is walked in row-id windows up to the last row that existed when
+/// the repair began (later rows were written by this build). A window is read
+/// by row id, never by session (there is no session index), and rows move by
+/// row id. Bounded per round: at most `maximumWindowsPerRound` windows of
+/// `defaultWindowRows` ids, `defaultMaximumSessionsPerRound` sessions, about
+/// `defaultMaximumRowsMovedPerRound` rows moved and `byteBudget` transcript bytes (a
+/// hard limit: a larger session is read across rounds, its read position and
+/// the repositories seen so far kept in `progressKey`, never a path). A
+/// session stops being read once every folder name in it is decided to stay.
+/// Cancellable between sessions and between reads; a cancelled round commits
+/// nothing. When the last window is done it records `done` and never runs
+/// again. Counts, money, revisions and cursors are untouched: only
+/// `project_id` changes.
 public enum CLILedgerProjectRepair {
     static let progressKey = "cli_project_repair.v1"
     public static let defaultByteBudget: Int64 = CLILedgerTiming.roundByteBudget
     public static let defaultMaximumSessionsPerRound = 256
+    public static let defaultMaximumRowsMovedPerRound = 200
+    public static let defaultWindowRows: Int64 = 20_000
+    static let maximumWindowsPerRound = 5
     static let chunkBytes: Int64 = 4 * 1024 * 1024
 
     /// Why a (session, project) pair was left as it was.
@@ -49,18 +58,25 @@ public enum CLILedgerProjectRepair {
         public var bytesRead: Int64 = 0
         public var finished = false
         public var cancelled = false
+        /// How long the round held the ledger's write lock.
+        public var lockSeconds: TimeInterval = 0
     }
 
     struct Evidence: Codable, Equatable {
         var names: Set<String> = []
         var gone = false
         var outsideGit = false
+
+        /// Nothing read later can make this folder name move.
+        var settled: Bool { gone || outsideGit || names.count > 1 }
     }
 
     /// The session being read across rounds.
     struct Scan: Codable, Equatable {
         var harness: String
         var sessionID: String
+        /// The folder names it gathers evidence for: a different set restarts it.
+        var labels: [String] = []
         var fileIndex = 0
         var fileCursor: String?
         var offset: Int64 = 0
@@ -69,8 +85,12 @@ public enum CLILedgerProjectRepair {
 
     struct State: Codable, Equatable {
         var done = false
-        var afterHarness: String?
-        var afterSession: String?
+        /// The last row id when the repair began; later rows are this build's.
+        var end: Int64?
+        /// Rows after this id are still to do.
+        var windowStart: Int64 = 0
+        /// Within the window: sessions up to this key are done.
+        var afterKey: String?
         var scan: Scan?
         var totals = Totals()
     }
@@ -78,7 +98,9 @@ public enum CLILedgerProjectRepair {
     struct Candidate: Equatable {
         let harness: String
         let sessionID: String
-        var rows: [String: Int]
+        /// Row ids by project.
+        var rows: [String: [Int64]]
+        var key: String { harness + "\u{1F}" + sessionID }
     }
 
     static func loadState(_ store: UsageLedgerStore) throws -> State {
@@ -93,103 +115,121 @@ public enum CLILedgerProjectRepair {
         installationID: String,
         byteBudget: Int64 = defaultByteBudget,
         maximumSessions: Int = defaultMaximumSessionsPerRound,
+        maximumRowsMoved: Int = defaultMaximumRowsMovedPerRound,
+        windowRows: Int64 = defaultWindowRows,
         resolver: UsageProjectResolver = .shared,
         isCancelled: () -> Bool = { false }
     ) throws -> Outcome {
         var outcome = Outcome()
         var state = try loadState(store)
         if state.done { outcome.finished = true; return outcome }
-        let after = state.afterHarness.flatMap { harness in state.afterSession.map { (harness, $0) } }
-        let candidates = try store.projectRepairCandidates(installationID: installationID, after: after,
-                                                           limit: max(1, maximumSessions))
+        let end: Int64
+        if let saved = state.end { end = saved } else { end = try store.lastFactID(); state.end = end }
         var bySession: [String: [CLILedgerSourceFile]] = [:]
-        for file in files { bySession[file.lane.harness.rawValue + "|" + file.sessionID, default: []].append(file) }
+        for file in files { bySession[file.lane.harness.rawValue + "\u{1F}" + file.sessionID, default: []].append(file) }
 
-        var moves: [(Candidate, String, String)] = []
+        var moves: [(ids: [Int64], label: String, name: String)] = []
+        var plannedRows = 0
         var roundTotals = Totals()
         var budget = max(0, byteBudget)
-        var stoppedEarly = false
-        sessions: for candidate in candidates {
-            if isCancelled() { outcome.cancelled = true; return outcome }
-            var scan = state.scan.flatMap { $0.harness == candidate.harness && $0.sessionID == candidate.sessionID ? $0 : nil }
-                ?? Scan(harness: candidate.harness, sessionID: candidate.sessionID)
-            var left: [Reason: Int] = [:]
-            var labels: Set<String> = []
-            for (label, rows) in candidate.rows {
-                if label == "tmp" { left[.temporaryFolder, default: 0] += rows }
-                else if resolver.knownProject(label) != nil { left[.alreadyRepository, default: 0] += rows }
-                else { labels.insert(label) }
-            }
-            let sessionFiles = (bySession[candidate.harness + "|" + candidate.sessionID] ?? []).sorted { $0.cursorID < $1.cursorID }
-            var cutShort = false
-            if !labels.isEmpty, !sessionFiles.isEmpty {
-                // A file list that changed since the scan began restarts it.
-                if scan.fileIndex >= sessionFiles.count
-                    || (scan.fileCursor != nil && scan.fileCursor != sessionFiles[scan.fileIndex].cursorID) {
-                    scan = Scan(harness: candidate.harness, sessionID: candidate.sessionID)
+        var windows = 0
+        round: while state.windowStart < end, windows < maximumWindowsPerRound {
+            windows += 1
+            let windowEnd = min(end, state.windowStart + max(1, windowRows))
+            let candidates = try store.projectRepairCandidates(installationID: installationID,
+                                                               after: state.windowStart, through: windowEnd)
+            for candidate in candidates where state.afterKey.map({ candidate.key > $0 }) ?? true {
+                if outcome.sessionsChecked >= max(1, maximumSessions) || plannedRows >= max(1, maximumRowsMoved)
+                    || budget <= 0 { break round }
+                if isCancelled() { outcome.cancelled = true; return outcome }
+                var left: [Reason: Int] = [:]
+                var labels: Set<String> = []
+                for (label, rows) in candidate.rows {
+                    if label == "tmp" { left[.temporaryFolder, default: 0] += rows.count }
+                    else if resolver.knownProject(label) != nil { left[.alreadyRepository, default: 0] += rows.count }
+                    else { labels.insert(label) }
                 }
-                while scan.fileIndex < sessionFiles.count {
-                    let file = sessionFiles[scan.fileIndex]
-                    scan.fileCursor = file.cursorID
-                    let read = workingDirectories(in: file, from: scan.offset, budget: budget,
-                                                  fullBudget: budget == byteBudget, isCancelled: isCancelled)
-                    budget -= read.bytes
-                    outcome.bytesRead += read.bytes
-                    roundTotals.bytesRead += read.bytes
-                    if read.cancelled { outcome.cancelled = true; return outcome }
-                    for directory in read.directories {
-                        guard let label = PathFormatting.projectLabel(fromWorkingDirectory: directory), labels.contains(label) else { continue }
-                        if let name = resolver.projectID(forWorkingDirectory: directory) {
-                            scan.evidence[label, default: Evidence()].names.insert(name)
-                        } else if FileManager.default.fileExists(atPath: URL(fileURLWithPath: directory).standardizedFileURL.path) {
-                            scan.evidence[label, default: Evidence()].outsideGit = true
-                        } else {
-                            scan.evidence[label, default: Evidence()].gone = true
+                let sorted = labels.sorted()
+                var scan = state.scan.flatMap {
+                    $0.harness == candidate.harness && $0.sessionID == candidate.sessionID && $0.labels == sorted ? $0 : nil
+                } ?? Scan(harness: candidate.harness, sessionID: candidate.sessionID, labels: sorted)
+                let sessionFiles = (bySession[candidate.key] ?? []).sorted { $0.cursorID < $1.cursorID }
+                var cutShort = false
+                func settled() -> Bool { labels.allSatisfy { scan.evidence[$0]?.settled == true } }
+                if !labels.isEmpty, !sessionFiles.isEmpty, !settled() {
+                    // A file list that changed since the scan began restarts it.
+                    if scan.fileIndex >= sessionFiles.count
+                        || (scan.fileCursor != nil && scan.fileCursor != sessionFiles[scan.fileIndex].cursorID) {
+                        scan = Scan(harness: candidate.harness, sessionID: candidate.sessionID, labels: sorted)
+                    }
+                    while scan.fileIndex < sessionFiles.count {
+                        let file = sessionFiles[scan.fileIndex]
+                        scan.fileCursor = file.cursorID
+                        let from = scan.offset
+                        let read = workingDirectories(in: file, from: from, budget: budget,
+                                                      fullBudget: budget == byteBudget, isCancelled: isCancelled) { directory in
+                            guard let label = PathFormatting.projectLabel(fromWorkingDirectory: directory),
+                                  labels.contains(label) else { return settled() }
+                            if let name = resolver.projectID(forWorkingDirectory: directory) {
+                                scan.evidence[label, default: Evidence()].names.insert(name)
+                            } else if FileManager.default.fileExists(atPath: URL(fileURLWithPath: directory).standardizedFileURL.path) {
+                                scan.evidence[label, default: Evidence()].outsideGit = true
+                            } else {
+                                scan.evidence[label, default: Evidence()].gone = true
+                            }
+                            return settled()
                         }
+                        budget -= read.bytes
+                        outcome.bytesRead += read.bytes
+                        roundTotals.bytesRead += read.bytes
+                        if read.cancelled { outcome.cancelled = true; return outcome }
+                        if read.settled { break }
+                        if read.cutShort { cutShort = true; break }
+                        if !read.reachedEnd {
+                            scan.offset = read.offset
+                            state.scan = scan
+                            break round
+                        }
+                        scan.fileIndex += 1
+                        scan.offset = 0
                     }
-                    if read.cutShort { cutShort = true; break }
-                    if !read.reachedEnd {
-                        scan.offset = read.offset
-                        state.scan = scan
-                        stoppedEarly = true
-                        break sessions
+                }
+                // The whole session was read, every name in it is decided, or
+                // there was nothing to read.
+                for label in sorted {
+                    let rows = candidate.rows[label] ?? []
+                    let evidence = scan.evidence[label] ?? Evidence()
+                    let reason: Reason?
+                    if sessionFiles.isEmpty { reason = .noTranscript }
+                    else if evidence.gone { reason = .folderGone }
+                    else if evidence.outsideGit { reason = .outsideGit }
+                    else if evidence.names.count > 1 { reason = .ambiguous }
+                    else if cutShort { reason = .cutShort }
+                    else if evidence.names.isEmpty { reason = .noMatchingFolder }
+                    else { reason = nil }
+                    if let reason { left[reason, default: 0] += rows.count }
+                    else if let name = evidence.names.first {
+                        if name == label { left[.alreadyRepository, default: 0] += rows.count }
+                        else { moves.append((rows, label, name)); plannedRows += rows.count }
                     }
-                    scan.fileIndex += 1
-                    scan.offset = 0
                 }
+                for (reason, rows) in left { roundTotals.rowsLeft[reason.rawValue, default: 0] += rows }
+                roundTotals.sessionsChecked += 1
+                outcome.sessionsChecked += 1
+                state.scan = nil
+                state.afterKey = candidate.key
             }
-            // The whole session was read (or there was nothing to read).
-            for label in labels {
-                let rows = candidate.rows[label] ?? 0
-                let evidence = scan.evidence[label] ?? Evidence()
-                let reason: Reason?
-                if sessionFiles.isEmpty { reason = .noTranscript }
-                else if cutShort { reason = .cutShort }
-                else if evidence.gone { reason = .folderGone }
-                else if evidence.outsideGit { reason = .outsideGit }
-                else if evidence.names.count > 1 { reason = .ambiguous }
-                else if evidence.names.isEmpty { reason = .noMatchingFolder }
-                else { reason = nil }
-                if let reason { left[reason, default: 0] += rows }
-                else if let name = evidence.names.first {
-                    if name == label { left[.alreadyRepository, default: 0] += rows }
-                    else { moves.append((candidate, label, name)) }
-                }
-            }
-            for (reason, rows) in left { roundTotals.rowsLeft[reason.rawValue, default: 0] += rows }
-            roundTotals.sessionsChecked += 1
-            outcome.sessionsChecked += 1
-            state.scan = nil
-            state.afterHarness = candidate.harness
-            state.afterSession = candidate.sessionID
-            if budget <= 0 { stoppedEarly = true; break }
+            state.windowStart = windowEnd
+            state.afterKey = nil
         }
-        if !stoppedEarly, candidates.count < max(1, maximumSessions) { state.done = true }
+        if state.windowStart >= end { state.done = true }
         if isCancelled() { outcome.cancelled = true; return outcome }
+        let locked = Date()
         try store.inTransaction {
-            for (candidate, label, name) in moves {
-                roundTotals.rowsMoved += try store.moveProject(installationID: installationID, harness: candidate.harness,
-                                                               sessionID: candidate.sessionID, from: label, to: name)
+            for move in moves {
+                for id in move.ids {
+                    roundTotals.rowsMoved += try store.moveProject(factID: id, from: move.label, to: move.name)
+                }
             }
             if !moves.isEmpty { try store.reconcileProjectNames() }
             state.totals.rowsMoved += roundTotals.rowsMoved
@@ -199,6 +239,7 @@ public enum CLILedgerProjectRepair {
             let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
             try store.writeMetadata(key: progressKey, value: String(decoding: try encoder.encode(state), as: UTF8.self))
         }
+        outcome.lockSeconds = Date().timeIntervalSince(locked)
         outcome.rowsMoved = roundTotals.rowsMoved
         outcome.finished = state.done
         if roundTotals.sessionsChecked > 0 || state.done {
@@ -212,25 +253,30 @@ public enum CLILedgerProjectRepair {
     static let marker = Data("\"cwd\"".utf8)
 
     struct Read {
-        var directories: Set<String> = []
         var bytes: Int64 = 0
         /// The byte after the last whole line read.
         var offset: Int64
         var reachedEnd = false
+        /// `visit` said every folder name is decided: the rest need not be read.
+        var settled = false
         /// One line is longer than a whole round's budget: it can never be read.
         var cutShort = false
         var cancelled = false
     }
 
-    /// The working directories recorded from `offset` on, reading at most
-    /// `budget` bytes, in whole lines. Only the fields the importer reads count.
+    /// Reads the working directories recorded from `offset` on, at most
+    /// `budget` bytes, in whole lines, handing each new one to `visit`; it
+    /// stops after the chunk in which `visit` returns true. Only the fields
+    /// the importer reads count.
     static func workingDirectories(in file: CLILedgerSourceFile, from offset: Int64, budget: Int64,
-                                   fullBudget: Bool, isCancelled: () -> Bool) -> Read {
+                                   fullBudget: Bool, isCancelled: () -> Bool,
+                                   visit: (String) -> Bool) -> Read {
         var read = Read(offset: offset)
         guard budget > 0 else { return read }
         guard let handle = FileHandle(forReadingAtPath: file.path) else { read.reachedEnd = true; return read }
         defer { try? handle.close() }
         do { try handle.seek(toOffset: UInt64(max(0, offset))) } catch { read.reachedEnd = true; return read }
+        var seen: Set<String> = []
         func take(_ line: Data) {
             guard line.range(of: marker) != nil,
                   let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
@@ -243,7 +289,7 @@ public enum CLILedgerProjectRepair {
                 cwd = type == "session_meta" || type == "turn_context"
                     ? (json["payload"] as? [String: Any])?["cwd"] as? String : nil
             }
-            if let cwd { read.directories.insert(cwd) }
+            if let cwd, seen.insert(cwd).inserted, visit(cwd) { read.settled = true }
         }
         var pending = Data()
         while read.bytes < budget {
@@ -263,6 +309,7 @@ public enum CLILedgerProjectRepair {
                 read.offset += Int64(whole.count)
                 pending = Data(pending[pending.index(after: end)...])
             }
+            if read.settled { return read }
         }
         // Budget spent. A line that filled a whole round's budget never fits.
         if fullBudget, read.offset == offset { read.cutShort = true }
@@ -284,47 +331,45 @@ enum UsageProjectRepairLog {
 }
 
 extension UsageLedgerStore {
-    /// This machine's Claude Code and Codex sessions holding a day fact with a
-    /// project, after `after` in (harness, session) order, with their projects
-    /// and row counts. Imported facts (another installation, or `peer-`) are
-    /// never candidates.
-    func projectRepairCandidates(installationID: String, after: (String, String)?, limit: Int) throws
+    /// This machine's Claude Code and Codex day facts with a project and a
+    /// session, with ids in (`after`, `through`], grouped by session in key
+    /// order. Read by row id (the `+` keeps every other index out): a window
+    /// costs its own rows, never the table. Imported facts (another
+    /// installation, or `peer-`) are never candidates.
+    func projectRepairCandidates(installationID: String, after: Int64, through: Int64) throws
         -> [CLILedgerProjectRepair.Candidate] {
-        let local = "installation_id = ?1 AND harness IN ('claudeCode','codexCLI') AND period_grain = 'day' "
-            + "AND source_event_id NOT LIKE 'peer-%' AND project_id IS NOT NULL AND child_session_id IS NOT NULL"
-        let sql = "SELECT harness, child_session_id, project_id, count(*) FROM usage_fact WHERE \(local) "
-            + "AND (harness, child_session_id) IN (SELECT DISTINCT harness, child_session_id FROM usage_fact WHERE \(local) "
-            + "AND (harness, child_session_id) > (?2, ?3) ORDER BY harness, child_session_id LIMIT ?4) "
-            + "GROUP BY harness, child_session_id, project_id ORDER BY harness, child_session_id;"
+        let sql = "SELECT fact_id, harness, child_session_id, project_id FROM usage_fact "
+            + "WHERE fact_id > ?2 AND fact_id <= ?3 AND +installation_id = ?1 AND +harness IN ('claudeCode','codexCLI') "
+            + "AND +period_grain = 'day' AND source_event_id NOT LIKE 'peer-%' AND +project_id IS NOT NULL "
+            + "AND child_session_id IS NOT NULL ORDER BY fact_id;"
         return try withStatement(sql) { statement in
             try bind(statement, 1, installationID)
-            try bind(statement, 2, after?.0 ?? "")
-            try bind(statement, 3, after?.1 ?? "")
-            try bindInt64(statement, 4, Int64(limit))
-            var result: [CLILedgerProjectRepair.Candidate] = []
+            try bindInt64(statement, 2, after)
+            try bindInt64(statement, 3, through)
+            var bySession: [String: CLILedgerProjectRepair.Candidate] = [:]
             while try stepRow(statement) {
-                guard let harness = columnText(statement, 0), let session = columnText(statement, 1),
-                      let project = columnText(statement, 2) else { continue }
-                let rows = Int(columnInt64(statement, 3) ?? 0)
-                if let last = result.last, last.harness == harness, last.sessionID == session {
-                    result[result.count - 1].rows[project] = rows
-                } else {
-                    result.append(.init(harness: harness, sessionID: session, rows: [project: rows]))
-                }
+                guard let id = columnInt64(statement, 0), let harness = columnText(statement, 1),
+                      let session = columnText(statement, 2), let project = columnText(statement, 3) else { continue }
+                let key = harness + "\u{1F}" + session
+                bySession[key, default: .init(harness: harness, sessionID: session, rows: [:])].rows[project, default: []].append(id)
             }
-            return result
+            return bySession.keys.sorted().compactMap { bySession[$0] }
         }
     }
 
-    /// Moves one session's day facts from `label` to `name`. Attribution only.
-    func moveProject(installationID: String, harness: String, sessionID: String, from label: String, to name: String) throws -> Int {
-        try withStatement("UPDATE usage_fact SET project_id = ? WHERE installation_id = ? AND harness = ? "
-            + "AND child_session_id = ? AND project_id = ? AND period_grain = 'day' AND source_event_id NOT LIKE 'peer-%';") { statement in
+    /// The highest row id, 0 when there is none.
+    func lastFactID() throws -> Int64 {
+        try withStatement("SELECT coalesce(max(fact_id), 0) FROM usage_fact;") { statement in
+            try stepRow(statement) ? columnInt64(statement, 0) ?? 0 : 0
+        }
+    }
+
+    /// Moves one day fact from `label` to `name`, by its id. Attribution only.
+    func moveProject(factID: Int64, from label: String, to name: String) throws -> Int {
+        try withStatement("UPDATE usage_fact SET project_id = ? WHERE fact_id = ? AND project_id = ?;") { statement in
             try bind(statement, 1, name)
-            try bind(statement, 2, installationID)
-            try bind(statement, 3, harness)
-            try bind(statement, 4, sessionID)
-            try bind(statement, 5, label)
+            try bindInt64(statement, 2, factID)
+            try bind(statement, 3, label)
             try stepToCompletion(statement)
             return Int(sqlite3_changes(sqlite3_db_handle(statement)))
         }
@@ -344,11 +389,34 @@ extension UsageLedgerStore {
 /// once by its id, each row updated by its id. Progress per profile
 /// (`progressPrefix` + a digest of the profile) resumes the next round; a
 /// profile is `done` when no row with no project is left after its position.
-/// Cancellable between profiles and between lookups; a cancelled profile
-/// commits nothing.
+/// Cancellable between profiles and every 64 lookups; a cancelled profile
+/// commits nothing. A profile whose database cannot be read (it cannot be
+/// opened, or has no `cwd` column) rests until `unavailableRetry` has passed
+/// or the app starts again, so it is not queried every round.
 public enum HermesProjectRepair {
     static let progressPrefix = "hermes_project_repair.v1."
-    public static let defaultMaximumRowsPerRound = 2_000
+    public static let defaultMaximumRowsPerRound = 200
+    static let unavailableRetry: TimeInterval = 6 * 60 * 60
+
+    /// Profiles whose database could not be read, by progress key: until when
+    /// they rest. Memory only, so a new start retries them.
+    final class Resting: @unchecked Sendable {
+        private let lock = NSLock()
+        private var until: [String: Date] = [:]
+        func isResting(_ key: String, now: Date = Date()) -> Bool {
+            lock.lock(); defer { lock.unlock() }
+            return (until[key] ?? .distantPast) > now
+        }
+        func rest(_ key: String, now: Date = Date()) {
+            lock.lock(); defer { lock.unlock() }
+            until[key] = now.addingTimeInterval(unavailableRetry)
+        }
+        func forgetAll() {
+            lock.lock(); defer { lock.unlock() }
+            until = [:]
+        }
+    }
+    static let resting = Resting()
 
     public enum Reason: String, CaseIterable, Sendable, Error {
         case sessionGone, noFolder, folderGone, outsideGit
@@ -359,6 +427,8 @@ public enum HermesProjectRepair {
         public var rowsChecked = 0
         public var rowsMoved = 0
         public var cancelled = false
+        /// How long the round held the ledger's write lock, all profiles together.
+        public var lockSeconds: TimeInterval = 0
     }
 
     struct State: Codable, Equatable {
@@ -380,7 +450,9 @@ public enum HermesProjectRepair {
 
     /// Whether any profile still has work: callers poll nothing otherwise.
     public static func hasWork(store: UsageLedgerStore, profileIDs: [String]) -> Bool {
-        profileIDs.contains { (try? loadState(store, profileID: $0).done) != true }
+        profileIDs.contains {
+            !resting.isResting(progressKey(profileID: $0)) && (try? loadState(store, profileID: $0).done) != true
+        }
     }
 
     public static func run(
@@ -395,18 +467,23 @@ public enum HermesProjectRepair {
         var remaining = max(1, maximumRows)
         for profile in profiles where remaining > 0 {
             var state = try loadState(store, profileID: profile.profileID)
-            guard !state.done else { continue }
+            guard !state.done, !resting.isResting(progressKey(profileID: profile.profileID)) else { continue }
             if isCancelled() { outcome.cancelled = true; break }
             let rows = try store.hermesRowsWithoutProject(installationID: installationID, profileID: profile.profileID,
                                                           after: state.afterFactID, limit: remaining)
             var moves: [(Int64, String)] = []
             var left: [Reason: Int] = [:]
             if !rows.isEmpty {
-                guard let lookup = SessionLookup(databasePath: profile.databasePath) else { continue }
+                guard let lookup = SessionLookup(databasePath: profile.databasePath) else {
+                    resting.rest(progressKey(profileID: profile.profileID))
+                    NSLog("Usage project repair (Hermes, one profile): database unavailable, %d rows waiting; retried in %d hours or at the next start",
+                          rows.count, Int(unavailableRetry / 3600))
+                    continue
+                }
                 var answers: [String: Result<String, Reason>] = [:]
                 var cancelled = false
                 for (index, row) in rows.enumerated() {
-                    if index % 256 == 255, isCancelled() { cancelled = true; break }
+                    if index % 64 == 63, isCancelled() { cancelled = true; outcome.rowsChecked += index; break }
                     guard let session = row.session else { left[.sessionGone, default: 0] += 1; continue }
                     let answer = answers[session] ?? {
                         let value = lookup.answer(session: session, resolver: resolver)
@@ -421,8 +498,9 @@ public enum HermesProjectRepair {
                 if cancelled { outcome.cancelled = true; break }
             }
             let finished = rows.count < remaining
-            if isCancelled() { outcome.cancelled = true; break }
+            if isCancelled() { outcome.cancelled = true; outcome.rowsChecked += rows.count; break }
             var moved = 0
+            let locked = Date()
             try store.inTransaction {
                 for (factID, project) in moves { moved += try store.fillHermesProject(factID: factID, project: project) }
                 if moved > 0 { try store.reconcileProjectNames() }
@@ -434,6 +512,7 @@ public enum HermesProjectRepair {
                 try store.writeMetadata(key: progressKey(profileID: profile.profileID),
                                         value: String(decoding: try encoder.encode(state), as: UTF8.self))
             }
+            outcome.lockSeconds += Date().timeIntervalSince(locked)
             remaining -= rows.count
             outcome.rowsChecked += rows.count
             outcome.rowsMoved += moved

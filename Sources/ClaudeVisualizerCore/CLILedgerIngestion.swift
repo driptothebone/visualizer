@@ -1153,6 +1153,9 @@ public struct CLILedgerRoundOutcome: Equatable, Sendable {
     public init() {}
 
     public var hasBacklog: Bool { backlogFiles > 0 }
+
+    /// The round changed the ledger: files committed or rows the repair moved.
+    public var committed: Bool { filesCommitted > 0 || (projectRepair?.rowsMoved ?? 0) > 0 }
 }
 
 /// The CLI transcript importer: discovers files, reads each changed one from
@@ -1375,9 +1378,10 @@ public final class CLILedgerImporter {
                 outcome.failedFiles += 1
             }
         }
-        // #168: a bounded share of the one-off repair (its own byte and
-        // session caps). Once done it only reads its marker.
-        if !outcome.cancelled, configuration.projectRepairByteBudget > 0 {
+        // #168: a bounded share of the one-off repair (its own byte, session
+        // and row caps), only once new usage is caught up: live usage always
+        // goes first. Once done it only reads its marker.
+        if !outcome.cancelled, !outcome.hasBacklog, configuration.projectRepairByteBudget > 0 {
             outcome.projectRepair = try? CLILedgerProjectRepair.run(
                 store: store, files: files, installationID: configuration.installationID,
                 byteBudget: configuration.projectRepairByteBudget, isCancelled: isCancelled)

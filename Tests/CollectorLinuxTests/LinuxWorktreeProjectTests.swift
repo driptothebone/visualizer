@@ -1,4 +1,4 @@
-import ClaudeVisualizerCore
+@testable import ClaudeVisualizerCore
 import Foundation
 import SQLite3
 import XCTest
@@ -122,12 +122,14 @@ final class LinuxWorktreeProjectTests: XCTestCase {
     private let installation = "linux-168-install"
     private let day = "2026-12-01"
 
-    private func claudeLine(cwd: String, id: String, at time: String = "10:00:00", output: Int = 5) -> String {
-        let object: [String: Any] = [
+    private func claudeLine(cwd: String, id: String, at time: String = "10:00:00", output: Int = 5,
+                            model: String = "claude-sonnet-4-5", pad: Int = 0) -> String {
+        var object: [String: Any] = [
             "type": "assistant", "timestamp": "\(day)T\(time).000Z", "cwd": cwd, "requestId": "req-\(id)",
-            "message": ["id": "msg-\(id)", "model": "claude-sonnet-4-5",
+            "message": ["id": "msg-\(id)", "model": model,
                         "usage": ["input_tokens": 10, "output_tokens": output]],
         ]
+        if pad > 0 { object["pad"] = String(repeating: "x", count: pad) }
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         return String(decoding: data, as: UTF8.self)
     }
@@ -393,7 +395,7 @@ final class LinuxWorktreeProjectTests: XCTestCase {
             finished = outcome.finished
             runs += 1
         }
-        XCTAssertEqual(runs, 4, "one session per round, then one round that finds none left")
+        XCTAssertEqual(runs, 3, "one session per round; the last round also finds the ledger done")
         for session in sessions { XCTAssertEqual(try projects(ledger, session: session), [repo.lastPathComponent]) }
 
         // Bytes: a 40-line transcript read 2 000 bytes at a time.
@@ -484,6 +486,216 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         XCTAssertEqual(try projects(ledger, session: sessions[0]), ["cancel-wt-0"])
         XCTAssertTrue(try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation).finished)
         for session in sessions { XCTAssertEqual(try projects(ledger, session: session), [repo.lastPathComponent]) }
+    }
+
+    /// The ledger is walked in row-id windows, and a round stops starting new
+    /// sessions once its rows to move reach the cap; the next round resumes.
+    func testRepairWalksTheLedgerInWindowsAndCapsRowsMoved() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (repo, sessions) = try folderNamedSessions(ledger, count: 4, prefix: "window")
+        let files = ledger.importer.discover()
+        var runs = 0
+        var finished = false
+        while !finished, runs < 20 {
+            let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation,
+                                                         maximumRowsMoved: 1, windowRows: 1)
+            XCTAssertLessThanOrEqual(outcome.rowsMoved, 1)
+            finished = outcome.finished
+            runs += 1
+        }
+        XCTAssertTrue(finished)
+        XCTAssertGreaterThanOrEqual(runs, 4)
+        for session in sessions { XCTAssertEqual(try projects(ledger, session: session), [repo.lastPathComponent]) }
+    }
+
+    /// Rows written after the repair began are this build's: never visited.
+    func testRepairStopsAtTheLastRowWhenItBegan() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (repo, sessions) = try folderNamedSessions(ledger, count: 2, prefix: "end")
+        let files = ledger.importer.discover()
+        _ = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation, maximumSessions: 1)
+        let end = try XCTUnwrap(try repairState(ledger)["end"] as? Int)
+        XCTAssertEqual(end, Int(try ledger.store.lastFactID()))
+        XCTAssertEqual(try projects(ledger, session: sessions[0]), [repo.lastPathComponent])
+        XCTAssertTrue(try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation).finished)
+        XCTAssertEqual(try projects(ledger, session: sessions[1]), [repo.lastPathComponent])
+    }
+
+    /// Once every folder name in a session is decided to stay (here: its
+    /// folder is gone), the rest of the transcript is not read: the read
+    /// stops after the chunk in which that became so.
+    func testRepairStopsReadingOnceEveryNameIsDecided() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let gone = work.appendingPathComponent("worktrees/settled-wt", isDirectory: true)
+        let session = "c1680000-0000-4000-8000-0000000000e1"
+        _ = try writeClaude(ledger, session: session, lines: (0..<700).map {
+            claudeLine(cwd: gone.path, id: "settled-\($0)", at: String(format: "10:%02d:00", $0 % 60), pad: 16_000)
+        })
+        var off = ledger.importer.configuration
+        off.projectRepairByteBudget = 0
+        ledger.importer.configuration = off
+        _ = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_000_000)
+        let files = ledger.importer.discover()
+        XCTAssertGreaterThan(try XCTUnwrap(files.first?.sizeBytes), 2 * CLILedgerProjectRepair.chunkBytes)
+        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
+        XCTAssertTrue(outcome.finished, "decided in the first round")
+        XCTAssertLessThanOrEqual(outcome.bytesRead, CLILedgerProjectRepair.chunkBytes)
+        XCTAssertEqual(try projects(ledger, session: session), ["settled-wt"])
+        let left = try XCTUnwrap((try repairState(ledger)["totals"] as? [String: Any])?["rowsLeft"] as? [String: Int])
+        XCTAssertEqual(left["folderGone"], 1)
+    }
+
+    /// A session read across rounds gathers evidence only for the folder
+    /// names it had when its scan began: a new name restarts the scan.
+    func testRepairRestartsASessionWhoseFolderNamesChanged() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let repo = try makeRepository("restart-repo-\(UUID().uuidString.prefix(8))")
+        let first = work.appendingPathComponent("worktrees/restart-a", isDirectory: true)
+        let second = work.appendingPathComponent("worktrees/restart-b", isDirectory: true)
+        try makeWorktree(of: repo, at: first)
+        try makeWorktree(of: repo, at: second)
+        let session = "c1680000-0000-4000-8000-0000000000f1"
+        // Folder b only at the start; then many lines in folder a, two models.
+        _ = try writeClaude(ledger, session: session, lines: [claudeLine(cwd: second.path, id: "b0")] + (0..<40).map {
+            claudeLine(cwd: first.path, id: "a\($0)", at: String(format: "10:%02d:00", $0 + 1),
+                       model: $0 % 2 == 0 ? "claude-sonnet-4-5" : "claude-opus-4-1")
+        })
+        var off = ledger.importer.configuration
+        off.projectRepairByteBudget = 0
+        ledger.importer.configuration = off
+        _ = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_000_000)
+        _ = try sql(ledger.path, "UPDATE usage_fact SET project_id = 'restart-a' WHERE child_session_id = '\(session)';")
+        let files = ledger.importer.discover()
+        let partial = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation, byteBudget: 2_000)
+        XCTAssertFalse(partial.finished)
+        XCTAssertNotNil(try repairState(ledger)["scan"], "read across rounds")
+        // A row of the session now carries the other folder's name.
+        _ = try sql(ledger.path, "UPDATE usage_fact SET project_id = 'restart-b' WHERE fact_id = (SELECT max(fact_id) FROM usage_fact WHERE child_session_id = '\(session)');")
+        var runs = 0
+        var finished = false
+        while !finished, runs < 100 {
+            finished = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation, byteBudget: 2_000).finished
+            runs += 1
+        }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(Set(try projects(ledger, session: session)), [repo.lastPathComponent], "both names were read from the start")
+    }
+
+    /// No repair while new usage is still being read: live usage goes first.
+    func testRepairWaitsWhileIngestionHasABacklog() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (_, sessions) = try folderNamedSessions(ledger, count: 1, prefix: "backlog")
+        let worktree = work.appendingPathComponent("worktrees/backlog-wt-0", isDirectory: true)
+        for late in ["b8", "b9"] {
+            _ = try writeClaude(ledger, session: "c1680000-0000-4000-8000-0000000000\(late)", lines: (0..<50).map {
+                claudeLine(cwd: worktree.path, id: "late-\(late)-\($0)", at: String(format: "11:%02d:00", $0))
+            })
+        }
+        var config = ledger.importer.configuration
+        config.projectRepairByteBudget = CLILedgerProjectRepair.defaultByteBudget
+        config.roundByteBudget = 1_000
+        ledger.importer.configuration = config
+        let busy = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_100_000)
+        XCTAssertTrue(busy.hasBacklog)
+        XCTAssertNil(busy.projectRepair)
+        XCTAssertEqual(try projects(ledger, session: sessions[0]), ["backlog-wt-0"])
+        config.roundByteBudget = CLILedgerTiming.roundByteBudget
+        ledger.importer.configuration = config
+        var round = CLILedgerRoundOutcome()
+        for _ in 0..<5 where round.projectRepair == nil {
+            round = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_200_000)
+        }
+        XCTAssertEqual(round.projectRepair?.rowsMoved, 1)
+    }
+
+    /// Rows the repair moved count as a commit, so readers refresh.
+    func testRepairMovesCountAsACommit() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        _ = try folderNamedSessions(ledger, count: 1, prefix: "commit")
+        var config = ledger.importer.configuration
+        config.projectRepairByteBudget = CLILedgerProjectRepair.defaultByteBudget
+        ledger.importer.configuration = config
+        let round = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_100_000)
+        XCTAssertEqual(round.filesCommitted, 0)
+        XCTAssertEqual(round.projectRepair?.rowsMoved, 1)
+        XCTAssertTrue(round.committed)
+    }
+
+    /// The check inside a read is needed on its own: a long transcript stops
+    /// within one chunk of being cancelled.
+    func testRepairCancelsInsideARead() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (_, sessions) = try folderNamedSessions(ledger, count: 1, prefix: "long", linesEach: 1)
+        let file = try XCTUnwrap(ledger.importer.discover().first?.path)
+        let worktree = work.appendingPathComponent("worktrees/long-wt-0", isDirectory: true)
+        let filler = claudeLine(cwd: worktree.path, id: "filler", pad: 16_000)
+        try append(Array(repeating: filler, count: 700), to: URL(fileURLWithPath: file))
+        let files = ledger.importer.discover()
+        XCTAssertGreaterThan(try XCTUnwrap(files.first?.sizeBytes), 2 * CLILedgerProjectRepair.chunkBytes)
+        var calls = 0
+        // Not cancelled before the session, nor before the first chunk.
+        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation,
+                                                     isCancelled: { calls += 1; return calls > 2 })
+        XCTAssertTrue(outcome.cancelled)
+        XCTAssertLessThanOrEqual(outcome.bytesRead, CLILedgerProjectRepair.chunkBytes)
+        XCTAssertEqual(try projects(ledger, session: sessions[0]), ["long-wt-0"])
+    }
+
+    /// The check between sessions is needed on its own: sessions with
+    /// nothing to read are not even looked at once cancelled.
+    func testRepairCancelsBetweenSessions() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (_, sessions) = try folderNamedSessions(ledger, count: 2, prefix: "nofile")
+        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: [], installationID: installation,
+                                                     isCancelled: { true })
+        XCTAssertTrue(outcome.cancelled)
+        XCTAssertEqual(outcome.sessionsChecked, 0)
+        XCTAssertNil(try ledger.store.metadataValue(forKey: "cli_project_repair.v1"))
+        XCTAssertEqual(try projects(ledger, session: sessions[0]), ["nofile-wt-0"])
+    }
+
+    /// A large ledger: the window query reads rows by id, and moves go by
+    /// id, so a round's write lock stays short however many rows there are.
+    func testRepairHoldsTheWriteLockBrieflyOnALargeLedger() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        // 300 sessions recorded under worktree folder names, two rows each...
+        let many = try folderNamedSessions(ledger, count: 300, prefix: "lots", linesEach: 2)
+        // ...in a ledger of 120 000 more rows from 40 other sessions.
+        _ = try writeClaude(ledger, session: "c1680000-0000-4000-8000-00000000f111", lines: [claudeLine(cwd: "/tmp/x", id: "seed")])
+        _ = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_000_000)
+        let columns = try sql(ledger.path, "SELECT group_concat(name, ',') FROM pragma_table_info('usage_fact') WHERE name != 'fact_id';").first!!
+        let copied = columns.replacingOccurrences(of: "source_event_id", with: "source_event_id || '-' || n")
+            .replacingOccurrences(of: "child_session_id", with: "child_session_id || '-' || (n % 40)")
+        _ = try sql(ledger.path, "WITH RECURSIVE k(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM k WHERE n < 120000) "
+            + "INSERT INTO usage_fact (\(columns)) SELECT \(copied) FROM usage_fact, k WHERE child_session_id = 'c1680000-0000-4000-8000-00000000f111';")
+        // Inserted behind the store's back: stand for rows whose weekly totals
+        // were made long ago, not 120 000 rows the next commit must total.
+        _ = try sql(ledger.path, "DELETE FROM weekly_dirty;")
+        let files = ledger.importer.discover()
+        var worst: TimeInterval = 0
+        var finished = false
+        var runs = 0
+        var moved = 0
+        while !finished, runs < 50 {
+            let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
+            worst = max(worst, outcome.lockSeconds)
+            moved += outcome.rowsMoved
+            finished = outcome.finished
+            runs += 1
+        }
+        XCTAssertTrue(finished)
+        XCTAssertEqual(moved, 300)
+        XCTAssertLessThan(worst, 1.0, "the write lock is held briefly")
+        for session in many.sessions { XCTAssertEqual(try projects(ledger, session: session), [many.repo.lastPathComponent]) }
     }
 
     /// Rows imported from another machine (another installation, or a `peer-`
@@ -614,6 +826,44 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         XCTAssertTrue(late.cancelled, "cancelled after the lookups, before the commit")
         XCTAssertEqual(try sql(ledger.path, "SELECT count(*) FROM ledger_metadata WHERE key LIKE 'hermes_project_repair.v1.%';"), ["0"])
         XCTAssertEqual(try HermesProjectRepair.run(store: ledger.store, profiles: [("builder", fixture.state)],
+                                                   installationID: installation).rowsMoved, 1)
+    }
+
+    /// The check every 64 rows is needed on its own: a cancelled profile
+    /// stops within 64 lookups.
+    func testHermesRepairCancelsWithinAProfile() throws {
+        let fixture = try hermesFixture(worktreeSessions: 600)
+        let ledger = fixture.ledger
+        defer { ledger.store.close() }
+        var calls = 0
+        let outcome = try HermesProjectRepair.run(store: ledger.store, profiles: [("builder", fixture.state)],
+                                                  installationID: installation, isCancelled: { calls += 1; return calls > 1 })
+        XCTAssertTrue(outcome.cancelled)
+        XCTAssertEqual(outcome.rowsChecked, 63)
+        XCTAssertEqual(outcome.rowsMoved, 0)
+        XCTAssertEqual(try sql(ledger.path, "SELECT count(*) FROM ledger_metadata WHERE key LIKE 'hermes_project_repair.v1.%';"), ["0"])
+    }
+
+    /// A profile whose database cannot be read rests instead of being queried
+    /// every round, and is tried again on a later start.
+    func testHermesProfileWithAnUnreadableDatabaseRests() throws {
+        let fixture = try hermesFixture()
+        let ledger = fixture.ledger
+        defer { ledger.store.close() }
+        let profile = "builder"
+        let noFolders = root.appendingPathComponent("no-cwd.db").path
+        _ = try sql(noFolders, "CREATE TABLE sessions (id TEXT PRIMARY KEY);")
+        HermesProjectRepair.resting.forgetAll()
+        defer { HermesProjectRepair.resting.forgetAll() }
+        let first = try HermesProjectRepair.run(store: ledger.store, profiles: [(profile, noFolders)], installationID: installation)
+        XCTAssertEqual(first.rowsMoved, 0)
+        XCTAssertFalse(HermesProjectRepair.hasWork(store: ledger.store, profileIDs: [profile]), "resting")
+        let again = try HermesProjectRepair.run(store: ledger.store, profiles: [(profile, noFolders)], installationID: installation)
+        XCTAssertEqual(again.rowsChecked, 0, "not queried while resting")
+        // A new start forgets the rest; a readable database then does the work.
+        HermesProjectRepair.resting.forgetAll()
+        XCTAssertTrue(HermesProjectRepair.hasWork(store: ledger.store, profileIDs: [profile]))
+        XCTAssertEqual(try HermesProjectRepair.run(store: ledger.store, profiles: [(profile, fixture.state)],
                                                    installationID: installation).rowsMoved, 1)
     }
 }
