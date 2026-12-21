@@ -26,9 +26,15 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         work = URL(fileURLWithPath: "/var/tmp/visualizer-168-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        // #176: never this machine's own T3 Code state; this home has none.
+        sharedT3 = UsageProjectResolver.shared.t3Worktrees
+        UsageProjectResolver.shared.t3Worktrees = T3WorktreeProjects(home: root)
     }
 
+    private var sharedT3: T3WorktreeProjects!
+
     override func tearDown() {
+        if let sharedT3 { UsageProjectResolver.shared.t3Worktrees = sharedT3 }
         if let root { try? FileManager.default.removeItem(at: root) }
         if let work { try? FileManager.default.removeItem(at: work) }
         root = nil
