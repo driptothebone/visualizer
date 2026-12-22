@@ -1474,29 +1474,71 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
     }
 
-    /// Visualizer's own saved record of that exact folder decides first.
-    func testVisualizersOwnRecordOfTheFolderDecidesFirst() throws {
+    /// `folder` seen in Git while it existed, as a linked worktree of
+    /// `repo`: `resolver` keeps its saved record of that exact folder.
+    private func recordWhileItExisted(_ folder: String, in repo: URL, _ resolver: UsageProjectResolver) throws {
+        let url = URL(fileURLWithPath: folder)
+        let entry = repo.appendingPathComponent(".git/worktrees/" + url.lastPathComponent)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: true)
+        try Data("gitdir: \(entry.path)\n".utf8).write(to: url.appendingPathComponent(".git"))
+        try Data("../..\n".utf8).write(to: entry.appendingPathComponent("commondir"))
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: folder), repo.lastPathComponent)
+        try FileManager.default.removeItem(at: url)
+        XCTAssertEqual(resolver.recordedRepository(forFolder: folder), repo.lastPathComponent)
+    }
+
+    /// Review 4: visualizer's own saved record of the exact folder only
+    /// vetoes. It is kept by path, and a repository put at the old
+    /// checkout's path later gets the same folder, so T3 Code's proof for
+    /// the session's own thread always decides: a record that agrees, or
+    /// none, lets the row move; a record naming another repository leaves
+    /// it; a record without T3 Code's proof moves nothing.
+    func testTheSavedRecordOfTheFolderOnlyVetoes() throws {
+        let repo = try makeRepository("app-195")
+        let other = try makeRepository("other-195")
+        let sessions = (1...4).map { String(format: "c1950000-0000-4000-8000-%012d", 1400 + $0) }
+        let folders = ["wt-agrees", "wt-disagrees", "wt-unproven", "wt-unrecorded"].map { worktree($0) }
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        for (session, folder) in zip(sessions, folders) { try claudeRows(ledger, session: session, cwds: [folder]) }
+        try writeFinishedRepair(ledger)
+        let (resolver, _) = resolver()
+        try recordWhileItExisted(folders[0], in: repo, resolver)
+        try recordWhileItExisted(folders[1], in: other, resolver)
+        try recordWhileItExisted(folders[2], in: repo, resolver)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: folders[0], checkpointIn: repo),
+                              Thread(id: "t-2", project: "p-app", worktree: folders[1], checkpointIn: repo),
+                              Thread(id: "t-3", project: "p-app", worktree: folders[2]),
+                              Thread(id: "t-4", project: "p-app", worktree: folders[3], checkpointIn: repo)],
+                    links: zip(["t-1", "t-2", "t-3", "t-4"], sessions).map { Link(thread: $0, driver: "claudeAgent", nativeID: $1) })
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, sessions[0]), ["app-195"], "record agrees")
+        XCTAssertEqual(try projects(ledger, sessions[1]), [label("wt-disagrees")], "record names another repository")
+        XCTAssertEqual(try projects(ledger, sessions[2]), [label("wt-unproven")], "record without T3 Code's proof")
+        XCTAssertEqual(try projects(ledger, sessions[3]), ["app-195"], "no record, T3 Code's proof")
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey),
+                       ["t3RecordedElsewhere": 1, "t3RepositoryUnproven": 1])
+    }
+
+    /// A saved record alone moves nothing even when T3 Code's project now
+    /// points elsewhere: T3 Code's proof is for that checkout, and it fails.
+    func testASavedRecordWithoutT3ProofMovesNothing() throws {
         let repo = try makeRepository("app-195")
         let other = try makeRepository("other-195")
         let ledger = try openLedger()
         defer { ledger.store.close() }
         try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
         try writeFinishedRepair(ledger)
-        // The folder was seen in Git while it existed.
-        let folder = URL(fileURLWithPath: worktree("wt-claude"))
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("gitdir: \(repo.path)/.git/worktrees/wt-claude\n".utf8).write(to: folder.appendingPathComponent(".git"))
-        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/worktrees/wt-claude"), withIntermediateDirectories: true)
-        try Data("../..\n".utf8).write(to: repo.appendingPathComponent(".git/worktrees/wt-claude/commondir"))
         let (resolver, _) = resolver()
-        XCTAssertEqual(resolver.projectID(forWorkingDirectory: folder.path), "app-195")
-        try FileManager.default.removeItem(at: folder)
-        // T3 Code's project now points elsewhere; the saved record still says where it was.
+        try recordWhileItExisted(worktree("wt-claude"), in: repo, resolver)
         try writeT3(projects: [("p-app", other.path)],
-                    threads: [Thread(id: "t-1", project: "p-app", worktree: folder.path, checkpointIn: repo)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-claude"), checkpointIn: repo)],
                     links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
         XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
-        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertEqual(try projects(ledger, claudeID), [label("wt-claude")])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
     }
 
     /// #185 with #195: home is itself under Git, and an older build recorded
@@ -1644,6 +1686,27 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         XCTAssertEqual(try projects(ledger, claudeID), [leaf])
         XCTAssertEqual(try projects(ledger, second), [leaf])
         XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 2])
+    }
+
+    /// The review's case once visualizer already recorded the replacement
+    /// under the old folder's path: T3 Code made the same folder in the
+    /// replacement for a new thread, visualizer saw it there while it
+    /// existed, and T3 Code's storage cleanup later deleted that thread with
+    /// its refs. The record names the replacement; the old thread's refs are
+    /// not there, so nothing proves the folder and the row stays.
+    func testTheReplacementAlreadyRecordedUnderTheOldFolderLeavesTheRow() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let (session, _) = try replacedCheckout(ledger)
+        try git(["worktree", "add", "-q", "-b", session.branch, session.folder], in: session.monorepo)
+        let (resolver, _) = resolver()
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: session.folder), session.monorepo.lastPathComponent)
+        try git(["worktree", "remove", "--force", session.folder], in: session.monorepo)
+        XCTAssertEqual(resolver.recordedRepository(forFolder: session.folder), session.monorepo.lastPathComponent)
+        try pointProject(at: session.monorepo, session)
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), [URL(fileURLWithPath: session.folder).lastPathComponent])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
     }
 
     /// The same thread continued in the replacement, in the same folder: its

@@ -25,8 +25,9 @@ import ClaudeVisualizerCore
 /// checkpoints in the repository do, of every run of every thread with a run
 /// naming the folder, and of each one's start; the folder's name must have
 /// T3 Code's fingerprint shape, and the session's own thread must be one of
-/// them. T3 Code's state is synthetic, in this
-/// test's own home folder; public API only. The Linux side is
+/// them. Visualizer's own saved record of the folder only vetoes: it
+/// names a path. T3 Code's state is synthetic, in this test's own home
+/// folder; public API only. The Linux side is
 /// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
 func runT3SessionLink195MacTests() {
     func check(_ value: Bool, _ message: String) {
@@ -532,6 +533,11 @@ func runT3SessionLink195MacTests() {
         defer { archivedScene.store.close() }
         let numberedScene = try scene("numbered", claude: [(id(76), numbered)], codex: [])
         defer { numberedScene.store.close() }
+        let recordedScene = try scene("recorded", claude: [(id(77), folder4)], codex: [])
+        defer { recordedScene.store.close() }
+        let vetoedFolder = worktree("wt-vetoed")
+        let vetoedScene = try scene("vetoed", claude: [(id(78), vetoedFolder)], codex: [])
+        defer { vetoedScene.store.close() }
         try fm.createDirectory(at: URL(fileURLWithPath: folder4).deletingLastPathComponent(), withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branch4, folder4], in: mono4)
         for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
@@ -542,8 +548,8 @@ func runT3SessionLink195MacTests() {
         let source = try gitRepository("other-source")
         try git(["clone", "-q", source.path, mono4.path], in: work)
         check(fingerprinted(mono4, branch: branch4) == leaf4, "the replacement's fingerprint of that branch is the same folder")
-        func repairs(_ scene: Scene) throws {
-            let sceneResolver = resolver(scene.home)
+        func repairs(_ scene: Scene, with given: UsageProjectResolver? = nil) throws {
+            let sceneResolver = given ?? resolver(scene.home)
             var finished = false
             for _ in 0..<4 where !finished {
                 finished = try CLILedgerProjectRepair.run(store: scene.store, files: scene.importer.discover(),
@@ -571,7 +577,11 @@ func runT3SessionLink195MacTests() {
         for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-2-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
         for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
         check(try git(["worktree", "list", "--porcelain"], in: mono4).contains(leaf4), "Git registers the folder")
+        // Visualizer sees the folder in the replacement while it exists.
+        let recordedResolver = resolver(recordedScene.home)
+        check(recordedResolver.projectID(forWorkingDirectory: folder4) == "mono4", "the live folder is in the replacement")
         try git(["worktree", "remove", "--force", folder4], in: mono4)
+        check(recordedResolver.recordedRepository(forFolder: folder4) == "mono4", "a saved record of the old folder's path")
         writeT3(newThread.home, projects: [("p-c", mono4.path)], threads: [("t-1", "p-c", folder4, true), ("t-2", "p-c", folder4, false)],
                 links: [("t-1", "claudeAgent", id(72), "strong"), ("t-2", "claudeAgent", id(73), "strong")])
         try repairs(newThread)
@@ -583,6 +593,24 @@ func runT3SessionLink195MacTests() {
                 links: [("t-1", "claudeAgent", id(74), "strong")])
         try repairs(continued)
         check(projects(continued, id(74)) == [leaf4], "the same thread continued in the replacement: the row stays")
+        // The review's case once the replacement is already recorded under
+        // the old folder's path (the new thread since deleted with its refs):
+        // a saved record alone moves nothing.
+        writeT3(recordedScene.home, projects: [("p-c", mono4.path)], threads: [("t-1", "p-c", folder4, true)],
+                links: [("t-1", "claudeAgent", id(77), "strong")])
+        try repairs(recordedScene, with: recordedResolver)
+        check(projects(recordedScene, id(77)) == [leaf4], "the replacement recorded under the old folder's path: the row stays")
+        check((try recordedScene.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
+        // A saved record naming another repository vetoes T3 Code's proof.
+        let vetoedResolver = resolver(vetoedScene.home)
+        try git(["worktree", "add", "-q", "-b", "t3code/vetoed-195", vetoedFolder], in: repoB)
+        check(vetoedResolver.projectID(forWorkingDirectory: vetoedFolder) == "repo-b", "the live folder is in another repository")
+        try git(["worktree", "remove", "--force", vetoedFolder], in: repoB)
+        writeT3(vetoedScene.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", vetoedFolder, false)], checkpointIn: repo,
+                links: [("t-1", "claudeAgent", id(78), "strong")])
+        try repairs(vetoedScene, with: vetoedResolver)
+        check(projects(vetoedScene, id(78)) == [label("wt-vetoed")], "a saved record naming another repository: the row stays")
+        check((try vetoedScene.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RecordedElsewhere\":1"), "counted")
         // A numbered folder (`-2`: T3 Code found its folder taken) recovers.
         writeT3(numberedScene.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", numbered, false)], checkpointIn: repo,
                 links: [("t-1", "claudeAgent", id(76), "strong")])

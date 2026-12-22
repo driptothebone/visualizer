@@ -51,14 +51,16 @@ import SQLite3
 /// through Git now (`t3WorktreeAnswer`). #195 reviews: that thread's folder
 /// is today's, so the session must be shown to have run there: T3 Code's
 /// fingerprint shape in the folder's name (a thread's checkpoint scope is
-/// rewritten when it moves, so it cannot show that); visualizer's own saved
-/// record of that exact folder then decides first, else the checkout's
+/// rewritten when it moves, so it cannot show that); the checkout's
 /// repository must hold T3 Code's checkpoints of every thread with a run
 /// that names the folder, of every run (`T3WorktreeEvidence`; a folder's
 /// path or Git's worktree list proves nothing: another repository at the
 /// same path gets the same folder), and the session's own thread must be
 /// one of them, the checkout walked on disk now, as every rewrite here
-/// does. Each label of a session is decided on its own. A sub-agent session with no link of its own is decided by its
+/// does. Visualizer's own saved record of that exact folder can only veto:
+/// it is kept by path, and a repository put at the old checkout's path
+/// later gets the same folder name, so a record naming another repository
+/// leaves the row, and a record alone moves nothing. Each label of a session is decided on its own. A sub-agent session with no link of its own is decided by its
 /// parent session's link (`parent_session_id`, same tool, one level only),
 /// under the same rules; rows with different parents are decided apart. An
 /// own link, even one that fails a rule, always decides. Every walk this
@@ -103,6 +105,10 @@ public enum CLILedgerProjectRepair {
         /// #195: nothing shows the folder belongs to the repository its T3
         /// project's checkout resolves to today (`T3WorktreeEvidence`).
         case t3RepositoryUnproven
+        /// #195: T3 Code's checkpoints show the folder belongs to one
+        /// repository, but visualizer's own saved record of that exact folder
+        /// names another: a path does not say which of them it was.
+        case t3RecordedElsewhere
     }
 
     public struct Totals: Codable, Equatable, Sendable {
@@ -410,12 +416,17 @@ public enum CLILedgerProjectRepair {
             guard T3WorktreeEvidence.hasFingerprintShape(URL(fileURLWithPath: folder).lastPathComponent) else {
                 return (nil, .t3FolderUnproven)
             }
-            // Visualizer's own record of that exact folder decides first.
-            if let saved = resolver.recordedRepository(forFolder: folder) { return (saved, nil) }
             let worktrees = t3()
             // The session's own thread must be one shown to have run there.
             switch resolver.t3WorktreeAnswer(forGoneDirectory: folder, in: worktrees, durable: true, thread: link.thread ?? "") {
-            case .repository(let name): return (name, nil)
+            case .repository(let name):
+                // Visualizer's own record of that exact folder can only veto:
+                // it names a path, and a later repository at the old
+                // checkout's path gets the same folder (review 4).
+                if let saved = resolver.recordedRepository(forFolder: folder), saved != name {
+                    return (nil, .t3RecordedElsewhere)
+                }
+                return (name, nil)
             case .checkoutGone: return (nil, .t3CheckoutGone)
             case .reusedPath: return (nil, .t3ReusedPath)
             case .notEstablished:

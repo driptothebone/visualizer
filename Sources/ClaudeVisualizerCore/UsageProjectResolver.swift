@@ -338,7 +338,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return identity.name
     }
 
-    /// #195: visualizer's own saved record of the repository of this exact folder.
+    /// #195: visualizer's own saved record of the repository of this exact
+    /// folder. It names a path: the session-link repair uses it only to veto.
     public func recordedRepository(forFolder raw: String) -> String? {
         guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n") else { return nil }
         lock.lock(); defer { lock.unlock() }
