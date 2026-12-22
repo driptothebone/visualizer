@@ -10,7 +10,9 @@ import Foundation
 ///   `thread_id` and, in `payload_json`, `$.nativeThreadRef` (`driver`,
 ///   `nativeId`, `strength`), matched as `T3ThreadTitles` does: a strong
 ///   reference whose driver is the row's own (`claudeAgent` for Claude Code,
-///   `codex` for Codex), on this machine (`owner_node_id` is null);
+///   `codex` for Codex), on a provider thread with no owner node
+///   (`owner_node_id` is null; T3 Code sets it on a provider thread a
+///   sub-agent node owns);
 /// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
 ///   of the linked thread. Every thread counts, archived or deleted too: its
 ///   record of the session and the folder stays true.
@@ -19,8 +21,8 @@ import Foundation
 /// to T3's own provider-thread owner index with `INDEXED BY` and reaches each
 /// thread by its primary key; a T3 database without that index or those
 /// columns (another T3 layout) fails to prepare and is "not available",
-/// never scanned. Only sessions with a worktree folder, or with two or more
-/// threads, are returned. Session ids and folders stay in memory: callers
+/// never scanned. Every linked session is returned, with or without a folder:
+/// a session's own link decides before its parent's. Session ids and folders stay in memory: callers
 /// learn whether one thread links a session, and that thread's folder, which
 /// they check against T3 Code's worktree records and Git themselves.
 ///
@@ -108,8 +110,8 @@ public final class T3SessionLinks: @unchecked Sendable {
 
     /// One row per linked session: the ledger harness, the exact native id,
     /// how many distinct threads link it and, when one does, that thread's
-    /// worktree folder. Sessions whose one thread names no folder are left
-    /// out (nothing could move them). Grouped by driver and id, byte for byte.
+    /// worktree folder (null when it names none). Grouped by driver and id,
+    /// byte for byte.
     static let query = """
         SELECT CASE p.driver WHEN 'claudeAgent' THEN 'claudeCode' ELSE 'codexCLI' END AS harness,
                json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS sessionID,
@@ -128,8 +130,5 @@ public final class T3SessionLinks: @unchecked Sendable {
               AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
           ELSE 0 END
         GROUP BY p.driver COLLATE BINARY, json_extract(p.payload_json, '$.nativeThreadRef.nativeId') COLLATE BINARY
-        HAVING COUNT(DISTINCT t.thread_id) > 1
-            OR MIN(CASE WHEN json_valid(t.payload_json) AND json_type(t.payload_json, '$.worktreePath') = 'text'
-                        THEN json_extract(t.payload_json, '$.worktreePath') END) IS NOT NULL
         """
 }

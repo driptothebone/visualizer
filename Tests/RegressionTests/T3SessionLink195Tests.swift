@@ -6,8 +6,9 @@ import ClaudeVisualizerCore
 /// moves to its repository only through T3 Code's own exact link (the
 /// session's id, of the same tool, strongly linked to one T3 thread whose
 /// worktree folder has the row's name and belongs to one project whose
-/// checkout resolves through Git now). A repair that already finished gets
-/// one more pass over such rows, once. T3 Code's state is synthetic, in this
+/// checkout resolves through Git now); a sub-agent with no link of its own,
+/// through its parent's. A repair that already finished gets one more pass
+/// over such rows, once. T3 Code's state is synthetic, in this
 /// test's own home folder; public API only. The Linux side is
 /// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
 func runT3SessionLink195MacTests() {
@@ -50,7 +51,9 @@ func runT3SessionLink195MacTests() {
         /// build did (the folder existed, outside Git), then the folders and
         /// transcripts deleted, and the repair marked finished by #176's build.
         struct Scene { let home: URL; let ledger: String; let store: UsageLedgerStore; let importer: CLILedgerImporter }
-        func scene(_ name: String, claude: [(session: String, folder: String)], codex: [(thread: String, folder: String)]) throws -> Scene {
+        func scene(_ name: String, claude: [(session: String, folder: String)], codex: [(thread: String, folder: String)],
+                   claudeChildren: [(agent: String, parent: String, folder: String)] = [],
+                   codexChildren: [(thread: String, parent: String, folder: String)] = []) throws -> Scene {
             let home = work.appendingPathComponent("home-\(name)", isDirectory: true)
             try fm.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let claudeRoot = home.appendingPathComponent("claude/projects/-project", isDirectory: true)
@@ -76,12 +79,24 @@ func runT3SessionLink195MacTests() {
                                     "usage": ["input_tokens": 10, "output_tokens": 5]]]) + "\n").utf8).write(to: file)
                 files.append(file)
             }
-            for (thread, folder) in codex {
+            for (agent, parent, folder) in claudeChildren {
+                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                let directory = claudeRoot.appendingPathComponent("\(parent)/subagents", isDirectory: true)
+                try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+                let file = directory.appendingPathComponent("agent-\(agent).jsonl")
+                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": worktree(folder),
+                                    "requestId": "req-\(agent)", "message": ["id": "msg-\(agent)", "model": "claude-sonnet-4-5",
+                                    "usage": ["input_tokens": 10, "output_tokens": 5]]]) + "\n").utf8).write(to: file)
+                files.append(file)
+            }
+            let threads = codex.map { ($0.thread, $0.folder, String?.none) } + codexChildren.map { ($0.thread, $0.folder, Optional($0.parent)) }
+            for (thread, folder, parent) in threads {
                 try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
                 let file = codexRoot.appendingPathComponent("2026/12/01/rollout-2026-12-01T10-00-00-\(thread).jsonl")
                 let lines = [
                     try json(["timestamp": "2026-12-01T10:00:00.000Z", "type": "session_meta",
-                              "payload": ["id": thread, "cwd": worktree(folder), "model": "gpt-5"]]),
+                              "payload": ["id": thread, "cwd": worktree(folder), "model": "gpt-5"]
+                                  .merging(parent.map { ["parent_thread_id": $0] } ?? [:]) { $1 }]),
                     try json(["timestamp": "2026-12-01T10:00:01.000Z", "type": "turn_context",
                               "payload": ["cwd": worktree(folder), "model": "gpt-5"]]),
                     try json(["timestamp": "2026-12-01T10:00:02.000Z", "type": "event_msg",
@@ -146,7 +161,9 @@ func runT3SessionLink195MacTests() {
         let main = try scene("main", claude: [(id(1), "wt-linked"), (id(2), "wt-nolink"), (id(3), "wt-weak"),
                                               (id(4), "wt-othertool"), (id(5), "wt-twothreads"), (id(6), "wt-renamed"),
                                               (id(7), "wt-plain")],
-                             codex: [(id(8), "wt-codex")])
+                             codex: [(id(8), "wt-codex")],
+                             claudeChildren: [("a195child", id(9), "wt-child"), ("a195childown", id(9), "wt-child")],
+                             codexChildren: [(id(10), id(12), "wt-codexchild")])
         defer { main.store.close() }
         check(projects(main, id(1)) == ["wt-linked"], "recorded under the folder's name first")
         let columns = sql(main.ledger, "SELECT group_concat('quote(' || name || ')', ' || '','' || ') FROM pragma_table_info('usage_fact') WHERE name != 'project_id';").first!!
@@ -157,11 +174,16 @@ func runT3SessionLink195MacTests() {
                           ("t-4", "p-app", worktree("wt-othertool"), false),
                           ("t-5a", "p-app", worktree("wt-twothreads"), false), ("t-5b", "p-app", worktree("wt-twothreads"), false),
                           ("t-6", "p-app", worktree("wt-other-name"), false), ("t-7", "p-plain", worktree("wt-plain"), false),
-                          ("t-8", "p-app", worktree("wt-codex"), false)],
+                          ("t-8", "p-app", worktree("wt-codex"), false),
+                          ("t-9", "p-app", worktree("wt-child"), false), ("t-9own", "p-app", worktree("wt-elsewhere"), false),
+                          ("t-12", "p-app", worktree("wt-codexchild"), false)],
                 links: [("t-1", "claudeAgent", id(1), "strong"), ("t-3", "claudeAgent", id(3), "weak"),
                         ("t-4", "codex", id(4), "strong"), ("t-5a", "claudeAgent", id(5), "strong"),
                         ("t-5b", "claudeAgent", id(5), "strong"), ("t-6", "claudeAgent", id(6), "strong"),
-                        ("t-7", "claudeAgent", id(7), "strong"), ("t-8", "codex", id(8), "strong")])
+                        ("t-7", "claudeAgent", id(7), "strong"), ("t-8", "codex", id(8), "strong"),
+                        // Sub-agents: decided by the parent's link, unless their own link decides.
+                        ("t-9", "claudeAgent", id(9), "strong"), ("t-9own", "claudeAgent", "a195childown", "strong"),
+                        ("t-12", "codex", id(12), "strong")])
         check(!CLILedgerProjectRepair.isDone(store: main.store), "a finished repair has one more pass to do")
         let mainResolver = resolver(main.home)
         var calls = 0
@@ -174,6 +196,9 @@ func runT3SessionLink195MacTests() {
         check(outcome.finished && outcome.bytesRead == 0, "the pass finishes in one round and reads no transcript")
         check(projects(main, id(1)) == ["app-195"], "an exact link to a deleted thread moves the Claude Code row")
         check(projects(main, id(8)) == ["app-195"], "an exact link moves the Codex row")
+        check(projects(main, "a195child") == ["app-195"], "a Claude Code sub-agent moves by its parent's link")
+        check(projects(main, id(10)) == ["app-195"], "a Codex child moves by its parent's link")
+        check(projects(main, "a195childown") == ["wt-child"], "a sub-agent's own link decides, even when it fails")
         for (n, folder) in [(2, "wt-nolink"), (3, "wt-weak"), (4, "wt-othertool"), (5, "wt-twothreads"), (6, "wt-renamed"), (7, "wt-plain")] {
             check(projects(main, id(n)) == [folder], "\(folder) stays")
         }
@@ -204,12 +229,18 @@ func runT3SessionLink195MacTests() {
                                                      installationID: installation, resolver: resolver(waiting.home))
         check(resumed.finished && projects(waiting, id(11)) == ["app-195"], "readable again, the pass runs")
 
-        // No T3 Code database: the pass is done at once and nothing moves.
+        // No T3 Code database: nothing more in this app start; the pass tries
+        // again at the next starts (as the T3 Code walk does) and is not done yet.
         let none = try scene("none", claude: [(id(21), "wt-none")], codex: [])
         defer { none.store.close() }
-        let done = try CLILedgerProjectRepair.run(store: none.store, files: none.importer.discover(),
-                                                  installationID: installation, resolver: resolver(none.home))
-        check(done.finished && CLILedgerProjectRepair.isDone(store: none.store), "no T3 Code database: done at once")
+        let noneResolver = resolver(none.home)
+        for _ in 0..<3 {
+            let round = try CLILedgerProjectRepair.run(store: none.store, files: none.importer.discover(),
+                                                       installationID: installation, resolver: noneResolver)
+            check(round.finished && round.sessionsChecked == 0, "no T3 Code database: nothing more in this start")
+        }
+        check(!CLILedgerProjectRepair.isDone(store: none.store), "no T3 Code database: tried again at the next start")
+        check((try none.store.metadataValue(forKey: linksKey) ?? "").contains("\"absentStarts\":1"), "one start counted")
         check(projects(none, id(21)) == ["wt-none"], "no T3 Code database: the row stays")
     } catch {
         check(false, "fixture: \(error)")

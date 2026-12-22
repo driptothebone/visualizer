@@ -153,8 +153,10 @@ final class LinuxT3SessionLinkTests: XCTestCase {
 
     /// Records a Claude Code session's usage (one line per folder, all on one
     /// day) the way an earlier build did, then deletes its transcript.
-    private func claudeRows(_ ledger: Ledger, session: String, cwds: [String]) throws {
-        let folder = ledger.claude.appendingPathComponent("-project", isDirectory: true)
+    private func claudeRows(_ ledger: Ledger, session: String, cwds: [String], parent: String? = nil) throws {
+        // A sub-agent's transcript lives under its parent session's folder.
+        let folder = parent.map { ledger.claude.appendingPathComponent("-project/\($0)/subagents", isDirectory: true) }
+            ?? ledger.claude.appendingPathComponent("-project", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let lines = cwds.enumerated().map { index, cwd in
             line(["type": "assistant", "timestamp": "2026-12-01T10:0\(index):00.000Z", "cwd": cwd,
@@ -162,13 +164,13 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                   "message": ["id": "msg-\(session)-\(index)", "model": "claude-sonnet-4-5",
                               "usage": ["input_tokens": 10 + index, "output_tokens": 5]]])
         }
-        let file = folder.appendingPathComponent("\(session).jsonl")
+        let file = folder.appendingPathComponent(parent == nil ? "\(session).jsonl" : "agent-\(session).jsonl")
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file)
         _ = ledger.importer.runRound(store: ledger.store, nowMs: 1_800_000_000_000)
         try FileManager.default.removeItem(at: file)
     }
 
-    private func codexRows(_ ledger: Ledger, thread: String, cwd: String) throws {
+    private func codexRows(_ ledger: Ledger, thread: String, cwd: String, parent: String? = nil) throws {
         func entry(_ type: String, _ payload: [String: Any], _ time: String) -> String {
             line(["timestamp": "2026-12-01T\(time).000Z", "type": type, "payload": payload])
         }
@@ -176,7 +178,8 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("rollout-2026-12-01T10-00-00-\(thread).jsonl")
         try Data(([
-            entry("session_meta", ["id": thread, "cwd": cwd, "model": "gpt-5"], "10:00:00"),
+            entry("session_meta", ["id": thread, "cwd": cwd, "model": "gpt-5"]
+                .merging(parent.map { ["parent_thread_id": $0] } ?? [:]) { $1 }, "10:00:00"),
             entry("turn_context", ["cwd": cwd, "model": "gpt-5"], "10:00:01"),
             entry("event_msg", ["type": "token_count", "info": ["total_token_usage": [
                 "input_tokens": 100, "output_tokens": 1, "total_tokens": 101]]], "10:00:02"),
@@ -303,13 +306,13 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                     Link(thread: "t-h", driver: "claudeAgent", nativeID: ids[6], strength: "weak"),
                     // Codex's session with the very same id is not this Claude Code session.
                     Link(thread: "t-i", driver: "codex", nativeID: ids[7]),
-                    // Another machine's provider thread.
+                    // A provider thread a sub-agent node owns (not a session link).
                     Link(thread: "t-j", driver: "claudeAgent", nativeID: ids[8], owner: "node-elsewhere")])
         let (resolver, _) = resolver()
         XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
         for item in cases { XCTAssertEqual(try projects(ledger, item.id), [item.folder], item.folder) }
         XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), [
-            "noTranscript": 4, // no link, a weak link, another tool's id, another machine's link
+            "noTranscript": 4, // no link, a weak link, another tool's id, an owned provider thread
             "t3ManyThreads": 1, "t3ReusedPath": 1, "t3OtherFolder": 1,
             "t3CheckoutGone": 2, // a checkout that is gone, and one outside Git
         ])
@@ -538,22 +541,146 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         XCTAssertEqual(T3SessionLinks(home: root).snapshot().availability, .unreadable)
     }
 
-    /// No T3 Code database: the pass is done at once, and nothing moves.
-    func testNoDatabaseFinishesThePassAtOnce() throws {
+    /// No T3 Code database: like the T3 Code walk, the pass does nothing more
+    /// in this app start, tries again at the next, and gives up after three.
+    func testAMissingDatabaseIsRetriedAtTheNextStartsThenGivenUp() throws {
         let ledger = try openLedger()
         defer { ledger.store.close() }
         try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
         try writeFinishedRepair(ledger)
         let (resolver, t3) = resolver()
-        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
-                                                     installationID: installation, resolver: resolver)
-        XCTAssertTrue(outcome.finished)
-        XCTAssertEqual(outcome.sessionsChecked, 0)
+        func start() throws -> CLILedgerProjectRepair.Outcome {
+            CLILedgerProjectRepair.forgetAbsentChecks()
+            return try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                                  installationID: installation, resolver: resolver)
+        }
+        for count in 1...2 {
+            XCTAssertTrue(try start().finished, "nothing more in this start")
+            for _ in 0..<3 {
+                let round = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                                           installationID: installation, resolver: resolver)
+                XCTAssertEqual(round.sessionsChecked, 0)
+            }
+            XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.linksProgressKey)?["absentStarts"] as? Int, count, "once per start")
+            XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))
+        }
+        _ = try start()
         XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.linksProgressKey)?["done"] as? Bool, true)
         XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
         XCTAssertEqual(try projects(ledger, claudeID), ["wt-claude"])
         XCTAssertEqual(t3.sessionLinks.readCount, 0)
         XCTAssertEqual(t3.readCount, 0)
+    }
+
+    /// A database missing at one start and there at the next: the pass runs then.
+    func testADatabaseThatAppearsAtTheNextStartIsStillUsed() throws {
+        let repo = try makeRepository("app-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        try writeFinishedRepair(ledger)
+        var now: TimeInterval = 100
+        let (resolver, _) = resolver(clock: { now })
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        _ = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(), installationID: installation, resolver: resolver)
+        XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-claude"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        now += T3WorktreeProjects.refreshInterval
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(), installationID: installation, resolver: resolver)
+        XCTAssertTrue(outcome.finished)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
+    }
+
+    // MARK: Sub-agents
+
+    /// A sub-agent with no link of its own is decided by its parent's link,
+    /// one level, same tool, every rule unchanged; an own link always decides.
+    func testSubAgentRowsAreDecidedByTheirParentsLink() throws {
+        let repo = try makeRepository("app-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        func parent(_ n: Int) -> String { String(format: "c1950000-0000-4000-8000-%012d", 500 + n) }
+        // Claude Code sub-agents (agent ids) and Codex children (thread ids).
+        let moves = "a195move"
+        let renamed = "a195renamed"
+        let twoThreads = "a195two"
+        let ownFails = "a195own"
+        let otherTool = "a195othertool"
+        let codexChild = "c1950000-0000-4000-8000-000000000601"
+        try claudeRows(ledger, session: moves, cwds: [worktree("wt-p1")], parent: parent(1))
+        try claudeRows(ledger, session: renamed, cwds: [worktree("wt-p2")], parent: parent(2))
+        try claudeRows(ledger, session: twoThreads, cwds: [worktree("wt-p3")], parent: parent(3))
+        try claudeRows(ledger, session: ownFails, cwds: [worktree("wt-p4")], parent: parent(4))
+        try claudeRows(ledger, session: otherTool, cwds: [worktree("wt-p5")], parent: parent(5))
+        try codexRows(ledger, thread: codexChild, cwd: worktree("wt-p6"), parent: parent(6))
+        XCTAssertEqual(try sql(ledger.path, "SELECT parent_session_id FROM usage_fact WHERE child_session_id = '\(codexChild)';"), [parent(6)])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-p1")),
+                              Thread(id: "t-2", project: "p-app", worktree: worktree("wt-p2-other")),
+                              Thread(id: "t-3a", project: "p-app", worktree: worktree("wt-p3")),
+                              Thread(id: "t-3b", project: "p-app", worktree: worktree("wt-p3")),
+                              Thread(id: "t-4", project: "p-app", worktree: worktree("wt-p4")),
+                              Thread(id: "t-4own", project: "p-app", worktree: worktree("wt-elsewhere")),
+                              Thread(id: "t-5", project: "p-app", worktree: worktree("wt-p5")),
+                              Thread(id: "t-6", project: "p-app", worktree: worktree("wt-p6"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: parent(1)),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: parent(2)),
+                            Link(thread: "t-3a", driver: "claudeAgent", nativeID: parent(3)),
+                            Link(thread: "t-3b", driver: "claudeAgent", nativeID: parent(3)),
+                            // The parent would move it, but the session's own link fails a rule.
+                            Link(thread: "t-4", driver: "claudeAgent", nativeID: parent(4)),
+                            Link(thread: "t-4own", driver: "claudeAgent", nativeID: ownFails),
+                            // Only Codex has a session with the parent's id.
+                            Link(thread: "t-5", driver: "codex", nativeID: parent(5)),
+                            Link(thread: "t-6", driver: "codex", nativeID: parent(6))])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, moves), ["app-195"], "moved by the parent's link")
+        XCTAssertEqual(try projects(ledger, codexChild), ["app-195"], "a Codex child moved by its parent's link")
+        XCTAssertEqual(try projects(ledger, renamed), ["wt-p2"], "the parent's worktree has another name")
+        XCTAssertEqual(try projects(ledger, twoThreads), ["wt-p3"], "the parent is linked to two threads")
+        XCTAssertEqual(try projects(ledger, ownFails), ["wt-p4"], "an own link decides, even when it fails")
+        XCTAssertEqual(try projects(ledger, otherTool), ["wt-p5"], "the parent's id belongs to another tool")
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey),
+                       ["t3OtherFolder": 2, "t3ManyThreads": 1, "noTranscript": 1])
+        let totals = try XCTUnwrap(try state(ledger, CLILedgerProjectRepair.linksProgressKey)?["totals"] as? [String: Any])
+        XCTAssertEqual(totals["rowsMovedBySessionLink"] as? Int, 2)
+    }
+
+    /// One session's rows with two parents: each parent's rows on their own;
+    /// rows with no parent and no own link stay.
+    func testRowsWithDifferentParentsAreDecidedApart() throws {
+        let repo = try makeRepository("app-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let first = "c1950000-0000-4000-8000-000000000701"
+        let second = "c1950000-0000-4000-8000-000000000702"
+        let agent = "a195shared"
+        try claudeRows(ledger, session: agent, cwds: [worktree("wt-shared")], parent: first)
+        // The same session's rows again under another parent, and with none.
+        let columns = try sql(ledger.path, "SELECT group_concat(name, ',') FROM pragma_table_info('usage_fact') WHERE name != 'fact_id';").first!!
+        for (parent, tag) in [("'\(second)'", "second-"), ("NULL", "none-")] {
+            let copied = columns.replacingOccurrences(of: "parent_session_id", with: parent)
+                .replacingOccurrences(of: "source_event_id", with: "'\(tag)' || source_event_id")
+            _ = try sql(ledger.path, "INSERT INTO usage_fact (\(columns)) SELECT \(copied) FROM usage_fact WHERE child_session_id = '\(agent)' AND parent_session_id = '\(first)';")
+        }
+        XCTAssertEqual(try projects(ledger, agent), ["wt-shared", "wt-shared", "wt-shared"])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-shared")),
+                              Thread(id: "t-2", project: "p-app", worktree: worktree("wt-not-shared"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: first),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: second)])
+        let (resolver, _) = resolver()
+        try repair(ledger, resolver)
+        XCTAssertEqual(try sql(ledger.path, "SELECT coalesce(parent_session_id, '-') || '=' || project_id FROM usage_fact WHERE child_session_id = '\(agent)' ORDER BY 1;"),
+                       ["-=wt-shared", "\(first)=app-195", "\(second)=wt-shared"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["noTranscript": 1, "t3OtherFolder": 1])
     }
 
     /// The links are read through T3 Code's own indexes: the provider-thread

@@ -49,12 +49,17 @@ import SQLite3
 /// whose worktree folder's base name is the row's label, and which T3 Code's
 /// worktree records give one project whose checkout exists and resolves
 /// through Git now (`t3WorktreeAnswer`). Each label of a session is decided on
-/// its own. Every walk this build runs consults the links for such rows, and
+/// its own. A sub-agent session with no link of its own is decided by its
+/// parent session's link (`parent_session_id`, same tool, one level only),
+/// under the same rules; rows with different parents are decided apart. An
+/// own link, even one that fails a rule, always decides. Every walk this
+/// build runs consults the links for such rows, and
 /// records from which row id it did (`State.linksFrom`). Once the walks are
 /// done, rows no walk covered that way (a repair finished, or begun, by an
 /// earlier build) get one more walk (`linksProgressKey`) that looks only at
 /// sessions with no transcript, under the same limits. It waits quietly while
-/// T3 Code's database cannot be read, and is done at once when there is none.
+/// T3 Code's database cannot be read; with none, it tries again at the next
+/// app starts like the T3 Code walk (the starts that walk counted included).
 public enum CLILedgerProjectRepair {
     static let progressKey = "cli_project_repair.v1"
     static let t3ProgressKey = "cli_project_repair.t3.v1"
@@ -157,7 +162,7 @@ public enum CLILedgerProjectRepair {
 
     /// #176: the T3 Code walk gives up on a missing database after this many app starts.
     static let maximumAbsentStarts = 3
-    /// Ledgers whose T3 Code walk found no database in this process.
+    /// Walks (ledger and key) that found no T3 Code database in this process.
     private static let absentLock = NSLock()
     nonisolated(unsafe) private static var absentThisProcess: Set<String> = []
     /// Tests: a new app start.
@@ -168,7 +173,33 @@ public enum CLILedgerProjectRepair {
         let sessionID: String
         /// Row ids by project.
         var rows: [String: [Int64]]
+        /// #195: the parent session (`parent_session_id`) of rows that name one, by row id.
+        var parents: [Int64: String] = [:]
         var key: String { harness + "\u{1F}" + sessionID }
+    }
+
+    /// #176, #195: a walk that found no T3 Code database. T3 Code may be
+    /// replacing its file, or be installed later: the walk tries again at the
+    /// next app start and gives up after `maximumAbsentStarts` starts, counting
+    /// at least `counted` (starts another walk already counted). Within one
+    /// start, nothing more. `finished` is true when nothing more is to be
+    /// done in this start.
+    static func absentStart(store: UsageLedgerStore, key: String, counted: Int = 0, walkName: String,
+                            isCancelled: () -> Bool) throws -> (outcome: Outcome, state: State) {
+        var outcome = Outcome()
+        var state = try loadState(store, key: key)
+        absentLock.lock()
+        let seen = !absentThisProcess.insert(store.path + "\u{1F}" + key).inserted
+        absentLock.unlock()
+        if seen { outcome.finished = true; return (outcome, state) }
+        if isCancelled() { outcome.cancelled = true; return (outcome, state) }
+        state.absentStarts = max((state.absentStarts ?? 0) + 1, counted)
+        if state.absentStarts! >= maximumAbsentStarts { state.done = true }
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        try store.writeMetadata(key: key, value: String(decoding: try encoder.encode(state), as: UTF8.self))
+        outcome.finished = true
+        if state.done { NSLog("%@: finished, no T3 Code records on this machine", walkName) }
+        return (outcome, state)
     }
 
     /// Whether the repair has finished on this ledger.
@@ -235,21 +266,11 @@ public enum CLILedgerProjectRepair {
                     // Quiet: the cached answer is asked again after its rest.
                     return outcome
                 case .absent:
-                    // No T3 Code database now. It may be replacing its file, or be
-                    // installed later: try again at the next app start, and give up
-                    // after `maximumAbsentStarts` starts. Within one start, nothing more.
-                    absentLock.lock()
-                    let seen = !absentThisProcess.insert(store.path).inserted
-                    absentLock.unlock()
-                    if seen { outcome.finished = true; return outcome }
-                    if isCancelled() { outcome.cancelled = true; return outcome }
-                    state.absentStarts = (state.absentStarts ?? 0) + 1
-                    if state.absentStarts! >= maximumAbsentStarts { state.done = true }
-                    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-                    try store.writeMetadata(key: t3ProgressKey, value: String(decoding: try encoder.encode(state), as: UTF8.self))
-                    outcome.finished = true
-                    guard state.done else { return outcome }
-                    NSLog("Usage project repair (Claude Code, Codex; T3 Code worktrees): finished, no T3 Code records on this machine")
+                    let absent = try absentStart(store: store, key: t3ProgressKey,
+                                                 walkName: "Usage project repair (Claude Code, Codex; T3 Code worktrees)",
+                                                 isCancelled: isCancelled)
+                    guard absent.state.done, !absent.outcome.cancelled else { return absent.outcome }
+                    state = absent.state
                 case .read:
                     return try walk(store: store, key: t3ProgressKey, labels: snapshot.folderLabels.subtracting(["tmp"]), snapshot: snapshot,
                                     files: files, installationID: installationID,
@@ -261,8 +282,7 @@ public enum CLILedgerProjectRepair {
         }
         // #195: rows with no transcript that no walk checked against T3 Code's session links.
         guard let through = linksPassEnd(first: first, t3: t3) else { return outcome }
-        var state = try loadState(store, key: linksProgressKey)
-        if state.done { return outcome }
+        if try loadState(store, key: linksProgressKey).done { return outcome }
         outcome.finished = false
         let links = resolver.t3Worktrees.sessionLinks.snapshot()
         switch links.availability {
@@ -270,13 +290,11 @@ public enum CLILedgerProjectRepair {
             // Quiet: asked again after the cached answer's rest.
             return outcome
         case .absent:
-            if isCancelled() { outcome.cancelled = true; return outcome }
-            state.done = true
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-            try store.writeMetadata(key: linksProgressKey, value: String(decoding: try encoder.encode(state), as: UTF8.self))
-            NSLog("Usage project repair (Claude Code, Codex; T3 Code session links): finished, no T3 Code records on this machine")
-            outcome.finished = true
-            return outcome
+            // As the T3 Code walk; the starts it counted without a database count here.
+            let counted = t3.flatMap { $0.end == nil ? $0.absentStarts : nil } ?? 0
+            return try absentStart(store: store, key: linksProgressKey, counted: counted,
+                                   walkName: "Usage project repair (Claude Code, Codex; T3 Code session links)",
+                                   isCancelled: isCancelled).outcome
         case .read:
             let records = resolver.t3Snapshot()
             if records.availability == .unreadable { return outcome }
@@ -329,15 +347,38 @@ public enum CLILedgerProjectRepair {
             linkSnapshot = taken
             return taken
         }
-        /// #195: a label of a session with no transcript, by T3 Code's exact
-        /// link: the repository to move to, or why it stays.
-        func linked(_ candidate: Candidate, label: String) -> (name: String?, reason: Reason?) {
+        /// #195: the rows of a label of a session with no transcript, by T3
+        /// Code's exact link: the session's own when it has one (even one
+        /// that fails a rule), else each parent's for the rows naming it (one
+        /// level). Each group: the repository to move to, or why it stays.
+        func linked(_ candidate: Candidate, label: String, rows: [Int64]) -> [(rows: [Int64], name: String?, reason: Reason?)] {
             let records = links()
             guard records.availability == .read else {
                 if records.availability == .unreadable { state.linksMissed = true }
-                return (nil, .noTranscript)
+                return [(rows, nil, .noTranscript)]
             }
-            guard let link = records.link(harness: candidate.harness, sessionID: candidate.sessionID) else { return (nil, .noTranscript) }
+            if let own = records.link(harness: candidate.harness, sessionID: candidate.sessionID) {
+                let answer = decide(own, label: label)
+                return [(rows, answer.name, answer.reason)]
+            }
+            var byParent: [String: [Int64]] = [:]
+            var none: [Int64] = []
+            for id in rows {
+                if let parent = candidate.parents[id] { byParent[parent, default: []].append(id) } else { none.append(id) }
+            }
+            var groups: [(rows: [Int64], name: String?, reason: Reason?)] = none.isEmpty ? [] : [(none, nil, .noTranscript)]
+            for parent in byParent.keys.sorted() {
+                let ids = byParent[parent] ?? []
+                guard let link = records.link(harness: candidate.harness, sessionID: parent) else {
+                    groups.append((ids, nil, .noTranscript)); continue
+                }
+                let answer = decide(link, label: label)
+                groups.append((ids, answer.name, answer.reason))
+            }
+            return groups
+        }
+        /// One link against one label: every rule must hold.
+        func decide(_ link: T3SessionLinks.Link, label: String) -> (name: String?, reason: Reason?) {
             guard link.threads == 1 else { return (nil, .t3ManyThreads) }
             guard let folder = link.worktree, PathFormatting.projectLabel(fromWorkingDirectory: folder) == label else {
                 return (nil, .t3OtherFolder)
@@ -444,14 +485,28 @@ public enum CLILedgerProjectRepair {
                 }
                 // The whole session was read, every name in it is decided, or
                 // there was nothing to read.
+                func settle(_ rows: [Int64], label: String, name: String?, reason: Reason?, byT3: Bool, byLink: Bool) {
+                    if let reason { left[reason, default: 0] += rows.count }
+                    else if let name {
+                        if name == label { left[.alreadyRepository, default: 0] += rows.count }
+                        else {
+                            moves.append((rows, label, name, byT3, byLink))
+                            plannedRows += rows.count
+                        }
+                    }
+                }
                 for label in sorted {
                     let rows = candidate.rows[label] ?? []
+                    if sessionFiles.isEmpty {
+                        // #195: each label on its own, by T3 Code's exact session link.
+                        for group in linked(candidate, label: label, rows: rows) {
+                            settle(group.rows, label: label, name: group.name, reason: group.reason, byT3: false, byLink: true)
+                        }
+                        continue
+                    }
                     let evidence = scan.evidence[label] ?? Evidence()
                     let reason: Reason?
-                    var linkedName: String?
-                    // #195: each label on its own, by T3 Code's exact session link.
-                    if sessionFiles.isEmpty { (linkedName, reason) = linked(candidate, label: label) }
-                    else if evidence.gone { reason = .folderGone }
+                    if evidence.gone { reason = .folderGone }
                     else if evidence.t3ReusedPath == true { reason = .t3ReusedPath }
                     else if evidence.t3CheckoutGone == true { reason = .t3CheckoutGone }
                     else if evidence.outsideGit { reason = .outsideGit }
@@ -459,15 +514,9 @@ public enum CLILedgerProjectRepair {
                     else if cutShort { reason = .cutShort }
                     else if evidence.names.isEmpty { reason = .noMatchingFolder }
                     else { reason = nil }
-                    if let reason { left[reason, default: 0] += rows.count }
-                    else if let name = linkedName ?? evidence.names.first {
-                        if name == label { left[.alreadyRepository, default: 0] += rows.count }
-                        else {
-                            moves.append((rows, label, name, linkedName == nil && evidence.t3Names?.contains(name) == true,
-                                          linkedName != nil))
-                            plannedRows += rows.count
-                        }
-                    }
+                    let name = evidence.names.first
+                    settle(rows, label: label, name: name, reason: reason,
+                           byT3: name.map { evidence.t3Names?.contains($0) == true } ?? false, byLink: false)
                 }
                 for (reason, rows) in left { roundTotals.rowsLeft[reason.rawValue, default: 0] += rows }
                 roundTotals.sessionsChecked += 1
@@ -591,7 +640,7 @@ public enum CLILedgerProjectRepair {
 /// scanning the table (there is no session index).
 enum UsageProjectRepairSQL {
     /// One row-id window (the `+` keeps every other index out).
-    static let candidates = "SELECT fact_id, harness, child_session_id, project_id FROM usage_fact "
+    static let candidates = "SELECT fact_id, harness, child_session_id, project_id, parent_session_id FROM usage_fact "
         + "WHERE fact_id > ?2 AND fact_id <= ?3 AND +installation_id = ?1 AND +harness IN ('claudeCode','codexCLI') "
         + "AND +period_grain = 'day' AND source_event_id NOT LIKE 'peer-%' AND +project_id IS NOT NULL "
         + "AND child_session_id IS NOT NULL ORDER BY fact_id;"
@@ -639,6 +688,7 @@ extension UsageLedgerStore {
                       let session = columnText(statement, 2), let project = columnText(statement, 3) else { continue }
                 let key = harness + "\u{1F}" + session
                 bySession[key, default: .init(harness: harness, sessionID: session, rows: [:])].rows[project, default: []].append(id)
+                if let parent = columnText(statement, 4) { bySession[key]?.parents[id] = parent }
             }
             return bySession.keys.sorted().compactMap { bySession[$0] }
         }
