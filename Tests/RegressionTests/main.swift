@@ -32150,6 +32150,7 @@ private struct RecentSessionEventStoreSelfTest {
         runProject144Tests()
         runWorktree168MacTests()
         runT3SessionLink195MacTests()
+        runHomeRepository185Tests()
         runCPU156HistoryTests()
         runPricingResolutionTests()
         runUsageLedgerBackupTests()

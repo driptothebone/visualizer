@@ -1201,6 +1201,41 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
     }
 
+    /// #185 with #195: home is itself under Git, and an older build recorded
+    /// home's repository for a plain folder and for a T3 Code worktree folder
+    /// that had no `.git` left. Those records do not decide the repair: T3
+    /// Code's evidence does, and without any the row stays.
+    func testARecordInheritedFromATrackedHomeDoesNotDecide() throws {
+        let repo = try makeRepository("app-195")
+        let home = work.appendingPathComponent("homes/alex", isDirectory: true)
+        let proven = home.appendingPathComponent("worktrees/wt-proven"), unproven = home.appendingPathComponent("worktrees/wt-unproven")
+        let second = "c1950000-0000-4000-8000-000000000185"
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [proven.path])
+        try claudeRows(ledger, session: second, cwds: [unproven.path])
+        try writeFinishedRepair(ledger)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        // An older build's walk went on into home: a resolver with another home does the same.
+        let older = UsageProjectResolver(homeDirectory: work, terminalHomes: [], temporaryRoots: [], skippedRoots: [],
+                                         t3Worktrees: T3WorktreeProjects(home: work))
+        for folder in [proven, unproven] {
+            XCTAssertEqual(older.projectID(forWorkingDirectory: folder.path), "alex")
+        }
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: proven.path, checkpointIn: repo),
+                              Thread(id: "t-2", project: "p-app", worktree: unproven.path)],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: second)])
+        let resolver = UsageProjectResolver(homeDirectory: home, terminalHomes: [], temporaryRoots: [], skippedRoots: [],
+                                            t3Worktrees: T3WorktreeProjects(home: root))
+        resolver.restoreRecordedRepositories(older.recordedRepositories)
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertEqual(try projects(ledger, second), ["wt-unproven"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
+    }
+
     /// A T3 database without checkpoint scopes, their payload column or their
     /// thread index: that evidence is missing, no failure and no scan; a
     /// fingerprinted folder still moves, a plain one stays.

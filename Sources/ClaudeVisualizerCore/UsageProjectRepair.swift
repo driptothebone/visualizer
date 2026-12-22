@@ -922,17 +922,6 @@ public enum HermesProjectRepair {
             sqlite3_close(db)
         }
 
-        /// Hermes's own `git_repo_root`: its repository on disk now, else its
-        /// folder name as recorded (`projectID(forRecordedRepositoryRoot:)`,
-        /// without the cached lookup).
-        private func recordedRoot(_ raw: String?, _ resolver: UsageProjectResolver) -> String? {
-            if let name = resolver.durableProjectID(forWorkingDirectory: raw) { return name }
-            guard let raw, raw.hasPrefix("/"),
-                  let name = PeerUsageExchange.safeName(URL(fileURLWithPath: raw).lastPathComponent), !name.isEmpty else { return nil }
-            resolver.registerGitProject(name)
-            return resolver.fold(name)
-        }
-
         func answer(session: String, resolver: UsageProjectResolver) -> Result<String, Reason> {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
@@ -942,8 +931,10 @@ public enum HermesProjectRepair {
             let cwd = HermesLedgerSourceReader.text(statement, 0)
             let root = HermesLedgerSourceReader.text(statement, 1)
             // #195: a fill of saved usage: the disk now (or visualizer's saved
-            // record of that folder), never a cached answer.
-            if let project = resolver.durableProjectID(forWorkingDirectory: cwd) ?? recordedRoot(root, resolver) {
+            // record of that folder), never a cached answer; else Hermes's own
+            // `git_repo_root`, by its folder name when it is not on disk.
+            if let project = resolver.durableProjectID(forWorkingDirectory: cwd)
+                ?? resolver.durableProjectID(forRecordedRepositoryRoot: root) {
                 return .success(project)
             }
             guard let cwd, cwd.hasPrefix("/") else { return .failure(.noFolder) }
