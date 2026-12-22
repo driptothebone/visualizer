@@ -637,6 +637,10 @@ class SessionScanner {
     /// folders (a record Claude left behind, its pid since reused) is read
     /// from the one whose record started last (`ClaudeSessionListing`).
     @ObservationIgnored private var sessionFileHomes: [String: String] = [:]
+    /// #194: per file path, the last good record of a name listed in more
+    /// than one folder, as either scan last read it (never a size/date
+    /// shortcut, never a record whose process ended).
+    @ObservationIgnored private var sessionCollisionRecords = ClaudeSessionCollisionRecords<SessionMeta>()
     @ObservationIgnored private var unregisteredClaudeProcessStarts: [Int: Date] = [:]
 
     // Transcript-entrypoint detection cache. Unlike Claude `cli` transcripts
@@ -1080,9 +1084,17 @@ class SessionScanner {
         }
         // A name in more than one folder: the record that started last wins
         // (only those records are read here). #137: one caught mid-rewrite
-        // keeps its own folder's last good record.
-        return ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,
-                                          startedAt: { home, file in self.sessionRecordStart(file, home: home) })
+        // keeps its own file's last good record, which is kept while the
+        // name still collides.
+        var collidingPaths = Set<String>()
+        let listing = ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,
+                                                 startedAt: { home, file in
+            let path = Self.sessionFilePath(file, home: home)
+            collidingPaths.insert(path)
+            return self.sessionRecordStart(file, path: path)
+        })
+        if listing != nil { sessionCollisionRecords.keep(only: collidingPaths) }
+        return listing
     }
 
     /// #194: one session file's path, in the primary folder (nil home) or
@@ -1098,14 +1110,21 @@ class SessionScanner {
         return cached
     }
 
-    /// #194: when the usable record of `file` in one folder started, or nil.
-    private func sessionRecordStart(_ file: String, home: String?) -> Date? {
-        let path = Self.sessionFilePath(file, home: home)
-        return ClaudeSessionRecordRules.usableRecord(
-            ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
-            lastGood: cachedSessionMeta(file, path: path)?.meta,
+    /// #194: when the usable record of `file` at `path` (a name listed in
+    /// more than one folder) started, or nil. A complete read is kept.
+    private func sessionRecordStart(_ file: String, path: String) -> Date? {
+        sessionCollisionRecords.usableRecord(
+            path: path,
+            read: ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
+            fallback: cachedSessionMeta(file, path: path)?.meta,
             isAlive: { Self.isAlive(pid: $0.pid) }
         )?.startedAt
+    }
+
+    /// #194: the last good record of `file` at `path`: the one kept for a
+    /// name in two folders, else the full scan's of that same file.
+    private func lastGoodSessionRecord(_ file: String, path: String) -> SessionMeta? {
+        sessionCollisionRecords.lastGood(path) ?? cachedSessionMeta(file, path: path)?.meta
     }
 
     /// Discover transient Claude children on the one-second path. Jobbot uses
@@ -1134,9 +1153,11 @@ class SessionScanner {
             // #137: a record caught mid-rewrite keeps the full scan's last
             // good record, so its live pid is not mistaken for an
             // unregistered Claude process for one tick.
+            let read = ClaudeSessionRecordRules.read(fm.contents(atPath: path), record: { Self.sessionMeta(from: $0) })
+            if case .record(let complete) = read { sessionCollisionRecords.update(path, with: complete) }
             guard let record = ClaudeSessionRecordRules.usableRecord(
-                    ClaudeSessionRecordRules.read(fm.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
-                    lastGood: cachedSessionMeta(file, path: path)?.meta,
+                    read,
+                    lastGood: lastGoodSessionRecord(file, path: path),
                     isAlive: { Self.isAlive(pid: $0.pid) }
                   ),
                   Self.isAlive(pid: record.pid) else {
@@ -1336,7 +1357,7 @@ class SessionScanner {
                 )
                 guard let m = ClaudeSessionRecordRules.usableRecord(
                     read,
-                    lastGood: cachedMeta?.meta,
+                    lastGood: sessionCollisionRecords.lastGood(filePath) ?? cachedMeta?.meta,
                     isAlive: { Self.isAlive(pid: $0.pid) }
                 ) else {
                     sessionMetaCache.removeValue(forKey: file)
@@ -1354,6 +1375,7 @@ class SessionScanner {
                 }
                 if ClaudeSessionRecordRules.isComplete(read) {
                     sessionMetaCache[file] = CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate, path: filePath)
+                    sessionCollisionRecords.update(filePath, with: m)
                 }
                 meta = m
             }
@@ -3513,7 +3535,7 @@ class SessionScanner {
                 FileManager.default.contents(atPath: path),
                 record: { Self.sessionMeta(from: $0) }
             ),
-            lastGood: cachedSessionMeta(file, path: path)?.meta,
+            lastGood: lastGoodSessionRecord(file, path: path),
             isAlive: { Self.isAlive(pid: $0.pid) }
         ) else {
             return (nil, nil)

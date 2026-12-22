@@ -13,19 +13,34 @@ import Glibc
 /// shell, could install that command in a Claude folder T3 Code keeps, which
 /// can be signed in to a different account; visualizer leaves that entry
 /// alone, so its captures keep arriving in the same folder. Each capture
-/// carries Claude Code's `transcript_path`: the session's transcript, inside
-/// the `projects` folder of the Claude folder the session runs with. That is
-/// the evidence used here, decided before any merge or "newest" choice:
+/// carries Claude Code's `transcript_path`: the session's transcript,
+/// `<home>/projects/<project folder>/<session>.jsonl`, where `<home>` is the
+/// Claude folder the session runs with. That is the evidence used here,
+/// decided before any merge or "newest" choice, by the transcript's own home
+/// (compared for equality: Claude folders can be nested in one another):
 ///
-/// - a capture counts when its transcript is inside the primary Claude
-///   folder, by its literal path or by its real path (a linked `~/.claude`
-///   keeps working);
-/// - a transcript whose literal path is inside another Claude folder
-///   visualizer knows (T3 Code's own, a profile home), or anywhere in T3 Code's
-///   own folder (`~/.t3`), never counts, even when that folder's `projects`
-///   links back to the primary one: it can be signed in to another account;
+/// - its home is the primary Claude folder: it counts;
+/// - its home is another Claude folder visualizer knows (T3 Code's own, a
+///   profile home): it never counts, even when that folder's `projects` links
+///   back to the primary one, since it can be signed in to another account;
+/// - its literal path is anywhere in T3 Code's own folder (`~/.t3`): never;
+/// - otherwise it counts when its home's real path, or the home of the
+///   transcript's real path, is the primary folder's real path (a linked
+///   `~/.claude` keeps working);
+/// - otherwise its home is a Claude folder visualizer does not know, nested
+///   in the primary one or beside it: it counts only while visualizer knows
+///   no other Claude folder, as in 1.5.38 (`~/.claude`, when it is not the
+///   primary folder, is a known one). With a T3 Code or profile folder
+///   known it does not count, on purpose: a separate config folder can be
+///   signed in to another account, and 1.5.38 mixed them;
+/// - a path of another shape belongs to the deepest known Claude folder that
+///   holds it (the primary one on a tie), else is decided as above;
 /// - a capture with no usable `transcript_path` counts only while visualizer
 ///   knows no other Claude folder, as before this rule.
+///
+/// The `~/.t3` exclusion comes before the unknown-folder rule: a T3 Code
+/// folder visualizer does not list (or that is missing right now) never
+/// counts.
 public struct ClaudeCaptureOwnership: Equatable, Sendable {
     /// The primary Claude folder, standardized.
     public let primary: String
@@ -48,11 +63,19 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
     }
 
     /// The primary Claude folder and every other Claude folder of `registry`
-    /// that is there (T3 Code's own, Hermes profile homes).
+    /// that is there (T3 Code's own, Hermes profile homes), plus Claude
+    /// Code's default folder (`~/.claude`) when it is there and is not the
+    /// primary one (chosen in Settings or through `CLAUDE_CONFIG_DIR`): it
+    /// has its own sign-in, so it is a known other folder, never unknown.
     public init(registry: SourceRegistry, realPath: (String) -> String? = ClaudeCaptureOwnership.realPath) {
         let primary = registry.primary(.claude)
+        let standard = registry.homeURL.appendingPathComponent(".claude").path
+        let standardReal = realPath(standard)
+        let standardIsOther = standardReal != nil && standardReal != realPath(primary.root.path)
+            && Self.standardized(standard) != Self.standardized(primary.root.path)
         self.init(primary: primary.root.path,
-                  others: registry.all(.claude).filter { $0.id != primary.id && $0.health != .missing }.map(\.root.path),
+                  others: registry.all(.claude).filter { $0.id != primary.id && $0.health != .missing }.map(\.root.path)
+                      + (standardIsOther ? [standard] : []),
                   excludedTrees: [registry.homeURL.appendingPathComponent(T3ProviderFolders.t3RelativePath).path],
                   realPath: realPath)
     }
@@ -71,11 +94,39 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
             return others.isEmpty
         }
         let literal = Self.standardized(raw)
-        if others.contains(where: { Self.isInside(literal, $0) }) { return false }
-        if Self.isInside(literal, primary) { return true }
+        if let home = Self.transcriptHome(literal) {
+            if home == primary { return true }
+            if others.contains(home) { return false }
+            if excludedTrees.contains(where: { Self.isInside(literal, $0) }) { return false }
+            if let primaryReal {
+                if realPath(home).map(Self.standardized) == primaryReal { return true }
+                if Self.resolved(literal, realPath: realPath).flatMap(Self.transcriptHome) == primaryReal { return true }
+            }
+            // A Claude folder visualizer does not know: as in 1.5.38 only
+            // while it knows no other one (another may be another account).
+            return others.isEmpty
+        }
+        // Another layout: the deepest known Claude folder that holds it.
+        var holder: String?
+        for folder in [primary] + others where Self.isInside(literal, folder) {
+            if holder.map({ folder.count > $0.count }) ?? true { holder = folder }
+        }
+        if let holder { return holder == primary }
         if excludedTrees.contains(where: { Self.isInside(literal, $0) }) { return false }
-        guard let primaryReal, let real = Self.resolved(literal, realPath: realPath) else { return false }
-        return Self.isInside(real, primaryReal)
+        if let primaryReal, let real = Self.resolved(literal, realPath: realPath), Self.isInside(real, primaryReal) {
+            return true
+        }
+        return others.isEmpty
+    }
+
+    /// The Claude folder of a transcript spelled
+    /// `<home>/projects/<project folder>/<session>.jsonl`, or nil for a path
+    /// of another shape.
+    static func transcriptHome(_ path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 3, parts[parts.count - 1].hasSuffix(".jsonl"),
+              parts[parts.count - 3] == "projects" else { return nil }
+        return "/" + parts.dropLast(3).joined(separator: "/")
     }
 
     /// The real path of an existing file or folder.

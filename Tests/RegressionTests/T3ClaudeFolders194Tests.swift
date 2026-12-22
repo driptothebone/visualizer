@@ -348,7 +348,9 @@ private func testT3194AppIsWiredThroughTheRules() {
                 "the full scan, rotation and bootstrap read T3 Code's folders")
     t3194Expect(scanner.contains("let listing = await claudeSessionListing()")
                 && scanner.contains("guard let listing = await claudeSessionListing(authoritative: true) else { return }")
-                && scanner.contains("ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,\n                                          startedAt: { home, file in self.sessionRecordStart(file, home: home) })")
+                && scanner.contains("let listing = ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,")
+                && scanner.contains("return self.sessionRecordStart(file, path: path)")
+                && scanner.contains("if listing != nil { sessionCollisionRecords.keep(only: collidingPaths) }")
                 && scanner.contains("for home in additionalHomes {"),
                 "the one-second pass and the full scan list T3 Code's folders with one rule")
     t3194Expect(scanner.contains("guard let cached = sessionMetaCache[file], cached.path == path else { return nil }")
@@ -356,6 +358,10 @@ private func testT3194AppIsWiredThroughTheRules() {
                 && scanner.contains("let path = Self.sessionFilePath(file, home: additionalFiles[file])")
                 && scanner.contains("let path = Self.sessionFilePath(file, home: sessionFileHomes[file])"),
                 "a cached record from one folder never stands in for another folder's file of the same name")
+    t3194Expect(scanner.contains("if case .record(let complete) = read { sessionCollisionRecords.update(path, with: complete) }")
+                && scanner.contains("sessionCollisionRecords.update(filePath, with: m)")
+                && scanner.contains("sessionCollisionRecords.lastGood(path) ?? cachedSessionMeta(file, path: path)?.meta"),
+                "a newer record either scan read is kept for its own file while the name collides")
     t3194Expect(scanner.contains("if idsFromEarlierHomes.contains(sessionId) { continue }"),
                 "a transcript in two folders counts once in the bootstrap")
     let tasks = source(services + "ClaudeTaskListReader.swift")

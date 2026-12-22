@@ -80,3 +80,51 @@ public enum ClaudeSessionListing {
         return Listing(files: files, fileHomes: fileHomes)
     }
 }
+
+/// #194: the last good record of each session file whose name is listed in
+/// more than one Claude folder, by the file's path, as either scan last read
+/// it. A record caught mid-rewrite right after then falls back to its own
+/// file's record, never to another folder's file of the same name.
+/// - Only complete reads are kept, and only while the name still collides
+///   (`keep(only:)`); a removed or unusable file is forgotten.
+/// - Like `ClaudeSessionRecordRules.usableRecord`, a kept record stands in
+///   only while its process lives, and one whose process ended is forgotten.
+/// - It is not the full scan's cache: nothing here is a size/date shortcut.
+public struct ClaudeSessionCollisionRecords<Record> {
+    private var records: [String: Record] = [:]
+
+    public init() {}
+
+    /// The kept record of `path`, if any.
+    public func lastGood(_ path: String) -> Record? { records[path] }
+
+    /// The paths with a kept record.
+    public var paths: Set<String> { Set(records.keys) }
+
+    /// The usable record of `path` for this read: the read itself when
+    /// complete (and kept), else the kept record of the same path, else
+    /// `fallback` (the full scan's record of that same file), while its
+    /// process lives.
+    public mutating func usableRecord(path: String, read: ClaudeSessionRecordRead<Record>, fallback: Record?,
+                                      isAlive: (Record) -> Bool) -> Record? {
+        if case .record(let record) = read {
+            records[path] = record
+            return record
+        }
+        let usable = ClaudeSessionRecordRules.usableRecord(read, lastGood: records[path] ?? fallback, isAlive: isAlive)
+        if usable == nil { records[path] = nil }
+        return usable
+    }
+
+    /// Another complete read of a kept path (the other scan's), kept in its
+    /// place; a path not kept is left alone.
+    public mutating func update(_ path: String, with record: Record) {
+        if records[path] != nil { records[path] = record }
+    }
+
+    /// Forgets every path not in `paths` (the files of names that still
+    /// collide).
+    public mutating func keep(only paths: Set<String>) {
+        records = records.filter { paths.contains($0.key) }
+    }
+}

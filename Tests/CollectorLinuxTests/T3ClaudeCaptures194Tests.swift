@@ -192,9 +192,10 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
         XCTAssertTrue(ownership.counts(transcriptPath: viaReal), "the real spelling of the primary folder")
         // A primary folder chosen by its real path, the transcript spelled through the link.
         let chosen = ClaudeCaptureOwnership(registry: registry(overrides: [.claude: real]))
+        XCTAssertEqual(chosen.others, [], "~/.claude leads to the chosen folder: not another folder")
         XCTAssertTrue(chosen.counts(transcriptPath: viaLink))
-        XCTAssertFalse(ownership.counts(transcriptPath: home.appendingPathComponent("elsewhere/x.jsonl").path),
-                       "a folder visualizer does not read is not the primary one")
+        XCTAssertTrue(ownership.counts(transcriptPath: home.appendingPathComponent("elsewhere/projects/-p/x.jsonl").path),
+                      "a folder visualizer does not read, with no other folder known: as in 1.5.38")
     }
 
     func testAT3FolderWhoseProjectsLinkToThePrimaryNeverCounts() throws {
@@ -339,6 +340,8 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
         try writeCapture(session: "default", transcriptPath: try transcript(in: conventional, session: "default"),
                          weekly: 19, fiveHour: 5, apiMilliseconds: 9_000, age: 5)
         var reader = Reader()
+        XCTAssertEqual(ClaudeCaptureOwnership(registry: exported).others, [conventional.standardizedFileURL.path],
+                       "~/.claude, not the primary folder here, is a known other folder (its own sign-in)")
         let reading = try reader.round(captures, ownership: ClaudeCaptureOwnership(registry: exported))
         XCTAssertEqual(reading.limits?.sevenDay?.usedPercentage, 82, "the exported home's own reading")
         XCTAssertEqual(reading.limits?.fiveHour?.usedPercentage, 60)
@@ -468,5 +471,214 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
             XCTAssertEqual(liveCodex.codexRoot.standardizedFileURL.path, codexExpected.standardizedFileURL.path, name)
             XCTAssertEqual(ledger.primary(.codex).root.standardizedFileURL.path, codexExpected.standardizedFileURL.path, name)
         }
+    }
+
+    // MARK: Nested and linked Claude homes (review 4)
+
+    /// Runs the capture script as released (unchanged since 1.5.38) with a
+    /// synthetic payload, as Claude Code's status line does, in the
+    /// synthetic home. Returns the capture folder.
+    @discardableResult
+    private func runReleasedCaptureScript(session: String, transcriptPath: String, weekly: Int) throws -> URL {
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/capture-rates.sh")
+        let payload: [String: Any] = [
+            "session_id": session, "transcript_path": transcriptPath,
+            "rate_limits": ["five_hour": ["used_percentage": 12, "resets_at": Int(now.timeIntervalSince1970) + 3_600],
+                            "seven_day": ["used_percentage": weekly, "resets_at": Int(now.timeIntervalSince1970) + 3 * 86_400]],
+            "cost": ["total_api_duration_ms": 1_000],
+        ]
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/bash")
+        process.arguments = [script.path]
+        process.environment = ["HOME": home.path, "PATH": "/usr/bin:/bin"]
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: payload))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return home.appendingPathComponent("Library/Application Support/visualizer", isDirectory: true)
+    }
+
+    /// Review 4: a separate Claude folder inside `~/.claude`, chosen in
+    /// Settings, while a T3 Code instance uses `~/.claude` itself. Every
+    /// capture from the chosen folder still counts (37%, as in 1.5.38); with no
+    /// T3 Code entry and with a sibling T3 Code folder too.
+    func testAnInnerPrimaryWithAnOuterT3HomeKeepsItsReadings() throws {
+        let inner = conventional.appendingPathComponent("inner", isDirectory: true)
+        let sibling = home.appendingPathComponent("claude-sibling", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(inner)
+        try makeClaudeFolder(sibling)
+        let folder = try runReleasedCaptureScript(session: "inner", transcriptPath: try transcript(in: inner, session: "inner"),
+                                                  weekly: 37)
+        let settings: [[String: Any]] = [
+            ["outer": ["driver": "claudeAgent", "config": ["homePath": "~/.claude"]]],
+            [:],
+            ["sibling": ["driver": "claudeAgent", "config": ["homePath": "~/claude-sibling"]]],
+        ]
+        for instances in settings {
+            try writeT3Settings(instances)
+            let registry = registry(overrides: [.claude: inner])
+            XCTAssertEqual(registry.primary(.claude).root.standardizedFileURL.path, inner.standardizedFileURL.path)
+            var reader = Reader()
+            XCTAssertEqual(try reader.round(folder, ownership: ClaudeCaptureOwnership(registry: registry)).limits?.sevenDay?.usedPercentage,
+                           37, "\(instances.keys.sorted())")
+        }
+        // The outer folder's own session never counts for the inner account.
+        try writeT3Settings(["outer": ["driver": "claudeAgent", "config": ["homePath": "~/.claude"]]])
+        let ownership = ClaudeCaptureOwnership(registry: registry(overrides: [.claude: inner]))
+        XCTAssertEqual(ownership.others, [conventional.standardizedFileURL.path])
+        XCTAssertFalse(ownership.counts(transcriptPath: try transcript(in: conventional, session: "outer")))
+    }
+
+    func testAT3HomeNestedInThePrimaryStaysExcluded() throws {
+        let nested = conventional.appendingPathComponent("t3-nested", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(nested)
+        try writeT3Settings(["nested": ["driver": "claudeAgent", "config": ["homePath": nested.path]]])
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertFalse(ownership.counts(transcriptPath: try transcript(in: nested, session: "t3")))
+        XCTAssertTrue(ownership.counts(transcriptPath: try transcript(in: conventional, session: "main")))
+    }
+
+    func testThreeNestedHomesEachKeepTheirOwnCaptures() throws {
+        let middle = conventional.appendingPathComponent("middle", isDirectory: true)
+        let deep = middle.appendingPathComponent("deep", isDirectory: true)
+        for folder in [conventional, middle, deep] { try makeClaudeFolder(folder) }
+        try writeT3Settings([
+            "outer": ["driver": "claudeAgent", "config": ["homePath": conventional.path]],
+            "deep": ["driver": "claudeAgent", "config": ["homePath": deep.path]],
+        ])
+        let ownership = ClaudeCaptureOwnership(registry: registry(overrides: [.claude: middle]))
+        XCTAssertTrue(ownership.counts(transcriptPath: try transcript(in: middle, session: "m")))
+        XCTAssertFalse(ownership.counts(transcriptPath: try transcript(in: conventional, session: "o")))
+        XCTAssertFalse(ownership.counts(transcriptPath: try transcript(in: deep, session: "d")))
+    }
+
+    /// The primary folder is a link; a T3 Code folder sits inside its real
+    /// folder; a transcript spelled through the real path is that folder's.
+    func testALinkedPrimaryWithANestedT3HomeSpelledThroughTheRealPath() throws {
+        let real = home.appendingPathComponent("claude-real", isDirectory: true)
+        try makeClaudeFolder(real)
+        try FileManager.default.createSymbolicLink(at: conventional, withDestinationURL: real)
+        let nestedViaLink = conventional.appendingPathComponent("t3-nested", isDirectory: true)
+        try makeClaudeFolder(nestedViaLink)
+        let nestedReal = real.appendingPathComponent("t3-nested", isDirectory: true)
+        let spelledReal = try transcript(in: nestedReal, session: "t3")
+        for declared in [false, true] {
+            try writeT3Settings(declared ? ["nested": ["driver": "claudeAgent", "config": ["homePath": nestedViaLink.path]]] : [:])
+            let ownership = ClaudeCaptureOwnership(registry: registry())
+            // Declared, it is T3 Code's and never counts in either spelling.
+            // Not declared, it is a folder visualizer does not know, and none
+            // other is known: it counts, as in 1.5.38.
+            XCTAssertEqual(ownership.counts(transcriptPath: spelledReal), !declared, "declared: \(declared)")
+            XCTAssertEqual(ownership.counts(transcriptPath: nestedViaLink.appendingPathComponent("projects/-srv-fixture/t3.jsonl").path),
+                           !declared)
+            XCTAssertTrue(ownership.counts(transcriptPath: try transcript(in: conventional, session: "main")), "through the link")
+            XCTAssertTrue(ownership.counts(transcriptPath: real.appendingPathComponent("projects/-srv-fixture/main.jsonl").path),
+                          "through the real path")
+        }
+    }
+
+    /// A known folder outside `~/.t3` whose `projects` links back to the
+    /// primary one: its transcripts are its own, never the primary account's.
+    func testAnotherHomeWhoseProjectsLinkBackNeverCounts() throws {
+        let other = home.appendingPathComponent("claude-other", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeFolder(other)
+        try FileManager.default.createSymbolicLink(at: other.appendingPathComponent("projects"),
+                                                   withDestinationURL: conventional.appendingPathComponent("projects"))
+        try writeT3Settings(["other": ["driver": "claudeAgent", "config": ["homePath": other.path]]])
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(ownership.others, [other.standardizedFileURL.path])
+        let shared = try transcript(in: conventional, session: "shared")
+        XCTAssertTrue(ownership.counts(transcriptPath: shared))
+        XCTAssertFalse(ownership.counts(transcriptPath: other.appendingPathComponent("projects/-srv-fixture/shared.jsonl").path))
+    }
+
+    /// A path of another shape: the deepest known folder that holds it.
+    func testAPathOfAnotherShapeGoesToTheDeepestKnownHome() throws {
+        let inner = conventional.appendingPathComponent("inner", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(inner)
+        try writeT3Settings(["outer": ["driver": "claudeAgent", "config": ["homePath": conventional.path]]])
+        let ownership = ClaudeCaptureOwnership(registry: registry(overrides: [.claude: inner]))
+        XCTAssertTrue(ownership.counts(transcriptPath: inner.appendingPathComponent("transcripts/a.jsonl").path))
+        XCTAssertTrue(ownership.counts(transcriptPath: inner.appendingPathComponent("projects/a.jsonl").path))
+        XCTAssertFalse(ownership.counts(transcriptPath: conventional.appendingPathComponent("transcripts/a.jsonl").path))
+        let alone = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertTrue(alone.counts(transcriptPath: conventional.appendingPathComponent("inner/transcripts/a.jsonl").path),
+                      "no other known folder: inside the primary, as before")
+    }
+
+    /// The deliberate choice: a capture from a Claude folder visualizer does
+    /// not know counts while it knows no other one (as in 1.5.38), nested in
+    /// the primary or beside it; with a T3 Code folder known it never does.
+    func testAnUnknownFolderCountsOnlyWhileNoOtherFolderIsKnown() throws {
+        let nestedUnknown = conventional.appendingPathComponent("work", isDirectory: true)
+        let siblingUnknown = home.appendingPathComponent("claude-unknown", isDirectory: true)
+        let t3Sibling = home.appendingPathComponent("claude-t3", isDirectory: true)
+        for folder in [conventional, nestedUnknown, siblingUnknown, t3Sibling] { try makeClaudeFolder(folder) }
+        let nested = try transcript(in: nestedUnknown, session: "n")
+        let sibling = try transcript(in: siblingUnknown, session: "s")
+        let main = try transcript(in: conventional, session: "m")
+
+        let alone = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(alone.others, [])
+        XCTAssertTrue(alone.counts(transcriptPath: nested), "nested, no other folder known: as in 1.5.38")
+        XCTAssertTrue(alone.counts(transcriptPath: sibling), "beside it, no other folder known: as in 1.5.38")
+        XCTAssertTrue(alone.counts(transcriptPath: main))
+
+        try writeT3Settings(["t3": ["driver": "claudeAgent", "config": ["homePath": t3Sibling.path]]])
+        let withT3 = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(withT3.others, [t3Sibling.standardizedFileURL.path])
+        XCTAssertFalse(withT3.counts(transcriptPath: nested), "a separate config folder can be another account")
+        XCTAssertFalse(withT3.counts(transcriptPath: sibling))
+        XCTAssertTrue(withT3.counts(transcriptPath: main), "the primary folder's own capture still counts")
+
+        try writeCapture(session: "main", transcriptPath: main, weekly: 19, age: 120)
+        try writeCapture(session: "nested", transcriptPath: nested, weekly: 60, apiMilliseconds: 5_000, age: 10)
+        try writeCapture(session: "sibling", transcriptPath: sibling, weekly: 70, apiMilliseconds: 6_000, age: 5)
+        var reader = Reader()
+        XCTAssertEqual(try reader.round(captures, ownership: withT3).limits?.sevenDay?.usedPercentage, 19,
+                       "the primary's own reading stays")
+    }
+
+    /// A transcript under `~/.t3` never counts, even with no other folder
+    /// known (a T3 Code folder visualizer does not list, or one missing now).
+    func testAT3TranscriptNeverCountsEvenWithNoOtherFolderKnown() throws {
+        try makeClaudeFolder(conventional)
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(ownership.others, [])
+        XCTAssertFalse(ownership.counts(transcriptPath: t3Claude.appendingPathComponent("projects/-p/x.jsonl").path),
+                       "a T3 Code folder that is missing now")
+        XCTAssertFalse(ownership.counts(transcriptPath: home.appendingPathComponent(".t3/elsewhere/projects/-p/x.jsonl").path))
+        XCTAssertFalse(ownership.counts(transcriptPath: home.appendingPathComponent(".t3/elsewhere/odd/x.jsonl").path),
+                       "a path of another shape too")
+    }
+
+    /// A folder that becomes known between two polls makes every capture be
+    /// judged again: the unknown folder's capture stops counting.
+    func testAFolderBecomingKnownBetweenPollsIsJudgedAgain() throws {
+        let other = home.appendingPathComponent("claude-other", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(other)
+        try writeCapture(session: "main", transcriptPath: try transcript(in: conventional, session: "main"), weekly: 19, age: 120)
+        try writeCapture(session: "other", transcriptPath: try transcript(in: other, session: "other"),
+                         weekly: 82, apiMilliseconds: 9_000, age: 5)
+        var reader = Reader()
+        let before = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(try reader.round(captures, ownership: before).limits?.sevenDay?.usedPercentage, 82,
+                       "unknown and nothing else known: counted, as in 1.5.38")
+        XCTAssertFalse(try reader.round(captures, ownership: before).changed)
+        try writeT3Settings(["other": ["driver": "claudeAgent", "config": ["homePath": other.path]]])
+        let after = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertNotEqual(after, before)
+        let judged = try reader.round(captures, ownership: after)
+        XCTAssertTrue(judged.changed)
+        XCTAssertEqual(judged.limits?.sevenDay?.usedPercentage, 19)
     }
 }
