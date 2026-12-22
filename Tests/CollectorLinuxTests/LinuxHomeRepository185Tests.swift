@@ -519,6 +519,24 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         }
     }
 
+    /// Where letter case tells folders apart, a folder that only looks like
+    /// home is another folder: its repository keeps its records.
+    func testAFolderSpelledLikeHomeInAnotherCaseIsNotHome() throws {
+        let other = home.deletingLastPathComponent().appendingPathComponent("ALEX", isDirectory: true)
+        guard !FileManager.default.fileExists(atPath: other.path) else { throw XCTSkip("this volume ignores letter case") }
+        let docs = other.appendingPathComponent("docs", isDirectory: true)
+        for folder in [other.appendingPathComponent(".git/objects"), docs] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let first = resolver()
+        XCTAssertEqual(first.projectID(forWorkingDirectory: docs.path), "ALEX")
+        XCTAssertNil(first.repositoryIdentity(forWorkingDirectory: docs.path)?.ownMarker, "not a worktree of home's repository")
+        try FileManager.default.removeItem(at: docs)
+        let updated = reopened(first.recordedRepositories)
+        XCTAssertEqual(updated.projectID(forWorkingDirectory: docs.path), "ALEX")
+        XCTAssertFalse(updated.isUndecidedHomeRecord(docs.path))
+    }
+
     /// What is worked out about a saved record is written back to the ledger.
     /// The shared resolver is the one a ledger restores into: only a path
     /// that does not exist under this account's home is looked up.

@@ -355,12 +355,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// where it came from. Costs nothing where home is not under Git.
     public func isUndecidedHomeRecord(_ raw: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard hasUndecidedHomeRecords, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !isSkipped(raw) else { return false }
+        guard hasUndecidedHomeRecords || otherSpellingOfHome(in: raw) != nil, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !isSkipped(raw) else { return false }
         if let known = undecided[raw] { return known }
         if undecided.count >= 16384 { undecided.removeAll(keepingCapacity: true) }
         let path = URL(fileURLWithPath: raw).standardizedFileURL.path
         // A folder that is still there was just walked: it has no repository.
-        let answer = recorded[pathKey(path)].map { homeRepositoryIDs.contains($0.commonDirectoryID) && $0.ownMarker != true } == true
+        let answer = recorded[pathKey(path)].map { $0.ownMarker != true && isHomeRepository($0, seenFrom: path) } == true
             && !FileManager.default.fileExists(atPath: path) && !isHomeFolder(path)
         undecided[raw] = answer
         return answer
@@ -413,7 +413,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// Disk checks only for the home repository's identity. Call with `lock`
     /// held.
     private func isInheritedFromHome(_ identity: RepositoryIdentity, path: String) -> Bool {
-        guard homeRepositoryIDs.contains(identity.commonDirectoryID), identity.ownMarker != true else { return false }
+        guard identity.ownMarker != true, isHomeRepository(identity, seenFrom: path) else { return false }
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         while true {
             if isHomeFolder(directory.path) {
@@ -423,9 +423,34 @@ public final class UsageProjectResolver: @unchecked Sendable {
             }
             if directory.path == "/" || directory.path.isEmpty { return false }
             if let above = recorded[pathKey(directory.path)], above.ownMarker == true,
-               homeRepositoryIDs.contains(above.commonDirectoryID) { return false }
+               isHomeRepository(above, seenFrom: path) { return false }
             directory.deleteLastPathComponent()
         }
+    }
+
+    /// Whether `identity` is the home folder's own repository. The identity
+    /// is made from the spelling of the path the walk took, so on a volume
+    /// that ignores letter case a record made through another spelling of home
+    /// has another one: `path` (the folder the record is for, or the common
+    /// directory itself) gives that spelling. A disk check only for a path
+    /// that spells home in another letter case.
+    private func isHomeRepository(_ identity: RepositoryIdentity, seenFrom path: String) -> Bool {
+        if homeRepositoryIDs.contains(identity.commonDirectoryID) { return true }
+        guard let spelled = otherSpellingOfHome(in: path) else { return false }
+        return Self.commonDirectoryID(spelled.appendingPathComponent(".git")) == identity.commonDirectoryID && isHomeFolder(spelled.path)
+    }
+
+    /// The start of `path` that is home's path but for letter case; nil when
+    /// it is spelled like home, or leads elsewhere. No disk access.
+    private func otherSpellingOfHome(in path: String) -> URL? {
+        let parts = path.split(separator: "/")
+        for known in homePaths {
+            let count = known.split(separator: "/").count
+            guard count > 0, parts.count >= count else { continue }
+            let start = "/" + parts[..<count].joined(separator: "/")
+            if start != known, start.compare(known, options: .caseInsensitive) == .orderedSame { return URL(fileURLWithPath: start, isDirectory: true) }
+        }
+        return nil
     }
 
     /// Whether `path` is the home folder under any spelling: a symlink, or on
@@ -489,7 +514,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
                     registerGitProject(label)
                     let name = fold(label)
                     let id = Self.commonDirectoryID(common)
-                    let identity = RepositoryIdentity(commonDirectoryID: id, name: name, ownMarker: homeRepositoryIDs.contains(id) ? true : nil)
+                    let isHome = isHomeRepository(RepositoryIdentity(commonDirectoryID: id, name: name), seenFrom: common.path)
+                    let identity = RepositoryIdentity(commonDirectoryID: id, name: name, ownMarker: isHome ? true : nil)
                     recorded[pathKey(path)] = identity
                     recorded[pathKey(directory.path)] = identity
                     cache[path] = (name, true)

@@ -98,12 +98,26 @@ func runHomeRepository185Tests() {
         let otherCase = root.appendingPathComponent("ALEX", isDirectory: true)
         if fm.fileExists(atPath: otherCase.path) {
             let plain = otherCase.appendingPathComponent("scratch/plain", isDirectory: true)
-            try fm.createDirectory(at: plain, withIntermediateDirectories: true)
+            let tree = otherCase.appendingPathComponent("worktrees/case", isDirectory: true)
+            let treeAdmin = home.appendingPathComponent(".git/worktrees/case", isDirectory: true)
+            for folder in [plain, tree, treeAdmin] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+            try Data("../..\n".utf8).write(to: treeAdmin.appendingPathComponent("commondir"))
+            try Data("gitdir: \(otherCase.path)/.git/worktrees/case\n".utf8).write(to: tree.appendingPathComponent(".git"))
             let shouting = resolver(home: root.appendingPathComponent("homes/other"))
-            check(shouting.projectID(forWorkingDirectory: plain.path) == "alex", "fixture: the release records home in another letter case")
+            for folder in [plain, tree] {
+                check(shouting.projectID(forWorkingDirectory: folder.path)?.lowercased() == "alex", "fixture: the release records home in another letter case")
+            }
+            try fm.removeItem(at: tree)
+            try fm.removeItem(at: treeAdmin)
             let restoredCase = resolver(home: home)
             restoredCase.restoreRecordedRepositories(shouting.recordedRepositories)
             check(restoredCase.projectID(forWorkingDirectory: plain.path) == nil, "a record made through another letter case of home does not answer")
+            try fm.removeItem(at: plain)
+            check(restoredCase.projectID(forSessionDirectory: plain.path, branch: SessionBranch(name: "main", atMs: 9_000_000)) == nil, "nor once the folder is gone")
+            check(restoredCase.projectID(forSessionDirectory: tree.path, branch: SessionBranch(name: "feature", atMs: 9_000_000))?.lowercased() == "alex", "a branch home was not on proves a worktree in that spelling too")
+            print("#185 letter case checks ran")
+        } else {
+            print("#185 letter case checks skipped: this volume tells letter case apart")
         }
     } catch {
         check(false, "fixture: \(error)")
