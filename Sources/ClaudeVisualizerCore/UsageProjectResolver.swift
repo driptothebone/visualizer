@@ -36,30 +36,22 @@ public final class UsageProjectResolver: @unchecked Sendable {
             if recorded[key]?.ownMarker == true, recorded[key] == value.marked { continue }
             recorded[key] = value; registerGitProject(value.name); learned = true
         }
-        if learned { markHomeWorktrees() }
+        if learned { markListedHomeWorktrees() }
         // Restored identities can answer earlier misses. #150: only a restore
         // that taught something new drops the raw-path answers; a ledger open
         // re-restores the same rows every ingest round.
         if learned { rawAnswers.removeAll() }
     }
-    /// #185: tells restored records of the home folder's own repository that
-    /// came from a real linked worktree from those an older build inherited
-    /// for a plain folder. Only what is on record or on disk decides:
-    /// - every walk also recorded the folder that holds the `.git` it found.
-    ///   With no record of the home folder itself, no walk ever ended there,
-    ///   so each of these records came from a worktree's own `.git` file;
-    /// - Git's list of the repository's linked worktrees names the rest that
-    ///   still exist, or were deleted without `git worktree remove`.
-    /// The answer is kept on the record, so it outlives the worktree. Call
-    /// with `lock` held.
-    private func markHomeWorktrees() {
-        let unmarked = recorded.filter { homeRepositoryIDs.contains($0.value.commonDirectoryID) && $0.value.ownMarker != true }
-        guard let sample = unmarked.first?.value else { return }
-        if recorded[pathKey(home.path)] == nil {
-            for (key, identity) in unmarked { recorded[key] = identity.marked }
-            return
-        }
-        guard let common = homeCommonDirectory else { return }
+    /// #185: marks the linked worktrees of the home folder's own repository
+    /// that Git still lists: they exist, or were deleted without
+    /// `git worktree remove`. A restored record of one, or of a folder in
+    /// one, then says where it came from, also once Git forgets the
+    /// worktree. Call with `lock` held.
+    private func markListedHomeWorktrees() {
+        let unmarked = recorded.values.first { homeRepositoryIDs.contains($0.commonDirectoryID) && $0.ownMarker != true }
+        hasUndecidedHomeRecords = unmarked != nil
+        undecided.removeAll()
+        guard let sample = unmarked, let common = Self.commonDirectory(in: home) else { return }
         let admin = common.appendingPathComponent("worktrees", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: admin.path)) ?? []
         let identity = RepositoryIdentity(commonDirectoryID: Self.commonDirectoryID(common), name: sample.name, ownMarker: true)
@@ -73,9 +65,30 @@ public final class UsageProjectResolver: @unchecked Sendable {
             let marker = (line.hasPrefix("/") ? URL(fileURLWithPath: line) : folder.appendingPathComponent(line)).standardizedFileURL
             let worktree = marker.deletingLastPathComponent().path
             guard marker.lastPathComponent == ".git", !isSkipped(worktree), !isHomeFolder(worktree) else { continue }
-            recorded[pathKey(worktree)] = identity
+            mark(pathKey(worktree), identity)
         }
     }
+
+    /// Records that `key` is known to come from a linked worktree's own
+    /// `.git` file. Call with `lock` held.
+    private func mark(_ key: String, _ identity: RepositoryIdentity) {
+        guard recorded[key] != identity.marked else { return }
+        recorded[key] = identity.marked
+        markRevision += 1
+    }
+
+    /// Moves when a record learns where it came from, so a ledger that
+    /// already holds the record saves it again.
+    public var homeWorktreeRevision: Int { lock.lock(); defer { lock.unlock() }; return markRevision }
+    private var markRevision = 0
+    /// Whether any restored record of the home repository does not say where
+    /// it came from. False on every machine whose home is not under Git.
+    private var hasUndecidedHomeRecords = false
+    /// Session folders whose record nothing has explained yet, by raw path:
+    /// whether a session's branch can still decide it.
+    private var undecided: [String: Bool] = [:]
+    /// Home's branch history, kept for `missingRecheckInterval`.
+    private var homeBranches: (log: HomeBranchLog?, common: URL?, readAt: TimeInterval)?
     private static let maximumHomeWorktrees = 1000
 
     private func pathKey(_ raw: String) -> String {
@@ -86,7 +99,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         guard let identity = recorded[pathKey(raw)],
               !isInheritedFromHome(identity, path: URL(fileURLWithPath: raw).standardizedFileURL.path) else { return nil }
-        return identity
+        return recorded[pathKey(raw)]
     }
     private let lock = NSRecursiveLock()
     private var cache: [String: (label: String?, git: Bool)] = [:]
@@ -115,10 +128,9 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// stops there, so a Git repository in the home folder itself (tracked
     /// dotfiles, say) is never the project of the folders under it.
     private let homePaths: Set<String>
-    /// The Git common directory of a repository in the home folder itself
-    /// (elsewhere when home's `.git` is a file), and its opaque identities.
+    /// The opaque identities of a repository in the home folder itself (its
+    /// Git common directory is elsewhere when home's `.git` is a file).
     /// Builds before #185 recorded one for plain folders under home.
-    private let homeCommonDirectory: URL?
     private let homeRepositoryIDs: Set<String>
     private let temporaryRoots: [String]
     private let configuredHomes: [String]?
@@ -150,8 +162,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
         let home = homeDirectory.standardizedFileURL
         self.home = home
         self.homePaths = [home.path, home.resolvingSymlinksInPath().path]
-        self.homeCommonDirectory = Self.commonDirectory(in: home)
-        self.homeRepositoryIDs = Set([home.appendingPathComponent(".git"), homeCommonDirectory].compactMap { $0 }.map(Self.commonDirectoryID))
+        self.homeRepositoryIDs = Set([home.appendingPathComponent(".git"), Self.commonDirectory(in: home)].compactMap { $0 }.map(Self.commonDirectoryID))
         self.configuredHomes = terminalHomes
         self.sourceRegistry = registry ?? (homeDirectory == FileManager.default.homeDirectoryForCurrentUser ? SourceRegistry.current : SourceRegistry(environment: [:], homeURL: homeDirectory))
         self.temporaryRoots = temporaryRoots
@@ -317,6 +328,51 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return label
     }
 
+    /// The same for a session whose own record names its Git branch. #185: a
+    /// record of the home repository that nothing else explains is decided by
+    /// that branch: one that home's own checkout was not on is proof of a
+    /// linked worktree. What is decided is kept on the record.
+    public func projectID(forSessionDirectory raw: String?, branch: @autoclosure () -> SessionBranch?) -> String? {
+        if let name = projectID(forSessionDirectory: raw) { return name }
+        guard let raw, isUndecidedHomeRecord(raw), let branch = branch() else { return nil }
+        lock.lock()
+        let now = ProcessInfo.processInfo.systemUptime
+        if homeBranches.map({ now - $0.readAt >= Self.missingRecheckInterval }) ?? true {
+            homeBranches = (Self.gitDirectory(in: home).flatMap(HomeBranchLog.read), Self.commonDirectory(in: home), now)
+        }
+        let path = URL(fileURLWithPath: raw).standardizedFileURL.path, key = pathKey(path)
+        guard let log = homeBranches?.log, let common = homeBranches?.common, let identity = recorded[key],
+              log.provesAnotherWorktree(branch, isBranch: { Self.isBranch($0, in: common) }) else { lock.unlock(); return nil }
+        mark(key, identity)
+        undecided.removeAll()
+        rawAnswers.removeAll()
+        sessionAnswers.removeAll()
+        lock.unlock()
+        return projectID(forSessionDirectory: raw)
+    }
+
+    /// Whether `raw` has a record of the home repository that does not say
+    /// where it came from. Costs nothing where home is not under Git.
+    public func isUndecidedHomeRecord(_ raw: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard hasUndecidedHomeRecords, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !isSkipped(raw) else { return false }
+        if let known = undecided[raw] { return known }
+        if undecided.count >= 16384 { undecided.removeAll(keepingCapacity: true) }
+        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
+        // A folder that is still there was just walked: it has no repository.
+        let answer = recorded[pathKey(path)].map { homeRepositoryIDs.contains($0.commonDirectoryID) && $0.ownMarker != true } == true
+            && !FileManager.default.fileExists(atPath: path) && !isHomeFolder(path)
+        undecided[raw] = answer
+        return answer
+    }
+
+    private static func isBranch(_ name: String, in common: URL) -> Bool {
+        guard !name.isEmpty, !name.hasPrefix("/"), !name.contains("..") else { return false }
+        if FileManager.default.fileExists(atPath: common.appendingPathComponent("refs/heads/" + name).path) { return true }
+        let packed = (try? String(contentsOf: common.appendingPathComponent("packed-refs"), encoding: .utf8)) ?? ""
+        return packed.split(separator: "\n").contains { $0.hasSuffix(" refs/heads/" + name) }
+    }
+
     public func projectID(forWorkingDirectory raw: String?) -> String? {
         // Real paths are short and never start with `//`; anything else is
         // text that slipped through and must not be walked on disk.
@@ -351,14 +407,20 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// still answers for a real linked worktree of that repository:
     /// - outside home, where no walk ever passes home;
     /// - inside home, when it or a folder above it is known to come from the
-    ///   worktree's own `.git` file (`ownMarker`).
+    ///   worktree's own `.git` file (`ownMarker`);
+    /// - inside home, when home itself has no record under this spelling: a
+    ///   walk from this very path that ended at home recorded home too.
     /// Disk checks only for the home repository's identity. Call with `lock`
     /// held.
     private func isInheritedFromHome(_ identity: RepositoryIdentity, path: String) -> Bool {
         guard homeRepositoryIDs.contains(identity.commonDirectoryID), identity.ownMarker != true else { return false }
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         while true {
-            if isHomeFolder(directory.path) { return true }
+            if isHomeFolder(directory.path) {
+                guard recorded[pathKey(directory.path)] == nil else { return true }
+                mark(pathKey(path), identity)
+                return false
+            }
             if directory.path == "/" || directory.path.isEmpty { return false }
             if let above = recorded[pathKey(directory.path)], above.ownMarker == true,
                homeRepositoryIDs.contains(above.commonDirectoryID) { return false }
@@ -381,18 +443,26 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// it is not a folder named `.git`.
     private static func commonDirectory(in directory: URL) -> URL? {
         let dotGit = directory.appendingPathComponent(".git")
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) else { return nil }
-        if isDirectory.boolValue { return dotGit }
-        guard let content = try? String(contentsOf: dotGit, encoding: .utf8),
-              let reference = PathFormatting.gitDirReference(fromDotGitFileContent: content, relativeToDirectory: directory) else { return nil }
-        var common = URL(fileURLWithPath: reference)
+        guard var common = gitDirectory(in: directory) else { return nil }
+        if common == dotGit { return dotGit }
         if let relative = try? String(contentsOf: common.appendingPathComponent("commondir"), encoding: .utf8) {
             let trimmed = relative.trimmingCharacters(in: .whitespacesAndNewlines)
             common = trimmed.hasPrefix("/") ? URL(fileURLWithPath: trimmed) : common.appendingPathComponent(trimmed)
         }
         common = common.standardizedFileURL
         return common != dotGit && common.lastPathComponent == ".git" ? common : nil
+    }
+
+    /// The checkout's own Git directory: its `.git` folder, or where its
+    /// `.git` file leads.
+    private static func gitDirectory(in directory: URL) -> URL? {
+        let dotGit = directory.appendingPathComponent(".git")
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) else { return nil }
+        if isDirectory.boolValue { return dotGit }
+        guard let content = try? String(contentsOf: dotGit, encoding: .utf8),
+              let reference = PathFormatting.gitDirReference(fromDotGitFileContent: content, relativeToDirectory: directory) else { return nil }
+        return URL(fileURLWithPath: reference)
     }
 
     private static func commonDirectoryID(_ common: URL) -> String {
@@ -438,8 +508,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// the one Git finds above it. Nothing is recorded for the checkout: it
     /// is still no project of its own. Call with `lock` held.
     private func homeRepositoryName(aboveCheckout path: String) -> String? {
-        guard let homeCommonDirectory,
-              let label = PeerUsageExchange.safeName(homeCommonDirectory.deletingLastPathComponent().lastPathComponent) else { return nil }
+        guard let common = Self.commonDirectory(in: home),
+              let label = PeerUsageExchange.safeName(common.deletingLastPathComponent().lastPathComponent) else { return nil }
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         while !isHomeFolder(directory.path) {
             if directory.path == "/" || directory.path.isEmpty { return nil }
@@ -563,6 +633,7 @@ extension UsageLedgerStore {
     }
 
     func reconcileProjectNames() throws {
+        let homeWorktrees = UsageProjectResolver.shared.homeWorktreeRevision
         for (key, identity) in UsageProjectResolver.shared.recordedRepositories {
             if let (metadataKey, value) = try gitResolutionUpdate(key: key, identity: identity) {
                 try writeMetadata(key: metadataKey, value: value)
@@ -574,6 +645,7 @@ extension UsageLedgerStore {
             try writeMetadata(key: "git_project." + name.lowercased(), value: name)
         }
         reconciledGitNames = Set(UsageProjectResolver.shared.gitProjectNames)
+        reconciledHomeWorktrees = homeWorktrees
         let cutoff = Int64(try metadataValue(forKey: "legacy_project_max_fact_id") ?? "0") ?? 0
         let labels = try withStatement("SELECT DISTINCT project_id FROM usage_fact WHERE project_id IS NOT NULL AND fact_id <= \(cutoff);") { statement in
             var labels: [String] = []

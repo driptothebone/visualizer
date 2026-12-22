@@ -84,6 +84,27 @@ func runHomeRepository185Tests() {
         let unexplained = resolver(home: home)
         unexplained.restoreRecordedRepositories(release.recordedRepositories)
         check(unexplained.projectID(forWorkingDirectory: insideSource.path) == nil, "a record nothing explains gives no project")
+        // Until a session names a branch home was not on (Git's own log).
+        let logs = home.appendingPathComponent(".git/logs", isDirectory: true)
+        try fm.createDirectory(at: logs, withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: home.appendingPathComponent(".git/HEAD"))
+        try Data("0000 1111 A Name <a@example.invalid> 1000 +0100\tcommit (initial): a\n".utf8).write(to: logs.appendingPathComponent("HEAD"))
+        try fm.removeItem(at: notes)
+        check(unexplained.projectID(forSessionDirectory: notes.path, branch: SessionBranch(name: "main", atMs: 9_000_000)) == nil, "a removed plain folder's session names home's branch: no project")
+        check(unexplained.projectID(forSessionDirectory: insideSource.path, branch: SessionBranch(name: "feature", atMs: 9_000_000)) == "alex", "a session on a branch home was not on proves the worktree")
+        check(unexplained.projectID(forWorkingDirectory: insideSource.path) == "alex", "what a branch decided is kept")
+        // Home typed in another letter case, where the volume ignores case:
+        // the release's record of home is under that spelling.
+        let otherCase = root.appendingPathComponent("ALEX", isDirectory: true)
+        if fm.fileExists(atPath: otherCase.path) {
+            let plain = otherCase.appendingPathComponent("scratch/plain", isDirectory: true)
+            try fm.createDirectory(at: plain, withIntermediateDirectories: true)
+            let shouting = resolver(home: root.appendingPathComponent("homes/other"))
+            check(shouting.projectID(forWorkingDirectory: plain.path) == "alex", "fixture: the release records home in another letter case")
+            let restoredCase = resolver(home: home)
+            restoredCase.restoreRecordedRepositories(shouting.recordedRepositories)
+            check(restoredCase.projectID(forWorkingDirectory: plain.path) == nil, "a record made through another letter case of home does not answer")
+        }
     } catch {
         check(false, "fixture: \(error)")
     }
