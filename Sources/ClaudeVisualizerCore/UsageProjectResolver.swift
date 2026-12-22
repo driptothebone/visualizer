@@ -436,15 +436,17 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// checkout is home or a plain folder under it. T3 Code made a worktree
     /// from that checkout, so the checkout is in a repository, and this is
     /// the one Git finds above it. Nothing is recorded for the checkout: it
-    /// is still no project of its own. Call with `lock` held.
+    /// is still no project of its own. Home's Git directory is read now, like
+    /// the walk it stands in for: one removed since the app started names
+    /// nothing. Call with `lock` held.
     private func homeRepositoryName(aboveCheckout path: String) -> String? {
-        guard let homeCommonDirectory,
-              let label = PeerUsageExchange.safeName(homeCommonDirectory.deletingLastPathComponent().lastPathComponent) else { return nil }
         var directory = URL(fileURLWithPath: path, isDirectory: true)
         while !isHomeFolder(directory.path) {
             if directory.path == "/" || directory.path.isEmpty { return nil }
             directory.deleteLastPathComponent()
         }
+        guard let common = Self.commonDirectory(in: home),
+              let label = PeerUsageExchange.safeName(common.deletingLastPathComponent().lastPathComponent) else { return nil }
         registerGitProject(label)
         return fold(label)
     }

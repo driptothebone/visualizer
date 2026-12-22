@@ -105,7 +105,10 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             XCTAssertNil(resolver.projectID(forSessionDirectory: path), path)
         }
         XCTAssertTrue(resolver.recordedRepositories.isEmpty, "nothing is recorded for the checkout")
+        // Created while home is under Git, asked only after its `.git` is gone.
+        let started = self.resolver().0
         try FileManager.default.removeItem(at: root.appendingPathComponent(".git"))
+        XCTAssertNil(started.projectID(forSessionDirectory: gone), "Git as it is now decides, not as it was at start")
         XCTAssertNil(self.resolver().0.projectID(forSessionDirectory: gone), "home is no longer under Git")
     }
 
