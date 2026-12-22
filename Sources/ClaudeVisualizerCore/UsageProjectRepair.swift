@@ -49,12 +49,13 @@ import SQLite3
 /// whose worktree folder's base name is the row's label, and which T3 Code's
 /// worktree records give one project whose checkout exists and resolves
 /// through Git now (`t3WorktreeAnswer`). #195 review: that thread's folder
-/// is today's, so the session must be shown to have run there (T3 Code's
-/// fingerprint in the folder's name, or the thread's checkpoint scopes naming
-/// only that folder); visualizer's own saved record of that exact folder then
-/// decides first, else the checkout's repository must show the folder (Git's
-/// worktree list, T3's fingerprint, or T3's checkpoint of that folder;
-/// `T3WorktreeEvidence`), the checkout walked on disk now, as
+/// is today's, so the session must be shown to have run there: T3 Code's
+/// fingerprint shape in the folder's name (a thread's checkpoint scope is
+/// rewritten when it moves, so it cannot show that); visualizer's own saved
+/// record of that exact folder then decides first, else the checkout's
+/// repository must show the folder (Git's worktree list, T3's fingerprint,
+/// or the checkpoint of the run T3's scope in that folder was last written
+/// for; `T3WorktreeEvidence`), the checkout walked on disk now, as
 /// every rewrite here does. Each label of a session is decided on its own. A sub-agent session with no link of its own is decided by its
 /// parent session's link (`parent_session_id`, same tool, one level only),
 /// under the same rules; rows with different parents are decided apart. An
@@ -94,8 +95,7 @@ public enum CLILedgerProjectRepair {
         /// another name than the row (or it names none).
         case t3OtherFolder
         /// #195: no transcript, and nothing shows the session ran in the
-        /// thread's current folder (no T3 fingerprint in its name, and its
-        /// checkpoint scopes do not name exactly that folder).
+        /// thread's current folder (its name has no T3 Code fingerprint shape).
         case t3FolderUnproven
         /// #195: nothing shows the folder belongs to the repository its T3
         /// project's checkout resolves to today (`T3WorktreeEvidence`).
@@ -402,9 +402,9 @@ public enum CLILedgerProjectRepair {
                 return (nil, .t3OtherFolder)
             }
             // The thread's folder is today's: the session ran there only if its
-            // name carries T3's fingerprint, or its checkpoint scopes name it alone.
-            guard T3WorktreeEvidence.hasFingerprint(URL(fileURLWithPath: folder).lastPathComponent)
-                    || link.scopeFolder.map(T3WorktreeProjects.key) == T3WorktreeProjects.key(folder) else {
+            // name carries T3's fingerprint. Its checkpoint scope cannot show
+            // it: T3 Code rewrites that scope's folder at the next run.
+            guard T3WorktreeEvidence.hasFingerprint(URL(fileURLWithPath: folder).lastPathComponent) else {
                 return (nil, .t3FolderUnproven)
             }
             // Visualizer's own record of that exact folder decides first.

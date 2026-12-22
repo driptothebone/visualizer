@@ -50,10 +50,13 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
     private var t3Database: URL { root.appendingPathComponent(".t3/userdata/statev2.sqlite") }
 
     /// T3 Code's state: projects (id → checkout) and threads (project id,
-    /// worktree folder), each with a checkpoint scope in its folder. Only what
-    /// the reader uses, plus a title it must not read. `checkpointIn`: the
-    /// repository (by project) whose Git folder holds the threads' checkpoint
-    /// refs, as T3 Code writes them where the session ran.
+    /// worktree folder), each with its root checkpoint scope in its folder,
+    /// last written for run `run-1`, whose checkpoint at ordinal 1 is ready.
+    /// Only what the reader uses, plus a title it must not read.
+    /// `checkpointIn`: the repository (by project) whose Git folder holds the
+    /// ref of that checkpoint, as T3 Code writes it where the run ran. Folder
+    /// names end in T3 Code's fingerprint shape (`-1950c0ffee195195`), not a
+    /// real fingerprint.
     private func writeT3State(projects: [(id: String, checkout: String)], threads: [(project: String, worktree: String?)],
                               checkpointIn: [String: URL] = [:]) throws {
         try FileManager.default.createDirectory(at: t3Database.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -69,8 +72,12 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL,
                 workspace_root TEXT NOT NULL, deleted_at TEXT);
             CREATE TABLE orchestration_v2_projection_checkpoint_scopes (scope_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
-                node_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL);
+                run_id TEXT, node_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL);
             CREATE INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx ON orchestration_v2_projection_checkpoint_scopes(thread_id);
+            CREATE TABLE orchestration_v2_projection_checkpoints (checkpoint_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+                scope_id TEXT NOT NULL, run_id TEXT, node_id TEXT NOT NULL, ordinal_within_scope INTEGER NOT NULL,
+                app_run_ordinal INTEGER, status TEXT NOT NULL, captured_at TEXT NOT NULL, payload_json TEXT NOT NULL);
+            CREATE UNIQUE INDEX orchestration_v2_projection_checkpoints_scope_ordinal_idx ON orchestration_v2_projection_checkpoints(scope_id, ordinal_within_scope);
             """
         func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "''") + "'" }
         for project in projects {
@@ -83,14 +90,15 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             sql += "INSERT INTO orchestration_v2_projection_threads VALUES ('thread-\(index)', \(quoted(thread.project)), 'secret thread title', NULL, \(quoted(json)));"
             guard let worktree = thread.worktree else { continue }
             let scope = "thread-\(index)-scope"
-            sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', 'thread-\(index)', 'node', 'root_run', \(quoted("{\"cwd\":\"\(worktree)\"}")));"
+            sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', 'thread-\(index)', 'run-1', 'node', 'root_run', \(quoted("{\"cwd\":\"\(worktree)\",\"runId\":\"run-1\"}")));"
+            sql += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-1', 'thread-\(index)', '\(scope)', 'run-1', 'node', 1, 1, 'ready', '2026-12-01T10:00:00Z', '{}');"
             guard let repository = checkpointIn[thread.project] else { continue }
             // T3 Code's ref key: base64url (no padding) of the ASCII first 32
             // hex digits of SHA-256(scope id); written apart from the code it checks.
             let hex = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
             let key = Data(hex.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-            let ref = repository.appendingPathComponent(".git/refs/t3/orchestration-v2/checkpoints/\(key)/ordinal/0")
+            let ref = repository.appendingPathComponent(".git/refs/t3/orchestration-v2/checkpoints/\(key)/ordinal/1")
             try FileManager.default.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data((String(repeating: "b", count: 40) + "\n").utf8).write(to: ref)
         }
@@ -115,7 +123,7 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
         let plain = root.appendingPathComponent("setup", isDirectory: true)
         try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
-        let gone = root.path + "/worktrees/home-feature", second = root.path + "/worktrees/setup-feature"
+        let gone = root.path + "/worktrees/home-feature-1950c0ffee195195", second = root.path + "/worktrees/setup-feature-1950c0ffee195195"
         let projects = [(id: "p1", checkout: root.path), (id: "p2", checkout: plain.path)]
         let threads: [(project: String, worktree: String?)] = [("p1", gone), ("p2", second), ("p1", nil)]
         try writeT3State(projects: projects, threads: threads)
@@ -256,13 +264,13 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         // T3 Code's layout: `<worktrees>/<base name of the project folder>/<leaf>`.
         let worktrees = work.appendingPathComponent("t3/worktrees/\(repo.lastPathComponent)", isDirectory: true)
         let scene = Scene(repo: repo, other: other, lostCheckout: lost,
-                          named: worktrees.appendingPathComponent("wt-named").path,
-                          codexNamed: worktrees.appendingPathComponent("wt-codex").path,
-                          unnamed: worktrees.appendingPathComponent("wt-unnamed").path,
-                          checkoutGone: worktrees.appendingPathComponent("wt-lost").path,
-                          reused: worktrees.appendingPathComponent("wt-reused").path,
+                          named: worktrees.appendingPathComponent("wt-named-1950c0ffee195195").path,
+                          codexNamed: worktrees.appendingPathComponent("wt-codex-1950c0ffee195195").path,
+                          unnamed: worktrees.appendingPathComponent("wt-unnamed-1950c0ffee195195").path,
+                          checkoutGone: worktrees.appendingPathComponent("wt-lost-1950c0ffee195195").path,
+                          reused: worktrees.appendingPathComponent("wt-reused-1950c0ffee195195").path,
                           // Same base name as a named folder, in another place: not recorded.
-                          sameNameElsewhere: work.appendingPathComponent("elsewhere/wt-named").path)
+                          sameNameElsewhere: work.appendingPathComponent("elsewhere/wt-named-1950c0ffee195195").path)
         try writeSceneT3(scene)
         return scene
     }
@@ -332,16 +340,18 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         }
     }
 
-    /// #195: each folder's checkpoint scope ids are read through T3's thread
-    /// index, the threads through its worktree-path index, never a table scan;
-    /// a database without the checkpoint table still reads, without them.
-    func testWorktreeRecordsAndCheckpointScopesAreReadThroughT3sIndexes() throws {
+    /// #195: each folder's checkpoints are read through T3's indexes: the
+    /// threads through the worktree-path index, their scopes through the
+    /// thread index, each scope's checkpoint through the unique scope and
+    /// ordinal index, never a table scan; a database without the checkpoints
+    /// table still reads, without them.
+    func testWorktreeRecordsAndCheckpointsAreReadThroughT3sIndexes() throws {
         let scene = try makeScene()
         var db: OpaquePointer?
         XCTAssertEqual(sqlite3_open_v2(t3Database.path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
         XCTAssertEqual(sqlite3_exec(db, "ANALYZE", nil, nil, nil), SQLITE_OK)
         var statement: OpaquePointer?
-        XCTAssertEqual(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + T3WorktreeProjects.queryWithScopes, -1, &statement, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + T3WorktreeProjects.queryWithCheckpoints, -1, &statement, nil), SQLITE_OK)
         var plan: [String] = []
         while sqlite3_step(statement) == SQLITE_ROW { plan.append(String(cString: sqlite3_column_text(statement, 3))) }
         sqlite3_finalize(statement)
@@ -349,15 +359,21 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertTrue(text.contains("USING INDEX orchestration_v2_projection_threads_worktree_path_idx"), text)
         XCTAssertTrue(text.contains("SEARCH s USING INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx"), text)
         XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN th") && !$0.contains("USING INDEX") }, text)
-        XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN s") }, text)
+        XCTAssertTrue(text.contains("SEARCH k USING INDEX orchestration_v2_projection_checkpoints_scope_ordinal_idx (scope_id=?"), text)
+        XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN s") || $0.hasPrefix("SCAN k") }, text)
+        XCTAssertFalse(text.contains("AUTOMATIC"), text)
         let (resolver, _) = resolver()
-        XCTAssertEqual(resolver.t3Snapshot().record(forFolder: scene.named)?.scopes.count, 2, "both threads in that folder")
-        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE orchestration_v2_projection_checkpoint_scopes", nil, nil, nil), SQLITE_OK)
+        XCTAssertEqual(resolver.t3Snapshot().record(forFolder: scene.named)?.checkpoints,
+                       [.init(scope: "thread-0-scope", ordinal: 1), .init(scope: "thread-1-scope", ordinal: 1)],
+                       "both threads in that folder")
+        XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()),
+                       .repository(scene.repo.lastPathComponent))
+        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE orchestration_v2_projection_checkpoints", nil, nil, nil), SQLITE_OK)
         sqlite3_close(db)
         let (without, _) = self.resolver()
         let snapshot = without.t3Snapshot()
         XCTAssertEqual(snapshot.availability, .read)
-        XCTAssertEqual(snapshot.record(forFolder: scene.named)?.scopes, [])
+        XCTAssertEqual(snapshot.record(forFolder: scene.named)?.checkpoints, [])
         XCTAssertEqual(without.t3WorktreeAnswer(forGoneDirectory: scene.named, in: snapshot), .notEstablished,
                        "no checkpoint, no registration, no fingerprint: the parent's name alone proves nothing")
     }
@@ -422,10 +438,10 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         let repo = scene.repo.lastPathComponent
         XCTAssertEqual(try projects(ledger, session: named), [repo])
         XCTAssertEqual(try projects(ledger, session: codex), [repo])
-        XCTAssertEqual(try projects(ledger, session: unnamed), ["wt-unnamed"])
-        XCTAssertEqual(try projects(ledger, session: lost), ["wt-lost"])
-        XCTAssertEqual(try projects(ledger, session: reused), ["wt-reused"])
-        XCTAssertEqual(try projects(ledger, session: elsewhere), ["wt-named"])
+        XCTAssertEqual(try projects(ledger, session: unnamed), ["wt-unnamed-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: lost), ["wt-lost-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: reused), ["wt-reused-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: elsewhere), ["wt-named-1950c0ffee195195"])
         // Nothing from T3 Code's state but the repository name reaches the ledger.
         let dump = try sql(ledger.path, "SELECT group_concat(coalesce(project_id,'') || coalesce(profile_id,''), '|') FROM usage_fact;").first!!
             + (try sql(ledger.path, "SELECT group_concat(key || '=' || value, '|') FROM ledger_metadata;").first ?? "")!
@@ -459,8 +475,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         try writeClaude(ledger, session: reused, cwd: scene.reused)
         try writeClaude(ledger, session: elsewhere, cwd: scene.sameNameElsewhere)
         ingestWithoutT3(ledger)
-        XCTAssertEqual(try projects(ledger, session: named), ["wt-named"])
-        XCTAssertEqual(try projects(ledger, session: codex), ["wt-codex"])
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: codex), ["wt-codex-1950c0ffee195195"])
         // The same session's rows as another machine's, and as a `peer-` copy.
         _ = try sql(ledger.path, "INSERT INTO installation (installation_id, machine_id, created_at_ms) SELECT 'other-machine', machine_id || '-other', created_at_ms FROM installation LIMIT 1;")
         let columns = try sql(ledger.path, "SELECT group_concat(name, ',') FROM pragma_table_info('usage_fact') WHERE name != 'fact_id';").first!!
@@ -477,15 +493,15 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertTrue(outcome.finished)
         XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
         let repo = scene.repo.lastPathComponent
-        XCTAssertEqual(try projects(ledger, session: named), ["wt-named", "wt-named", repo].sorted { ($0 ?? "") < ($1 ?? "") },
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named-1950c0ffee195195", "wt-named-1950c0ffee195195", repo].sorted { ($0 ?? "") < ($1 ?? "") },
                        "only this machine's own row moves")
         XCTAssertEqual(try sql(ledger.path, "SELECT project_id FROM usage_fact WHERE child_session_id = '\(named)' AND (installation_id != '\(installation)' OR source_event_id LIKE 'peer-%');"),
-                       ["wt-named", "wt-named"])
+                       ["wt-named-1950c0ffee195195", "wt-named-1950c0ffee195195"])
         XCTAssertEqual(try projects(ledger, session: codex), [repo])
-        XCTAssertEqual(try projects(ledger, session: unnamed), ["wt-unnamed"])
-        XCTAssertEqual(try projects(ledger, session: lost), ["wt-lost"])
-        XCTAssertEqual(try projects(ledger, session: reused), ["wt-reused"])
-        XCTAssertEqual(try projects(ledger, session: elsewhere), ["wt-named"], "same name, different folder")
+        XCTAssertEqual(try projects(ledger, session: unnamed), ["wt-unnamed-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: lost), ["wt-lost-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: reused), ["wt-reused-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: elsewhere), ["wt-named-1950c0ffee195195"], "same name, different folder")
         // A fresh walk consulted T3 Code from its first round: no second walk.
         XCTAssertNil(try state(ledger, CLILedgerProjectRepair.t3ProgressKey))
         let counts = try totals(ledger, CLILedgerProjectRepair.progressKey)
@@ -529,8 +545,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         }
         XCTAssertTrue(outcome.finished)
         XCTAssertEqual(t3.readCount, 1, "the same T3 read: only the kept answer is skipped")
-        XCTAssertEqual(try projects(ledger, session: named), ["wt-named"])
-        XCTAssertEqual(try projects(ledger, session: moved), ["wt-codex"])
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: moved), ["wt-codex-1950c0ffee195195"])
         let left = try XCTUnwrap(try totals(ledger, CLILedgerProjectRepair.progressKey)["rowsLeft"] as? [String: Int])
         XCTAssertEqual(left["t3CheckoutGone"], 1)
         XCTAssertEqual(left["t3RepositoryUnproven"], 1)
@@ -653,7 +669,7 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             XCTAssertFalse(outcome.finished)
             XCTAssertEqual(outcome.rowsMoved, 0)
         }
-        XCTAssertEqual(try projects(ledger, session: named), ["wt-named"])
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named-1950c0ffee195195"])
         XCTAssertEqual(t3.readCount, 1, "one read attempt per rest, however many rounds")
         XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.progressKey)?["t3Missed"] as? Bool, true)
         XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))

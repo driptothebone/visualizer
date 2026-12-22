@@ -301,7 +301,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard let checkout = record.checkout,
               let name = checkoutRepository(checkout, readID: snapshot.readID, durable: durable) else { return .checkoutGone }
         guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, branches: record.branches,
-                                             scopes: record.scopes) else {
+                                             checkpoints: record.checkpoints) else {
             return .notEstablished
         }
         return .repository(name)

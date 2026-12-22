@@ -8,11 +8,15 @@ import Foundation
 /// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
 ///   (the folder T3 Code created for the thread) and `project_id`;
 /// - `projection_projects.workspace_root` of that project (its checkout);
-/// - #195: `$.branch` of those threads (for the folder-name fingerprint), and
-///   the `scope_id` of their checkpoint scopes whose `$.cwd` is that folder
-///   (`orchestration_v2_projection_checkpoint_scopes`, through T3's thread
-///   index, the newest 16 per thread), for T3 Code's checkpoint refs. A
-///   database without that table, column or index only lacks the scope ids.
+/// - #195: `$.branch` of those threads (for the folder-name fingerprint);
+///   their root checkpoint scopes in exactly that folder
+///   (`orchestration_v2_projection_checkpoint_scopes` through T3's thread
+///   index: `scope_id`, `kind`, `run_id`, and `$.cwd` and `$.repositoryPath`
+///   of `payload_json`), and of each, the checkpoint of the run it was last
+///   written for (`orchestration_v2_projection_checkpoints` through T3's
+///   unique scope and ordinal index: `run_id`, `ordinal_within_scope`,
+///   `app_run_ordinal`, `status`), for T3 Code's checkpoint refs. A database
+///   without those tables, columns or indexes only lacks the checkpoints.
 ///
 /// Read like `T3ThreadTitles`: read-only, no sidecars created, immutable only
 /// without a WAL or journal and with the file generation bracketing the read.
@@ -43,9 +47,21 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         /// #195: the branches the threads naming this folder record (for
         /// `T3WorktreeEvidence`'s folder-name fingerprint).
         public var branches: [String] = []
-        /// #195: checkpoint scope ids of those threads in exactly this folder
-        /// (for `T3WorktreeEvidence`'s checkpoint refs). In memory only.
-        public var scopes: [String] = []
+        /// #195: for each thread naming this folder whose root checkpoint
+        /// scope is in exactly this folder, the ready checkpoint of the run
+        /// the scope was last written for (for `T3WorktreeEvidence`'s
+        /// checkpoint refs). In memory only.
+        public var checkpoints: [Checkpoint] = []
+    }
+
+    /// #195: one T3 Code checkpoint: its scope id and ordinal (the ref's `<n>`).
+    public struct Checkpoint: Hashable, Comparable, Sendable {
+        public let scope: String
+        public let ordinal: Int
+
+        public static func < (a: Checkpoint, b: Checkpoint) -> Bool {
+            (a.scope, a.ordinal) < (b.scope, b.ordinal)
+        }
     }
 
     public struct Snapshot: Equatable, Sendable {
@@ -126,12 +142,17 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         let projects: Int
         let checkout: String?
         let branches: String?
-        let scopes: String?
+        let checkpoints: String?
     }
 
-    /// With the checkpoint scope ids when T3 has them; otherwise without.
+    private struct CheckpointRow: Decodable {
+        let scope: String
+        let ordinal: Int
+    }
+
+    /// With the checkpoints when T3 has them; otherwise without.
     private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
-        read(Self.queryWithScopes, startingAt: before) ?? read(Self.query, startingAt: before)
+        read(Self.queryWithCheckpoints, startingAt: before) ?? read(Self.query, startingAt: before)
     }
 
     private func read(_ sql: String, startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
@@ -142,17 +163,18 @@ public final class T3WorktreeProjects: @unchecked Sendable {
                 let key = Self.key(row.worktree)
                 let branches = row.branches.flatMap { try? JSONDecoder().decode([String?].self, from: Data($0.utf8)) }?
                     .compactMap { $0 }.filter { !$0.isEmpty } ?? []
-                let scopes = row.scopes.flatMap { try? JSONDecoder().decode([[String]?].self, from: Data($0.utf8)) }?
-                    .compactMap { $0 }.flatMap { $0 }.filter { !$0.isEmpty } ?? []
+                let checkpoints = row.checkpoints.flatMap { try? JSONDecoder().decode([[CheckpointRow]?].self, from: Data($0.utf8)) }?
+                    .compactMap { $0 }.flatMap { $0 }.filter { !$0.scope.isEmpty && $0.ordinal >= 0 }
+                    .map { Checkpoint(scope: $0.scope, ordinal: $0.ordinal) } ?? []
                 // Two spellings of one folder (a trailing slash): their projects add up.
                 if let known = records[key] {
                     let same = known.projects == 1 && row.projects == 1 && known.checkout == row.checkout && row.checkout != nil
                     records[key] = Record(projects: same ? 1 : 2, checkout: same ? known.checkout : nil,
                                           branches: Array(Set(known.branches + branches)).sorted(),
-                                          scopes: Array(Set(known.scopes + scopes)).sorted())
+                                          checkpoints: Array(Set(known.checkpoints + checkpoints)).sorted())
                 } else {
                     records[key] = Record(projects: row.projects, checkout: row.projects == 1 ? row.checkout : nil,
-                                          branches: branches.sorted(), scopes: Array(Set(scopes)).sorted())
+                                          branches: branches.sorted(), checkpoints: Array(Set(checkpoints)).sorted())
                 }
             }
             return records
@@ -192,23 +214,37 @@ public final class T3WorktreeProjects: @unchecked Sendable {
     /// thread counts, archived or deleted too: its record of the folder and
     /// the project stays true. Distinct projects are counted by id, so two
     /// projects with one checkout still count as a reused path.
-    static let query = makeQuery(scopes: false)
+    static let query = makeQuery(checkpoints: false)
 
-    /// #195: the same, with each thread's checkpoint scope ids in that very
-    /// folder (the newest 16), reached through T3's thread index.
-    static let queryWithScopes = makeQuery(scopes: true)
+    /// #195: the same, with each thread's checkpoint that shows the folder:
+    /// a root scope (`root_run`, with a run, no `$.repositoryPath`) whose
+    /// `$.cwd` is exactly that folder, and the ready checkpoint of the very
+    /// run the scope was last written for (`run_id` the scope's, ordinal
+    /// within the scope that run's app ordinal). Scopes reached through T3's
+    /// thread index, checkpoints through its unique scope and ordinal index.
+    static let queryWithCheckpoints = makeQuery(checkpoints: true)
 
-    private static func makeQuery(scopes: Bool) -> String {
+    private static func makeQuery(checkpoints: Bool) -> String {
         let worktree = "CASE WHEN json_valid(th.payload_json) THEN json_extract(th.payload_json, '$.worktreePath') END"
-        let scopeIDs = scopes ? """
-            (SELECT json_group_array(c.scope_id) FROM (
-                SELECT s.scope_id AS scope_id
+        let checkpointRows = checkpoints ? """
+            (SELECT json_group_array(json_object('scope', c.scope_id, 'ordinal', c.ordinal)) FROM (
+                SELECT s.scope_id AS scope_id,
+                       (SELECT k.ordinal_within_scope
+                        FROM orchestration_v2_projection_checkpoints k
+                          INDEXED BY orchestration_v2_projection_checkpoints_scope_ordinal_idx
+                        WHERE k.scope_id = s.scope_id AND k.run_id = s.run_id AND k.status = 'ready'
+                          AND typeof(k.ordinal_within_scope) = 'integer' AND k.ordinal_within_scope >= 0
+                          AND k.app_run_ordinal = k.ordinal_within_scope
+                        ORDER BY k.ordinal_within_scope DESC LIMIT 1) AS ordinal
                 FROM orchestration_v2_projection_checkpoint_scopes s
                   INDEXED BY orchestration_v2_projection_checkpoint_scopes_thread_idx
                 WHERE s.thread_id = th.thread_id AND typeof(s.scope_id) = 'text'
+                  AND s.kind = 'root_run' AND typeof(s.run_id) = 'text'
                   AND json_valid(s.payload_json) AND json_type(s.payload_json, '$.cwd') = 'text'
+                  AND json_type(s.payload_json, '$.repositoryPath') IS NULL
                   AND rtrim(json_extract(s.payload_json, '$.cwd'), '/') = rtrim(\(worktree), '/')
-                ORDER BY s.rowid DESC LIMIT 16) c)
+                ORDER BY s.rowid DESC LIMIT 4) c
+             WHERE c.ordinal IS NOT NULL)
             """ : "NULL"
         return """
         SELECT t.worktree AS worktree,
@@ -216,12 +252,12 @@ public final class T3WorktreeProjects: @unchecked Sendable {
                CASE WHEN COUNT(DISTINCT t.project_id) = 1 AND COUNT(p.project_id) = COUNT(*)
                     THEN MIN(CASE WHEN typeof(p.workspace_root) = 'text' THEN p.workspace_root END) END AS checkout,
                json_group_array(DISTINCT t.branch) AS branches,
-               \(scopes ? "json_group_array(json(t.scopes))" : "NULL") AS scopes
+               \(checkpoints ? "json_group_array(json(t.checkpoints))" : "NULL") AS checkpoints
         FROM (
             SELECT \(worktree) AS worktree,
                    CASE WHEN json_valid(th.payload_json) AND json_type(th.payload_json, '$.branch') = 'text'
                         THEN json_extract(th.payload_json, '$.branch') END AS branch,
-                   \(scopeIDs) AS scopes,
+                   \(checkpointRows) AS checkpoints,
                    th.project_id AS project_id
             FROM orchestration_v2_projection_threads th INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
             WHERE (\(worktree)) IS NOT NULL
