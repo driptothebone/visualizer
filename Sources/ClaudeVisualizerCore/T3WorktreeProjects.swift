@@ -57,16 +57,28 @@ public final class T3WorktreeProjects: @unchecked Sendable {
 
     public static let refreshInterval: TimeInterval = 10 * 60
 
-    private let databaseURL: URL
+    let databaseURL: URL
     private let lock = NSLock()
     private var cached: Snapshot?
     private var readAt: TimeInterval?
     private var reads = 0
+    private var links: T3SessionLinks?
     /// Monotonic seconds (test seam).
     var clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     public init(home: URL) {
         databaseURL = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+    }
+
+    /// #195: T3 Code's session links, from the same database and on the same clock.
+    public var sessionLinks: T3SessionLinks {
+        lock.lock(); defer { lock.unlock() }
+        if let links { return links }
+        let made = T3SessionLinks(databaseURL: databaseURL, clock: { [weak self] in
+            self?.clock() ?? ProcessInfo.processInfo.systemUptime
+        })
+        links = made
+        return made
     }
 
     /// Database reads attempted (tests).
@@ -105,14 +117,8 @@ public final class T3WorktreeProjects: @unchecked Sendable {
     }
 
     private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
-        typealias Generation = T3ThreadTitles.Generation
-        let path = databaseURL.path
-        guard case .regular = before.database else { return nil }
-        func run(immutable: Bool) -> [String: Record]? {
-            guard let json = ReadOnlySQLiteQuery.queryWithoutCreatingSidecars(
-                databaseURL: databaseURL, sql: Self.query, parameterBatches: [[]], immutable: immutable),
-                  let first = json.first,
-                  let rows = try? JSONDecoder().decode([Row].self, from: Data(first.utf8)) else { return nil }
+        Self.bracketedRead(databaseURL, sql: Self.query, startingAt: before) { json in
+            guard let rows = try? JSONDecoder().decode([Row].self, from: Data(json.utf8)) else { return nil }
             var records: [String: Record] = [:]
             for row in rows where row.worktree.hasPrefix("/") && !row.worktree.hasPrefix("//") {
                 let key = Self.key(row.worktree)
@@ -125,6 +131,24 @@ public final class T3WorktreeProjects: @unchecked Sendable {
                 }
             }
             return records
+        }
+    }
+
+    /// One read of `sql` (no parameters), bracketed like `T3ThreadTitles`:
+    /// read-only, no sidecars created, immutable only without a WAL or
+    /// journal and with the file generation unchanged around it; otherwise an
+    /// ordinary read whose database and WAL must still be the same files
+    /// afterwards. nil when the read, or `decode`, fails.
+    static func bracketedRead<T>(_ databaseURL: URL, sql: String, startingAt before: T3ThreadTitles.Generation,
+                                 decode: (String) -> T?) -> T? {
+        typealias Generation = T3ThreadTitles.Generation
+        let path = databaseURL.path
+        guard case .regular = before.database else { return nil }
+        func run(immutable: Bool) -> T? {
+            guard let json = ReadOnlySQLiteQuery.queryWithoutCreatingSidecars(
+                databaseURL: databaseURL, sql: sql, parameterBatches: [[]], immutable: immutable),
+                  let first = json.first else { return nil }
+            return decode(first)
         }
         var lockedStart = before
         if before.permitsImmutableRead {

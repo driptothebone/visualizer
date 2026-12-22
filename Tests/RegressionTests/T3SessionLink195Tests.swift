@@ -1,0 +1,218 @@
+import Foundation
+import SQLite3
+import ClaudeVisualizerCore
+
+/// #195 on the Mac: a Claude Code or Codex day row whose transcript is gone
+/// moves to its repository only through T3 Code's own exact link (the
+/// session's id, of the same tool, strongly linked to one T3 thread whose
+/// worktree folder has the row's name and belongs to one project whose
+/// checkout resolves through Git now). A repair that already finished gets
+/// one more pass over such rows, once. T3 Code's state is synthetic, in this
+/// test's own home folder; public API only. The Linux side is
+/// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
+func runT3SessionLink195MacTests() {
+    func check(_ value: Bool, _ message: String) {
+        if !value { fputs("FAIL #195: \(message)\n", stderr); exit(1) }
+    }
+    let fm = FileManager.default
+    // Outside any repository and outside the folders labelled `tmp`.
+    let work = URL(fileURLWithPath: "/var/tmp/visualizer-195-\(UUID().uuidString)", isDirectory: true)
+    defer { try? fm.removeItem(at: work) }
+    let linksKey = "cli_project_repair.t3links.v1"
+    let installation = "mac-195-install"
+    do {
+        try fm.createDirectory(at: work, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let repo = work.appendingPathComponent("app-195", isDirectory: true)
+        try fm.createDirectory(at: repo.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
+        let plain = work.appendingPathComponent("plain-checkout", isDirectory: true)
+        try fm.createDirectory(at: plain, withIntermediateDirectories: true)
+        func worktree(_ name: String) -> String { work.appendingPathComponent("t3/worktrees/\(name)").path }
+
+        func run(_ db: OpaquePointer, _ text: String) -> [String?] {
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(db, text, -1, &statement, nil) == SQLITE_OK, let statement else {
+                check(false, "sql: \(String(cString: sqlite3_errmsg(db)))"); return []
+            }
+            defer { sqlite3_finalize(statement) }
+            var rows: [String?] = []
+            while sqlite3_step(statement) == SQLITE_ROW { rows.append(sqlite3_column_text(statement, 0).map { String(cString: $0) }) }
+            return rows
+        }
+        func sql(_ path: String, _ text: String) -> [String?] {
+            var db: OpaquePointer?
+            guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let db else { check(false, "open \(path)"); return [] }
+            defer { sqlite3_close(db) }
+            return run(db, text)
+        }
+
+        /// One ledger with its own home: rows recorded the way an earlier
+        /// build did (the folder existed, outside Git), then the folders and
+        /// transcripts deleted, and the repair marked finished by #176's build.
+        struct Scene { let home: URL; let ledger: String; let store: UsageLedgerStore; let importer: CLILedgerImporter }
+        func scene(_ name: String, claude: [(session: String, folder: String)], codex: [(thread: String, folder: String)]) throws -> Scene {
+            let home = work.appendingPathComponent("home-\(name)", isDirectory: true)
+            try fm.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            let claudeRoot = home.appendingPathComponent("claude/projects/-project", isDirectory: true)
+            let codexRoot = home.appendingPathComponent("codex/sessions", isDirectory: true)
+            try fm.createDirectory(at: claudeRoot, withIntermediateDirectories: true)
+            try fm.createDirectory(at: codexRoot.appendingPathComponent("2026/12/01"), withIntermediateDirectories: true)
+            let ledger = home.appendingPathComponent("usage-ledger.db").path
+            let store = try UsageLedgerStore(path: ledger)
+            _ = try store.adoptLocalInstallation(proposedInstallationID: installation, machineID: "mac-195", createdAtMs: 1)
+            var configuration = CLILedgerImporter.Configuration(claudeProjectsRoot: claudeRoot.deletingLastPathComponent(),
+                                                                codexSessionsRoot: codexRoot, installationID: installation)
+            configuration.projectRepairByteBudget = 0
+            let importer = CLILedgerImporter(configuration: configuration)
+            func json(_ object: [String: Any]) throws -> String {
+                String(decoding: try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+            }
+            var files: [URL] = []
+            for (session, folder) in claude {
+                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                let file = claudeRoot.appendingPathComponent("\(session).jsonl")
+                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": worktree(folder),
+                                    "requestId": "req-\(session)", "message": ["id": "msg-\(session)", "model": "claude-sonnet-4-5",
+                                    "usage": ["input_tokens": 10, "output_tokens": 5]]]) + "\n").utf8).write(to: file)
+                files.append(file)
+            }
+            for (thread, folder) in codex {
+                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                let file = codexRoot.appendingPathComponent("2026/12/01/rollout-2026-12-01T10-00-00-\(thread).jsonl")
+                let lines = [
+                    try json(["timestamp": "2026-12-01T10:00:00.000Z", "type": "session_meta",
+                              "payload": ["id": thread, "cwd": worktree(folder), "model": "gpt-5"]]),
+                    try json(["timestamp": "2026-12-01T10:00:01.000Z", "type": "turn_context",
+                              "payload": ["cwd": worktree(folder), "model": "gpt-5"]]),
+                    try json(["timestamp": "2026-12-01T10:00:02.000Z", "type": "event_msg",
+                              "payload": ["type": "token_count", "info": ["total_token_usage": [
+                                  "input_tokens": 100, "output_tokens": 1, "total_tokens": 101]]]]),
+                ]
+                try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file)
+                files.append(file)
+            }
+            _ = importer.runRound(store: store, nowMs: 1_800_000_000_000)
+            for file in files { try fm.removeItem(at: file) }
+            try? fm.removeItem(at: work.appendingPathComponent("t3/worktrees"))
+            let end = sql(ledger, "SELECT coalesce(max(fact_id), 0) FROM usage_fact;").first ?? nil
+            _ = sql(ledger, """
+                INSERT OR REPLACE INTO ledger_metadata (key, value) VALUES ('cli_project_repair.v1',
+                '{"done":true,"end":\(end ?? "0"),"windowStart":\(end ?? "0"),"t3FromStart":true,"totals":{"rowsMoved":0,"rowsLeft":{},"sessionsChecked":0,"bytesRead":0}}');
+                """)
+            return Scene(home: home, ledger: ledger, store: store, importer: importer)
+        }
+
+        /// T3 Code's state, reduced to what the readers use.
+        func writeT3(_ home: URL, projects: [(String, String)], threads: [(id: String, project: String, worktree: String, deleted: Bool)],
+                     links: [(thread: String, driver: String, native: String, strength: String)]) {
+            let file = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+            try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? fm.removeItem(at: file)
+            var db: OpaquePointer?
+            guard sqlite3_open(file.path, &db) == SQLITE_OK, let db else { check(false, "T3 fixture"); return }
+            defer { sqlite3_close(db) }
+            var text = """
+                CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, project_id TEXT NOT NULL,
+                    title TEXT NOT NULL, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL);
+                CREATE INDEX orchestration_v2_projection_threads_worktree_path_idx ON orchestration_v2_projection_threads(
+                    CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END);
+                CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, deleted_at TEXT);
+                CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, thread_id TEXT,
+                    owner_node_id TEXT, provider TEXT NOT NULL, provider_session_id TEXT, status TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT, provider_instance_id TEXT);
+                CREATE INDEX orchestration_v2_projection_provider_threads_thread_idx ON orchestration_v2_projection_provider_threads(thread_id);
+                CREATE INDEX orchestration_v2_projection_provider_threads_owner_idx ON orchestration_v2_projection_provider_threads(owner_node_id);
+                """
+            for (id, checkout) in projects { text += "INSERT INTO projection_projects VALUES ('\(id)', 'secret', '\(checkout)', NULL);" }
+            for thread in threads {
+                let deleted = thread.deleted ? "'2026-12-02T00:00:00Z'" : "NULL"
+                text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"}');"
+            }
+            for (index, link) in links.enumerated() {
+                text += "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-\(index)', '\(link.thread)', NULL, '\(link.driver)', NULL, 'stopped', '2026-12-01T10:00:00Z', '{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.native)\",\"strength\":\"\(link.strength)\"}}', '\(link.driver)', '\(link.driver)');"
+            }
+            check(sqlite3_exec(db, text, nil, nil, nil) == SQLITE_OK, "T3 fixture: \(String(cString: sqlite3_errmsg(db)))")
+        }
+        func resolver(_ home: URL) -> UsageProjectResolver {
+            UsageProjectResolver(searchBoundary: nil, homeDirectory: home, terminalHomes: [], temporaryRoots: [],
+                                 skippedRoots: [], t3Worktrees: T3WorktreeProjects(home: home))
+        }
+        func projects(_ scene: Scene, _ session: String) -> [String?] {
+            sql(scene.ledger, "SELECT project_id FROM usage_fact WHERE child_session_id = '\(session)' ORDER BY project_id;")
+        }
+        func id(_ n: Int) -> String { String(format: "c1950000-0000-4000-8000-%012d", n) }
+
+        // A finished repair: each case once, with an exact link where it holds.
+        let main = try scene("main", claude: [(id(1), "wt-linked"), (id(2), "wt-nolink"), (id(3), "wt-weak"),
+                                              (id(4), "wt-othertool"), (id(5), "wt-twothreads"), (id(6), "wt-renamed"),
+                                              (id(7), "wt-plain")],
+                             codex: [(id(8), "wt-codex")])
+        defer { main.store.close() }
+        check(projects(main, id(1)) == ["wt-linked"], "recorded under the folder's name first")
+        let columns = sql(main.ledger, "SELECT group_concat('quote(' || name || ')', ' || '','' || ') FROM pragma_table_info('usage_fact') WHERE name != 'project_id';").first!!
+        let dump = "SELECT group_concat(row, '|') FROM (SELECT \(columns) AS row FROM usage_fact ORDER BY fact_id);"
+        let before = sql(main.ledger, dump)
+        writeT3(main.home, projects: [("p-app", repo.path), ("p-plain", plain.path)],
+                threads: [("t-1", "p-app", worktree("wt-linked"), true), ("t-3", "p-app", worktree("wt-weak"), false),
+                          ("t-4", "p-app", worktree("wt-othertool"), false),
+                          ("t-5a", "p-app", worktree("wt-twothreads"), false), ("t-5b", "p-app", worktree("wt-twothreads"), false),
+                          ("t-6", "p-app", worktree("wt-other-name"), false), ("t-7", "p-plain", worktree("wt-plain"), false),
+                          ("t-8", "p-app", worktree("wt-codex"), false)],
+                links: [("t-1", "claudeAgent", id(1), "strong"), ("t-3", "claudeAgent", id(3), "weak"),
+                        ("t-4", "codex", id(4), "strong"), ("t-5a", "claudeAgent", id(5), "strong"),
+                        ("t-5b", "claudeAgent", id(5), "strong"), ("t-6", "claudeAgent", id(6), "strong"),
+                        ("t-7", "claudeAgent", id(7), "strong"), ("t-8", "codex", id(8), "strong")])
+        check(!CLILedgerProjectRepair.isDone(store: main.store), "a finished repair has one more pass to do")
+        let mainResolver = resolver(main.home)
+        var calls = 0
+        let cancelled = try CLILedgerProjectRepair.run(store: main.store, files: main.importer.discover(), installationID: installation,
+                                                       resolver: mainResolver, isCancelled: { calls += 1; return calls > 1 })
+        check(cancelled.cancelled && projects(main, id(1)) == ["wt-linked"], "a cancelled round commits nothing")
+        check(try main.store.metadataValue(forKey: linksKey) == nil, "a cancelled round records nothing")
+        let outcome = try CLILedgerProjectRepair.run(store: main.store, files: main.importer.discover(), installationID: installation,
+                                                     resolver: mainResolver)
+        check(outcome.finished && outcome.bytesRead == 0, "the pass finishes in one round and reads no transcript")
+        check(projects(main, id(1)) == ["app-195"], "an exact link to a deleted thread moves the Claude Code row")
+        check(projects(main, id(8)) == ["app-195"], "an exact link moves the Codex row")
+        for (n, folder) in [(2, "wt-nolink"), (3, "wt-weak"), (4, "wt-othertool"), (5, "wt-twothreads"), (6, "wt-renamed"), (7, "wt-plain")] {
+            check(projects(main, id(n)) == [folder], "\(folder) stays")
+        }
+        check(sql(main.ledger, dump) == before, "only the project label changes")
+        check(CLILedgerProjectRepair.isDone(store: main.store), "the pass records that it is done")
+        let again = try CLILedgerProjectRepair.run(store: main.store, files: main.importer.discover(), installationID: installation,
+                                                   resolver: resolver(main.home))
+        check(again.finished && again.sessionsChecked == 0 && again.rowsMoved == 0, "never a second pass")
+        let saved = try main.store.metadataValue(forKey: linksKey) ?? ""
+        for secret in ["secret", "p-app", "t-1", work.path] { check(!saved.contains(secret), "no T3 Code detail in the ledger: \(secret)") }
+
+        // An unreadable T3 Code database: the pass waits; readable at the next start, it runs.
+        let waiting = try scene("waiting", claude: [(id(11), "wt-wait")], codex: [])
+        defer { waiting.store.close() }
+        let database = waiting.home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+        try fm.createDirectory(at: database.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not a database".utf8).write(to: database)
+        let waitResolver = resolver(waiting.home)
+        for _ in 0..<3 {
+            let round = try CLILedgerProjectRepair.run(store: waiting.store, files: waiting.importer.discover(),
+                                                       installationID: installation, resolver: waitResolver)
+            check(!round.finished && round.rowsMoved == 0, "an unreadable database: the pass waits")
+        }
+        check(try waiting.store.metadataValue(forKey: linksKey) == nil, "nothing recorded while waiting")
+        writeT3(waiting.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", worktree("wt-wait"), false)],
+                links: [("t-1", "claudeAgent", id(11), "strong")])
+        let resumed = try CLILedgerProjectRepair.run(store: waiting.store, files: waiting.importer.discover(),
+                                                     installationID: installation, resolver: resolver(waiting.home))
+        check(resumed.finished && projects(waiting, id(11)) == ["app-195"], "readable again, the pass runs")
+
+        // No T3 Code database: the pass is done at once and nothing moves.
+        let none = try scene("none", claude: [(id(21), "wt-none")], codex: [])
+        defer { none.store.close() }
+        let done = try CLILedgerProjectRepair.run(store: none.store, files: none.importer.discover(),
+                                                  installationID: installation, resolver: resolver(none.home))
+        check(done.finished && CLILedgerProjectRepair.isDone(store: none.store), "no T3 Code database: done at once")
+        check(projects(none, id(21)) == ["wt-none"], "no T3 Code database: the row stays")
+    } catch {
+        check(false, "fixture: \(error)")
+    }
+    print("#195 T3 Code session-link repair checks passed")
+}

@@ -65,6 +65,14 @@ repository name that project's folder resolves to through Git is kept, along
 with the same opaque Git identity kept for any folder visualizer resolves;
 folders, projects, thread ids and titles are not stored, logged or shared.
 
+When a Claude Code or Codex session's transcript is gone too, the one-time
+repair also reads, in the same read-only way, T3 Code's link from each session
+id to its thread (the provider thread's driver, owner and native session
+reference) and that thread's worktree folder. It reads this at most once every
+ten minutes while the repair needs it. Only the resulting repository name is
+kept; session ids, thread ids, folders and titles are not stored, logged or
+shared.
+
 ## Local storage and the usage ledger
 
 Visualizer-owned data lives in `~/Library/Application Support/visualizer`.
