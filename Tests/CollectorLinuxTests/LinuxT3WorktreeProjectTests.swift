@@ -1,4 +1,5 @@
 @testable import ClaudeVisualizerCore
+import Crypto
 import Foundation
 import SQLite3
 import XCTest
@@ -49,8 +50,12 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
     private var t3Database: URL { root.appendingPathComponent(".t3/userdata/statev2.sqlite") }
 
     /// T3 Code's state: projects (id → checkout) and threads (project id,
-    /// worktree folder). Only what the reader uses, plus a title it must not read.
-    private func writeT3State(projects: [(id: String, checkout: String)], threads: [(project: String, worktree: String?)]) throws {
+    /// worktree folder), each with a checkpoint scope in its folder. Only what
+    /// the reader uses, plus a title it must not read. `checkpointIn`: the
+    /// repository (by project) whose Git folder holds the threads' checkpoint
+    /// refs, as T3 Code writes them where the session ran.
+    private func writeT3State(projects: [(id: String, checkout: String)], threads: [(project: String, worktree: String?)],
+                              checkpointIn: [String: URL] = [:]) throws {
         try FileManager.default.createDirectory(at: t3Database.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: t3Database)
         var db: OpaquePointer?
@@ -63,6 +68,9 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
                 CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END);
             CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL,
                 workspace_root TEXT NOT NULL, deleted_at TEXT);
+            CREATE TABLE orchestration_v2_projection_checkpoint_scopes (scope_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+                node_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL);
+            CREATE INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx ON orchestration_v2_projection_checkpoint_scopes(thread_id);
             """
         func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "''") + "'" }
         for project in projects {
@@ -73,6 +81,18 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             if let worktree = thread.worktree { payload["worktreePath"] = worktree }
             let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
             sql += "INSERT INTO orchestration_v2_projection_threads VALUES ('thread-\(index)', \(quoted(thread.project)), 'secret thread title', NULL, \(quoted(json)));"
+            guard let worktree = thread.worktree else { continue }
+            let scope = "thread-\(index)-scope"
+            sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', 'thread-\(index)', 'node', 'root_run', \(quoted("{\"cwd\":\"\(worktree)\"}")));"
+            guard let repository = checkpointIn[thread.project] else { continue }
+            // T3 Code's ref key: base64url (no padding) of the ASCII first 32
+            // hex digits of SHA-256(scope id); written apart from the code it checks.
+            let hex = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
+            let key = Data(hex.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            let ref = repository.appendingPathComponent(".git/refs/t3/orchestration-v2/checkpoints/\(key)/ordinal/0")
+            try FileManager.default.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((String(repeating: "b", count: 40) + "\n").utf8).write(to: ref)
         }
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw NSError(domain: String(cString: sqlite3_errmsg(db)), code: 1)
@@ -221,7 +241,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             threads: [("p-app", scene.named), ("p-app", scene.named), ("p-app", scene.codexNamed + "/"),
                       ("p-lost", scene.checkoutGone),
                       ("p-app", scene.reused), ("p-other", scene.reused),
-                      ("p-app", nil)])
+                      ("p-app", nil)],
+            checkpointIn: ["p-app": scene.repo])
     }
 
     // MARK: The lookup
@@ -277,6 +298,36 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()), .notEstablished)
             XCTAssertNil(resolver.projectID(forSessionDirectory: scene.named), "new usage keeps the folder's name too")
         }
+    }
+
+    /// #195: each folder's checkpoint scope ids are read through T3's thread
+    /// index, the threads through its worktree-path index, never a table scan;
+    /// a database without the checkpoint table still reads, without them.
+    func testWorktreeRecordsAndCheckpointScopesAreReadThroughT3sIndexes() throws {
+        let scene = try makeScene()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open_v2(t3Database.path, &db, SQLITE_OPEN_READWRITE, nil), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(db, "ANALYZE", nil, nil, nil), SQLITE_OK)
+        var statement: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + T3WorktreeProjects.queryWithScopes, -1, &statement, nil), SQLITE_OK)
+        var plan: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW { plan.append(String(cString: sqlite3_column_text(statement, 3))) }
+        sqlite3_finalize(statement)
+        let text = plan.joined(separator: "\n")
+        XCTAssertTrue(text.contains("USING INDEX orchestration_v2_projection_threads_worktree_path_idx"), text)
+        XCTAssertTrue(text.contains("SEARCH s USING INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx"), text)
+        XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN th") && !$0.contains("USING INDEX") }, text)
+        XCTAssertFalse(plan.contains { $0.hasPrefix("SCAN s") }, text)
+        let (resolver, _) = resolver()
+        XCTAssertEqual(resolver.t3Snapshot().record(forFolder: scene.named)?.scopes.count, 2, "both threads in that folder")
+        XCTAssertEqual(sqlite3_exec(db, "DROP TABLE orchestration_v2_projection_checkpoint_scopes", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(db)
+        let (without, _) = self.resolver()
+        let snapshot = without.t3Snapshot()
+        XCTAssertEqual(snapshot.availability, .read)
+        XCTAssertEqual(snapshot.record(forFolder: scene.named)?.scopes, [])
+        XCTAssertEqual(without.t3WorktreeAnswer(forGoneDirectory: scene.named, in: snapshot), .notEstablished,
+                       "no checkpoint, no registration, no fingerprint: the parent's name alone proves nothing")
     }
 
     /// A session folder's answer is kept per raw path: repeated transcript
@@ -432,7 +483,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         // The folder T3 Code made for the second session now belongs to a
         // project pointed at another repository.
         try writeT3State(projects: [("p-app", scene.repo.path), ("p-moved", scene.other.path)],
-                         threads: [("p-app", scene.named), ("p-moved", scene.codexNamed)])
+                         threads: [("p-app", scene.named), ("p-moved", scene.codexNamed)],
+                         checkpointIn: ["p-app": scene.repo])
         let now: TimeInterval = 1_000
         let (resolver, t3) = resolver(clock: { now })
         // New usage from that folder: the live lookup answers, and keeps it.

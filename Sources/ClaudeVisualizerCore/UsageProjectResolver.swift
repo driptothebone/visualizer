@@ -213,7 +213,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
         guard record.projects == 1 else { return .reusedPath }
         guard let checkout = record.checkout,
               let name = checkoutRepository(checkout, readID: snapshot.readID, durable: durable) else { return .checkoutGone }
-        guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, branches: record.branches) else {
+        guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, branches: record.branches,
+                                             scopes: record.scopes) else {
             return .notEstablished
         }
         return .repository(name)

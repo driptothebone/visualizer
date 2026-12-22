@@ -159,9 +159,39 @@ func runT3SessionLink195MacTests() {
             var branch: String? = nil
             /// The folders its checkpoint scopes name; nil: its worktree.
             var scopes: [String]? = nil
+            /// The repository whose Git folder holds T3 Code's checkpoint refs of those scopes.
+            var checkpointIn: URL? = nil
+        }
+        /// T3 Code's checkpoint ref of a scope (`CheckpointService.scopeRef`): K is
+        /// base64url (no padding) of the ASCII first 32 hex digits of SHA-256(scope id).
+        func checkpointRef(_ scope: String) -> String {
+            let hex = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
+            let key = Data(hex.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+            return "refs/t3/orchestration-v2/checkpoints/\(key)/ordinal/1"
+        }
+        /// Git itself, isolated from the machine's and user's configuration.
+        @discardableResult
+        func git(_ arguments: [String], in directory: URL) throws -> String {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            process.arguments = ["git", "-c", "user.name=visualizer-tests", "-c", "user.email=tests@example.invalid",
+                                 "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"] + arguments
+            process.currentDirectoryURL = directory
+            process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
+                                   "HOME": work.path, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"]
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            if process.terminationStatus != 0 { throw NSError(domain: "git " + (arguments.first ?? ""), code: Int(process.terminationStatus)) }
+            return String(decoding: data, as: UTF8.self)
         }
         func writeT3(_ home: URL, projects: [(String, String)], threads: [(id: String, project: String, worktree: String, deleted: Bool)],
-                     more: [T3Thread] = [], links: [(thread: String, driver: String, native: String, strength: String)]) {
+                     more: [T3Thread] = [], checkpointIn: URL? = nil,
+                     links: [(thread: String, driver: String, native: String, strength: String)]) {
             let file = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
             try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: file)
@@ -184,12 +214,16 @@ func runT3SessionLink195MacTests() {
                 CREATE INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx ON orchestration_v2_projection_checkpoint_scopes(thread_id);
                 """
             for (id, checkout) in projects { text += "INSERT INTO projection_projects VALUES ('\(id)', 'secret', '\(checkout)', NULL);" }
-            for thread in threads.map({ T3Thread(id: $0.id, project: $0.project, worktree: $0.worktree) }) + more {
+            for thread in threads.map({ T3Thread(id: $0.id, project: $0.project, worktree: $0.worktree, checkpointIn: checkpointIn) }) + more {
                 let deleted = threads.contains { $0.id == thread.id && $0.deleted } ? "'2026-12-02T00:00:00Z'" : "NULL"
                 let branch = thread.branch.map { ",\"branch\":\"\($0)\"" } ?? ""
                 text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"\(branch)}');"
                 for (index, cwd) in (thread.scopes ?? [thread.worktree]).enumerated() {
                     text += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(thread.id)-\(index)', '\(thread.id)', 'node', 'turn', '{\"cwd\":\"\(cwd)\"}');"
+                    guard let repository = thread.checkpointIn else { continue }
+                    let ref = repository.appendingPathComponent(".git/" + checkpointRef("\(thread.id)-\(index)"))
+                    try? fm.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? Data((String(repeating: "a", count: 40) + "\n").utf8).write(to: ref)
                 }
             }
             for (index, link) in links.enumerated() {
@@ -226,6 +260,7 @@ func runT3SessionLink195MacTests() {
                           ("t-8", "p-app", worktree("wt-codex"), false),
                           ("t-9", "p-app", worktree("wt-child"), false), ("t-9own", "p-app", worktree("wt-elsewhere"), false),
                           ("t-12", "p-app", worktree("wt-codexchild"), false)],
+                checkpointIn: repo,
                 links: [("t-1", "claudeAgent", id(1), "strong"), ("t-3", "claudeAgent", id(3), "weak"),
                         ("t-4", "codex", id(4), "strong"), ("t-5a", "claudeAgent", id(5), "strong"),
                         ("t-5b", "claudeAgent", id(5), "strong"), ("t-6", "claudeAgent", id(6), "strong"),
@@ -272,7 +307,7 @@ func runT3SessionLink195MacTests() {
             check(!round.finished && round.rowsMoved == 0, "an unreadable database: the pass waits")
         }
         check(try waiting.store.metadataValue(forKey: linksKey) == nil, "nothing recorded while waiting")
-        writeT3(waiting.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", worktree("wt-wait"), false)],
+        writeT3(waiting.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", worktree("wt-wait"), false)], checkpointIn: repo,
                 links: [("t-1", "claudeAgent", id(11), "strong")])
         let resumed = try CLILedgerProjectRepair.run(store: waiting.store, files: waiting.importer.discover(),
                                                      installationID: installation, resolver: resolver(waiting.home))
@@ -316,7 +351,7 @@ func runT3SessionLink195MacTests() {
                        T3Thread(id: "t-32", project: "p-pointed", worktree: worktree("wt-pointed")),
                        // A stopped thread moved to a same-named plain folder in another project.
                        T3Thread(id: "t-33", project: "p-other", worktree: moved.path, scopes: [worktree("wt-moved")]),
-                       T3Thread(id: "t-34", project: "p-primed", worktree: worktree("wt-primed", under: "primed-195"))],
+                       T3Thread(id: "t-34", project: "p-primed", worktree: worktree("wt-primed", under: "primed-195"), checkpointIn: primedRepo)],
                 links: [("t-31", "claudeAgent", id(31), "strong"), ("t-32", "claudeAgent", id(32), "strong"),
                         ("t-33", "claudeAgent", id(33), "strong"), ("t-34", "claudeAgent", id(34), "strong")])
         let reviewResolver = resolver(review.home)
@@ -337,6 +372,51 @@ func runT3SessionLink195MacTests() {
         for reason in ["\"t3RepositoryUnproven\":1", "\"t3FolderUnproven\":1", "\"t3CheckoutGone\":1"] {
             check(reviewState.contains(reason), "counted: \(reason)")
         }
+
+        // #195 review 2, with real Git: a project at `monorepo/component` whose
+        // worktree (under `worktrees/component`, as T3 Code names it) was
+        // checkpointed and removed, then the monorepo moved. Recovered to an
+        // unrelated repository named `component`: the row stays. Recovered to
+        // the moved monorepo's `component`: its checkpoint moved too, the row moves.
+        let monorepo = work.appendingPathComponent("monorepo", isDirectory: true)
+        try fm.createDirectory(at: monorepo.appendingPathComponent("component"), withIntermediateDirectories: true)
+        try Data("tracked\n".utf8).write(to: monorepo.appendingPathComponent("component/README"))
+        try git(["init", "-q"], in: monorepo)
+        try git(["add", "."], in: monorepo)
+        try git(["commit", "-q", "-m", "start"], in: monorepo)
+        let folders = ["t3code/unrelated-195", "t3code/recovered-195"].map { worktree(fingerprinted(monorepo, branch: $0), under: "component") }
+        let unrelatedScene = try scene("unrelated", claude: [(id(51), folders[0])], codex: [])
+        defer { unrelatedScene.store.close() }
+        let recoveredScene = try scene("recovered", claude: [(id(52), folders[1])], codex: [])
+        defer { recoveredScene.store.close() }
+        for (folder, branch) in zip(folders, ["t3code/unrelated-195", "t3code/recovered-195"]) {
+            try fm.createDirectory(at: URL(fileURLWithPath: folder).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try git(["worktree", "add", "-q", "-b", branch, folder], in: monorepo)
+            try git(["update-ref", checkpointRef("t-1-0"), "HEAD"], in: URL(fileURLWithPath: folder))
+            try git(["worktree", "remove", "--force", folder], in: monorepo)
+        }
+        try fm.createDirectory(at: work.appendingPathComponent("moved"), withIntermediateDirectories: true)
+        let movedMonorepo = work.appendingPathComponent("moved/monorepo", isDirectory: true)
+        try fm.moveItem(at: monorepo, to: movedMonorepo)
+        let unrelated = work.appendingPathComponent("unrelated/component", isDirectory: true)
+        try fm.createDirectory(at: unrelated, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: unrelated)
+        for (scene, checkout, folder, session) in [(unrelatedScene, unrelated, folders[0], id(51)),
+                                                   (recoveredScene, movedMonorepo.appendingPathComponent("component"), folders[1], id(52))] {
+            writeT3(scene.home, projects: [("p-component", checkout.path)], threads: [("t-1", "p-component", folder, true)],
+                    links: [("t-1", "claudeAgent", session, "strong")])
+            let sceneResolver = resolver(scene.home)
+            var finished = false
+            for _ in 0..<4 where !finished {
+                finished = try CLILedgerProjectRepair.run(store: scene.store, files: scene.importer.discover(),
+                                                          installationID: installation, resolver: sceneResolver).finished
+            }
+            check(finished, "the pass finishes")
+        }
+        check(projects(unrelatedScene, id(51)) == [URL(fileURLWithPath: folders[0]).lastPathComponent],
+              "a project recovered to an unrelated repository named like the folder's parent: the row stays")
+        check((try unrelatedScene.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
+        check(projects(recoveredScene, id(52)) == ["monorepo"], "a project recovered to the moved repository: its checkpoint moves the row")
 
         // A repair this build starts with no T3 Code database: its walk ends,
         // and the session links are looked at again at the next starts.

@@ -58,11 +58,15 @@ only when the source machine opts in to **Share session names**.
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
 worktree folder, branch and project, and that project's folder. To check that
-the folder belonged to that project's repository, it also reads, on disk, the
-repository's own list of its worktrees (each `worktrees/*/gitdir` file in the
-repository's Git folder, and a linked worktree's `commondir`), and compares the
-folder's name with a hash of the repository's Git folder path and the branch,
-computed locally. It reads this at most
+the folder belonged to that project's repository, it also reads the id of
+each of those threads' checkpoint scopes whose working folder (`cwd`) is that
+folder, and, from files in the repository's Git folder (never by running Git,
+and writing nothing): its list of worktrees (each `worktrees/*/gitdir`, and a
+linked worktree's `commondir`) and whether T3 Code's checkpoint refs for those
+scopes exist (`refs/t3/orchestration-v2/checkpoints/…` as loose refs or in
+`packed-refs`). It compares the folder's name with a hash of the repository's
+Git folder path and the branch, computed locally. Scope ids and ref names stay
+in memory. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
 is missing. The one-time catch-up of older usage also reads it, at most once
 every ten minutes while it runs, even when no session is being read. The
@@ -77,8 +81,8 @@ reference), that thread's worktree folder, and the working folder (`cwd`) its
 checkpoint records name, through T3 Code's own index on the thread. For a sub-agent session, it uses
 the parent session id the usage ledger already holds to find the parent's link. It reads this at most once every
 ten minutes while the repair needs it. Only the resulting repository name is
-kept; session ids, thread ids, branches, folders and titles are not stored,
-logged or shared.
+kept; session ids, thread ids, scope ids, branches, folders and titles are not
+stored, logged or shared.
 
 ## Local storage and the usage ledger
 

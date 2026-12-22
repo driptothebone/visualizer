@@ -52,8 +52,9 @@ import SQLite3
 /// is today's, so the session must be shown to have run there (T3 Code's
 /// fingerprint in the folder's name, or the thread's checkpoint scopes naming
 /// only that folder); visualizer's own saved record of that exact folder then
-/// decides first, else the folder must be shown to be the checkout's
-/// repository's (`T3WorktreeEvidence`), the checkout walked on disk now, as
+/// decides first, else the checkout's repository must show the folder (Git's
+/// worktree list, T3's fingerprint, or T3's checkpoint of that folder;
+/// `T3WorktreeEvidence`), the checkout walked on disk now, as
 /// every rewrite here does. Each label of a session is decided on its own. A sub-agent session with no link of its own is decided by its
 /// parent session's link (`parent_session_id`, same tool, one level only),
 /// under the same rules; rows with different parents are decided apart. An

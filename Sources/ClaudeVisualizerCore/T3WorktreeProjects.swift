@@ -8,7 +8,11 @@ import Foundation
 /// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
 ///   (the folder T3 Code created for the thread) and `project_id`;
 /// - `projection_projects.workspace_root` of that project (its checkout);
-/// - #195: `$.branch` of those threads (for the folder-name fingerprint).
+/// - #195: `$.branch` of those threads (for the folder-name fingerprint), and
+///   the `scope_id` of their checkpoint scopes whose `$.cwd` is that folder
+///   (`orchestration_v2_projection_checkpoint_scopes`, through T3's thread
+///   index, the newest 16 per thread), for T3 Code's checkpoint refs. A
+///   database without that table, column or index only lacks the scope ids.
 ///
 /// Read like `T3ThreadTitles`: read-only, no sidecars created, immutable only
 /// without a WAL or journal and with the file generation bracketing the read.
@@ -39,6 +43,9 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         /// #195: the branches the threads naming this folder record (for
         /// `T3WorktreeEvidence`'s folder-name fingerprint).
         public var branches: [String] = []
+        /// #195: checkpoint scope ids of those threads in exactly this folder
+        /// (for `T3WorktreeEvidence`'s checkpoint refs). In memory only.
+        public var scopes: [String] = []
     }
 
     public struct Snapshot: Equatable, Sendable {
@@ -119,24 +126,33 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         let projects: Int
         let checkout: String?
         let branches: String?
+        let scopes: String?
     }
 
+    /// With the checkpoint scope ids when T3 has them; otherwise without.
     private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
-        Self.bracketedRead(databaseURL, sql: Self.query, startingAt: before) { json in
+        read(Self.queryWithScopes, startingAt: before) ?? read(Self.query, startingAt: before)
+    }
+
+    private func read(_ sql: String, startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
+        Self.bracketedRead(databaseURL, sql: sql, startingAt: before) { json in
             guard let rows = try? JSONDecoder().decode([Row].self, from: Data(json.utf8)) else { return nil }
             var records: [String: Record] = [:]
             for row in rows where row.worktree.hasPrefix("/") && !row.worktree.hasPrefix("//") {
                 let key = Self.key(row.worktree)
                 let branches = row.branches.flatMap { try? JSONDecoder().decode([String?].self, from: Data($0.utf8)) }?
                     .compactMap { $0 }.filter { !$0.isEmpty } ?? []
+                let scopes = row.scopes.flatMap { try? JSONDecoder().decode([[String]?].self, from: Data($0.utf8)) }?
+                    .compactMap { $0 }.flatMap { $0 }.filter { !$0.isEmpty } ?? []
                 // Two spellings of one folder (a trailing slash): their projects add up.
                 if let known = records[key] {
                     let same = known.projects == 1 && row.projects == 1 && known.checkout == row.checkout && row.checkout != nil
                     records[key] = Record(projects: same ? 1 : 2, checkout: same ? known.checkout : nil,
-                                          branches: Array(Set(known.branches + branches)).sorted())
+                                          branches: Array(Set(known.branches + branches)).sorted(),
+                                          scopes: Array(Set(known.scopes + scopes)).sorted())
                 } else {
                     records[key] = Record(projects: row.projects, checkout: row.projects == 1 ? row.checkout : nil,
-                                          branches: branches.sorted())
+                                          branches: branches.sorted(), scopes: Array(Set(scopes)).sorted())
                 }
             }
             return records
@@ -176,22 +192,43 @@ public final class T3WorktreeProjects: @unchecked Sendable {
     /// thread counts, archived or deleted too: its record of the folder and
     /// the project stays true. Distinct projects are counted by id, so two
     /// projects with one checkout still count as a reused path.
-    static let query = """
+    static let query = makeQuery(scopes: false)
+
+    /// #195: the same, with each thread's checkpoint scope ids in that very
+    /// folder (the newest 16), reached through T3's thread index.
+    static let queryWithScopes = makeQuery(scopes: true)
+
+    private static func makeQuery(scopes: Bool) -> String {
+        let worktree = "CASE WHEN json_valid(th.payload_json) THEN json_extract(th.payload_json, '$.worktreePath') END"
+        let scopeIDs = scopes ? """
+            (SELECT json_group_array(c.scope_id) FROM (
+                SELECT s.scope_id AS scope_id
+                FROM orchestration_v2_projection_checkpoint_scopes s
+                  INDEXED BY orchestration_v2_projection_checkpoint_scopes_thread_idx
+                WHERE s.thread_id = th.thread_id AND typeof(s.scope_id) = 'text'
+                  AND json_valid(s.payload_json) AND json_type(s.payload_json, '$.cwd') = 'text'
+                  AND rtrim(json_extract(s.payload_json, '$.cwd'), '/') = rtrim(\(worktree), '/')
+                ORDER BY s.rowid DESC LIMIT 16) c)
+            """ : "NULL"
+        return """
         SELECT t.worktree AS worktree,
                COUNT(DISTINCT t.project_id) AS projects,
                CASE WHEN COUNT(DISTINCT t.project_id) = 1 AND COUNT(p.project_id) = COUNT(*)
                     THEN MIN(CASE WHEN typeof(p.workspace_root) = 'text' THEN p.workspace_root END) END AS checkout,
-               json_group_array(DISTINCT t.branch) AS branches
+               json_group_array(DISTINCT t.branch) AS branches,
+               \(scopes ? "json_group_array(json(t.scopes))" : "NULL") AS scopes
         FROM (
-            SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree,
-                   CASE WHEN json_valid(payload_json) AND json_type(payload_json, '$.branch') = 'text'
-                        THEN json_extract(payload_json, '$.branch') END AS branch,
-                   project_id
-            FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
-            WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END) IS NOT NULL
+            SELECT \(worktree) AS worktree,
+                   CASE WHEN json_valid(th.payload_json) AND json_type(th.payload_json, '$.branch') = 'text'
+                        THEN json_extract(th.payload_json, '$.branch') END AS branch,
+                   \(scopeIDs) AS scopes,
+                   th.project_id AS project_id
+            FROM orchestration_v2_projection_threads th INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
+            WHERE (\(worktree)) IS NOT NULL
         ) t
         LEFT JOIN projection_projects p ON p.project_id = t.project_id
         WHERE typeof(t.worktree) = 'text' AND typeof(t.project_id) = 'text'
         GROUP BY t.worktree
         """
+    }
 }
