@@ -104,4 +104,53 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         XCTAssertNil(resolver.projectID(forSessionDirectory: notes.path))
         XCTAssertNil(resolver.repositoryIdentity(forWorkingDirectory: notes.path))
     }
+
+    /// The older record is refused under any spelling of the home folder.
+    func testARecordFromAnOlderBuildNoLongerAnswersUnderAnotherSpelling() throws {
+        let notes = try folder("scratch/notes")
+        let alias = root.appendingPathComponent("alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root.appendingPathComponent("homes"))
+        let older = resolver(home: root.appendingPathComponent("homes/other"))
+        XCTAssertEqual(older.projectID(forWorkingDirectory: notes.path), "alex")
+        try FileManager.default.removeItem(at: notes)
+        for spelling in [home!, alias.appendingPathComponent("alex")] {
+            let resolver = resolver(home: spelling)
+            resolver.restoreRecordedRepositories(older.recordedRepositories)
+            for path in [notes.path, alias.path + "/alex/scratch/notes"] {
+                XCTAssertNil(resolver.projectID(forWorkingDirectory: path), path)
+                XCTAssertNil(resolver.repositoryIdentity(forWorkingDirectory: path), path)
+            }
+        }
+    }
+
+    /// Review 1: a linked worktree of the home repository, outside home, is a
+    /// real checkout of it. Its saved record still answers once the worktree
+    /// is removed, as for any other repository's worktree.
+    func testARemovedWorktreeOfTheHomeRepositoryOutsideHomeKeepsItsRecord() throws {
+        let worktree = root.appendingPathComponent("srv/dotfiles-feature", isDirectory: true)
+        let admin = try folder(".git/worktrees/dotfiles-feature")
+        try FileManager.default.createDirectory(at: worktree.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.appendingPathComponent(".git"))
+        let source = worktree.appendingPathComponent("src")
+        let saved = resolver()
+        XCTAssertEqual(saved.projectID(forWorkingDirectory: worktree.path), "alex", "the live worktree")
+        XCTAssertEqual(saved.projectID(forWorkingDirectory: source.path), "alex", "the live worktree")
+        let identity = saved.repositoryIdentity(forWorkingDirectory: source.path)
+        XCTAssertNotNil(identity)
+        // `git worktree remove`: the checkout and its admin folder are gone.
+        try FileManager.default.removeItem(at: worktree)
+        try FileManager.default.removeItem(at: admin)
+        let reopened = resolver()
+        reopened.restoreRecordedRepositories(saved.recordedRepositories)
+        for path in [worktree.path, source.path] {
+            XCTAssertEqual(reopened.projectID(forWorkingDirectory: path), "alex", path)
+            XCTAssertEqual(reopened.projectID(forSessionDirectory: path), "alex", path)
+            XCTAssertEqual(reopened.repositoryIdentity(forWorkingDirectory: path), identity, path)
+        }
+        // A plain folder under home still has no project beside it.
+        let notes = try folder("scratch/notes")
+        XCTAssertNil(reopened.projectID(forWorkingDirectory: notes.path))
+        XCTAssertNil(reopened.projectID(forWorkingDirectory: home.path))
+    }
 }

@@ -38,6 +38,24 @@ func runHomeRepository185Tests() {
         let restored = resolver(home: home)
         restored.restoreRecordedRepositories(older.recordedRepositories)
         check(restored.projectID(forWorkingDirectory: notes.path) == nil, "a record from an older build no longer answers")
+        // A linked worktree of the home repository outside home keeps its
+        // saved record after `git worktree remove`.
+        let worktree = root.appendingPathComponent("srv/dotfiles-feature", isDirectory: true)
+        let admin = home.appendingPathComponent(".git/worktrees/dotfiles-feature", isDirectory: true)
+        for folder in [admin, worktree.appendingPathComponent("src")] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.appendingPathComponent(".git"))
+        let saved = resolver(home: home)
+        check(saved.projectID(forWorkingDirectory: worktree.appendingPathComponent("src").path) == "alex", "fixture: the live worktree of the home repository")
+        try fm.removeItem(at: worktree)
+        try fm.removeItem(at: admin)
+        let reopened = resolver(home: home)
+        reopened.restoreRecordedRepositories(saved.recordedRepositories)
+        check(reopened.projectID(forWorkingDirectory: worktree.appendingPathComponent("src").path) == "alex", "a removed worktree of the home repository outside home keeps its saved record")
+        check(reopened.repositoryIdentity(forWorkingDirectory: worktree.appendingPathComponent("src").path) != nil, "a removed worktree of the home repository outside home keeps its saved identity")
+        check(reopened.projectID(forWorkingDirectory: notes.path) == nil, "a plain folder under home still has no project")
     } catch {
         check(false, "fixture: \(error)")
     }

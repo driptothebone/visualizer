@@ -30,7 +30,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
     public func repositoryIdentity(forWorkingDirectory raw: String) -> RepositoryIdentity? {
         _ = projectID(forWorkingDirectory: raw)
         lock.lock(); defer { lock.unlock() }
-        guard let identity = recorded[pathKey(raw)], identity.commonDirectoryID != homeRepositoryID else { return nil }
+        guard let identity = recorded[pathKey(raw)],
+              !isInheritedFromHome(identity, path: URL(fileURLWithPath: raw).standardizedFileURL.path) else { return nil }
         return identity
     }
     private let lock = NSRecursiveLock()
@@ -270,9 +271,28 @@ public final class UsageProjectResolver: @unchecked Sendable {
         if let cached = cache[path], cached.git { return cached.label.map { fold($0) } }
         if cache.count >= 4096 { cache.removeAll(keepingCapacity: true) }
         if let name = walkToRepository(path) { return name }
-        if let identity = recorded[pathKey(path)], identity.commonDirectoryID != homeRepositoryID { cache[path] = (identity.name, true); return identity.name }
+        if let identity = recorded[pathKey(path)], !isInheritedFromHome(identity, path: path) { cache[path] = (identity.name, true); return identity.name }
         cache[path] = (nil, false)
         return nil
+    }
+
+    /// #185: whether a saved identity for `path` (standardized) only says that
+    /// a walk from inside the home folder reached the home folder's own
+    /// repository. Builds before #185 recorded that for every plain folder
+    /// under home, and home itself; those records no longer answer. A walk
+    /// from outside home never passes home, so there the home repository was
+    /// recorded through a real linked worktree's own `.git` file, and that
+    /// record still names the worktree's repository after it is removed.
+    /// Disk checks only for the home repository's identity. Call with `lock`
+    /// held.
+    private func isInheritedFromHome(_ identity: RepositoryIdentity, path: String) -> Bool {
+        guard identity.commonDirectoryID == homeRepositoryID else { return false }
+        var directory = URL(fileURLWithPath: path, isDirectory: true)
+        while true {
+            if isHomeFolder(directory.path) { return true }
+            if directory.path == "/" || directory.path.isEmpty { return false }
+            directory.deleteLastPathComponent()
+        }
     }
 
     /// Whether `path` is the home folder under any spelling: a symlink, or on
