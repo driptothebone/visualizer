@@ -87,6 +87,31 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         return (resolver, t3)
     }
 
+    /// #185: a T3 Code project whose checkout is the home folder, or a plain
+    /// folder under it, with home itself under Git. T3 Code made the worktree
+    /// from the home repository, so a deleted one still belongs to it; the
+    /// checkout folder itself still has no project.
+    func testADeletedWorktreeOfTheHomeRepositoryBelongsToIt() throws {
+        try FileManager.default.createDirectory(at: root.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        let plain = root.appendingPathComponent("setup", isDirectory: true)
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let gone = root.path + "/worktrees/home-feature", second = root.path + "/worktrees/setup-feature"
+        try writeT3State(projects: [("p1", root.path), ("p2", plain.path)], threads: [("p1", gone), ("p2", second), ("p1", nil)])
+        let (resolver, _) = resolver()
+        for path in [gone, second] {
+            XCTAssertEqual(resolver.projectID(forSessionDirectory: path), root.lastPathComponent, path)
+        }
+        for path in [root.path, plain.path, root.path + "/worktrees/unnamed"] {
+            XCTAssertNil(resolver.projectID(forSessionDirectory: path), path)
+        }
+        XCTAssertTrue(resolver.recordedRepositories.isEmpty, "nothing is recorded for the checkout")
+        // Created while home is under Git, asked only after its `.git` is gone.
+        let started = self.resolver().0
+        try FileManager.default.removeItem(at: root.appendingPathComponent(".git"))
+        XCTAssertNil(started.projectID(forSessionDirectory: gone), "Git as it is now decides, not as it was at start")
+        XCTAssertNil(self.resolver().0.projectID(forSessionDirectory: gone), "home is no longer under Git")
+    }
+
     // MARK: Ledger fixtures
 
     private let installation = "linux-176-install"

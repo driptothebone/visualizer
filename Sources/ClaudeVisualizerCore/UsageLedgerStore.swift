@@ -239,6 +239,9 @@ public final class UsageLedgerStore {
             // One call: each restore that learns something drops the
             // resolver's raw-path answers, which must not happen per row.
             UsageProjectResolver.shared.restoreRecordedRepositories(restored)
+            // #185: a record the restore learned more about is saved again.
+            let known = UsageProjectResolver.shared.recordedRepositories
+            for (pathKey, identity) in restored where identity.ownMarker != known[pathKey]?.ownMarker { reconciledGitResolutions.remove(pathKey) }
             rollupsReady = true
             try ensurePrivateArtifacts()
         } catch {
