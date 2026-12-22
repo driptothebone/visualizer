@@ -612,7 +612,7 @@ public enum VisualizerCLIPathLabel {
 /// The checks the CLI makes by itself, and the merge with the app's own.
 public enum VisualizerDoctor {
     /// Areas only the running app can judge.
-    public static let appAreas = ["listeners", "keys", "notifications", "keychain"]
+    public static let appAreas = ["listeners", "keys", "notifications", "keychain", "sources"]
 
     /// What the CLI learned about the app while asking it for its checks.
     public enum AppState {

@@ -520,8 +520,8 @@ Each is a macOS notification, on or off, default on.
 
 | Setting id | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Diagnostics › Tool folders › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. |
-| `sources.folder-codex` | folder or empty | empty | The same for Codex. |
+| `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Diagnostics › Tool folders › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. T3 Code's own Claude folders are read as well, whatever this is. |
+| `sources.folder-codex` | folder or empty | empty | The same for Codex. T3 Code's own Codex folders are read as well, whatever this is. |
 | `sources.folder-hermes` | folder or empty | empty | The same for Hermes. |
 | `sources.folder-opencode` | folder or empty | empty | The same for OpenCode. |
 
@@ -755,14 +755,14 @@ visualizer cli status
 | --- | --- |
 | `visualizer launch [--wait] [--app PATH]` | Opens the dashboard, including when visualizer already answers (then exits 0). Starts or reopens the app this tool belongs to (it follows the `~/.local/bin` link to the app), or, for a source-built tool, the copy macOS knows by its bundle id. `--app PATH` starts that `visualizer.app`. `--wait` waits up to 30 seconds for it to answer. With `--socket` or `VISUALIZER_CONTROL_SOCKET` set, `--app` is required. |
 | `visualizer quit` | Quit the app. It answers first, then quits. |
-| `visualizer doctor` | Checks the app, the tool, listeners, keys, Tailscale, the firewall, first-open approval, notifications, Local Network access and the Keychain, and names the exact click a person must make where only a person can fix it. |
+| `visualizer doctor` | Checks the app, the tool, listeners, keys, Tailscale, the firewall, first-open approval, notifications, Local Network access, the Keychain and which Claude Code and Codex folders are read (a count of T3 Code's own folders, never their paths), and names the exact click a person must make where only a person can fix it. |
 | `visualizer version` | The tool's version and, if it runs, the app's version, build and bundle identifier (not its installation path). |
 | `visualizer cli status` (also `cli`) | Where the `visualizer` command is linked (`linked`, `other_copy`, `missing`, `foreign`), whether `~/.local/bin` is on this shell's `PATH`, and whether it was removed on purpose. |
 | `visualizer cli install` | What **Reinstall** does: link `~/.local/bin/visualizer` to this app again (replacing a link into another copy of visualizer, one whose app names visualizer, never another program's file or link) and forget an earlier removal. Safe to repeat. |
 | `visualizer cli remove --yes` | What **Remove** does: delete the link (only a link to visualizer) and remember the removal, so launch does not bring it back. |
 | `visualizer commands --json` | Every command with its words, aliases, arguments, options, whether it is destructive, reads a secret, shares a secret (`sharesSecret`), grants access for one value (`grantsAccessWhen`), or works without the app, plus the exit codes. `keys create` also carries `printsSecret: true` and `secretHandling`, the private-file form agents should use. |
 
-`doctor` statuses are `ok`, `warning`, `action_needed`, `unknown` and `not_running`; areas are `app`, `cli`, `listeners`, `keys`, `tailscale`, `firewall`, `gatekeeper`, `notifications`, `local_network` and `keychain`. Each check has an `id`, a `summary` and, where a person must act, a `humanStep`. Example without the app:
+`doctor` statuses are `ok`, `warning`, `action_needed`, `unknown` and `not_running`; areas are `app`, `cli`, `listeners`, `keys`, `tailscale`, `firewall`, `gatekeeper`, `notifications`, `local_network`, `keychain` and `sources`. Each check has an `id`, a `summary` and, where a person must act, a `humanStep`. Example without the app:
 
 ```text
 visualizer is not running; checks that need it are marked not running.

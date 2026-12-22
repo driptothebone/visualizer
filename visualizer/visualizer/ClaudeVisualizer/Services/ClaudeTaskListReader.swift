@@ -10,7 +10,8 @@ enum ClaudeTaskListReader {
     private static var cache: [String: (mod: TimeInterval, summary: TaskListRules.Summary)] = [:]
 
     static func tasksDir(for sessionId: String) -> String {
-        SourceRegistry.current.primary(.claude).root.appendingPathComponent("tasks/\(sessionId)").path
+        // #194: the task list sits in the Claude folder the session runs in.
+        PathResolver.claudeHome(forSession: sessionId) + "/tasks/\(sessionId)"
     }
 
     static func summary(sessionId: String) -> TaskListRules.Summary {

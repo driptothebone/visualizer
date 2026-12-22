@@ -21,8 +21,9 @@ actor ClaudeProviderScanService {
     private var hookLogState = IncrementalLineReaderState()
     private var hookLogAccumulator = HookLogAccumulator()
     private var rateLimitFileIndex = RateLimitFilePollingIndex()
-    private var lastDeliveredRateLimitFiles: [String: Date]?
-    private var lastDeliveredReadingsCountFrom: Date?
+    /// #194: which captures count for the primary account, and whether
+    /// those changed since the last delivery.
+    private var capturePoll = ClaudeCapturePoll()
     /// When each statusline file's reading last CHANGED (s127) — a rewrite of
     /// an unchanged cached reading must not look like a fresh observation.
     private var rateLimitObservationClock = ClaudeStatuslineRateLimits.ObservationClock()
@@ -116,11 +117,14 @@ actor ClaudeProviderScanService {
     /// `readingsCountFrom` is this Mac's last account switch (issue #4):
     /// readings observed earlier belong to the previous account and are
     /// dropped BEFORE the merge, which would otherwise let them win on a later
-    /// reset.
+    /// reset. `ownership` (#194) keeps out, also before the merge, a capture
+    /// whose session ran in another Claude folder (T3 Code's own can be
+    /// signed in to another account).
     func rateLimitsIfChanged(
         directory: String,
         recencyWindow: TimeInterval,
-        readingsCountFrom: Date? = nil
+        readingsCountFrom: Date? = nil,
+        ownership: ClaudeCaptureOwnership
     ) -> ClaudeRateLimitPollResult {
         pruneOldRateLimitSnapshots(directory: directory)
         let fm = FileManager.default
@@ -159,15 +163,16 @@ actor ClaudeProviderScanService {
                 ("\(directory)/\($0.key)", $0.value)
             }
         )
-        guard recentFiles != lastDeliveredRateLimitFiles
-                || readingsCountFrom != lastDeliveredReadingsCountFrom else {
+        // A round where only captures that do not count changed is no change.
+        guard let countedFiles = capturePoll.countedFilesIfChanged(
+            recentFiles, readingsCountFrom: readingsCountFrom, ownership: ownership,
+            contents: { fm.contents(atPath: $0) }
+        ) else {
             return ClaudeRateLimitPollResult(changed: false, rateLimits: nil)
         }
-        lastDeliveredRateLimitFiles = recentFiles
-        lastDeliveredReadingsCountFrom = readingsCountFrom
         return ClaudeRateLimitPollResult(
             changed: true,
-            rateLimits: RateLimits.load(files: recentFiles, clock: &rateLimitObservationClock, readingsCountFrom: readingsCountFrom)
+            rateLimits: RateLimits.load(files: countedFiles, clock: &rateLimitObservationClock, readingsCountFrom: readingsCountFrom)
         )
     }
 
