@@ -1042,6 +1042,39 @@ class SessionScanner {
         }
     }
 
+    /// #194: the primary folder's `sessions` files, then those of T3 Code's
+    /// own Claude folders (`ClaudeSessionListing`). The full scan and the
+    /// one-second pass both list every folder, one small listing each; which
+    /// folders exist is looked up again only every few seconds
+    /// (`SourceRegistry.current`). nil when the primary folder cannot be
+    /// read, as before.
+    private func claudeSessionListing(authoritative: Bool = false) async -> ClaudeSessionListing.Listing? {
+        let sessionsDir = PathResolver.sessionsDir
+        let additionalHomes = PathResolver.additionalClaudeHomes
+        let primary: [String]?
+        if authoritative {
+            if case .contents(let contents) = await claudeProviderScanner.authoritativeDirectoryContents(atPath: sessionsDir) {
+                primary = contents
+            } else {
+                primary = nil
+            }
+        } else {
+            primary = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
+        }
+        var primaryIsMissing = false
+        if primary == nil, !additionalHomes.isEmpty,
+           case .contents(let contents) = await claudeProviderScanner.authoritativeOptionalDirectoryContents(atPath: sessionsDir) {
+            // Verified missing reads as empty; anything else stays unread.
+            primaryIsMissing = contents.isEmpty
+        }
+        var additional: [(home: String, files: [String]?)] = []
+        for home in additionalHomes {
+            let files = await claudeProviderScanner.directoryContents(atPath: home + "/sessions")
+            additional.append((home, files))
+        }
+        return ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional)
+    }
+
     /// Discover transient Claude children on the one-second path. Jobbot uses
     /// `--no-session-persistence`, so its live `claude --print` process may
     /// have no sidecar metadata and can complete between full scans.
@@ -1049,20 +1082,17 @@ class SessionScanner {
         generation: UInt64,
         publicationRevision: UInt64
     ) async -> Bool {
-        guard !sessions.isEmpty,
-              let primaryFiles = await claudeProviderScanner.directoryContents(atPath: PathResolver.sessionsDir) else {
-            return false
-        }
+        guard !sessions.isEmpty else { return false }
+        let listing = await claudeSessionListing()
+        guard let listing else { return false }
         guard permitsPublication(generation),
               claudePublicationRevision.permits(publicationRevision) else { return false }
 
-        // #194: T3 Code's folders are not listed every second; their session
-        // files are the ones the last full scan found there, so their live
-        // pids count as registered here too.
-        let additionalFiles = sessionFileHomes
-        var files = primaryFiles
-        let primaryNames = Set(files)
-        files += additionalFiles.keys.sorted().filter { !primaryNames.contains($0) }
+        // #194: T3 Code's folders are listed here exactly as the primary one
+        // is (one small listing each), so a session started there a moment
+        // ago counts as registered at once and never shows as an extra row.
+        let additionalFiles = listing.fileHomes
+        let files = listing.files
         let fm = FileManager.default
         var processes: [SyntheticSdkProcess] = []
         var registeredPids: Set<Int> = []
@@ -1203,35 +1233,11 @@ class SessionScanner {
         if hookBlockEntries != hookSnapshot.entries { hookBlockEntries = hookSnapshot.entries }
         if recentHookBlocks != hookSnapshot.recentEntries { recentHookBlocks = hookSnapshot.recentEntries }
 
-        let scannedFiles = await claudeProviderScanner.authoritativeDirectoryContents(atPath: sessionsDir)
-        guard permitsPublication(generation) else { return }
         // #194: T3 Code's own Claude folders are listed after the primary one.
-        let additionalHomes = PathResolver.additionalClaudeHomes
-        var files: [String]
-        switch scannedFiles {
-        case .contents(let contents):
-            files = contents
-        case .unavailable:
-            // Without T3 Code's folders, as before: nothing is trusted this
-            // scan. With them, a primary folder that does not exist (Claude
-            // Code used only through T3 Code) is empty, not unreadable.
-            guard !additionalHomes.isEmpty else { return }
-            let optional = await claudeProviderScanner.authoritativeOptionalDirectoryContents(atPath: sessionsDir)
-            guard permitsPublication(generation) else { return }
-            guard case .contents(let contents) = optional else { return }
-            files = contents
-        }
-        var fileHomes: [String: String] = [:]
-        var listedFiles = Set(files)
-        for home in additionalHomes {
-            // A T3 Code folder that cannot be listed is left out on its own.
-            let extra = await claudeProviderScanner.directoryContents(atPath: home + "/sessions")
-            guard permitsPublication(generation) else { return }
-            for file in extra ?? [] where file.hasSuffix(".json") && listedFiles.insert(file).inserted {
-                files.append(file)
-                fileHomes[file] = home
-            }
-        }
+        guard let listing = await claudeSessionListing(authoritative: true) else { return }
+        guard permitsPublication(generation) else { return }
+        let files = listing.files
+        let fileHomes = listing.fileHomes
         sessionFileHomes = fileHomes
         PathResolver.beginSessionHomeScan()
         let currentMetaFiles = Set(files.filter { $0.hasSuffix(".json") })

@@ -55,6 +55,17 @@ when no exact title is available. Unrelated OpenCode labels are unchanged.
 The web dashboard applies its safe-label rules, and peers receive T3 titles
 only when the source machine opts in to **Share session names**.
 
+To read the Claude Code and Codex folders T3 Code runs those tools with,
+visualizer lists folder names under `~/.t3/userdata/providers` and reads T3
+Code's settings file, `~/.t3/userdata/settings.json`, only as a regular file
+of at most 4 MiB, never through a link, and only when it has changed. From it,
+only each provider instance's driver and home folder are decoded; environment
+values, sign-ins and every other setting are dropped unread. Those folders'
+transcripts are read like the primary folder's; their sign-in files are not
+read, and nothing in them is written. Outside this Mac such a folder is named
+only by its T3 Code instance name, never by its path; `visualizer doctor`
+gives only a count.
+
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
 worktree folder and project, and that project's folder. It reads this at most

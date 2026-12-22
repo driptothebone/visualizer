@@ -5,8 +5,9 @@ import Foundation
 public struct SourceRegistry: Sendable {
     public enum Kind: String, CaseIterable, Codable, Sendable { case claude, codex, hermes, opencode }
     public enum Health: String, Codable, Sendable { case found, missing, permissionDenied, unsupportedFormat }
-    /// `t3Provider` (#194): a Claude folder T3 Code keeps for the Claude Code
-    /// it runs, read together with the primary folder, never written to.
+    /// `t3Provider` (#194): a Claude or Codex folder T3 Code keeps for the
+    /// tool it runs, read together with the primary folder, never written to
+    /// and never used for the account or quota.
     public enum Provenance: String, Codable, Sendable { case userSetting, environment, conventional, profileHome, t3Provider }
     public struct Source: Sendable, Identifiable {
         public let id: String
@@ -29,7 +30,8 @@ public struct SourceRegistry: Sendable {
                 health: (URL) -> Health = SourceRegistry.fileHealth,
                 profileNames: (URL) -> [String] = SourceRegistry.directoryNames,
                 fileExists: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
-                t3ClaudeHomes: (URL) -> [URL] = T3ProviderFolders.claudeHomes) {
+                t3ClaudeHomes: (URL) -> [T3ProviderFolders.Home] = T3ProviderFolders.claudeFolders,
+                t3CodexHomes: (URL) -> [T3ProviderFolders.Home] = T3ProviderFolders.codexFolders) {
         self.homeURL = homeURL
         func envURL(_ key: String) -> URL? {
             guard let value = environment[key], value.hasPrefix("/") else { return nil }
@@ -42,18 +44,20 @@ public struct SourceRegistry: Sendable {
             .codex: homeURL.appendingPathComponent(".codex"),
             .hermes: homeURL.appendingPathComponent(".hermes"),
             .opencode: homeURL.appendingPathComponent(".local/share/opencode")]
-        // #194: a CLAUDE_CONFIG_DIR inside T3 Code's provider folders was
-        // inherited from a shell T3 Code started; it names one of T3 Code's
-        // own Claude folders, not this Mac's choice. It is read as one of
+        // #194: a CLAUDE_CONFIG_DIR or CODEX_HOME inside T3 Code's provider
+        // folders was inherited from a shell T3 Code started; it names one of
+        // T3 Code's own folders, not this Mac's choice. It is read as one of
         // them, and the primary folder stays what it would be otherwise.
-        var claudeEnvironment = envURL("CLAUDE_CONFIG_DIR")
-        var inheritedT3Claude: URL?
-        if let folder = claudeEnvironment, T3ProviderFolders.isProviderFolder(folder, home: homeURL) {
-            inheritedT3Claude = folder.standardizedFileURL
-            claudeEnvironment = nil
+        // (T3 Code sets no other tool-home variable.) The same variable
+        // naming a folder elsewhere is the user's own and keeps its meaning.
+        func ownEnvironment(_ key: String) -> (own: URL?, inherited: URL?) {
+            guard let folder = envURL(key) else { return (nil, nil) }
+            return T3ProviderFolders.isProviderFolder(folder, home: homeURL) ? (nil, folder.standardizedFileURL) : (folder, nil)
         }
+        let claudeEnvironment = ownEnvironment("CLAUDE_CONFIG_DIR")
+        let codexEnvironment = ownEnvironment("CODEX_HOME")
         let declared: [Kind: URL?] = [
-            .claude: claudeEnvironment, .codex: envURL("CODEX_HOME"),
+            .claude: claudeEnvironment.own, .codex: codexEnvironment.own,
             .hermes: envURL("HERMES_HOME"), .opencode: envURL("XDG_DATA_HOME")?.appendingPathComponent("opencode")]
         var resolved: [Source] = []
         for kind in Kind.allCases {
@@ -64,19 +68,34 @@ public struct SourceRegistry: Sendable {
                 label: kind == .hermes ? "Hermes" : kind == .opencode ? "OpenCode" : kind.rawValue.capitalized,
                 profileName: nil, provenance: provenance, health: health(root), claudeIdentityURL: identity))
         }
-        // #194: T3 Code's own Claude folders, after the primary one. A folder
-        // reached twice (the primary folder, a link, the environment) is
-        // listed once, so its files are read once.
-        let primaryClaude = resolved.first { $0.kind == .claude }!.root
-        let t3Candidates = (inheritedT3Claude.map { [$0] } ?? []) + t3ClaudeHomes(homeURL)
-        if !t3Candidates.isEmpty {
-            for root in T3ProviderFolders.distinct(t3Candidates, excluding: primaryClaude) {
-                let name = T3ProviderFolders.instanceName(root, home: homeURL)
-                resolved.append(Source(id: "claude:t3:\(name)", kind: .claude, root: root,
-                    label: "Claude · T3 Code · \(name)", profileName: nil, provenance: .t3Provider,
-                    health: health(root), claudeIdentityURL: root.appendingPathComponent(".claude.json")))
+        // #194: T3 Code's own Claude and Codex folders, after the primary
+        // ones. A folder reached twice (the primary folder, a link, the
+        // environment, the settings) is listed once, so its files are read
+        // once. A Codex folder whose `sessions` leads to one already listed
+        // (T3 Code's shadow homes link it back to the shared home) adds
+        // nothing, so it is left out too.
+        func t3Sources(_ kind: Kind, inherited: URL?, homes: [T3ProviderFolders.Home], marker: String?) -> [Source] {
+            let candidates = (inherited.map { [T3ProviderFolders.Home(name: T3ProviderFolders.instanceName($0, home: homeURL), root: $0)] } ?? []) + homes
+            guard !candidates.isEmpty else { return [] }
+            let primary = resolved.first { $0.kind == kind }!.root
+            func key(_ root: URL) -> URL { marker.map { root.appendingPathComponent($0) } ?? root }
+            var seen = Set([T3ProviderFolders.canonicalPath(key(primary))])
+            var names = Set<String>()
+            var result: [Source] = []
+            for home in candidates where seen.insert(T3ProviderFolders.canonicalPath(key(home.root))).inserted {
+                var name = home.name
+                var suffix = 2
+                while !names.insert(name).inserted { name = "\(home.name)-\(suffix)"; suffix += 1 }
+                let label = kind == .claude ? "Claude" : "Codex"
+                result.append(Source(id: "\(kind.rawValue):t3:\(name)", kind: kind, root: home.root,
+                    label: "\(label) · T3 Code · \(name)", profileName: nil, provenance: .t3Provider,
+                    health: health(home.root),
+                    claudeIdentityURL: kind == .claude ? home.root.appendingPathComponent(".claude.json") : nil))
             }
+            return result
         }
+        resolved += t3Sources(.claude, inherited: claudeEnvironment.inherited, homes: t3ClaudeHomes(homeURL), marker: nil)
+        resolved += t3Sources(.codex, inherited: codexEnvironment.inherited, homes: t3CodexHomes(homeURL), marker: "sessions")
         let hermes = resolved.first { $0.kind == .hermes }!.root
         let profiles = hermes.appendingPathComponent("profiles")
         var seen = Set<String>()
@@ -100,7 +119,9 @@ public struct SourceRegistry: Sendable {
     public func primary(_ kind: Kind) -> Source { sources.first { $0.kind == kind }! }
     public func all(_ kind: Kind) -> [Source] { sources.filter { $0.kind == kind } }
     /// #194: T3 Code's own Claude folders this registry reads.
-    public var t3ClaudeSources: [Source] { sources.filter { $0.kind == .claude && $0.provenance == .t3Provider } }
+    public var t3ClaudeSources: [Source] { t3Sources(.claude) }
+    /// #194: T3 Code's own folders of one tool this registry reads.
+    public func t3Sources(_ kind: Kind) -> [Source] { sources.filter { $0.kind == kind && $0.provenance == .t3Provider } }
     /// #194: the Claude folders whose live sessions are read: the primary
     /// folder first, then T3 Code's own. (Hermes profile homes keep their
     /// own readers.)

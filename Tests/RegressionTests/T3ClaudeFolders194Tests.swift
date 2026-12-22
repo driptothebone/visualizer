@@ -97,7 +97,7 @@ private func testT3194WhichFoldersAreRead() {
     let plain = fixture.registry()
     t3194Expect(fixture.roots(plain) == [fixture.canonical(fixture.conventional)], "no T3 Code: ~/.claude only, as before")
     t3194Expect(plain.sources.map(\.id) == SourceRegistry(environment: [:], homeURL: fixture.home,
-                                                         t3ClaudeHomes: { _ in [] }).sources.map(\.id),
+                                                         t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] }).sources.map(\.id),
                 "no T3 Code: the same sources as before")
 
     fixture.makeClaudeFolder(fixture.t3Claude)
@@ -202,10 +202,80 @@ private func testT3194DoctorShowsACountNotAPath() {
     defer { fixture.remove() }
     fixture.makeClaudeFolder(fixture.conventional)
     fixture.makeClaudeFolder(fixture.t3Claude)
-    let check = AppControlDoctor.sourcesCheck(fixture.registry())
+    let checks = AppControlDoctor.sourcesChecks(fixture.registry())
+    t3194Expect(checks.map(\.id) == ["sources.claude", "sources.codex"], "one line per tool")
+    let check = checks[0]
     t3194Expect(check.area == "sources" && check.summary.contains("1 T3 Code folder")
                 && !check.summary.contains(fixture.root.path) && !check.summary.contains("claude-instance"),
                 "doctor says how many T3 Code folders are read, never where (got \(check.summary))")
+}
+
+private func testT3194AnInheritedCodexHomeIsNeverPrimary() {
+    let fixture = T3194Home()
+    defer { fixture.remove() }
+    let fm = FileManager.default
+    let codex = fixture.home.appendingPathComponent(".codex", isDirectory: true)
+    let shadow = fixture.providers.appendingPathComponent("codex/work/shadow", isDirectory: true)
+    try! fm.createDirectory(at: codex.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+    try! fm.createDirectory(at: shadow, withIntermediateDirectories: true)
+    try! fm.createSymbolicLink(at: shadow.appendingPathComponent("sessions"),
+                               withDestinationURL: codex.appendingPathComponent("sessions"))
+    let linked = fixture.registry(environment: ["CODEX_HOME": shadow.path])
+    t3194Expect(fixture.canonical(linked.primary(.codex).root) == fixture.canonical(codex)
+                && linked.primary(.codex).provenance == .conventional,
+                "a T3 Code shell's CODEX_HOME does not replace ~/.codex (nor its account)")
+    t3194Expect(linked.all(.codex).count == 1, "a shadow home whose sessions link back adds no second listing")
+    try! fm.removeItem(at: shadow.appendingPathComponent("sessions"))
+    try! fm.createDirectory(at: shadow.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+    let own = fixture.registry(environment: ["CODEX_HOME": shadow.path])
+    t3194Expect(own.all(.codex).map { fixture.canonical($0.root) } == [fixture.canonical(codex), fixture.canonical(shadow)]
+                && own.t3Sources(.codex).map(\.provenance) == [.t3Provider],
+                "a shadow home with sessions of its own is read as an extra folder")
+    let mine = fixture.home.appendingPathComponent("my-codex", isDirectory: true)
+    t3194Expect(fixture.registry(environment: ["CODEX_HOME": mine.path]).primary(.codex).provenance == .environment,
+                "the user's own CODEX_HOME keeps its meaning")
+}
+
+private func testT3194FoldersNamedInT3CodesSettings() {
+    let fixture = T3194Home()
+    defer { fixture.remove() }
+    let fm = FileManager.default
+    fixture.makeClaudeFolder(fixture.conventional)
+    let claudeWork = fixture.home.appendingPathComponent("claude-work", isDirectory: true)
+    let codexWork = fixture.home.appendingPathComponent("codex-work", isDirectory: true)
+    fixture.makeClaudeFolder(claudeWork)
+    try! fm.createDirectory(at: codexWork.appendingPathComponent("sessions"), withIntermediateDirectories: true)
+    let settings = fixture.home.appendingPathComponent(".t3/userdata/settings.json")
+    try! fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let object: [String: Any] = ["providerInstances": [
+        "claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"],
+                        "environment": [["name": "SYNTHETIC", "value": "synthetic-secret-value"]]],
+        "codex-work": ["driver": "codex", "config": ["homePath": "~/codex-work"]],
+        "relative": ["driver": "claudeAgent", "config": ["homePath": "claude-work"]],
+    ]]
+    try! JSONSerialization.data(withJSONObject: object).write(to: settings)
+    let sources = fixture.registry()
+    t3194Expect(fixture.roots(sources) == [fixture.canonical(fixture.conventional), fixture.canonical(claudeWork)],
+                "a Claude folder T3 Code's settings name is read with ~/.claude")
+    t3194Expect(sources.t3Sources(.codex).map(\.id) == ["codex:t3:codex-work"], "so is a Codex one")
+    t3194Expect(!sources.sources.map { "\($0.id) \($0.label)" }.joined().contains("synthetic-secret"),
+                "nothing else from the settings is kept")
+    try! fm.removeItem(at: settings)
+    try! fm.createSymbolicLink(at: settings, withDestinationURL: fixture.root.appendingPathComponent("elsewhere.json"))
+    t3194Expect(T3ProviderFolders.configured(settingsURL: settings, home: fixture.home) == .init(),
+                "a settings file that is a link is not followed")
+}
+
+private func testT3194OneListingRuleForBothScans() {
+    t3194Expect(ClaudeSessionListing.merge(primary: nil, primaryIsMissing: { true }, additional: []) == nil,
+                "without T3 Code's folders a missing primary folder is unread, as before")
+    t3194Expect(ClaudeSessionListing.merge(primary: nil, primaryIsMissing: { true }, additional: [("/t3", ["1.json"])])
+                    == .init(files: ["1.json"], fileHomes: ["1.json": "/t3"]),
+                "with them, it is empty and T3 Code's sessions are still listed")
+    t3194Expect(ClaudeSessionListing.merge(primary: ["1.json"], primaryIsMissing: { false },
+                                           additional: [("/t3", ["1.json", "2.json"])])
+                    == .init(files: ["1.json", "2.json"], fileHomes: ["2.json": "/t3"]),
+                "a name is listed once")
 }
 
 private func testT3194AppIsWiredThroughTheRules() {
@@ -225,9 +295,11 @@ private func testT3194AppIsWiredThroughTheRules() {
                 && scanner.contains("PathResolver.noteSessionHome(newSessionId, home: home)")
                 && scanner.contains("let homes = PathResolver.claudeHomes"),
                 "the full scan, rotation and bootstrap read T3 Code's folders")
-    t3194Expect(scanner.contains("let additionalFiles = sessionFileHomes")
-                && !scanner.contains("for home in PathResolver.additionalClaudeHomes"),
-                "the one-second path lists no T3 Code folder; it reuses the full scan's files")
+    t3194Expect(scanner.contains("let listing = await claudeSessionListing()")
+                && scanner.contains("guard let listing = await claudeSessionListing(authoritative: true) else { return }")
+                && scanner.contains("ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional)")
+                && scanner.contains("for home in additionalHomes {"),
+                "the one-second pass and the full scan list T3 Code's folders with one rule")
     t3194Expect(scanner.contains("if idsFromEarlierHomes.contains(sessionId) { continue }"),
                 "a transcript in two folders counts once in the bootstrap")
     let tasks = source(services + "ClaudeTaskListReader.swift")
@@ -239,7 +311,10 @@ private func testT3194AppIsWiredThroughTheRules() {
                 && hook.contains("return .managedByAnotherApp"),
                 "the status line is never written into a folder T3 Code manages")
     let router = source(services + "AppControlRouter.swift")
-    t3194Expect(router.contains("AppControlDoctor.sourcesCheck(SourceRegistry.current)"), "doctor reports the folders")
+    t3194Expect(router.contains("checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)"), "doctor reports the folders")
+    let codexQuota = source("Sources/ClaudeVisualizerCore/HermesCodexQuotaReader.swift")
+    t3194Expect(codexQuota.contains("registry.sources.filter { $0.kind != .claude && $0.provenance != .t3Provider }"),
+                "Codex quota never reads a T3 Code folder's sign-in")
     let account = source(services + "AccountIdentityService.swift")
     t3194Expect(account.contains("SourceRegistry.current.primary(.claude).claudeIdentityURL!"),
                 "account identity stays on the primary folder")
@@ -253,5 +328,8 @@ func runT3ClaudeFolders194Tests() {
     testT3194NeverWritesIntoT3CodesFolder()
     testT3194AFolderThatAppearsLaterIsRead()
     testT3194DoctorShowsACountNotAPath()
+    testT3194AnInheritedCodexHomeIsNeverPrimary()
+    testT3194FoldersNamedInT3CodesSettings()
+    testT3194OneListingRuleForBothScans()
     testT3194AppIsWiredThroughTheRules()
 }

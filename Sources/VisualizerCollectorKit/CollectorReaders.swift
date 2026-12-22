@@ -40,7 +40,7 @@ public enum CollectorReaders {
         // itself, again every few seconds (#194), not once here.
         let sources = SourceRegistry(environment: environment, homeURL: homeURL, health: { _ in .found },
                                      profileNames: { _ in [] }, fileExists: { _ in false },
-                                     t3ClaudeHomes: { _ in [] })
+                                     t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
         let titles = T3ThreadTitles(home: homeURL, provenanceDirectory: provenanceDirectory)
         return [
             T3NamedCollector(base: ClaudeCodeCollector(sources: sources, timeZone: timeZone), titles: titles),

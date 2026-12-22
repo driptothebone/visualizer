@@ -71,13 +71,13 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
 
     /// The primary Claude root of `sources` (`SourceRegistry.current` honours
     /// `$CLAUDE_CONFIG_DIR`), then T3 Code's own Claude folders: the one an
-    /// inherited `CLAUDE_CONFIG_DIR` names, and those found in its provider
-    /// folders (#194).
+    /// inherited `CLAUDE_CONFIG_DIR` names, those found in its provider
+    /// folders and those its settings name (#194).
     public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
         let named = sources.t3ClaudeSources.map(\.root)
         let home = sources.homeURL
         self.init(claudeRoot: sources.primary(.claude).root, timeZone: timeZone,
-                  additionalRoots: { named + T3ProviderFolders.claudeHomes(home: home) })
+                  additionalRoots: { named + T3ProviderFolders.claudeFolders(home: home).map(\.root) })
     }
 
     /// The Claude folders read this pass: the primary one first.

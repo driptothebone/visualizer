@@ -566,7 +566,7 @@ final class AppControlHost {
             outboundKeyProblem: services.peerTokenError, providerKeyReadsKnown: providerKeyReadsKnown,
             refusedProviders: refused))
         checks.append(AppControlDoctor.localNetworkCheck)
-        checks.append(AppControlDoctor.sourcesCheck(SourceRegistry.current))
+        checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)
         return .ok(DoctorResult(checks: checks).json)
     }
 

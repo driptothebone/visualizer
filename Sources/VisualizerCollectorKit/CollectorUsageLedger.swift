@@ -496,7 +496,7 @@ public final class CollectorLedgerDatabaseMirror {
         let mirrored = SourceRegistry(environment: [:],
                                       homeURL: mirrorRoot.appendingPathComponent("home", isDirectory: true),
                                       overrides: [agentKind: hermesRoot, .opencode: openCodeRoot],
-                                      profileNames: { _ in profiles }, t3ClaudeHomes: { _ in [] })
+                                      profileNames: { _ in profiles }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
         let counterpart = Dictionary(uniqueKeysWithValues: mirrored.sources.map { ($0.id, $0) })
         var deferred = Set<String>()
         var byFile: [FileID: Database] = [:]

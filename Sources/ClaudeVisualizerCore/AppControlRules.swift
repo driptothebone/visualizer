@@ -935,23 +935,29 @@ public enum AppControlDoctor {
         summary: "macOS asks once before visualizer may reach another machine on your local network; that answer cannot be read.",
         humanStep: "If macOS asks whether visualizer may find devices on your local network, click Allow (System Settings › Privacy & Security › Local Network).")
 
-    /// #194: which Claude Code folders the app reads. Kinds and a count
-    /// only, never a path or a folder name.
-    public static func sourcesCheck(_ registry: SourceRegistry) -> DoctorCheck {
+    /// #194: which Claude Code and Codex folders the app reads. Kinds and
+    /// counts only, never a path or a folder name.
+    public static func sourcesChecks(_ registry: SourceRegistry) -> [DoctorCheck] {
+        [sourcesCheck(registry, kind: .claude), sourcesCheck(registry, kind: .codex)]
+    }
+
+    static func sourcesCheck(_ registry: SourceRegistry, kind: SourceRegistry.Kind) -> DoctorCheck {
+        let tool = kind == .claude ? "Claude Code" : "Codex"
+        let variable = kind == .claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"
         let primary: String
-        switch registry.primary(.claude).provenance {
+        switch registry.primary(kind).provenance {
         case .userSetting: primary = "the folder chosen in Settings"
-        case .environment: primary = "the folder CLAUDE_CONFIG_DIR names"
-        default: primary = "~/.claude"
+        case .environment: primary = "the folder \(variable) names"
+        default: primary = kind == .claude ? "~/.claude" : "~/.codex"
         }
-        let t3 = registry.t3ClaudeSources.count
+        let id = "sources.\(kind.rawValue)"
+        let t3 = registry.t3Sources(kind).count
         guard t3 > 0 else {
-            return DoctorCheck(id: "sources.claude", area: "sources", status: "ok",
-                               summary: "Claude Code: reading \(primary).")
+            return DoctorCheck(id: id, area: "sources", status: "ok", summary: "\(tool): reading \(primary).")
         }
         let folders = t3 == 1 ? "1 T3 Code folder" : "\(t3) T3 Code folders"
-        return DoctorCheck(id: "sources.claude", area: "sources", status: "ok",
-                           summary: "Claude Code: reading \(primary) and \(folders) (read only, each call counted once).")
+        return DoctorCheck(id: id, area: "sources", status: "ok",
+                           summary: "\(tool): reading \(primary) and \(folders) (read only, each call counted once).")
     }
 }
 

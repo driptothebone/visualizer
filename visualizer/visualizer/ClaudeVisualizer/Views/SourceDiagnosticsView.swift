@@ -9,7 +9,7 @@ struct SourceDiagnosticsView: View {
     var body: some View {
         let _ = revision
         let registry = SourceRegistry.current
-        SettingsGroup(title: "Tool folders", note: "Detection uses tool environment settings and conventional folders. T3 Code's own Claude folders are read too, never written. After changing a folder, restart visualizer to reconnect all readers.") {
+        SettingsGroup(title: "Tool folders", note: "Detection uses tool environment settings and conventional folders. T3 Code's own Claude and Codex folders are read too, never written. After changing a folder, restart visualizer to reconnect all readers.") {
             ForEach(registry.sources) { source in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {

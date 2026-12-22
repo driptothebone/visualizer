@@ -56,7 +56,7 @@ public enum KimiQuotaProbe {
     /// the ONLY value the parent passes, and the child re-derives and verifies
     /// it rather than trusting it.
     public static func canonicalDataDirectory(homeDirectory: String) -> String {
-        SourceRegistry(environment: [:], homeURL: URL(fileURLWithPath: homeDirectory), health: { _ in .missing }, profileNames: { _ in [] }, fileExists: { _ in false }, t3ClaudeHomes: { _ in [] }).primary(.opencode).root.path
+        SourceRegistry(environment: [:], homeURL: URL(fileURLWithPath: homeDirectory), health: { _ in .missing }, profileNames: { _ in [] }, fileExists: { _ in false }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] }).primary(.opencode).root.path
     }
 
     /// The exact child argv. `-I` (isolated mode) implies `-E` and `-s`, so no

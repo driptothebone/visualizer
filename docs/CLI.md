@@ -521,7 +521,7 @@ Each is a macOS notification, on or off, default on.
 | Setting id | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Diagnostics › Tool folders › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. T3 Code's own Claude folders are read as well, whatever this is. |
-| `sources.folder-codex` | folder or empty | empty | The same for Codex. |
+| `sources.folder-codex` | folder or empty | empty | The same for Codex. Codex folders T3 Code's settings name are read for usage as well, whatever this is. |
 | `sources.folder-hermes` | folder or empty | empty | The same for Hermes. |
 | `sources.folder-opencode` | folder or empty | empty | The same for OpenCode. |
 
@@ -755,7 +755,7 @@ visualizer cli status
 | --- | --- |
 | `visualizer launch [--wait] [--app PATH]` | Opens the dashboard, including when visualizer already answers (then exits 0). Starts or reopens the app this tool belongs to (it follows the `~/.local/bin` link to the app), or, for a source-built tool, the copy macOS knows by its bundle id. `--app PATH` starts that `visualizer.app`. `--wait` waits up to 30 seconds for it to answer. With `--socket` or `VISUALIZER_CONTROL_SOCKET` set, `--app` is required. |
 | `visualizer quit` | Quit the app. It answers first, then quits. |
-| `visualizer doctor` | Checks the app, the tool, listeners, keys, Tailscale, the firewall, first-open approval, notifications, Local Network access, the Keychain and which Claude Code folders are read (a count of T3 Code's own folders, never their paths), and names the exact click a person must make where only a person can fix it. |
+| `visualizer doctor` | Checks the app, the tool, listeners, keys, Tailscale, the firewall, first-open approval, notifications, Local Network access, the Keychain and which Claude Code and Codex folders are read (a count of T3 Code's own folders, never their paths), and names the exact click a person must make where only a person can fix it. |
 | `visualizer version` | The tool's version and, if it runs, the app's version, build and bundle identifier (not its installation path). |
 | `visualizer cli status` (also `cli`) | Where the `visualizer` command is linked (`linked`, `other_copy`, `missing`, `foreign`), whether `~/.local/bin` is on this shell's `PATH`, and whether it was removed on purpose. |
 | `visualizer cli install` | What **Reinstall** does: link `~/.local/bin/visualizer` to this app again (replacing a link into another copy of visualizer, one whose app names visualizer, never another program's file or link) and forget an earlier removal. Safe to repeat. |
