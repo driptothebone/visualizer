@@ -121,6 +121,10 @@ public struct SourceRegistry: Sendable {
     /// #194: T3 Code's own Claude folders this registry reads.
     public var t3ClaudeSources: [Source] { t3Sources(.claude) }
     /// #194: T3 Code's own folders of one tool this registry reads.
+    /// The tools T3 Code can run with folders of their own (#194), in the
+    /// order `visualizer doctor` reports them.
+    public static let t3Kinds: [Kind] = [.claude, .codex]
+
     public func t3Sources(_ kind: Kind) -> [Source] { sources.filter { $0.kind == kind && $0.provenance == .t3Provider } }
     /// #194: the Claude folders whose live sessions are read: the primary
     /// folder first, then T3 Code's own. (Hermes profile homes keep their

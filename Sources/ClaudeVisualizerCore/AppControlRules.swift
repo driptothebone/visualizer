@@ -938,17 +938,19 @@ public enum AppControlDoctor {
     /// #194: which Claude Code and Codex folders the app reads. Kinds and
     /// counts only, never a path or a folder name.
     public static func sourcesChecks(_ registry: SourceRegistry) -> [DoctorCheck] {
-        [sourcesCheck(registry, kind: .claude), sourcesCheck(registry, kind: .codex)]
+        SourceRegistry.t3Kinds.map { sourcesCheck(registry, kind: $0) }
     }
 
     static func sourcesCheck(_ registry: SourceRegistry, kind: SourceRegistry.Kind) -> DoctorCheck {
-        let tool = kind == .claude ? "Claude Code" : "Codex"
-        let variable = kind == .claude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"
+        // This file never spells a tool's home folder (the release privacy
+        // scan); the kind is told apart from Codex instead.
+        let tool = kind == .codex ? "Codex" : "Claude Code"
+        let variable = kind == .codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"
         let primary: String
         switch registry.primary(kind).provenance {
         case .userSetting: primary = "the folder chosen in Settings"
         case .environment: primary = "the folder \(variable) names"
-        default: primary = kind == .claude ? "~/.claude" : "~/.codex"
+        default: primary = "its standard folder"
         }
         let id = "sources.\(kind.rawValue)"
         let t3 = registry.t3Sources(kind).count

@@ -491,7 +491,7 @@ final class T3ClaudeFolders194Tests: XCTestCase {
         try makeClaudeFolder(conventional)
         let plain = AppControlDoctor.sourcesChecks(registry())
         XCTAssertEqual(plain.map(\.id), ["sources.claude", "sources.codex"])
-        XCTAssertEqual(plain.map(\.summary), ["Claude Code: reading ~/.claude.", "Codex: reading ~/.codex."])
+        XCTAssertEqual(plain.map(\.summary), ["Claude Code: reading its standard folder.", "Codex: reading its standard folder."])
         try makeClaudeFolder(t3Claude)
         try makeCodexFolder(codexWork)
         try writeSettings(["codex-work": ["driver": "codex", "config": ["homePath": "~/codex-work"]]])
@@ -499,7 +499,7 @@ final class T3ClaudeFolders194Tests: XCTestCase {
         XCTAssertEqual(checks.map(\.area), ["sources", "sources"])
         XCTAssertEqual(checks.map(\.status), ["ok", "ok"])
         XCTAssertTrue(checks[0].summary.contains("1 T3 Code folder"), checks[0].summary)
-        XCTAssertTrue(checks[1].summary.hasPrefix("Codex: reading ~/.codex and 1 T3 Code folder"), checks[1].summary)
+        XCTAssertTrue(checks[1].summary.hasPrefix("Codex: reading its standard folder and 1 T3 Code folder"), checks[1].summary)
         for check in checks {
             XCTAssertFalse(check.summary.contains(root.path), "no path")
             XCTAssertFalse(check.summary.contains("claude-instance") || check.summary.contains("codex-work"), "no folder name")
