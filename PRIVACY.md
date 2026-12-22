@@ -18,7 +18,10 @@ Typical source locations include `~/.claude`, `~/.codex`, `~/.hermes`, and
 and credentials. Visualizer does not manage Hermes gateways. It can run bounded
 helper processes for account usage and process discovery, including Hermes' account
 client. The native Codex quota reader does not launch the Codex app-server.
-Claude status-line setup preserves an existing custom status line.
+Claude status-line setup preserves an existing custom status line. From each
+status-line capture visualizer stores locally, it reads the rate limits, the
+cost timing and the session's transcript path; the path is used only to tell
+whether the session ran in the primary Claude folder, and is not kept or sent.
 
 `SourceRegistry` honors an absolute `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `HERMES_HOME` or `XDG_DATA_HOME` (with `opencode` appended). A user-selected

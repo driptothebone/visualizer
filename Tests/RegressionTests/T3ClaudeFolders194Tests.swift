@@ -374,6 +374,22 @@ private func testT3194AppIsWiredThroughTheRules() {
                 "account identity stays on the primary folder")
     let diagnostics = source("visualizer/visualizer/ClaudeVisualizer/Views/SourceDiagnosticsView.swift")
     t3194Expect(diagnostics.contains("source.provenance != .t3Provider"), "no folder picker for T3 Code's own folders")
+    // Review: a status-line capture counts for the primary account only when
+    // its session ran in the primary folder, in both capture folders, decided
+    // before the merge and before the history is saved.
+    t3194Expect(scanner.contains("let ownership = ClaudeCaptureOwnership(registry: SourceRegistry.current)")
+                && scanner.components(separatedBy: "ownership: ownership\n        )").count == 3,
+                "both capture folders are read with the primary folder's ownership")
+    t3194Expect(scanner.contains("saveQuotaHistory(QuotaHistoryCapture.local(limits, provider: provider, source: source,"),
+                "the saved history uses the shared record rule")
+    let claudeScan = source(services + "ClaudeProviderScanService.swift")
+    t3194Expect(claudeScan.contains("guard let countedFiles = capturePoll.countedFilesIfChanged(")
+                && claudeScan.contains("RateLimits.load(files: countedFiles,")
+                && !claudeScan.contains("RateLimits.load(files: recentFiles"),
+                "only the captures that count reach the merge; others changing is no change")
+    let loader = source("visualizer/visualizer/ClaudeVisualizer/Models/RateLimits.swift")
+    t3194Expect(loader.contains("ClaudeStatuslineRateLimits.load(files: files, clock: &clock, readingsCountFrom: readingsCountFrom)"),
+                "the app's loader is the shared one the Linux tests cover")
 }
 
 func runT3ClaudeFolders194Tests() {

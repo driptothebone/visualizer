@@ -2411,18 +2411,10 @@ class SessionScanner {
 
     private func rememberQuota(_ limits: RateLimits?, provider: String, source: String,
                                account: String?, profile: String = "local") {
-        guard let account else { return }
+        guard account != nil else { return }
         let now = Date()
-        let scope = QuotaHistoryScope(provider: provider, source: source, profile: profile)
-        let windows: [(String, Int, RateLimits.RateWindow?)] = [
-            ("fiveHour", 300, limits?.fiveHour), ("weekly", 10080, limits?.sevenDay),
-            ("fableWeekly", 10080, limits?.fableWeekly)
-        ]
-        saveQuotaHistory(windows.compactMap { id, duration, window in
-            guard let window, let observedAt = window.observedAt, !window.isStale(now: now) else { return nil }
-            return QuotaHistoryRecord(scope: scope, account: account, windowID: id, durationMinutes: duration,
-                percentage: window.usedPercentage, observedAt: observedAt, resetsAt: window.resetsAt)
-        }, now: now)
+        saveQuotaHistory(QuotaHistoryCapture.local(limits, provider: provider, source: source,
+                                                   account: account, profile: profile, now: now), now: now)
     }
 
     private func rememberQuota(_ observation: SubscriptionCapacityObservation, now: Date) {
@@ -2610,15 +2602,20 @@ class SessionScanner {
     func refreshQuotaCaptures() async {
         let dir = VisualizerPaths.liveDirectory.path
         let readingsCountFrom = claudeReadingsCountFrom
+        // #194: only captures whose session ran in the primary Claude folder
+        // count for its account, in both capture folders.
+        let ownership = ClaudeCaptureOwnership(registry: SourceRegistry.current)
         let result = await claudeProviderScanner.rateLimitsIfChanged(
             directory: dir,
             recencyWindow: RateLimits.loadRecencyWindow,
-            readingsCountFrom: readingsCountFrom
+            readingsCountFrom: readingsCountFrom,
+            ownership: ownership
         )
         let legacyDir = VisualizerPaths.legacyDirectory().path
         let legacyResult = legacyDir == dir ? nil : await legacyRateLimitScanner.rateLimitsIfChanged(
             directory: legacyDir, recencyWindow: RateLimits.loadRecencyWindow,
-            readingsCountFrom: readingsCountFrom
+            readingsCountFrom: readingsCountFrom,
+            ownership: ownership
         )
         guard !Task.isCancelled else { return }
         if result.changed {

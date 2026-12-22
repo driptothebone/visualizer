@@ -272,9 +272,13 @@ private func testS127StaleStatuslineRewriteCannotRubberBandTheFiveHourBar() {
     // The loader and the scan actor go through the clock, not the raw mtime.
     let loader = s127ReadingSource("visualizer/visualizer/ClaudeVisualizer/Models/RateLimits.swift")
     let actor = s127ReadingSource("visualizer/visualizer/ClaudeVisualizer/Services/ClaudeProviderScanService.swift")
-    s127ReadingExpect(loader.contains("ClaudeStatuslineRateLimits.reading(") && !loader.contains("parseWindows("),
+    // #194: the loop moved to ClaudeVisualizerCore, where Linux tests it.
+    let coreLoader = s127ReadingSource("Sources/ClaudeVisualizerCore/ClaudeStatuslineRateLimits.swift")
+    s127ReadingExpect(loader.contains("ClaudeStatuslineRateLimits.load(files: files, clock: &clock, readingsCountFrom: readingsCountFrom)")
+                      && coreLoader.contains("ClaudeStatuslineRateLimits.reading(") && !loader.contains("parseWindows(")
+                      && !coreLoader.contains("parseWindows("),
                       "the statusline loader dates readings through the observation clock")
-    s127ReadingExpect(actor.contains("RateLimits.load(files: recentFiles, clock: &rateLimitObservationClock, readingsCountFrom: readingsCountFrom)"),
+    s127ReadingExpect(actor.contains("RateLimits.load(files: countedFiles, clock: &rateLimitObservationClock, readingsCountFrom: readingsCountFrom)"),
                       "the scan actor keeps one clock across polls")
 }
 

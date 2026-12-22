@@ -153,7 +153,8 @@ private func testS128SuspectedCarryoverNeverBeatsALiveReading() {
                "an expired reading does not win just because the other one is suspect")
 
     let scanner = s128Source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
-    let loader = s128Source("visualizer/visualizer/ClaudeVisualizer/Models/RateLimits.swift")
+    // #194: the loader's loop lives in ClaudeVisualizerCore.
+    let loader = s128Source("Sources/ClaudeVisualizerCore/ClaudeStatuslineRateLimits.swift")
     s128Expect(scanner.contains("RateLimits.merged(claudeFileRateLimits, claudeAPIRateLimits?.observed(since: readingsCountFrom), now: Date())"),
                "the scanner merges the statusline and API readings with the live-reading preference")
     s128Expect(loader.contains("RateLimits.merged(result, reading.observed(since: readingsCountFrom), now: now)"),

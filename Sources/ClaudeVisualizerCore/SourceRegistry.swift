@@ -45,17 +45,27 @@ public struct SourceRegistry: Sendable {
             .hermes: homeURL.appendingPathComponent(".hermes"),
             .opencode: homeURL.appendingPathComponent(".local/share/opencode")]
         // #194: a CLAUDE_CONFIG_DIR or CODEX_HOME inside T3 Code's provider
-        // folders was inherited from a shell T3 Code started; it names one of
-        // T3 Code's own folders, not this Mac's choice. It is read as one of
-        // them, and the primary folder stays what it would be otherwise.
+        // folders, or naming a folder T3 Code's settings give one of its
+        // instances, was inherited from a shell T3 Code started; it names one
+        // of T3 Code's own folders, not this Mac's choice. It is read as one
+        // of them, and the primary folder stays what it would be otherwise,
+        // so a launch from Finder and one from T3 Code read the same folders.
         // (T3 Code sets no other tool-home variable.) The same variable
-        // naming a folder elsewhere is the user's own and keeps its meaning.
-        func ownEnvironment(_ key: String) -> (own: URL?, inherited: URL?) {
+        // naming a folder T3 Code does not declare is the user's own and
+        // keeps its meaning; a folder chosen in Settings wins over both.
+        let claudeHomes = t3ClaudeHomes(homeURL)
+        let codexHomes = t3CodexHomes(homeURL)
+        func ownEnvironment(_ key: String, homes: [T3ProviderFolders.Home]) -> (own: URL?, inherited: URL?) {
             guard let folder = envURL(key) else { return (nil, nil) }
-            return T3ProviderFolders.isProviderFolder(folder, home: homeURL) ? (nil, folder.standardizedFileURL) : (folder, nil)
+            if T3ProviderFolders.isProviderFolder(folder, home: homeURL) { return (nil, folder.standardizedFileURL) }
+            let canonical = T3ProviderFolders.canonicalPath(folder)
+            if homes.contains(where: { T3ProviderFolders.canonicalPath($0.root) == canonical }) {
+                return (nil, folder.standardizedFileURL)
+            }
+            return (folder, nil)
         }
-        let claudeEnvironment = ownEnvironment("CLAUDE_CONFIG_DIR")
-        let codexEnvironment = ownEnvironment("CODEX_HOME")
+        let claudeEnvironment = ownEnvironment("CLAUDE_CONFIG_DIR", homes: claudeHomes)
+        let codexEnvironment = ownEnvironment("CODEX_HOME", homes: codexHomes)
         let declared: [Kind: URL?] = [
             .claude: claudeEnvironment.own, .codex: codexEnvironment.own,
             .hermes: envURL("HERMES_HOME"), .opencode: envURL("XDG_DATA_HOME")?.appendingPathComponent("opencode")]
@@ -75,7 +85,15 @@ public struct SourceRegistry: Sendable {
         // (T3 Code's shadow homes link it back to the shared home) adds
         // nothing, so it is left out too.
         func t3Sources(_ kind: Kind, inherited: URL?, homes: [T3ProviderFolders.Home], marker: String?) -> [Source] {
-            let candidates = (inherited.map { [T3ProviderFolders.Home(name: T3ProviderFolders.instanceName($0, home: homeURL), root: $0)] } ?? []) + homes
+            // An inherited folder T3 Code's settings also declare is listed
+            // as declared, under its instance name, as on a normal launch.
+            let declaredAlready = inherited.map { folder in
+                homes.contains { T3ProviderFolders.canonicalPath($0.root) == T3ProviderFolders.canonicalPath(folder) }
+            } ?? false
+            let inheritedHome = declaredAlready ? [] : inherited.map {
+                [T3ProviderFolders.Home(name: T3ProviderFolders.instanceName($0, home: homeURL), root: $0)]
+            } ?? []
+            let candidates = inheritedHome + homes
             guard !candidates.isEmpty else { return [] }
             let primary = resolved.first { $0.kind == kind }!.root
             func key(_ root: URL) -> URL { marker.map { root.appendingPathComponent($0) } ?? root }
@@ -94,8 +112,8 @@ public struct SourceRegistry: Sendable {
             }
             return result
         }
-        resolved += t3Sources(.claude, inherited: claudeEnvironment.inherited, homes: t3ClaudeHomes(homeURL), marker: nil)
-        resolved += t3Sources(.codex, inherited: codexEnvironment.inherited, homes: t3CodexHomes(homeURL), marker: "sessions")
+        resolved += t3Sources(.claude, inherited: claudeEnvironment.inherited, homes: claudeHomes, marker: nil)
+        resolved += t3Sources(.codex, inherited: codexEnvironment.inherited, homes: codexHomes, marker: "sessions")
         let hermes = resolved.first { $0.kind == .hermes }!.root
         let profiles = hermes.appendingPathComponent("profiles")
         var seen = Set<String>()
