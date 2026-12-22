@@ -186,6 +186,9 @@ public final class UsageProjectResolver: @unchecked Sendable {
         case reusedPath
         /// The project's checkout is gone, outside Git, or not recorded.
         case checkoutGone
+        /// #195: nothing shows the folder belongs to the repository the
+        /// checkout resolves to today (`T3WorktreeEvidence`).
+        case notEstablished
         /// The repository the project's checkout resolves to through Git now.
         case repository(String)
     }
@@ -199,13 +202,39 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// record of that exact folder, joined with its project's checkout,
     /// which must exist and resolve through Git on disk now. Never inferred
     /// from the folder's name or place.
-    public func t3WorktreeAnswer(forGoneDirectory raw: String, in snapshot: T3WorktreeProjects.Snapshot) -> T3WorktreeAnswer {
+    /// #195: T3 Code's records are today's (a project can be pointed at
+    /// another checkout), so the folder must also be shown to belong to that
+    /// repository. `durable` (a rewrite of saved usage) walks the checkout on
+    /// disk now, never the answer kept for this T3 read.
+    public func t3WorktreeAnswer(forGoneDirectory raw: String, in snapshot: T3WorktreeProjects.Snapshot,
+                                 durable: Bool = false) -> T3WorktreeAnswer {
         guard snapshot.availability == .read else { return .unavailable }
         guard let record = snapshot.record(forFolder: raw) else { return .notNamed }
         guard record.projects == 1 else { return .reusedPath }
         guard let checkout = record.checkout,
-              let name = checkoutRepository(checkout, readID: snapshot.readID) else { return .checkoutGone }
+              let name = checkoutRepository(checkout, readID: snapshot.readID, durable: durable) else { return .checkoutGone }
+        guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, branches: record.branches) else {
+            return .notEstablished
+        }
         return .repository(name)
+    }
+
+    /// #195, for a rewrite of saved usage: the repository `raw` is in by a
+    /// walk of the disk now, else visualizer's own saved record of that exact
+    /// folder. Never a cached answer.
+    public func durableProjectID(forWorkingDirectory raw: String?) -> String? {
+        guard let raw, raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
+              !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        let path = URL(fileURLWithPath: raw).standardizedFileURL.path
+        return walkToRepository(path) ?? recorded[pathKey(path)]?.name
+    }
+
+    /// #195: visualizer's own saved record of the repository of this exact folder.
+    public func recordedRepository(forFolder raw: String) -> String? {
+        guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n") else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return recorded[pathKey(raw)]?.name
     }
 
     /// The project of a Claude Code or Codex session's recorded folder: the
@@ -306,12 +335,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// #176: the repository a T3 Code project's checkout folder is in, by a
     /// walk of the disk, never a remembered answer (a refilled or cached
     /// resolution would outlive a removed `.git`). Kept for one T3 read.
-    private func checkoutRepository(_ raw: String, readID: Int) -> String? {
+    private func checkoutRepository(_ raw: String, readID: Int, durable: Bool = false) -> String? {
         guard raw.hasPrefix("/"), !raw.hasPrefix("//"), raw.utf8.count <= 1024, !raw.contains("\n"),
               !skippedRoots.contains(where: { raw == $0 || raw.hasPrefix($0 + "/") }) else { return nil }
         lock.lock(); defer { lock.unlock() }
         if checkoutReadID != readID { checkoutAnswers.removeAll(); checkoutReadID = readID }
-        if let answer = checkoutAnswers[raw] { return answer }
+        if !durable, let answer = checkoutAnswers[raw] { return answer }
         let path = URL(fileURLWithPath: raw).standardizedFileURL.path
         let name = FileManager.default.fileExists(atPath: path) ? walkToRepository(path) : nil
         checkoutAnswers[raw] = .some(name)
@@ -361,7 +390,8 @@ extension UsageLedgerStore {
             var values: [String: String] = [:]
             while sqlite3_step(statement) == SQLITE_ROW {
                 guard let id = sqlite3_column_text(statement, 0), let cwd = sqlite3_column_text(statement, 1),
-                      let project = resolver.hermesProjectID(forWorkingDirectory: String(cString: cwd)) else { continue }
+                      // #195: a rewrite of saved rows: the disk now, never a cached answer.
+                      let project = resolver.durableProjectID(forWorkingDirectory: String(cString: cwd)) else { continue }
                 values[String(cString: id)] = project
             }
             projectsByProfile[profile] = values

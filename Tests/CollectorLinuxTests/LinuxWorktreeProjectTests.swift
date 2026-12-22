@@ -337,7 +337,10 @@ final class LinuxWorktreeProjectTests: XCTestCase {
 
         let files = ledger.importer.discover()
         let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
-        XCTAssertTrue(outcome.finished)
+        // The walk is done. With no T3 Code database, the row with no
+        // transcript is looked at again by T3 Code's session links at the
+        // next app starts (#195), so the repair as a whole is not yet.
+        XCTAssertEqual(try repairState(ledger)["done"] as? Bool, true)
         XCTAssertEqual(outcome.sessionsChecked, 5)
         XCTAssertEqual(outcome.rowsMoved, 1)
         XCTAssertEqual(try projects(ledger, session: movable), [repo.lastPathComponent])

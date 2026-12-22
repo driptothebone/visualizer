@@ -201,7 +201,8 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         let repo = try makeRepository("app-\(UUID().uuidString.prefix(8))")
         let other = try makeRepository("other-\(UUID().uuidString.prefix(8))")
         let lost = work.appendingPathComponent("lost-checkout").path // never created
-        let worktrees = work.appendingPathComponent("t3/worktrees", isDirectory: true)
+        // T3 Code's layout: `<worktrees>/<base name of the project folder>/<leaf>`.
+        let worktrees = work.appendingPathComponent("t3/worktrees/\(repo.lastPathComponent)", isDirectory: true)
         let scene = Scene(repo: repo, other: other, lostCheckout: lost,
                           named: worktrees.appendingPathComponent("wt-named").path,
                           codexNamed: worktrees.appendingPathComponent("wt-codex").path,
@@ -261,6 +262,21 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         now += T3WorktreeProjects.refreshInterval
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()), .checkoutGone)
         XCTAssertEqual(t3.readCount, 3)
+    }
+
+    /// #195 review: T3 Code's checkout is today's. A project pointed at another
+    /// repository, or at a subfolder of one named like the old repository,
+    /// does not show where an earlier worktree folder belonged.
+    func testAFolderItsCheckoutsRepositoryDoesNotShowIsNotEstablished() throws {
+        let scene = try makeScene()
+        let subfolder = scene.other.appendingPathComponent(scene.repo.lastPathComponent, isDirectory: true)
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        for checkout in [scene.other.path, subfolder.path] {
+            try writeT3State(projects: [("p-app", checkout)], threads: [("p-app", scene.named)])
+            let (resolver, _) = resolver()
+            XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()), .notEstablished)
+            XCTAssertNil(resolver.projectID(forSessionDirectory: scene.named), "new usage keeps the folder's name too")
+        }
     }
 
     /// A session folder's answer is kept per raw path: repeated transcript
@@ -397,6 +413,43 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertEqual(left["t3CheckoutGone"], 1)
         XCTAssertEqual(left["t3ReusedPath"], 1)
         XCTAssertEqual(t3.readCount, 1, "read once for the round that needed it")
+    }
+
+    /// #195 review: the repair decides with the checkout on disk now, never
+    /// with the answer a live lookup kept for the same T3 Code read; and a
+    /// folder whose checkout points at another repository stays, counted.
+    func testTheRepairChecksTheCheckoutOnDiskNotAKeptAnswer() throws {
+        let scene = try makeScene()
+        try FileManager.default.removeItem(at: t3Database)
+        UsageProjectResolver.shared.t3Worktrees = T3WorktreeProjects(home: root)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let named = "c1760000-0000-4000-8000-000000000051"
+        let moved = "c1760000-0000-4000-8000-000000000052"
+        try writeClaude(ledger, session: named, cwd: scene.named)
+        try writeClaude(ledger, session: moved, cwd: scene.codexNamed)
+        ingestWithoutT3(ledger)
+        // The folder T3 Code made for the second session now belongs to a
+        // project pointed at another repository.
+        try writeT3State(projects: [("p-app", scene.repo.path), ("p-moved", scene.other.path)],
+                         threads: [("p-app", scene.named), ("p-moved", scene.codexNamed)])
+        let now: TimeInterval = 1_000
+        let (resolver, t3) = resolver(clock: { now })
+        // New usage from that folder: the live lookup answers, and keeps it.
+        XCTAssertEqual(resolver.projectID(forSessionDirectory: scene.named), scene.repo.lastPathComponent)
+        try FileManager.default.removeItem(at: scene.repo)
+        var outcome = CLILedgerProjectRepair.Outcome()
+        for _ in 0..<5 where !outcome.finished {
+            outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                                     installationID: installation, resolver: resolver)
+        }
+        XCTAssertTrue(outcome.finished)
+        XCTAssertEqual(t3.readCount, 1, "the same T3 read: only the kept answer is skipped")
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named"])
+        XCTAssertEqual(try projects(ledger, session: moved), ["wt-codex"])
+        let left = try XCTUnwrap(try totals(ledger, CLILedgerProjectRepair.progressKey)["rowsLeft"] as? [String: Int])
+        XCTAssertEqual(left["t3CheckoutGone"], 1)
+        XCTAssertEqual(left["t3RepositoryUnproven"], 1)
     }
 
     /// A repair begun by an earlier build (no T3 Code records) is followed by

@@ -1,5 +1,9 @@
 @testable import ClaudeVisualizerCore
+import Crypto
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 import SQLite3
 import XCTest
 
@@ -7,7 +11,10 @@ import XCTest
 /// repository only through T3 Code's own exact link: the session's id, of
 /// the same tool, strongly linked to one T3 thread, whose worktree folder has
 /// the row's name and belongs to one project whose checkout resolves through
-/// Git now.
+/// Git now. #195 review: the folder must also be shown to be that
+/// repository's (its parent is named like it, Git registers it, or its name
+/// carries T3 Code's fingerprint of it), and the session to have run there
+/// (that fingerprint, or the thread's checkpoint scopes name only it).
 ///
 /// T3 Code's state is synthetic, built in this test's own home folder with
 /// only the tables and indexes the readers use. Repositories and (deleted)
@@ -46,7 +53,13 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         var project: String
         var worktree: String?
         var deleted = false
+        var branch: String? = nil
+        /// The folders the thread's checkpoint scopes name; nil: its worktree.
+        var scopes: [String]? = nil
     }
+
+    /// How a T3 database keeps checkpoint scopes: as T3 Code does, or not.
+    private enum Scopes { case full, noTable, noColumn, noIndex }
 
     private struct Link {
         var thread: String
@@ -59,7 +72,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
     /// T3 Code's state as its migrations create it, reduced to the columns and
     /// indexes the readers use, plus titles they must not read.
     private func writeT3(projects: [(id: String, checkout: String)], threads: [Thread], links: [Link],
-                         ownerIndex: Bool = true) throws {
+                         ownerIndex: Bool = true, scopes: Scopes = .full) throws {
         try FileManager.default.createDirectory(at: t3Database.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? FileManager.default.removeItem(at: t3Database)
         var db: OpaquePointer?
@@ -84,15 +97,32 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         if ownerIndex {
             sql += "CREATE INDEX orchestration_v2_projection_provider_threads_owner_idx ON orchestration_v2_projection_provider_threads(owner_node_id);"
         }
+        if scopes != .noTable {
+            sql += """
+                CREATE TABLE orchestration_v2_projection_checkpoint_scopes (scope_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL, kind TEXT NOT NULL\(scopes == .noColumn ? "" : ", payload_json TEXT NOT NULL"));
+                """
+            if scopes != .noIndex {
+                sql += "CREATE INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx ON orchestration_v2_projection_checkpoint_scopes(thread_id);"
+            }
+        }
         for project in projects {
             sql += "INSERT INTO projection_projects VALUES (\(quoted(project.id)), 'secret project title', \(quoted(project.checkout)), NULL);"
         }
         for thread in threads {
             var payload: [String: Any] = ["projectId": thread.project, "title": "secret thread title"]
             if let worktree = thread.worktree { payload["worktreePath"] = worktree }
+            if let branch = thread.branch { payload["branch"] = branch }
             let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
             let deleted = thread.deleted ? "'2026-12-02T00:00:00Z'" : "NULL"
             sql += "INSERT INTO orchestration_v2_projection_threads VALUES (\(quoted(thread.id)), \(quoted(thread.project)), 'secret thread title', \(deleted), \(deleted), \(quoted(json)));"
+            guard scopes != .noTable else { continue }
+            for (index, cwd) in (thread.scopes ?? thread.worktree.map { [$0] } ?? []).enumerated() {
+                let scope = "\(thread.id)-scope-\(index)"
+                sql += scopes == .noColumn
+                    ? "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES (\(quoted(scope)), \(quoted(thread.id)), 'node', 'turn');"
+                    : "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES (\(quoted(scope)), \(quoted(thread.id)), 'node', 'turn', \(quoted("{\"cwd\":\"\(cwd)\"}")));"
+            }
         }
         for (index, link) in links.enumerated() {
             let payload = "{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.nativeID)\",\"strength\":\"\(link.strength)\"}}"
@@ -111,7 +141,31 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         return repo
     }
 
-    private func worktree(_ name: String) -> String { work.appendingPathComponent("t3/worktrees/\(name)").path }
+    /// T3 Code's layout: `<worktrees>/<base name of the project folder>/<leaf>`.
+    private func worktree(_ name: String, under project: String = "app-195") -> String {
+        work.appendingPathComponent("t3/worktrees/\(project)/\(name)").path
+    }
+
+    private func realPath(_ path: String) -> String {
+        guard let resolved = realpath(path, nil) else { return path }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// The leaf T3 Code gives a worktree it creates (`GitVcsDriverCore.createWorktree`):
+    /// the branch (`/` as `-`, at most 23 UTF-8 bytes), `-`, and the first 16
+    /// hex digits of SHA-256(real Git common dir, NUL, branch). Written here
+    /// on its own, apart from the code it checks.
+    private func fingerprinted(_ repo: URL, branch: String) -> String {
+        var prefix = ""
+        for character in branch.replacingOccurrences(of: "/", with: "-").unicodeScalars {
+            guard (prefix + String(character)).utf8.count <= 23 else { break }
+            prefix += String(character)
+        }
+        let common = realPath(repo.appendingPathComponent(".git").path)
+        let hex = SHA256.hash(data: Data((common + "\u{0}" + branch).utf8)).map { String(format: "%02x", $0) }.joined()
+        return prefix + "-" + hex.prefix(16)
+    }
 
     private func resolver(clock: (() -> TimeInterval)? = nil) -> (UsageProjectResolver, T3WorktreeProjects) {
         let t3 = T3WorktreeProjects(home: root)
@@ -710,5 +764,299 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                        worktree("wt-0"))
         XCTAssertNil(snapshot.link(harness: "codexCLI", sessionID: String(format: "c1950000-0000-4000-8000-%012d", 0)))
         XCTAssertEqual(snapshot.link(harness: "codexCLI", sessionID: String(format: "c1950000-0000-4000-8000-%012d", 1))?.threads, 1)
+        XCTAssertTrue(snapshot.scopesRead)
+        XCTAssertEqual(snapshot.link(harness: "claudeCode", sessionID: String(format: "c1950000-0000-4000-8000-%012d", 0))?.scopeFolder,
+                       worktree("wt-0"))
+        // With the checkpoint scopes: each thread's, through T3's thread index;
+        // the only scan is of the grouped links themselves, never of a table.
+        var scoped: OpaquePointer?
+        XCTAssertEqual(sqlite3_prepare_v2(db, "EXPLAIN QUERY PLAN " + T3SessionLinks.queryWithScopes, -1, &scoped, nil), SQLITE_OK)
+        defer { sqlite3_finalize(scoped) }
+        var scopedPlan: [String] = []
+        while sqlite3_step(scoped) == SQLITE_ROW { scopedPlan.append(String(cString: sqlite3_column_text(scoped, 3))) }
+        let scopedText = scopedPlan.joined(separator: "\n")
+        XCTAssertTrue(scopedText.contains("SEARCH p USING INDEX orchestration_v2_projection_provider_threads_owner_idx"), scopedText)
+        XCTAssertTrue(scopedText.contains("SEARCH s USING INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx"), scopedText)
+        XCTAssertEqual(scopedPlan.filter { $0.hasPrefix("SCAN") }, ["SCAN l"], scopedText)
     }
+
+    // MARK: #195 review: the folder must be shown to be the repository's
+
+    /// The project was pointed at another repository after the worktree was
+    /// made: T3 Code's checkout no longer says where the folder belonged.
+    func testAProjectPointedAtAnotherRepositoryLeavesTheRow() throws {
+        let repo = try makeRepository("app-195")
+        let other = try makeRepository("other-195")
+        let leaf = fingerprinted(repo, branch: "feature/review")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree(leaf)])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", other.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree(leaf), branch: "feature/review")],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), [leaf])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
+    }
+
+    /// The same, the project now a subfolder named like the old repository
+    /// inside another one: a folder name is not the repository's name.
+    func testAProjectPointedAtASameNamedSubfolderOfAnotherRepositoryLeavesTheRow() throws {
+        let other = try makeRepository("other-195")
+        let subfolder = other.appendingPathComponent("app-195", isDirectory: true)
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        try codexRows(ledger, thread: codexID, cwd: worktree("wt-codex"))
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", subfolder.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-claude"), branch: "wt-claude"),
+                              Thread(id: "t-2", project: "p-app", worktree: worktree("wt-codex"), branch: "wt-codex")],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "codex", nativeID: codexID)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["wt-claude"])
+        XCTAssertEqual(try projects(ledger, codexID), ["wt-codex"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 2])
+    }
+
+    /// A stopped thread moved to a plain folder with the row's name in another
+    /// project: its checkpoint scopes name where it ran, not that folder.
+    func testAThreadMovedToASameNamedPlainFolderLeavesTheRow() throws {
+        let repo = try makeRepository("app-195")
+        let other = try makeRepository("other-195")
+        let moved = other.appendingPathComponent("wt-claude", isDirectory: true)
+        try FileManager.default.createDirectory(at: moved, withIntermediateDirectories: true)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let both = "c1950000-0000-4000-8000-000000000801"
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        try claudeRows(ledger, session: both, cwds: [worktree("wt-claude")])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path), ("p-other", other.path)],
+                    threads: [Thread(id: "t-1", project: "p-other", worktree: moved.path, scopes: [worktree("wt-claude")]),
+                              // Scopes in both folders name more than the one folder.
+                              Thread(id: "t-2", project: "p-other", worktree: moved.path, scopes: [worktree("wt-claude"), moved.path])],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: both)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["wt-claude"])
+        XCTAssertEqual(try projects(ledger, both), ["wt-claude"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3FolderUnproven": 2])
+    }
+
+    /// A checkout deleted after a live lookup kept its answer: the repair
+    /// walks the disk when it decides, never the kept answer.
+    func testACheckoutDeletedAfterALookupIsCheckedOnDisk() throws {
+        let repo = try makeRepository("app-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-claude"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        let now: TimeInterval = 1_000
+        let (resolver, t3) = resolver(clock: { now })
+        // A live lookup (new usage from that folder) answers, and keeps it.
+        XCTAssertEqual(resolver.projectID(forSessionDirectory: worktree("wt-claude")), "app-195")
+        try FileManager.default.removeItem(at: repo)
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(t3.readCount, 1, "the same T3 read: only the kept answer is skipped")
+        XCTAssertEqual(try projects(ledger, claudeID), ["wt-claude"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3CheckoutGone": 1])
+    }
+
+    /// A repair this build starts with no T3 Code database: the session links
+    /// are looked at again at the next start, and used when T3 Code is there.
+    func testAFreshRepairWithNoDatabaseLooksAgainAtTheNextStart() throws {
+        let repo = try makeRepository("app-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        var now: TimeInterval = 100
+        let (resolver, _) = resolver(clock: { now })
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        for _ in 0..<4 {
+            _ = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(), installationID: installation, resolver: resolver)
+        }
+        XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.progressKey)?["done"] as? Bool, true)
+        XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.progressKey)?["linksMissed"] as? Bool, true)
+        XCTAssertFalse(CLILedgerProjectRepair.isDone(store: ledger.store))
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree("wt-claude"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        now += T3WorktreeProjects.refreshInterval
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
+    }
+
+    /// A machine that never has T3 Code: a fresh repair still finishes, and
+    /// goes quiet after the usual three starts.
+    func testAFreshRepairOnAMachineWithoutT3CodeFinishesAndGoesQuiet() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        let (resolver, t3) = resolver()
+        for _ in 0..<3 {
+            CLILedgerProjectRepair.forgetAbsentChecks()
+            for _ in 0..<3 {
+                _ = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                                   installationID: installation, resolver: resolver)
+            }
+        }
+        XCTAssertTrue(CLILedgerProjectRepair.isDone(store: ledger.store))
+        XCTAssertEqual(try state(ledger, CLILedgerProjectRepair.linksProgressKey)?["absentStarts"] as? Int, 3)
+        CLILedgerProjectRepair.forgetAbsentChecks()
+        let quiet = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                                   installationID: installation, resolver: resolver)
+        XCTAssertTrue(quiet.finished)
+        XCTAssertEqual(quiet.sessionsChecked, 0)
+        XCTAssertEqual(try projects(ledger, claudeID), ["wt-claude"])
+        XCTAssertEqual(t3.sessionLinks.readCount, 0)
+        XCTAssertEqual(t3.readCount, 0)
+    }
+
+    // MARK: #195 review: what still moves
+
+    /// A branch renamed after T3 Code made the folder: the folder's parent is
+    /// still named like the repository, and its name still carries a fingerprint.
+    func testARenamedBranchStillMoves() throws {
+        let repo = try makeRepository("app-195")
+        let leaf = fingerprinted(repo, branch: "first-name")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree(leaf)])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree(leaf), branch: "renamed/later", scopes: [])],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+    }
+
+    /// A project that is a subfolder of its repository: T3 Code names the
+    /// folder's parent after the subfolder; the fingerprint shows the repository.
+    func testASubfolderProjectMovesByTheFingerprint() throws {
+        let repo = try makeRepository("app-195")
+        let web = repo.appendingPathComponent("packages/web", isDirectory: true)
+        try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+        let branch = "a-long-branch/name-cut-at-twenty-three-bytes"
+        let leaf = fingerprinted(repo, branch: branch)
+        XCTAssertTrue(leaf.hasPrefix("a-long-branch-name-cut-"), leaf)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let wrongBranch = "c1950000-0000-4000-8000-000000000901"
+        try claudeRows(ledger, session: claudeID, cwds: [worktree(leaf, under: "web")])
+        try claudeRows(ledger, session: wrongBranch, cwds: [worktree("wt-plain", under: "web")])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-web", web.path)],
+                    threads: [Thread(id: "t-1", project: "p-web", worktree: worktree(leaf, under: "web"), branch: branch, scopes: []),
+                              Thread(id: "t-2", project: "p-web", worktree: worktree("wt-plain", under: "web"), branch: "wt-plain")],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: wrongBranch)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertEqual(try projects(ledger, wrongBranch), ["wt-plain"], "no fingerprint, parent named otherwise, not registered")
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
+    }
+
+    /// A project whose checkout is itself a linked Git worktree: its common
+    /// dir is the main repository's, which the fingerprint and Git's own
+    /// worktree registrations show.
+    func testACheckoutThatIsALinkedWorktreeMoves() throws {
+        let repo = try makeRepository("app-195")
+        let linked = work.appendingPathComponent("app-195-side", isDirectory: true)
+        let admin = repo.appendingPathComponent(".git/worktrees/app-195-side", isDirectory: true)
+        try FileManager.default.createDirectory(at: linked, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: linked.appendingPathComponent(".git"))
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        try Data("\(linked.path)/.git\n".utf8).write(to: admin.appendingPathComponent("gitdir"))
+        // A folder T3 Code made from it, and one Git registers (plain names).
+        let leaf = fingerprinted(repo, branch: "side-work")
+        let registered = worktree("wt-registered", under: "app-195-side")
+        let registration = repo.appendingPathComponent(".git/worktrees/wt-registered", isDirectory: true)
+        try FileManager.default.createDirectory(at: registration, withIntermediateDirectories: true)
+        try Data("\(registered)/.git\n".utf8).write(to: registration.appendingPathComponent("gitdir"))
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree(leaf, under: "app-195-side")])
+        try codexRows(ledger, thread: codexID, cwd: registered)
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-side", linked.path)],
+                    threads: [Thread(id: "t-1", project: "p-side", worktree: worktree(leaf, under: "app-195-side"), branch: "side-work"),
+                              Thread(id: "t-2", project: "p-side", worktree: registered, branch: "other-branch")],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "codex", nativeID: codexID)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertEqual(try projects(ledger, codexID), ["app-195"])
+    }
+
+    /// Visualizer's own saved record of that exact folder decides first.
+    func testVisualizersOwnRecordOfTheFolderDecidesFirst() throws {
+        let repo = try makeRepository("app-195")
+        let other = try makeRepository("other-195")
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-claude")])
+        try writeFinishedRepair(ledger)
+        // The folder was seen in Git while it existed.
+        let folder = URL(fileURLWithPath: worktree("wt-claude"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("gitdir: \(repo.path)/.git/worktrees/wt-claude\n".utf8).write(to: folder.appendingPathComponent(".git"))
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/worktrees/wt-claude"), withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: repo.appendingPathComponent(".git/worktrees/wt-claude/commondir"))
+        let (resolver, _) = resolver()
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: folder.path), "app-195")
+        try FileManager.default.removeItem(at: folder)
+        // T3 Code's project now points elsewhere; the saved record still says where it was.
+        try writeT3(projects: [("p-app", other.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: folder.path)],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+    }
+
+    /// A T3 database without checkpoint scopes, their payload column or their
+    /// thread index: that evidence is missing, no failure and no scan; a
+    /// fingerprinted folder still moves, a plain one stays.
+    private func checkWithoutCheckpointScopes(_ layout: Scopes) throws {
+        let repo = try makeRepository("app-195")
+        let leaf = fingerprinted(repo, branch: "main-work")
+        let plain = "c1950000-0000-4000-8000-000000000990"
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree(leaf)])
+        try claudeRows(ledger, session: plain, cwds: [worktree("wt-plain")])
+        try writeFinishedRepair(ledger)
+        try writeT3(projects: [("p-app", repo.path)],
+                    threads: [Thread(id: "t-1", project: "p-app", worktree: worktree(leaf), branch: "main-work"),
+                              Thread(id: "t-2", project: "p-app", worktree: worktree("wt-plain"))],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
+                            Link(thread: "t-2", driver: "claudeAgent", nativeID: plain)], scopes: layout)
+        let snapshot = T3SessionLinks(home: root).snapshot()
+        XCTAssertEqual(snapshot.availability, .read)
+        XCTAssertFalse(snapshot.scopesRead)
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
+        XCTAssertEqual(try projects(ledger, plain), ["wt-plain"])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3FolderUnproven": 1])
+    }
+
+    func testADatabaseWithoutTheCheckpointTableOnlyLacksThatEvidence() throws { try checkWithoutCheckpointScopes(.noTable) }
+    func testADatabaseWithoutTheCheckpointColumnOnlyLacksThatEvidence() throws { try checkWithoutCheckpointScopes(.noColumn) }
+    func testADatabaseWithoutTheCheckpointIndexOnlyLacksThatEvidence() throws { try checkWithoutCheckpointScopes(.noIndex) }
 }

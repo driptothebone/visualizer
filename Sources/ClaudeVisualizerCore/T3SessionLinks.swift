@@ -14,8 +14,11 @@ import Foundation
 ///   (`owner_node_id` is null; T3 Code sets it on a provider thread a
 ///   sub-agent node owns);
 /// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
-///   of the linked thread. Every thread counts, archived or deleted too: its
-///   record of the session and the folder stays true.
+///   of the linked thread. Every thread counts, archived or deleted too;
+/// - `orchestration_v2_projection_checkpoint_scopes.payload_json` → `$.cwd`
+///   of that thread's checkpoint scopes, through T3's thread index: whether
+///   they name exactly one folder. A T3 database without that table, index
+///   or column only lacks this evidence (`scopesRead` is false).
 ///
 /// Read like `T3WorktreeProjects` (`bracketedRead`). The statement is pinned
 /// to T3's own provider-thread owner index with `INDEXED BY` and reaches each
@@ -36,11 +39,16 @@ public final class T3SessionLinks: @unchecked Sendable {
         /// The worktree folder the one linked thread names, when exactly one
         /// thread is linked and it names one.
         public let worktree: String?
+        /// #195: the one folder all of that thread's checkpoint scopes name,
+        /// when they name exactly one.
+        public var scopeFolder: String? = nil
     }
 
     public struct Snapshot: Equatable, Sendable {
         public let availability: T3WorktreeProjects.Availability
         let links: [String: Link]
+        /// Whether the checkpoint scopes could be read with the links.
+        public var scopesRead = false
 
         public static let absent = Snapshot(availability: .absent, links: [:])
 
@@ -82,7 +90,7 @@ public final class T3SessionLinks: @unchecked Sendable {
         guard generation.hasSource else { cached = .absent; return .absent }
         reads += 1
         if let links = read(startingAt: generation) {
-            cached = Snapshot(availability: .read, links: links)
+            cached = Snapshot(availability: .read, links: links.links, scopesRead: links.scopes)
         } else if cached?.availability != .read {
             cached = Snapshot(availability: .unreadable, links: [:])
         }
@@ -94,28 +102,56 @@ public final class T3SessionLinks: @unchecked Sendable {
         let sessionID: String
         let threads: Int
         let worktree: String?
+        let scopeFolder: String?
     }
 
-    private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Link]? {
-        T3WorktreeProjects.bracketedRead(databaseURL, sql: Self.query, startingAt: before) { json in
-            guard let rows = try? JSONDecoder().decode([Row].self, from: Data(json.utf8)) else { return nil }
-            var links: [String: Link] = [:]
-            for row in rows where row.harness == "claudeCode" || row.harness == "codexCLI" {
-                let folder = row.threads == 1 ? row.worktree.flatMap { $0.hasPrefix("/") && !$0.hasPrefix("//") ? $0 : nil } : nil
-                links[row.harness + "\u{1F}" + row.sessionID] = Link(threads: row.threads, worktree: folder)
+    /// With the checkpoint scopes when T3 has them; otherwise the links alone.
+    private func read(startingAt before: T3ThreadTitles.Generation) -> (links: [String: Link], scopes: Bool)? {
+        func run(_ sql: String) -> [String: Link]? {
+            T3WorktreeProjects.bracketedRead(databaseURL, sql: sql, startingAt: before) { json in
+                guard let rows = try? JSONDecoder().decode([Row].self, from: Data(json.utf8)) else { return nil }
+                var links: [String: Link] = [:]
+                for row in rows where row.harness == "claudeCode" || row.harness == "codexCLI" {
+                    func path(_ raw: String?) -> String? { raw.flatMap { $0.hasPrefix("/") && !$0.hasPrefix("//") ? $0 : nil } }
+                    let folder = row.threads == 1 ? path(row.worktree) : nil
+                    links[row.harness + "\u{1F}" + row.sessionID] = Link(threads: row.threads, worktree: folder,
+                                                                         scopeFolder: row.threads == 1 ? path(row.scopeFolder) : nil)
+                }
+                return links
             }
-            return links
         }
+        if let links = run(Self.queryWithScopes) { return (links, true) }
+        return run(Self.query).map { ($0, false) }
     }
 
     /// One row per linked session: the ledger harness, the exact native id,
     /// how many distinct threads link it and, when one does, that thread's
     /// worktree folder (null when it names none). Grouped by driver and id,
     /// byte for byte.
-    static let query = """
+    static var query: String { linked }
+
+    /// #195: the same, with the one folder the one linked thread's checkpoint
+    /// scopes name (null when they name none or several), each thread's
+    /// scopes reached through T3's thread index.
+    static let queryWithScopes = """
+        SELECT l.harness, l.sessionID, l.threads, l.worktree,
+               CASE WHEN l.threads = 1 THEN (
+                   SELECT CASE WHEN COUNT(DISTINCT c.cwd) = 1 THEN MIN(c.cwd) END
+                   FROM (SELECT CASE WHEN json_valid(s.payload_json) AND json_type(s.payload_json, '$.cwd') = 'text'
+                                     THEN json_extract(s.payload_json, '$.cwd') END AS cwd
+                         FROM orchestration_v2_projection_checkpoint_scopes s
+                           INDEXED BY orchestration_v2_projection_checkpoint_scopes_thread_idx
+                         WHERE s.thread_id = l.threadID) c
+                   WHERE c.cwd IS NOT NULL
+               ) END AS scopeFolder
+        FROM (\(linked)) l
+        """
+
+    static let linked = """
         SELECT CASE p.driver WHEN 'claudeAgent' THEN 'claudeCode' ELSE 'codexCLI' END AS harness,
                json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS sessionID,
                COUNT(DISTINCT t.thread_id) AS threads,
+               MIN(t.thread_id) AS threadID,
                CASE WHEN COUNT(DISTINCT t.thread_id) = 1
                     THEN MIN(CASE WHEN json_valid(t.payload_json) AND json_type(t.payload_json, '$.worktreePath') = 'text'
                                   THEN json_extract(t.payload_json, '$.worktreePath') END) END AS worktree

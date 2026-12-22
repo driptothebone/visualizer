@@ -7,7 +7,8 @@ import Foundation
 /// Fields read, and nothing else:
 /// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
 ///   (the folder T3 Code created for the thread) and `project_id`;
-/// - `projection_projects.workspace_root` of that project (its checkout).
+/// - `projection_projects.workspace_root` of that project (its checkout);
+/// - #195: `$.branch` of those threads (for the folder-name fingerprint).
 ///
 /// Read like `T3ThreadTitles`: read-only, no sidecars created, immutable only
 /// without a WAL or journal and with the file generation bracketing the read.
@@ -35,6 +36,9 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         public let projects: Int
         /// The project's checkout folder, when exactly one project names it.
         public let checkout: String?
+        /// #195: the branches the threads naming this folder record (for
+        /// `T3WorktreeEvidence`'s folder-name fingerprint).
+        public var branches: [String] = []
     }
 
     public struct Snapshot: Equatable, Sendable {
@@ -114,6 +118,7 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         let worktree: String
         let projects: Int
         let checkout: String?
+        let branches: String?
     }
 
     private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Record]? {
@@ -122,12 +127,16 @@ public final class T3WorktreeProjects: @unchecked Sendable {
             var records: [String: Record] = [:]
             for row in rows where row.worktree.hasPrefix("/") && !row.worktree.hasPrefix("//") {
                 let key = Self.key(row.worktree)
+                let branches = row.branches.flatMap { try? JSONDecoder().decode([String?].self, from: Data($0.utf8)) }?
+                    .compactMap { $0 }.filter { !$0.isEmpty } ?? []
                 // Two spellings of one folder (a trailing slash): their projects add up.
                 if let known = records[key] {
                     let same = known.projects == 1 && row.projects == 1 && known.checkout == row.checkout && row.checkout != nil
-                    records[key] = Record(projects: same ? 1 : 2, checkout: same ? known.checkout : nil)
+                    records[key] = Record(projects: same ? 1 : 2, checkout: same ? known.checkout : nil,
+                                          branches: Array(Set(known.branches + branches)).sorted())
                 } else {
-                    records[key] = Record(projects: row.projects, checkout: row.projects == 1 ? row.checkout : nil)
+                    records[key] = Record(projects: row.projects, checkout: row.projects == 1 ? row.checkout : nil,
+                                          branches: branches.sorted())
                 }
             }
             return records
@@ -171,9 +180,12 @@ public final class T3WorktreeProjects: @unchecked Sendable {
         SELECT t.worktree AS worktree,
                COUNT(DISTINCT t.project_id) AS projects,
                CASE WHEN COUNT(DISTINCT t.project_id) = 1 AND COUNT(p.project_id) = COUNT(*)
-                    THEN MIN(CASE WHEN typeof(p.workspace_root) = 'text' THEN p.workspace_root END) END AS checkout
+                    THEN MIN(CASE WHEN typeof(p.workspace_root) = 'text' THEN p.workspace_root END) END AS checkout,
+               json_group_array(DISTINCT t.branch) AS branches
         FROM (
             SELECT CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END AS worktree,
+                   CASE WHEN json_valid(payload_json) AND json_type(payload_json, '$.branch') = 'text'
+                        THEN json_extract(payload_json, '$.branch') END AS branch,
                    project_id
             FROM orchestration_v2_projection_threads INDEXED BY orchestration_v2_projection_threads_worktree_path_idx
             WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.worktreePath') END) IS NOT NULL

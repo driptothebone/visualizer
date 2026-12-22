@@ -1,3 +1,13 @@
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import SQLite3
 import ClaudeVisualizerCore
@@ -8,7 +18,10 @@ import ClaudeVisualizerCore
 /// worktree folder has the row's name and belongs to one project whose
 /// checkout resolves through Git now); a sub-agent with no link of its own,
 /// through its parent's. A repair that already finished gets one more pass
-/// over such rows, once. T3 Code's state is synthetic, in this
+/// over such rows, once. #195 review: the folder must also be shown to be
+/// the repository's (its parent is named like it, Git registers it, or its
+/// name carries T3 Code's fingerprint, here through `/private/var`), and the
+/// session to have run there. T3 Code's state is synthetic, in this
 /// test's own home folder; public API only. The Linux side is
 /// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
 func runT3SessionLink195MacTests() {
@@ -28,7 +41,29 @@ func runT3SessionLink195MacTests() {
         try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
         let plain = work.appendingPathComponent("plain-checkout", isDirectory: true)
         try fm.createDirectory(at: plain, withIntermediateDirectories: true)
-        func worktree(_ name: String) -> String { work.appendingPathComponent("t3/worktrees/\(name)").path }
+        // T3 Code's layout: `<worktrees>/<base name of the project folder>/<leaf>`.
+        func worktree(_ name: String, under project: String = "app-195") -> String {
+            work.appendingPathComponent("t3/worktrees/\(project)/\(name)").path
+        }
+        func place(_ folder: String) -> String { folder.hasPrefix("/") ? folder : worktree(folder) }
+        func realPath(_ path: String) -> String {
+            guard let resolved = realpath(path, nil) else { return path }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        /// T3 Code's leaf (`GitVcsDriverCore.createWorktree`): the branch (`/`
+        /// as `-`, at most 23 UTF-8 bytes), `-`, 16 hex digits of
+        /// SHA-256(real Git common dir, NUL, branch). Written apart from the code.
+        func fingerprinted(_ repository: URL, branch: String) -> String {
+            var prefix = ""
+            for character in branch.replacingOccurrences(of: "/", with: "-").unicodeScalars {
+                guard (prefix + String(character)).utf8.count <= 23 else { break }
+                prefix += String(character)
+            }
+            let common = realPath(repository.appendingPathComponent(".git").path)
+            let hex = SHA256.hash(data: Data((common + "\u{0}" + branch).utf8)).map { String(format: "%02x", $0) }.joined()
+            return prefix + "-" + hex.prefix(16)
+        }
 
         func run(_ db: OpaquePointer, _ text: String) -> [String?] {
             var statement: OpaquePointer?
@@ -53,7 +88,8 @@ func runT3SessionLink195MacTests() {
         struct Scene { let home: URL; let ledger: String; let store: UsageLedgerStore; let importer: CLILedgerImporter }
         func scene(_ name: String, claude: [(session: String, folder: String)], codex: [(thread: String, folder: String)],
                    claudeChildren: [(agent: String, parent: String, folder: String)] = [],
-                   codexChildren: [(thread: String, parent: String, folder: String)] = []) throws -> Scene {
+                   codexChildren: [(thread: String, parent: String, folder: String)] = [],
+                   finished: Bool = true) throws -> Scene {
             let home = work.appendingPathComponent("home-\(name)", isDirectory: true)
             try fm.createDirectory(at: home, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
             let claudeRoot = home.appendingPathComponent("claude/projects/-project", isDirectory: true)
@@ -72,33 +108,33 @@ func runT3SessionLink195MacTests() {
             }
             var files: [URL] = []
             for (session, folder) in claude {
-                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                try fm.createDirectory(atPath: place(folder), withIntermediateDirectories: true)
                 let file = claudeRoot.appendingPathComponent("\(session).jsonl")
-                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": worktree(folder),
+                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": place(folder),
                                     "requestId": "req-\(session)", "message": ["id": "msg-\(session)", "model": "claude-sonnet-4-5",
                                     "usage": ["input_tokens": 10, "output_tokens": 5]]]) + "\n").utf8).write(to: file)
                 files.append(file)
             }
             for (agent, parent, folder) in claudeChildren {
-                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                try fm.createDirectory(atPath: place(folder), withIntermediateDirectories: true)
                 let directory = claudeRoot.appendingPathComponent("\(parent)/subagents", isDirectory: true)
                 try fm.createDirectory(at: directory, withIntermediateDirectories: true)
                 let file = directory.appendingPathComponent("agent-\(agent).jsonl")
-                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": worktree(folder),
+                try Data((try json(["type": "assistant", "timestamp": "2026-12-01T10:00:00.000Z", "cwd": place(folder),
                                     "requestId": "req-\(agent)", "message": ["id": "msg-\(agent)", "model": "claude-sonnet-4-5",
                                     "usage": ["input_tokens": 10, "output_tokens": 5]]]) + "\n").utf8).write(to: file)
                 files.append(file)
             }
             let threads = codex.map { ($0.thread, $0.folder, String?.none) } + codexChildren.map { ($0.thread, $0.folder, Optional($0.parent)) }
             for (thread, folder, parent) in threads {
-                try fm.createDirectory(atPath: worktree(folder), withIntermediateDirectories: true)
+                try fm.createDirectory(atPath: place(folder), withIntermediateDirectories: true)
                 let file = codexRoot.appendingPathComponent("2026/12/01/rollout-2026-12-01T10-00-00-\(thread).jsonl")
                 let lines = [
                     try json(["timestamp": "2026-12-01T10:00:00.000Z", "type": "session_meta",
-                              "payload": ["id": thread, "cwd": worktree(folder), "model": "gpt-5"]
+                              "payload": ["id": thread, "cwd": place(folder), "model": "gpt-5"]
                                   .merging(parent.map { ["parent_thread_id": $0] } ?? [:]) { $1 }]),
                     try json(["timestamp": "2026-12-01T10:00:01.000Z", "type": "turn_context",
-                              "payload": ["cwd": worktree(folder), "model": "gpt-5"]]),
+                              "payload": ["cwd": place(folder), "model": "gpt-5"]]),
                     try json(["timestamp": "2026-12-01T10:00:02.000Z", "type": "event_msg",
                               "payload": ["type": "token_count", "info": ["total_token_usage": [
                                   "input_tokens": 100, "output_tokens": 1, "total_tokens": 101]]]]),
@@ -110,16 +146,22 @@ func runT3SessionLink195MacTests() {
             for file in files { try fm.removeItem(at: file) }
             try? fm.removeItem(at: work.appendingPathComponent("t3/worktrees"))
             let end = sql(ledger, "SELECT coalesce(max(fact_id), 0) FROM usage_fact;").first ?? nil
-            _ = sql(ledger, """
+            if finished { _ = sql(ledger, """
                 INSERT OR REPLACE INTO ledger_metadata (key, value) VALUES ('cli_project_repair.v1',
                 '{"done":true,"end":\(end ?? "0"),"windowStart":\(end ?? "0"),"t3FromStart":true,"totals":{"rowsMoved":0,"rowsLeft":{},"sessionsChecked":0,"bytesRead":0}}');
-                """)
+                """) }
             return Scene(home: home, ledger: ledger, store: store, importer: importer)
         }
 
         /// T3 Code's state, reduced to what the readers use.
+        struct T3Thread {
+            var id: String, project: String, worktree: String
+            var branch: String? = nil
+            /// The folders its checkpoint scopes name; nil: its worktree.
+            var scopes: [String]? = nil
+        }
         func writeT3(_ home: URL, projects: [(String, String)], threads: [(id: String, project: String, worktree: String, deleted: Bool)],
-                     links: [(thread: String, driver: String, native: String, strength: String)]) {
+                     more: [T3Thread] = [], links: [(thread: String, driver: String, native: String, strength: String)]) {
             let file = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
             try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try? fm.removeItem(at: file)
@@ -137,11 +179,18 @@ func runT3SessionLink195MacTests() {
                     updated_at TEXT NOT NULL, payload_json TEXT NOT NULL, driver TEXT, provider_instance_id TEXT);
                 CREATE INDEX orchestration_v2_projection_provider_threads_thread_idx ON orchestration_v2_projection_provider_threads(thread_id);
                 CREATE INDEX orchestration_v2_projection_provider_threads_owner_idx ON orchestration_v2_projection_provider_threads(owner_node_id);
+                CREATE TABLE orchestration_v2_projection_checkpoint_scopes (scope_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+                    node_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL);
+                CREATE INDEX orchestration_v2_projection_checkpoint_scopes_thread_idx ON orchestration_v2_projection_checkpoint_scopes(thread_id);
                 """
             for (id, checkout) in projects { text += "INSERT INTO projection_projects VALUES ('\(id)', 'secret', '\(checkout)', NULL);" }
-            for thread in threads {
-                let deleted = thread.deleted ? "'2026-12-02T00:00:00Z'" : "NULL"
-                text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"}');"
+            for thread in threads.map({ T3Thread(id: $0.id, project: $0.project, worktree: $0.worktree) }) + more {
+                let deleted = threads.contains { $0.id == thread.id && $0.deleted } ? "'2026-12-02T00:00:00Z'" : "NULL"
+                let branch = thread.branch.map { ",\"branch\":\"\($0)\"" } ?? ""
+                text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"\(branch)}');"
+                for (index, cwd) in (thread.scopes ?? [thread.worktree]).enumerated() {
+                    text += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(thread.id)-\(index)', '\(thread.id)', 'node', 'turn', '{\"cwd\":\"\(cwd)\"}');"
+                }
             }
             for (index, link) in links.enumerated() {
                 text += "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-\(index)', '\(link.thread)', NULL, '\(link.driver)', NULL, 'stopped', '2026-12-01T10:00:00Z', '{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.native)\",\"strength\":\"\(link.strength)\"}}', '\(link.driver)', '\(link.driver)');"
@@ -242,6 +291,66 @@ func runT3SessionLink195MacTests() {
         check(!CLILedgerProjectRepair.isDone(store: none.store), "no T3 Code database: tried again at the next start")
         check((try none.store.metadataValue(forKey: linksKey) ?? "").contains("\"absentStarts\":1"), "one start counted")
         check(projects(none, id(21)) == ["wt-none"], "no T3 Code database: the row stays")
+
+        // #195 review. A subfolder project whose folder carries T3 Code's
+        // fingerprint moves (the common dir's real path); the rest stay.
+        let other = work.appendingPathComponent("other-195", isDirectory: true)
+        try fm.createDirectory(at: other.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: other.appendingPathComponent(".git/HEAD"))
+        let web = repo.appendingPathComponent("packages/web", isDirectory: true)
+        try fm.createDirectory(at: web, withIntermediateDirectories: true)
+        let primedRepo = work.appendingPathComponent("primed-195", isDirectory: true)
+        try fm.createDirectory(at: primedRepo.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: primedRepo.appendingPathComponent(".git/HEAD"))
+        let leaf = fingerprinted(repo, branch: "feature/mac-review")
+        let review = try scene("review", claude: [(id(31), worktree(leaf, under: "web")), (id(32), "wt-pointed"),
+                                                  (id(33), "wt-moved"), (id(34), worktree("wt-primed", under: "primed-195"))],
+                               codex: [])
+        defer { review.store.close() }
+        let moved = other.appendingPathComponent("wt-moved", isDirectory: true)
+        try fm.createDirectory(at: moved, withIntermediateDirectories: true)
+        writeT3(review.home, projects: [("p-web", web.path), ("p-pointed", other.path), ("p-other", other.path), ("p-primed", primedRepo.path)],
+                threads: [],
+                more: [T3Thread(id: "t-31", project: "p-web", worktree: worktree(leaf, under: "web"), branch: "feature/mac-review", scopes: []),
+                       // The project now points at another repository.
+                       T3Thread(id: "t-32", project: "p-pointed", worktree: worktree("wt-pointed")),
+                       // A stopped thread moved to a same-named plain folder in another project.
+                       T3Thread(id: "t-33", project: "p-other", worktree: moved.path, scopes: [worktree("wt-moved")]),
+                       T3Thread(id: "t-34", project: "p-primed", worktree: worktree("wt-primed", under: "primed-195"))],
+                links: [("t-31", "claudeAgent", id(31), "strong"), ("t-32", "claudeAgent", id(32), "strong"),
+                        ("t-33", "claudeAgent", id(33), "strong"), ("t-34", "claudeAgent", id(34), "strong")])
+        let reviewResolver = resolver(review.home)
+        // A live lookup keeps its answer; the checkout is deleted after it.
+        check(reviewResolver.projectID(forSessionDirectory: worktree("wt-primed", under: "primed-195")) == "primed-195", "a live lookup answers")
+        try fm.removeItem(at: primedRepo)
+        var reviewed = false
+        for _ in 0..<4 where !reviewed {
+            reviewed = try CLILedgerProjectRepair.run(store: review.store, files: review.importer.discover(),
+                                                      installationID: installation, resolver: reviewResolver).finished
+        }
+        check(reviewed, "the review pass finishes")
+        check(projects(review, id(31)) == ["app-195"], "a subfolder project moves by the fingerprint")
+        check(projects(review, id(32)) == ["wt-pointed"], "a project pointed at another repository: the row stays")
+        check(projects(review, id(33)) == ["wt-moved"], "a thread moved to a same-named plain folder: the row stays")
+        check(projects(review, id(34)) == ["wt-primed"], "a checkout deleted after a live lookup: the row stays")
+        let reviewState = try review.store.metadataValue(forKey: linksKey) ?? ""
+        for reason in ["\"t3RepositoryUnproven\":1", "\"t3FolderUnproven\":1", "\"t3CheckoutGone\":1"] {
+            check(reviewState.contains(reason), "counted: \(reason)")
+        }
+
+        // A repair this build starts with no T3 Code database: its walk ends,
+        // and the session links are looked at again at the next starts.
+        let fresh = try scene("fresh", claude: [(id(41), "wt-fresh")], codex: [], finished: false)
+        defer { fresh.store.close() }
+        let freshResolver = resolver(fresh.home)
+        for _ in 0..<3 {
+            _ = try CLILedgerProjectRepair.run(store: fresh.store, files: fresh.importer.discover(),
+                                               installationID: installation, resolver: freshResolver)
+        }
+        check((try fresh.store.metadataValue(forKey: "cli_project_repair.v1") ?? "").contains("\"linksMissed\":true"),
+              "the walk records that it missed the links")
+        check(!CLILedgerProjectRepair.isDone(store: fresh.store), "a fresh repair with no T3 Code database looks again at the next start")
+        check((try fresh.store.metadataValue(forKey: linksKey) ?? "").contains("\"absentStarts\":1"), "one start counted")
     } catch {
         check(false, "fixture: \(error)")
     }
