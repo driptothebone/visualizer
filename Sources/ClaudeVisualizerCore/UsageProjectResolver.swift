@@ -29,7 +29,9 @@ public final class UsageProjectResolver: @unchecked Sendable {
     }
     public func repositoryIdentity(forWorkingDirectory raw: String) -> RepositoryIdentity? {
         _ = projectID(forWorkingDirectory: raw)
-        lock.lock(); defer { lock.unlock() }; return recorded[pathKey(raw)]
+        lock.lock(); defer { lock.unlock() }
+        guard let identity = recorded[pathKey(raw)], identity.commonDirectoryID != homeRepositoryID else { return nil }
+        return identity
     }
     private let lock = NSRecursiveLock()
     private var cache: [String: (label: String?, git: Bool)] = [:]
@@ -54,6 +56,13 @@ public final class UsageProjectResolver: @unchecked Sendable {
 
     private let searchBoundary: String?
     private let home: URL
+    /// #185: the home folder, as given and with symlinks resolved. The walk
+    /// stops there, so a Git repository in the home folder itself (tracked
+    /// dotfiles, say) is never the project of the folders under it.
+    private let homePaths: Set<String>
+    /// The opaque identity of a repository in the home folder itself. Builds
+    /// before #185 recorded it for plain folders under home.
+    private let homeRepositoryID: String
     private let temporaryRoots: [String]
     private let configuredHomes: [String]?
     private let sourceRegistry: SourceRegistry
@@ -81,7 +90,10 @@ public final class UsageProjectResolver: @unchecked Sendable {
         self.skippedRoots = skippedRoots
         self.t3Storage = t3Worktrees ?? T3WorktreeProjects(home: homeDirectory)
         self.searchBoundary = searchBoundary?.standardizedFileURL.path
-        self.home = homeDirectory.standardizedFileURL
+        let home = homeDirectory.standardizedFileURL
+        self.home = home
+        self.homePaths = [home.path, home.resolvingSymlinksInPath().path]
+        self.homeRepositoryID = ReadOnlyPseudonym.make("git-common", raw: home.appendingPathComponent(".git").resolvingSymlinksInPath().path)
         self.configuredHomes = terminalHomes
         self.sourceRegistry = registry ?? (homeDirectory == FileManager.default.homeDirectoryForCurrentUser ? SourceRegistry.current : SourceRegistry(environment: [:], homeURL: homeDirectory))
         self.temporaryRoots = temporaryRoots
@@ -169,9 +181,11 @@ public final class UsageProjectResolver: @unchecked Sendable {
 
     /// Only for a source field explicitly recorded as a repository root, never
     /// an arbitrary cwd or a tool-touched folder. A saved common-dir wins.
+    /// #185: the home folder is no project, even recorded as a root.
     public func projectID(forRecordedRepositoryRoot raw: String?) -> String? {
         if let resolved = projectID(forWorkingDirectory: raw) { return resolved }
-        guard let raw, raw.hasPrefix("/"), let name = PeerUsageExchange.safeName(URL(fileURLWithPath: raw).lastPathComponent), !name.isEmpty else { return nil }
+        guard let raw, raw.hasPrefix("/"), let name = PeerUsageExchange.safeName(URL(fileURLWithPath: raw).lastPathComponent), !name.isEmpty,
+              !isHomeFolder(URL(fileURLWithPath: raw).standardizedFileURL.path) else { return nil }
         registerGitProject(name)
         return fold(name)
     }
@@ -256,13 +270,24 @@ public final class UsageProjectResolver: @unchecked Sendable {
         if let cached = cache[path], cached.git { return cached.label.map { fold($0) } }
         if cache.count >= 4096 { cache.removeAll(keepingCapacity: true) }
         if let name = walkToRepository(path) { return name }
-        if let identity = recorded[pathKey(path)] { cache[path] = (identity.name, true); return identity.name }
+        if let identity = recorded[pathKey(path)], identity.commonDirectoryID != homeRepositoryID { cache[path] = (identity.name, true); return identity.name }
         cache[path] = (nil, false)
         return nil
     }
 
+    /// Whether `path` is the home folder under any spelling: a symlink, or on
+    /// a Mac other letter case, still leads to the same folder on disk.
+    private func isHomeFolder(_ path: String) -> Bool {
+        if homePaths.contains(path) { return true }
+        var folder = stat(), homeFolder = stat()
+        guard stat(path, &folder) == 0, stat(home.path, &homeFolder) == 0 else { return false }
+        return folder.st_dev == homeFolder.st_dev && folder.st_ino == homeFolder.st_ino
+    }
+
     /// The repository `path` is in, found by walking the disk now: never a
     /// remembered answer. Records the opaque identity, as every walk does.
+    /// The walk ends at the home folder without looking at it (#185): home
+    /// itself, and a folder with no repository between it and home, has none.
     /// Call with `lock` held.
     private func walkToRepository(_ path: String) -> String? {
         let fm = FileManager.default
@@ -270,10 +295,13 @@ public final class UsageProjectResolver: @unchecked Sendable {
         // A newly-written or removed file still belongs to its existing Git
         // ancestor. No basename or folder-layout inference is involved.
         do {
-            while directory.path != "/" {
+            while directory.path != "/", !homePaths.contains(directory.path) {
                 let dotGit = directory.appendingPathComponent(".git")
                 var isDirectory: ObjCBool = false
                 if fm.fileExists(atPath: dotGit.path, isDirectory: &isDirectory) {
+                    // Home under another spelling: compared only here, so a
+                    // folder without `.git` costs no extra disk check.
+                    if isHomeFolder(directory.path) { break }
                     var common = dotGit
                     if !isDirectory.boolValue,
                        let content = try? String(contentsOf: dotGit, encoding: .utf8),
