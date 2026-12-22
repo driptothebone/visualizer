@@ -13,51 +13,86 @@ import Glibc
 /// #195: positive evidence that a T3 Code worktree folder belongs to a
 /// repository. T3 Code's records are today's values: a project can be
 /// pointed at another checkout, and a thread at another folder, without
-/// rewriting the rest. So the checkout's repository counts for a folder only
-/// when that repository itself shows the folder. Folder names never do: T3
-/// Code names a worktree's parent after the project folder, which any
-/// repository can share.
+/// rewriting the rest. A folder's path proves nothing either: T3 Code names
+/// a worktree folder after the path of the repository's Git folder and the
+/// branch, so another repository cloned at that path, on that branch, gets
+/// the very same folder (and Git there registers it). Only T3 Code's own
+/// checkpoints inside the repository show which repository a thread ran in.
 ///
 /// T3 Code (v0.1.17) names a worktree folder it creates
 /// `<worktrees folder>/<base name of the project folder>/<leaf>`, the leaf
 /// being the branch (`/` as `-`, cut to 23 UTF-8 bytes), `-`, and the first
-/// 16 hex digits of SHA-256(`<real Git common dir>` NUL `<branch>`)
-/// (`GitVcsDriverCore.createWorktree`, the common dir from
-/// `git rev-parse --git-common-dir`, made absolute and real). A run's
-/// checkpoint is a ref in the Git common dir of the folder its thread's
-/// scope names when the run is captured:
-/// `refs/t3/orchestration-v2/checkpoints/<K>/ordinal/<n>`, K being base64url
-/// (no padding) of the ASCII text of the first 32 hex digits of
+/// 16 hex digits of SHA-256(`<real Git common dir>` NUL `<branch>`), with
+/// `-2`, `-3` and so on appended when that folder already exists
+/// (`GitVcsDriverCore.createWorktree`). A run's checkpoint is a ref in the
+/// Git common dir of the folder its thread's scope names when the run is
+/// captured: `refs/t3/orchestration-v2/checkpoints/<K>/ordinal/<n>`, K being
+/// base64url (no padding) of the ASCII text of the first 32 hex digits of
 /// SHA-256(scope id) (`CheckpointService.scopeRef`, `CHECKPOINT_REFS_PREFIX`),
 /// n the run's ordinal. Refs stay when the worktree is removed and move with
-/// the repository. A thread has one root scope, rewritten (run and folder
-/// together) for each run: so only the ref of the run it was last written
-/// for shows that folder; older ordinals of the scope, and baselines, can be
-/// in the repository of a folder the thread ran in before.
+/// the repository; T3 Code deletes them when it cleans up a deleted thread
+/// or rolls runs back. A thread has one root scope, rewritten (run and
+/// folder together) for each run, so its refs are in the repository of
+/// every folder it ran in, each run's in that run's. At its start a run
+/// also writes the ordinal before its own, as its baseline, into its
+/// folder's repository: the first run writes 0, and a run in a new
+/// repository writes the previous run's ordinal there too. So only the
+/// repository the thread started in holds 0.
 enum T3WorktreeEvidence {
     /// Whether `folder` (T3 Code's recorded worktree folder) belongs to
     /// `repository`, the repository `checkout` resolves to on disk now (whose
-    /// Git common dir must sit in a folder of that name). Any one of:
-    /// 1. Git in that repository registers exactly that folder as a worktree;
-    /// 2. the folder's name carries the fingerprint of that repository's
-    ///    common dir and a branch a thread naming the folder records;
-    /// 3. the folder's name has the shape of T3 Code's fingerprint (a plain
-    ///    name can be another repository's at the same path later), and that
-    ///    repository holds the very ref of one of `checkpoints` (that scope
-    ///    and that ordinal): the ready checkpoint of the run a root scope in
-    ///    exactly that folder was last written for (`T3WorktreeProjects`).
-    /// Read from files only: no Git process, nothing written. A file that
-    /// cannot be read (or a reftable repository) is missing evidence.
-    static func establishes(folder raw: String, checkout: String, repository: String, branches: [String],
-                            checkpoints: [T3WorktreeProjects.Checkpoint] = []) -> Bool {
+    /// Git common dir must sit in a folder of that name). All of:
+    /// 1. the folder's name has the shape of T3 Code's fingerprint (a plain
+    ///    name can be any repository's; the shape alone proves nothing);
+    /// 2. at least one of `threads` (every thread naming the folder; nil:
+    ///    not known) has a run;
+    /// 3. every one of them with a run ran in this repository, and only
+    ///    there: its one root scope names exactly the folder, the run that
+    ///    scope was last written for has its ready checkpoint, and the
+    ///    repository holds that scope's ref of every one of the thread's
+    ///    runs and of 0, the first run's baseline (the baseline a run writes
+    ///    into a new repository has the previous run's ordinal). One missing
+    ///    ref (a run in another repository, or a ref T3 Code deleted) is not
+    ///    proven.
+    /// Threads with no run are left out. Read from files only: no Git
+    /// process, nothing written. A file that cannot be read (or a reftable
+    /// repository) is missing evidence.
+    static func establishes(folder raw: String, checkout: String, repository: String,
+                            threads: [T3WorktreeProjects.Thread]?) -> Bool {
         let folder = T3WorktreeProjects.key(raw)
-        guard let common = commonDirectory(of: checkout),
+        guard hasFingerprintShape(URL(fileURLWithPath: folder).lastPathComponent),
+              let threads, threads.count <= maximumThreads,
+              let common = commonDirectory(of: checkout),
               URL(fileURLWithPath: common).deletingLastPathComponent().lastPathComponent.lowercased() == repository.lowercased()
         else { return false }
-        if registered(folder: folder, commonDirectory: common) { return true }
-        let leaf = URL(fileURLWithPath: folder).lastPathComponent
-        if branches.contains(where: { fingerprintLeaf(commonDirectory: common, branch: $0) == leaf }) { return true }
-        return hasFingerprint(leaf) && checkpointed(commonDirectory: common, checkpoints: checkpoints)
+        let ran = threads.filter { !$0.runs.isEmpty }
+        guard !ran.isEmpty else { return false }
+        let packed = packedCheckpointRefs(commonDirectory: common)
+        var checked = 0
+        for thread in ran {
+            checked += thread.runs.count + 1
+            guard checked <= maximumRefs, ranIn(thread, commonDirectory: common, packed: packed) else { return false }
+        }
+        return true
+    }
+
+    /// More threads in one folder, or more refs to look for, is not proven.
+    static let maximumThreads = 256
+    static let maximumRefs = 16_384
+
+    private static func ranIn(_ thread: T3WorktreeProjects.Thread, commonDirectory: String, packed: Set<String>) -> Bool {
+        guard let root = thread.root, let own = root.ordinal, !thread.runs.isEmpty, !thread.overCap,
+              thread.runs.allSatisfy({ $0 >= 0 }), thread.runs.contains(own) else { return false }
+        let key = checkpointKey(scope: root.scope)
+        let fm = FileManager.default
+        for ordinal in Set(thread.runs + [0]) {
+            let ref = key + "/ordinal/" + String(ordinal)
+            if packed.contains(ref) { continue }
+            var isDirectory: ObjCBool = false
+            let file = URL(fileURLWithPath: commonDirectory).appendingPathComponent(checkpointPrefix + ref).path
+            guard fm.fileExists(atPath: file, isDirectory: &isDirectory), !isDirectory.boolValue else { return false }
+        }
+        return true
     }
 
     static let checkpointPrefix = "refs/t3/orchestration-v2/checkpoints/"
@@ -68,26 +103,6 @@ enum T3WorktreeEvidence {
         return Data(hex.utf8).base64EncodedString()
             .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
-    }
-
-    /// The ref name of one checkpoint after `checkpointPrefix`: `<K>/ordinal/<n>`.
-    static func checkpointRef(_ checkpoint: T3WorktreeProjects.Checkpoint) -> String {
-        checkpointKey(scope: checkpoint.scope) + "/ordinal/" + String(checkpoint.ordinal)
-    }
-
-    /// Whether the common dir holds the very ref of one of `checkpoints`
-    /// (that ordinal of that scope; another ordinal does not count): a loose
-    /// ref file, or a line of `packed-refs`.
-    static func checkpointed(commonDirectory: String, checkpoints: [T3WorktreeProjects.Checkpoint]) -> Bool {
-        let refs = Set(checkpoints.prefix(256).filter { $0.ordinal >= 0 }.map(checkpointRef))
-        guard !refs.isEmpty else { return false }
-        let fm = FileManager.default
-        for ref in refs {
-            var isDirectory: ObjCBool = false
-            let file = URL(fileURLWithPath: commonDirectory).appendingPathComponent(checkpointPrefix + ref).path
-            if fm.fileExists(atPath: file, isDirectory: &isDirectory), !isDirectory.boolValue { return true }
-        }
-        return !packedCheckpointRefs(commonDirectory: commonDirectory).isDisjoint(with: refs)
     }
 
     private static func isOrdinal(_ name: String) -> Bool {
@@ -141,21 +156,20 @@ enum T3WorktreeEvidence {
         return refs
     }
 
-    /// The leaf T3 Code gives a worktree of this common dir and branch.
-    static func fingerprintLeaf(commonDirectory: String, branch: String) -> String {
-        var prefix = ""
-        for scalar in branch.replacingOccurrences(of: "/", with: "-").unicodeScalars {
-            if (prefix + String(scalar)).utf8.count > 23 { break }
-            prefix.unicodeScalars.append(scalar)
+    /// Whether a folder name ends like T3 Code's fingerprint: `-` and 16
+    /// lowercase hex digits, or that and `-<n>` (n from 2, no leading zero)
+    /// when T3 Code found the folder taken.
+    static func hasFingerprintShape(_ leaf: String) -> Bool {
+        var bytes = Array(leaf.utf8)
+        if let dash = bytes.lastIndex(of: UInt8(ascii: "-")), dash > 0 {
+            let number = bytes[(dash + 1)...]
+            if !number.isEmpty, number.count <= 9, number.allSatisfy({ (48...57).contains($0) }), number.first != UInt8(ascii: "0"),
+               let value = Int(String(decoding: number, as: UTF8.self)), value >= 2,
+               dash >= 17, bytes[dash - 17] == UInt8(ascii: "-"),
+               bytes[(dash - 16)..<dash].allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
+                bytes.removeSubrange(dash...)
+            }
         }
-        let digest = SHA256.hash(data: Data((commonDirectory + "\u{0}" + branch).utf8))
-        return prefix + "-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
-
-    /// Whether a folder name ends in T3 Code's 16-hex fingerprint (unique per
-    /// repository and branch, so another project's folder cannot share it).
-    static func hasFingerprint(_ leaf: String) -> Bool {
-        let bytes = Array(leaf.utf8)
         guard bytes.count > 17, bytes[bytes.count - 17] == UInt8(ascii: "-") else { return false }
         return bytes.suffix(16).allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
@@ -189,23 +203,6 @@ enum T3WorktreeEvidence {
             if directory.path == "/" { return nil }
             directory.deleteLastPathComponent()
         }
-    }
-
-    /// Whether `<common dir>/worktrees/*/gitdir` names exactly `folder`.
-    static func registered(folder: String, commonDirectory: String) -> Bool {
-        let worktrees = URL(fileURLWithPath: commonDirectory).appendingPathComponent("worktrees", isDirectory: true)
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: worktrees.path) else { return false }
-        let parent = URL(fileURLWithPath: folder).deletingLastPathComponent().path
-        let spellings = Set([folder] + (realPath(parent).map { [$0 + "/" + URL(fileURLWithPath: folder).lastPathComponent] } ?? []))
-        for entry in entries.prefix(4096) {
-            guard let content = try? String(contentsOf: worktrees.appendingPathComponent(entry).appendingPathComponent("gitdir"),
-                                            encoding: .utf8) else { continue }
-            var named = content.trimmingCharacters(in: .newlines)
-            guard named.hasSuffix("/.git") else { continue }
-            named.removeLast("/.git".count)
-            if spellings.contains(named) { return true }
-        }
-        return false
     }
 
     static func realPath(_ path: String) -> String? {

@@ -73,6 +73,9 @@ public final class UsageProjectResolver: @unchecked Sendable {
             let marker = (line.hasPrefix("/") ? URL(fileURLWithPath: line) : folder.appendingPathComponent(line)).standardizedFileURL
             let worktree = marker.deletingLastPathComponent().path
             guard marker.lastPathComponent == ".git", !isSkipped(worktree), !isHomeFolder(worktree) else { continue }
+            // #195: Git's list names a path, not what was there: a walk's
+            // record of another repository at that path is never replaced.
+            if let known = recorded[pathKey(worktree)], !homeRepositoryIDs.contains(known.commonDirectoryID) { continue }
             recorded[pathKey(worktree)] = identity
         }
     }
@@ -292,16 +295,18 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// #195: T3 Code's records are today's (a project can be pointed at
     /// another checkout), so the folder must also be shown to belong to that
     /// repository. `durable` (a rewrite of saved usage) walks the checkout on
-    /// disk now, never the answer kept for this T3 read.
+    /// disk now, never the answer kept for this T3 read. With `thread`, that
+    /// thread must also be one of those shown to have run there (one with a
+    /// run, naming the folder).
     public func t3WorktreeAnswer(forGoneDirectory raw: String, in snapshot: T3WorktreeProjects.Snapshot,
-                                 durable: Bool = false) -> T3WorktreeAnswer {
+                                 durable: Bool = false, thread: String? = nil) -> T3WorktreeAnswer {
         guard snapshot.availability == .read else { return .unavailable }
         guard let record = snapshot.record(forFolder: raw) else { return .notNamed }
         guard record.projects == 1 else { return .reusedPath }
         guard let checkout = record.checkout,
               let name = checkoutRepository(checkout, readID: snapshot.readID, durable: durable) else { return .checkoutGone }
-        guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, branches: record.branches,
-                                             checkpoints: record.checkpoints) else {
+        guard T3WorktreeEvidence.establishes(folder: raw, checkout: checkout, repository: name, threads: record.threads),
+              thread.map({ id in record.threads?.contains { $0.id == id && !$0.runs.isEmpty } == true }) ?? true else {
             return .notEstablished
         }
         return .repository(name)

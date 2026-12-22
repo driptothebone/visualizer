@@ -57,18 +57,17 @@ only when the source machine opts in to **Share session names**.
 
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
-worktree folder, branch and project, and that project's folder. To check that
-the folder belonged to that project's repository, it also reads, for each of
-those threads, its checkpoint scopes (scope id, kind, run id, and the working
-folder `cwd` and repository path in their record) and, for a scope whose
-working folder is that folder, the checkpoint of the scope's run (its run id,
-ordinal, run ordinal and status). From files in the repository's Git folder
-(never by running Git, and writing nothing) it reads its list of worktrees
-(each `worktrees/*/gitdir`, and a linked worktree's `commondir`) and whether
-the ref of that one checkpoint exists (`refs/t3/orchestration-v2/checkpoints/…`
-as a loose ref or in `packed-refs`). It compares the folder's name with a hash
-of the repository's Git folder path and the branch, computed locally. Scope
-ids, run ids and ref names stay in memory. It reads this at most
+id, worktree folder and project, and that project's folder. To check that the
+folder belonged to that project's repository, it also reads, for each of those
+threads, the ordinal of each of its runs (through T3 Code's index of runs by
+thread and ordinal), its checkpoint scopes (scope id, kind, run id, and the
+working folder `cwd` and repository path in their record) and, for a scope
+whose working folder is that folder, the checkpoint of the scope's run (its run
+id, ordinal, run ordinal and status). From files in the repository's Git folder
+(never by running Git, and writing nothing) it reads whether the refs of those
+checkpoints exist (`refs/t3/orchestration-v2/checkpoints/…` as loose refs or in
+`packed-refs`), and, when the project's folder is a linked worktree, its
+`commondir`. Thread ids, scope ids, run ids and ref names stay in memory. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
 is missing. The one-time catch-up of older usage also reads it, at most once
 every ten minutes while it runs, even when no session is being read. The
@@ -79,7 +78,7 @@ folders, projects, thread ids and titles are not stored, logged or shared.
 When a Claude Code or Codex session's transcript is gone too, the one-time
 repair also reads, in the same read-only way, T3 Code's link from each session
 id to its thread (the provider thread's driver, owner node and native session
-reference) and that thread's worktree folder. For a sub-agent session, it uses
+reference), that thread's id and its worktree folder. For a sub-agent session, it uses
 the parent session id the usage ledger already holds to find the parent's link. It reads this at most once every
 ten minutes while the repair needs it. Only the resulting repository name is
 kept; session ids, thread ids, branches, folders and titles are not stored,

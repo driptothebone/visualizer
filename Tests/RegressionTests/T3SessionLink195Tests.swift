@@ -19,11 +19,13 @@ import ClaudeVisualizerCore
 /// checkout resolves through Git now); a sub-agent with no link of its own,
 /// through its parent's. A repair that already finished gets one more pass
 /// over such rows, once. #195 reviews: the folder must also be shown to be
-/// the repository's (Git registers it, its name carries T3 Code's
-/// fingerprint, here through `/private/var`, or the repository holds the
-/// checkpoint of the run T3 Code's scope in that folder was last written
-/// for), and the session to have run there (a fingerprint-shaped name);
-/// a folder name alone never shows a repository. T3 Code's state is synthetic, in this
+/// the repository's, and the session to have run there. A folder's name or
+/// path never shows a repository (another repository cloned at the same
+/// path, here through `/private/var`, gets the same folder): only T3 Code's
+/// checkpoints in the repository do, of every run of every thread with a run
+/// naming the folder, and of each one's start; the folder's name must have
+/// T3 Code's fingerprint shape, and the session's own thread must be one of
+/// them. T3 Code's state is synthetic, in this
 /// test's own home folder; public API only. The Linux side is
 /// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
 func runT3SessionLink195MacTests() {
@@ -165,7 +167,8 @@ func runT3SessionLink195MacTests() {
 
         /// T3 Code's state, reduced to what the readers use. Each thread has
         /// one root checkpoint scope (`<id>-0`), last written for run
-        /// `run-<run>`, with ready checkpoints (ordinal → run).
+        /// `run-<run>`, with ready checkpoints (ordinal → run), and runs 1 to
+        /// `run`.
         struct T3Thread {
             var id: String, project: String, worktree: String
             var branch: String? = nil
@@ -173,7 +176,8 @@ func runT3SessionLink195MacTests() {
             var scoped = true
             var run = 1
             var checkpoints = [1: 1]
-            /// The repository whose Git folder holds the ref of the scope's own run's checkpoint.
+            /// The repository whose Git folder holds the scope's refs of every
+            /// run and of 0, the first run's baseline (where they all ran).
             var checkpointIn: URL? = nil
         }
         /// T3 Code's checkpoint ref (`CheckpointService.scopeRef`): K is base64url
@@ -230,23 +234,31 @@ func runT3SessionLink195MacTests() {
                     scope_id TEXT NOT NULL, run_id TEXT, node_id TEXT NOT NULL, ordinal_within_scope INTEGER NOT NULL,
                     app_run_ordinal INTEGER, status TEXT NOT NULL, captured_at TEXT NOT NULL, payload_json TEXT NOT NULL);
                 CREATE UNIQUE INDEX orchestration_v2_projection_checkpoints_scope_ordinal_idx ON orchestration_v2_projection_checkpoints(scope_id, ordinal_within_scope);
+                CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL, provider TEXT NOT NULL, provider_thread_id TEXT, status TEXT NOT NULL,
+                    requested_at TEXT NOT NULL, completed_at TEXT, payload_json TEXT NOT NULL);
+                CREATE UNIQUE INDEX orchestration_v2_projection_runs_thread_ordinal_idx ON orchestration_v2_projection_runs(thread_id, ordinal);
                 """
             for (id, checkout) in projects { text += "INSERT INTO projection_projects VALUES ('\(id)', 'secret', '\(checkout)', NULL);" }
             for thread in threads.map({ T3Thread(id: $0.id, project: $0.project, worktree: $0.worktree, checkpointIn: checkpointIn) }) + more {
                 let deleted = threads.contains { $0.id == thread.id && $0.deleted } ? "'2026-12-02T00:00:00Z'" : "NULL"
                 let branch = thread.branch.map { ",\"branch\":\"\($0)\"" } ?? ""
                 text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"\(branch)}');"
+                for ordinal in 1...max(1, thread.run) {
+                    text += "INSERT INTO orchestration_v2_projection_runs VALUES ('\(thread.id)-run-\(ordinal)', '\(thread.id)', \(ordinal), 'claudeAgent', NULL, 'completed', '2026-12-01T10:00:00Z', NULL, '{}');"
+                }
                 guard thread.scoped else { continue }
                 let scope = "\(thread.id)-0"
                 text += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', '\(thread.id)', 'run-\(thread.run)', 'node', 'root_run', '{\"cwd\":\"\(thread.worktree)\",\"runId\":\"run-\(thread.run)\"}');"
                 for (ordinal, run) in thread.checkpoints.sorted(by: { $0.key < $1.key }) {
                     text += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-\(ordinal)', '\(thread.id)', '\(scope)', 'run-\(run)', 'node', \(ordinal), \(ordinal), 'ready', '2026-12-01T10:00:00Z', '{}');"
                 }
-                guard let repository = thread.checkpointIn,
-                      let own = thread.checkpoints.first(where: { $0.value == thread.run })?.key else { continue }
-                let ref = repository.appendingPathComponent(".git/" + checkpointRef(scope, ordinal: own))
-                try? fm.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? Data((String(repeating: "a", count: 40) + "\n").utf8).write(to: ref)
+                guard let repository = thread.checkpointIn else { continue }
+                for ordinal in 0...max(1, thread.run) {
+                    let ref = repository.appendingPathComponent(".git/" + checkpointRef(scope, ordinal: ordinal))
+                    try? fm.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try? Data((String(repeating: "a", count: 40) + "\n").utf8).write(to: ref)
+                }
             }
             for (index, link) in links.enumerated() {
                 text += "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-\(index)', '\(link.thread)', NULL, '\(link.driver)', NULL, 'stopped', '2026-12-01T10:00:00Z', '{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.native)\",\"strength\":\"\(link.strength)\"}}', '\(link.driver)', '\(link.driver)');"
@@ -349,8 +361,7 @@ func runT3SessionLink195MacTests() {
         check((try none.store.metadataValue(forKey: linksKey) ?? "").contains("\"absentStarts\":1"), "one start counted")
         check(projects(none, id(21)) == [label("wt-none")], "no T3 Code database: the row stays")
 
-        // #195 review. A subfolder project whose folder carries T3 Code's
-        // fingerprint moves (the common dir's real path); the rest stay.
+        // #195 review. A subfolder project moves by its checkpoints; the rest stay.
         let other = work.appendingPathComponent("other-195", isDirectory: true)
         try fm.createDirectory(at: other.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
         try Data("ref: refs/heads/main\n".utf8).write(to: other.appendingPathComponent(".git/HEAD"))
@@ -371,7 +382,8 @@ func runT3SessionLink195MacTests() {
         try fm.createDirectory(at: moved, withIntermediateDirectories: true)
         writeT3(review.home, projects: [("p-web", web.path), ("p-pointed", other.path), ("p-other", other.path), ("p-primed", primedRepo.path)],
                 threads: [],
-                more: [T3Thread(id: "t-31", project: "p-web", worktree: worktree(leaf, under: "web"), branch: "feature/mac-review", scoped: false),
+                more: [T3Thread(id: "t-31", project: "p-web", worktree: worktree(leaf, under: "web"), branch: "feature/mac-review",
+                                checkpointIn: repo),
                        // The project now points at another repository.
                        T3Thread(id: "t-32", project: "p-pointed", worktree: worktree("wt-pointed")),
                        // Its scope names the folder it moved to: plain names show nothing.
@@ -390,7 +402,7 @@ func runT3SessionLink195MacTests() {
                                                       installationID: installation, resolver: reviewResolver).finished
         }
         check(reviewed, "the review pass finishes")
-        check(projects(review, id(31)) == ["app-195"], "a subfolder project moves by the fingerprint")
+        check(projects(review, id(31)) == ["app-195"], "a subfolder project moves by its checkpoints")
         check(projects(review, id(32)) == [label("wt-pointed")], "a project pointed at another repository: the row stays")
         check(projects(review, id(33)) == ["wt-moved"], "a thread moved between same-named plain folders: the row stays")
         check(projects(review, id(34)) == [label("wt-primed")], "a checkout deleted after a live lookup: the row stays")
@@ -418,7 +430,7 @@ func runT3SessionLink195MacTests() {
         for (folder, branch) in zip(folders, ["t3code/unrelated-195", "t3code/recovered-195"]) {
             try fm.createDirectory(at: URL(fileURLWithPath: folder).deletingLastPathComponent(), withIntermediateDirectories: true)
             try git(["worktree", "add", "-q", "-b", branch, folder], in: monorepo)
-            try git(["update-ref", checkpointRef("t-1-0"), "HEAD"], in: URL(fileURLWithPath: folder))
+            for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder)) }
             try git(["worktree", "remove", "--force", folder], in: monorepo)
         }
         try fm.createDirectory(at: work.appendingPathComponent("moved"), withIntermediateDirectories: true)
@@ -445,11 +457,13 @@ func runT3SessionLink195MacTests() {
         check(projects(recoveredScene, id(52)) == ["monorepo"], "a project recovered to the moved repository: its checkpoint moves the row")
 
         // #195 review 3, with real Git: a thread ran in checkout B (its
-        // checkpoint, ordinal 1, in B), then T3 Code moved it to a worktree of
-        // repository A, where it ran (ordinal 2, in A); T3 Code rewrote the
-        // thread's scope for that run. Worktree and transcript gone. Recovered
-        // to B, which still holds the older ordinal: the row stays. Recovered
-        // to A, moved elsewhere: the run's own checkpoint moves the row.
+        // baseline 0 and checkpoint 1 in B), then T3 Code moved it to a
+        // worktree of repository A, where it ran (baseline 1 and checkpoint 2,
+        // in A); T3 Code rewrote the thread's scope for that run. Worktree and
+        // transcript gone. Recovered to B, which still holds the older
+        // ordinals: the row stays. #195 review 4: recovered to A, moved
+        // elsewhere, it stays too: A lacks the thread's start (0), so a thread
+        // that ran in two repositories proves neither.
         func gitRepository(_ name: String) throws -> URL {
             let folder = work.appendingPathComponent(name, isDirectory: true)
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -466,7 +480,7 @@ func runT3SessionLink195MacTests() {
         defer { toB.store.close() }
         let toA = try scene("to-a", claude: [(id(62), ranInA)], codex: [])
         defer { toA.store.close() }
-        try git(["update-ref", checkpointRef("t-1-0", ordinal: 1), "HEAD"], in: repoB)
+        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: repoB) }
         try fm.createDirectory(at: URL(fileURLWithPath: ranInA).deletingLastPathComponent(), withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branchA, ranInA], in: repoA)
         for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: ranInA)) }
@@ -489,7 +503,91 @@ func runT3SessionLink195MacTests() {
         check(projects(toB, id(61)) == [URL(fileURLWithPath: ranInA).lastPathComponent],
               "a thread moved from B to a worktree of A, its project recovered to B: the row stays")
         check((try toB.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
-        check(projects(toA, id(62)) == ["repo-a"], "recovered to A, moved: the run's own checkpoint moves the row")
+        check(projects(toA, id(62)) == [URL(fileURLWithPath: ranInA).lastPathComponent],
+              "recovered to A, moved: the thread also ran in B, the row stays")
+        check((try toA.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
+
+        // #195 review 4, with real Git: a project at `mono4/component`, thread
+        // `t-1` ran once in a worktree T3 Code made (its baseline 0 and
+        // checkpoint 1 there). Worktree removed, `mono4` archived as
+        // `mono4-old`, and another repository cloned at its path: the same
+        // Git folder path, so T3 Code's fingerprint of that branch names the
+        // very same folder.
+        let mono4 = try gitRepository("mono4")
+        try fm.createDirectory(at: mono4.appendingPathComponent("component"), withIntermediateDirectories: true)
+        try Data("tracked\n".utf8).write(to: mono4.appendingPathComponent("component/README"))
+        try git(["add", "."], in: mono4)
+        try git(["commit", "-q", "-m", "component"], in: mono4)
+        let branch4 = "t3code/review-4"
+        let folder4 = worktree(fingerprinted(mono4, branch: branch4), under: "component")
+        let leaf4 = URL(fileURLWithPath: folder4).lastPathComponent
+        let numbered = work.appendingPathComponent("t3/worktrees/app-195/" + label("wt-numbered") + "-2").path
+        let replaced = try scene("replaced", claude: [(id(71), folder4)], codex: [])
+        defer { replaced.store.close() }
+        let newThread = try scene("new-thread", claude: [(id(72), folder4), (id(73), folder4)], codex: [])
+        defer { newThread.store.close() }
+        let continued = try scene("continued", claude: [(id(74), folder4)], codex: [])
+        defer { continued.store.close() }
+        let archivedScene = try scene("archived", claude: [(id(75), folder4)], codex: [])
+        defer { archivedScene.store.close() }
+        let numberedScene = try scene("numbered", claude: [(id(76), numbered)], codex: [])
+        defer { numberedScene.store.close() }
+        try fm.createDirectory(at: URL(fileURLWithPath: folder4).deletingLastPathComponent(), withIntermediateDirectories: true)
+        try git(["worktree", "add", "-q", "-b", branch4, folder4], in: mono4)
+        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
+        try git(["worktree", "remove", "--force", folder4], in: mono4)
+        let archived = work.appendingPathComponent("archive/mono4-old", isDirectory: true)
+        try fm.createDirectory(at: archived.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: mono4, to: archived)
+        let source = try gitRepository("other-source")
+        try git(["clone", "-q", source.path, mono4.path], in: work)
+        check(fingerprinted(mono4, branch: branch4) == leaf4, "the replacement's fingerprint of that branch is the same folder")
+        func repairs(_ scene: Scene) throws {
+            let sceneResolver = resolver(scene.home)
+            var finished = false
+            for _ in 0..<4 where !finished {
+                finished = try CLILedgerProjectRepair.run(store: scene.store, files: scene.importer.discover(),
+                                                          installationID: installation, resolver: sceneResolver).finished
+            }
+            check(finished, "the pass finishes")
+        }
+        // The review's case: the project pointed at the replacement.
+        writeT3(replaced.home, projects: [("p-c", mono4.path)], threads: [("t-1", "p-c", folder4, true)],
+                links: [("t-1", "claudeAgent", id(71), "strong")])
+        try repairs(replaced)
+        check(projects(replaced, id(71)) == [leaf4], "a different repository cloned at the old path: the row stays")
+        check((try replaced.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
+        check(resolver(replaced.home).projectID(forSessionDirectory: folder4) == nil, "nor does a live lookup name it")
+        // The archived original at its new location still recovers.
+        writeT3(archivedScene.home, projects: [("p-c", archived.appendingPathComponent("component").path)],
+                threads: [("t-1", "p-c", folder4, true)], links: [("t-1", "claudeAgent", id(75), "strong")])
+        try repairs(archivedScene)
+        check(projects(archivedScene, id(75)) == ["mono4-old"], "the archived original still recovers")
+        // T3 Code makes the same branch, so the same folder, in the
+        // replacement: a new thread `t-2` runs there (Git registers the
+        // folder), and the old thread `t-1` continues there (run 2: its
+        // baseline 1 and checkpoint 2).
+        try git(["worktree", "add", "-q", "-b", branch4, folder4], in: mono4)
+        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-2-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
+        for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
+        check(try git(["worktree", "list", "--porcelain"], in: mono4).contains(leaf4), "Git registers the folder")
+        try git(["worktree", "remove", "--force", folder4], in: mono4)
+        writeT3(newThread.home, projects: [("p-c", mono4.path)], threads: [("t-1", "p-c", folder4, true), ("t-2", "p-c", folder4, false)],
+                links: [("t-1", "claudeAgent", id(72), "strong"), ("t-2", "claudeAgent", id(73), "strong")])
+        try repairs(newThread)
+        check(projects(newThread, id(72)) == [leaf4] && projects(newThread, id(73)) == [leaf4],
+              "a new thread's checkpoints in the replacement do not vouch for the old thread's usage")
+        check((try newThread.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":2"), "counted")
+        writeT3(continued.home, projects: [("p-c", mono4.path)], threads: [],
+                more: [T3Thread(id: "t-1", project: "p-c", worktree: folder4, branch: branch4, run: 2, checkpoints: [1: 1, 2: 2])],
+                links: [("t-1", "claudeAgent", id(74), "strong")])
+        try repairs(continued)
+        check(projects(continued, id(74)) == [leaf4], "the same thread continued in the replacement: the row stays")
+        // A numbered folder (`-2`: T3 Code found its folder taken) recovers.
+        writeT3(numberedScene.home, projects: [("p-app", repo.path)], threads: [("t-1", "p-app", numbered, false)], checkpointIn: repo,
+                links: [("t-1", "claudeAgent", id(76), "strong")])
+        try repairs(numberedScene)
+        check(projects(numberedScene, id(76)) == ["app-195"], "a numbered folder recovers by its checkpoints")
 
         // A repair this build starts with no T3 Code database: its walk ends,
         // and the session links are looked at again at the next starts.

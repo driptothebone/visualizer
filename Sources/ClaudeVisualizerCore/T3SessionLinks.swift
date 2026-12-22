@@ -13,17 +13,19 @@ import Foundation
 ///   `codex` for Codex), on a provider thread with no owner node
 ///   (`owner_node_id` is null; T3 Code sets it on a provider thread a
 ///   sub-agent node owns);
-/// - `orchestration_v2_projection_threads.payload_json` → `$.worktreePath`
-///   of the linked thread. Every thread counts, archived or deleted too.
+/// - `orchestration_v2_projection_threads`: `thread_id` and, in
+///   `payload_json`, `$.worktreePath` of the linked thread. Every thread
+///   counts, archived or deleted too.
 ///
 /// Read like `T3WorktreeProjects` (`bracketedRead`). The statement is pinned
 /// to T3's own provider-thread owner index with `INDEXED BY` and reaches each
 /// thread by its primary key; a T3 database without that index or those
 /// columns (another T3 layout) fails to prepare and is "not available",
 /// never scanned. Every linked session is returned, with or without a folder:
-/// a session's own link decides before its parent's. Session ids and folders stay in memory: callers
-/// learn whether one thread links a session, and that thread's folder, which
-/// they check against T3 Code's worktree records and Git themselves.
+/// a session's own link decides before its parent's. Session ids, thread ids
+/// and folders stay in memory: callers learn whether one thread links a
+/// session, and that thread and its folder, which they check against T3
+/// Code's worktree records and Git themselves.
 ///
 /// Read at most once per `T3WorktreeProjects.refreshInterval` (monotonic
 /// clock), and only when asked. A missing database is `absent`; a locked or
@@ -35,6 +37,8 @@ public final class T3SessionLinks: @unchecked Sendable {
         /// The worktree folder the one linked thread names, when exactly one
         /// thread is linked and it names one.
         public let worktree: String?
+        /// The one linked thread's id, when exactly one thread is linked.
+        public var thread: String? = nil
     }
 
     public struct Snapshot: Equatable, Sendable {
@@ -93,6 +97,7 @@ public final class T3SessionLinks: @unchecked Sendable {
         let sessionID: String
         let threads: Int
         let worktree: String?
+        let thread: String?
     }
 
     private func read(startingAt before: T3ThreadTitles.Generation) -> [String: Link]? {
@@ -101,23 +106,25 @@ public final class T3SessionLinks: @unchecked Sendable {
             var links: [String: Link] = [:]
             for row in rows where row.harness == "claudeCode" || row.harness == "codexCLI" {
                 let folder = row.threads == 1 ? row.worktree.flatMap { $0.hasPrefix("/") && !$0.hasPrefix("//") ? $0 : nil } : nil
-                links[row.harness + "\u{1F}" + row.sessionID] = Link(threads: row.threads, worktree: folder)
+                links[row.harness + "\u{1F}" + row.sessionID] = Link(threads: row.threads, worktree: folder,
+                                                                    thread: row.threads == 1 ? row.thread : nil)
             }
             return links
         }
     }
 
     /// One row per linked session: the ledger harness, the exact native id,
-    /// how many distinct threads link it and, when one does, that thread's
-    /// worktree folder (null when it names none). Grouped by driver and id,
-    /// byte for byte.
+    /// how many distinct threads link it and, when one does, that thread and
+    /// its worktree folder (null when it names none). Grouped by driver and
+    /// id, byte for byte.
     static let query = """
         SELECT CASE p.driver WHEN 'claudeAgent' THEN 'claudeCode' ELSE 'codexCLI' END AS harness,
                json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS sessionID,
                COUNT(DISTINCT t.thread_id) AS threads,
                CASE WHEN COUNT(DISTINCT t.thread_id) = 1
                     THEN MIN(CASE WHEN json_valid(t.payload_json) AND json_type(t.payload_json, '$.worktreePath') = 'text'
-                                  THEN json_extract(t.payload_json, '$.worktreePath') END) END AS worktree
+                                  THEN json_extract(t.payload_json, '$.worktreePath') END) END AS worktree,
+               CASE WHEN COUNT(DISTINCT t.thread_id) = 1 THEN MIN(t.thread_id) END AS thread
         FROM orchestration_v2_projection_provider_threads p
           INDEXED BY orchestration_v2_projection_provider_threads_owner_idx
         JOIN orchestration_v2_projection_threads t ON t.thread_id = p.thread_id COLLATE BINARY
