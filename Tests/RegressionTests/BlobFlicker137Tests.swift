@@ -69,12 +69,18 @@ private func testFlickerScannerReadsRecordsThroughTheRules() {
     let scanner = (try? sourceText(contentsOf: root.appendingPathComponent(
         "visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift"), encoding: .utf8)) ?? ""
     flickerExpect(!scanner.isEmpty, "SessionScanner.swift is readable")
-    // Full-scan pre-pass, the one-second SDK pass and the fast scan's status
-    // read: every reader of `sessions/<pid>.json` goes through the rules.
+    // Full-scan pre-pass, the one-second SDK pass, the fast scan's status
+    // read and the listing's choice between two folders' records of one name
+    // (#194): every reader of `sessions/<pid>.json` goes through the rules.
     let uses = scanner.components(separatedBy: "ClaudeSessionRecordRules.usableRecord(").count - 1
-    flickerExpect(uses == 3, "the three session-record readers use ClaudeSessionRecordRules (found \(uses))")
-    flickerExpect(scanner.components(separatedBy: "lastGood: sessionMetaCache[file]?.meta").count - 1 == 3,
-                  "each falls back to the full scan's last good record")
+    flickerExpect(uses == 4, "the four session-record readers use ClaudeSessionRecordRules (found \(uses))")
+    // Each falls back to the full scan's last good record of the same file:
+    // with T3 Code's folders one name can be in two folders (#194).
+    flickerExpect(scanner.components(separatedBy: "lastGood: cachedSessionMeta(file, path: path)?.meta").count - 1 == 3
+                  && scanner.components(separatedBy: "lastGood: cachedMeta?.meta").count - 1 == 1
+                  && scanner.contains("let cachedMeta = cachedSessionMeta(file, path: filePath)")
+                  && !scanner.contains("lastGood: sessionMetaCache["),
+                  "each falls back to the full scan's last good record of the same file")
     flickerExpect(scanner.contains("if ClaudeSessionRecordRules.isComplete(read) {\n                    sessionMetaCache[file] = CachedSessionMeta("),
                   "only a complete record replaces the cached one, so a held-over record is read again next scan")
     flickerExpect(!scanner.contains("let startedAtMs = json[\"startedAt\"] as? Double else {\n                    sessionMetaCache.removeValue(forKey: file)"),

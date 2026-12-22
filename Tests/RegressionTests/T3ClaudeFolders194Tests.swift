@@ -317,6 +317,16 @@ private func testT3194OneListingRuleForBothScans() {
                                            additional: [("/t3", ["1.json", "2.json"])])
                     == .init(files: ["1.json", "2.json"], fileHomes: ["2.json": "/t3"]),
                 "a name is listed once")
+    // Review 3: a name in two folders goes to the record that started last.
+    let starts: [String: Date] = ["/t3": Date(timeIntervalSince1970: 9_000), "primary": Date(timeIntervalSince1970: 1_000)]
+    t3194Expect(ClaudeSessionListing.merge(primary: ["41.json"], primaryIsMissing: { false }, additional: [("/t3", ["41.json"])],
+                                           startedAt: { home, _ in starts[home ?? "primary"] })
+                    == .init(files: ["41.json"], fileHomes: ["41.json": "/t3"]),
+                "a stale primary record gives way to the live T3 Code record of the same pid")
+    t3194Expect(ClaudeSessionListing.merge(primary: ["41.json"], primaryIsMissing: { false }, additional: [("/t3", ["41.json"])],
+                                           startedAt: { _, _ in nil })
+                    == .init(files: ["41.json"], fileHomes: [:]),
+                "no readable start: the primary folder, as before")
 }
 
 private func testT3194AppIsWiredThroughTheRules() {
@@ -338,9 +348,14 @@ private func testT3194AppIsWiredThroughTheRules() {
                 "the full scan, rotation and bootstrap read T3 Code's folders")
     t3194Expect(scanner.contains("let listing = await claudeSessionListing()")
                 && scanner.contains("guard let listing = await claudeSessionListing(authoritative: true) else { return }")
-                && scanner.contains("ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional)")
+                && scanner.contains("ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,\n                                          startedAt: { home, file in self.sessionRecordStart(file, home: home) })")
                 && scanner.contains("for home in additionalHomes {"),
                 "the one-second pass and the full scan list T3 Code's folders with one rule")
+    t3194Expect(scanner.contains("guard let cached = sessionMetaCache[file], cached.path == path else { return nil }")
+                && scanner.contains("CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate, path: filePath)")
+                && scanner.contains("let path = Self.sessionFilePath(file, home: additionalFiles[file])")
+                && scanner.contains("let path = Self.sessionFilePath(file, home: sessionFileHomes[file])"),
+                "a cached record from one folder never stands in for another folder's file of the same name")
     t3194Expect(scanner.contains("if idsFromEarlierHomes.contains(sessionId) { continue }"),
                 "a transcript in two folders counts once in the bootstrap")
     let tasks = source(services + "ClaudeTaskListReader.swift")

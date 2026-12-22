@@ -615,6 +615,10 @@ class SessionScanner {
         let meta: SessionMeta
         let fileSize: Int
         let modDate: Date?
+        /// #194: the file it was read from. The same `<pid>.json` name can
+        /// be in two Claude folders; a record from one never stands in for
+        /// the other's (`cachedSessionMeta(_:path:)`).
+        let path: String
     }
     private struct SyntheticSdkProcess {
         let id: String
@@ -627,9 +631,11 @@ class SessionScanner {
         var entrypoint: String?
     }
     @ObservationIgnored private var sessionMetaCache: [String: CachedSessionMeta] = [:]
-    /// #194: per `sessions/<pid>.json` name found in one of T3 Code's own
-    /// Claude folders at the last full scan, that folder. A name not listed
-    /// is in the primary folder. Pids are unique, so the names never clash.
+    /// #194: per `sessions/<pid>.json` name whose record was read from one
+    /// of T3 Code's own Claude folders at the last full scan, that folder. A
+    /// name not listed is read from the primary folder. A name in two
+    /// folders (a record Claude left behind, its pid since reused) is read
+    /// from the one whose record started last (`ClaudeSessionListing`).
     @ObservationIgnored private var sessionFileHomes: [String: String] = [:]
     @ObservationIgnored private var unregisteredClaudeProcessStarts: [Int: Date] = [:]
 
@@ -1072,7 +1078,34 @@ class SessionScanner {
             let files = await claudeProviderScanner.directoryContents(atPath: home + "/sessions")
             additional.append((home, files))
         }
-        return ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional)
+        // A name in more than one folder: the record that started last wins
+        // (only those records are read here). #137: one caught mid-rewrite
+        // keeps its own folder's last good record.
+        return ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,
+                                          startedAt: { home, file in self.sessionRecordStart(file, home: home) })
+    }
+
+    /// #194: one session file's path, in the primary folder (nil home) or
+    /// one of T3 Code's.
+    private static func sessionFilePath(_ file: String, home: String?) -> String {
+        home.map { "\($0)/sessions/\(file)" } ?? "\(PathResolver.sessionsDir)/\(file)"
+    }
+
+    /// #194: the last good record of `file`, only when it was read from
+    /// `path`: a record from another folder never stands in for this one.
+    private func cachedSessionMeta(_ file: String, path: String) -> CachedSessionMeta? {
+        guard let cached = sessionMetaCache[file], cached.path == path else { return nil }
+        return cached
+    }
+
+    /// #194: when the usable record of `file` in one folder started, or nil.
+    private func sessionRecordStart(_ file: String, home: String?) -> Date? {
+        let path = Self.sessionFilePath(file, home: home)
+        return ClaudeSessionRecordRules.usableRecord(
+            ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
+            lastGood: cachedSessionMeta(file, path: path)?.meta,
+            isAlive: { Self.isAlive(pid: $0.pid) }
+        )?.startedAt
     }
 
     /// Discover transient Claude children on the one-second path. Jobbot uses
@@ -1097,13 +1130,13 @@ class SessionScanner {
         var processes: [SyntheticSdkProcess] = []
         var registeredPids: Set<Int> = []
         for file in files where file.hasSuffix(".json") {
-            let path = additionalFiles[file].map { "\($0)/sessions/\(file)" } ?? "\(PathResolver.sessionsDir)/\(file)"
+            let path = Self.sessionFilePath(file, home: additionalFiles[file])
             // #137: a record caught mid-rewrite keeps the full scan's last
             // good record, so its live pid is not mistaken for an
             // unregistered Claude process for one tick.
             guard let record = ClaudeSessionRecordRules.usableRecord(
                     ClaudeSessionRecordRules.read(fm.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
-                    lastGood: sessionMetaCache[file]?.meta,
+                    lastGood: cachedSessionMeta(file, path: path)?.meta,
                     isAlive: { Self.isAlive(pid: $0.pid) }
                   ),
                   Self.isAlive(pid: record.pid) else {
@@ -1266,12 +1299,14 @@ class SessionScanner {
         for file in files where file.hasSuffix(".json") {
             let fileHome = fileHomes[file]
             let filePath = fileHome.map { "\($0)/sessions/\(file)" } ?? "\(sessionsDir)/\(file)"
+            // #194: the cached record only when it came from this same file.
+            let cachedMeta = cachedSessionMeta(file, path: filePath)
             let attrs = try? fm.attributesOfItem(atPath: filePath)
             let fileSize = attrs?[.size] as? Int ?? 0
             let modDate = attrs?[.modificationDate] as? Date
 
             let meta: SessionMeta
-            if let cached = sessionMetaCache[file],
+            if let cached = cachedMeta,
                cached.fileSize == fileSize,
                cached.modDate == modDate {
                 guard Self.isAlive(pid: cached.meta.pid) else {
@@ -1301,7 +1336,7 @@ class SessionScanner {
                 )
                 guard let m = ClaudeSessionRecordRules.usableRecord(
                     read,
-                    lastGood: sessionMetaCache[file]?.meta,
+                    lastGood: cachedMeta?.meta,
                     isAlive: { Self.isAlive(pid: $0.pid) }
                 ) else {
                     sessionMetaCache.removeValue(forKey: file)
@@ -1318,7 +1353,7 @@ class SessionScanner {
                     continue
                 }
                 if ClaudeSessionRecordRules.isComplete(read) {
-                    sessionMetaCache[file] = CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate)
+                    sessionMetaCache[file] = CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate, path: filePath)
                 }
                 meta = m
             }
@@ -3472,13 +3507,13 @@ class SessionScanner {
         // #137: a record caught mid-rewrite reports the last good status
         // rather than none (which would flip a working session to the
         // parser's guess for one tick).
+        let path = Self.sessionFilePath(file, home: sessionFileHomes[file])
         guard let record = ClaudeSessionRecordRules.usableRecord(
             ClaudeSessionRecordRules.read(
-                FileManager.default.contents(atPath: sessionFileHomes[file].map { "\($0)/sessions/\(file)" }
-                                             ?? "\(PathResolver.sessionsDir)/\(file)"),
+                FileManager.default.contents(atPath: path),
                 record: { Self.sessionMeta(from: $0) }
             ),
-            lastGood: sessionMetaCache[file]?.meta,
+            lastGood: cachedSessionMeta(file, path: path)?.meta,
             isAlive: { Self.isAlive(pid: $0.pid) }
         ) else {
             return (nil, nil)

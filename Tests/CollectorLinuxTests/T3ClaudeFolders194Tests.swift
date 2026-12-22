@@ -886,4 +886,126 @@ final class T3ClaudeFolders194Tests: XCTestCase {
         XCTAssertEqual(ClaudeSessionListing.merge(primary: ["1.json"], primaryIsMissing: { false }, additional: []),
                        .init(files: ["1.json"], fileHomes: [:]))
     }
+
+    // MARK: A name in two folders (review 3)
+
+    /// The Mac's record reader in miniature: records by path, each with its
+    /// pid and start; `lastGood` is keyed by path, as the Mac's cache now is.
+    private struct Records {
+        struct Record { let pid: Int; let startedAt: Date }
+        var data: [String: Data] = [:]
+        var lastGood: [String: Record] = [:]
+        var reads: [String] = []
+
+        static func path(_ home: String?, _ file: String) -> String { "\(home ?? "/primary")/sessions/\(file)" }
+
+        mutating func put(_ home: String?, _ file: String, pid: Int, started: TimeInterval) {
+            let json: [String: Any] = ["pid": pid, "sessionId": "s-\(home ?? "primary")", "startedAt": started * 1000]
+            data[Self.path(home, file)] = try! JSONSerialization.data(withJSONObject: json)
+        }
+
+        /// The usable record's start, as the Mac's `sessionRecordStart`.
+        mutating func start(_ home: String?, _ file: String) -> Date? {
+            let path = Self.path(home, file)
+            reads.append(path)
+            let read = ClaudeSessionRecordRules.read(data[path]) { json -> Record? in
+                guard let pid = json["pid"] as? Int, let ms = json["startedAt"] as? Double else { return nil }
+                return Record(pid: pid, startedAt: Date(timeIntervalSince1970: ms / 1000))
+            }
+            let record = ClaudeSessionRecordRules.usableRecord(read, lastGood: lastGood[path], isAlive: { _ in true })
+            if case .record(let complete) = read { lastGood[path] = complete }
+            return record?.startedAt
+        }
+
+        mutating func merge(_ primary: [String]?, _ additional: [(home: String, files: [String]?)]) -> ClaudeSessionListing.Listing? {
+            ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { false }, additional: additional,
+                                       startedAt: { home, file in self.start(home, file) })
+        }
+    }
+
+    func testAStalePrimaryRecordGivesWayToTheLiveT3Record() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 1_000)
+        records.put("/t3/a", "41.json", pid: 41, started: 9_000)
+        let listing = records.merge(["41.json"], [("/t3/a", ["41.json"])])
+        XCTAssertEqual(listing?.files, ["41.json"], "listed once")
+        XCTAssertEqual(listing?.fileHomes, ["41.json": "/t3/a"], "the record that started last names the pid")
+    }
+
+    func testAStaleT3RecordGivesWayToTheLivePrimaryRecord() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 9_000)
+        records.put("/t3/a", "41.json", pid: 41, started: 1_000)
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, [:])
+    }
+
+    func testATieOrNoReadableStartKeepsThePrimaryFolder() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 5_000)
+        records.put("/t3/a", "41.json", pid: 41, started: 5_000)
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, [:], "a tie")
+        var unreadable = Records()
+        unreadable.data[Records.path(nil, "41.json")] = Data()
+        unreadable.data[Records.path("/t3/a", "41.json")] = Data("{\"pid\":".utf8)
+        XCTAssertEqual(unreadable.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, [:], "neither readable")
+    }
+
+    func testWhenOnlyOneRecordIsReadableItWins() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 9_000)
+        records.data[Records.path("/t3/a", "41.json")] = Data()
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, [:])
+        var t3Only = Records()
+        t3Only.data[Records.path(nil, "41.json")] = Data("{\"pid\": 41, \"startedAt\"".utf8)
+        t3Only.put("/t3/a", "41.json", pid: 41, started: 1_000)
+        XCTAssertEqual(t3Only.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, ["41.json": "/t3/a"],
+                       "the primary record mid-rewrite with no last good record of its own")
+    }
+
+    func testThreeFoldersTheLatestStartWinsAndATieKeepsTheEarlierFolder() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 1_000)
+        records.put("/t3/a", "41.json", pid: 41, started: 5_000)
+        records.put("/t3/b", "41.json", pid: 41, started: 9_000)
+        records.put("/t3/b", "7.json", pid: 7, started: 3_000)
+        let additional: [(home: String, files: [String]?)] = [("/t3/a", ["41.json"]), ("/t3/b", ["41.json", "7.json"])]
+        let listing = records.merge(["41.json"], additional)
+        XCTAssertEqual(listing?.files, ["41.json", "7.json"])
+        XCTAssertEqual(listing?.fileHomes, ["41.json": "/t3/b", "7.json": "/t3/b"])
+        records.put("/t3/b", "41.json", pid: 41, started: 5_000)
+        XCTAssertEqual(records.merge(["41.json"], additional)?.fileHomes["41.json"], "/t3/a", "a tie between T3 folders")
+    }
+
+    func testNoCollisionReadsNoRecord() {
+        let listing = ClaudeSessionListing.merge(
+            primary: ["1.json", "2.json"], primaryIsMissing: { false },
+            additional: [("/t3/a", ["3.json"]), ("/t3/b", ["4.json", "5.txt"])],
+            startedAt: { home, file in XCTFail("read \(home ?? "primary") \(file)"); return nil })
+        XCTAssertEqual(listing?.files, ["1.json", "2.json", "3.json", "4.json"])
+        XCTAssertEqual(listing?.fileHomes, ["3.json": "/t3/a", "4.json": "/t3/b"])
+    }
+
+    /// Pass 1: only the stale primary record. Pass 2: a T3 Code session took
+    /// the pid. Pass 3: its record is caught mid-rewrite and keeps its own
+    /// last good record, so the row does not flip back. Pass 4: a record from
+    /// the primary folder never stands in for the T3 one.
+    func testTheWinnerChangesBetweenPassesAndAMidRewriteDoesNotFlipItBack() {
+        var records = Records()
+        records.put(nil, "41.json", pid: 41, started: 1_000)
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", [])])?.fileHomes, [:])
+        XCTAssertEqual(records.reads, [], "one folder: nothing read")
+
+        records.put("/t3/a", "41.json", pid: 41, started: 9_000)
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, ["41.json": "/t3/a"])
+
+        records.data[Records.path("/t3/a", "41.json")] = Data("{\"pid\": 41,".utf8)
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, ["41.json": "/t3/a"],
+                       "mid-rewrite: its own last good record")
+
+        records.lastGood[Records.path("/t3/a", "41.json")] = nil
+        XCTAssertNil(records.lastGood[Records.path("/t3/a", "41.json")])
+        XCTAssertNotNil(records.lastGood[Records.path(nil, "41.json")], "the primary folder's own record is kept by its path")
+        XCTAssertEqual(records.merge(["41.json"], [("/t3/a", ["41.json"])])?.fileHomes, [:],
+                       "no last good record of its own: the readable one wins this pass")
+    }
 }
