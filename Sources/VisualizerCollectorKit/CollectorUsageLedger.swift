@@ -230,6 +230,12 @@ public final class CollectorUsageLedger {
         return outcome
     }
 
+    /// The folders a ledger round reads, with the same primary folders the
+    /// live readers (`CollectorReaders.standard`) use (#194).
+    static func sources(environment: [String: String], homeURL: URL) -> SourceRegistry {
+        SourceRegistry(environment: environment, homeURL: homeURL)
+    }
+
     /// The ingestion half: the Mac's ledger round (`CLILedgerIngestionService`)
     /// without its weekly archives and dropped-folder imports.
     public func ingest(now: Date = Date(), isCancelled: () -> Bool = { false }) -> RoundOutcome {
@@ -247,7 +253,7 @@ public final class CollectorUsageLedger {
             let local = try store.adoptLocalInstallation(proposedInstallationID: configuration.proposedInstallationID,
                                                          machineID: configuration.machineID, createdAtMs: nowMs)
             outcome.installationID = local
-            let full = SourceRegistry(environment: configuration.environment, homeURL: configuration.homeURL)
+            let full = Self.sources(environment: configuration.environment, homeURL: configuration.homeURL)
 
             // Hermes and OpenCode databases, each read through links in the
             // data folder; a source that cannot be is left out on its own.

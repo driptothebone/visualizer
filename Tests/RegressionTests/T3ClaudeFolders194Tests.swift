@@ -348,9 +348,11 @@ private func testT3194AppIsWiredThroughTheRules() {
     let quota = source(services + "QuotaCoordinator.swift")
     t3194Expect(quota.contains("$0.provenance != .t3Provider"), "quota never polls T3 Code's folders")
     let hook = source(services + "HookProvisioner.swift")
-    t3194Expect(hook.contains("HookProvisioningRules.mayWriteSettings(claudeFolder: claudeRoot")
-                && hook.contains("return .managedByAnotherApp"),
-                "the status line is never written into a folder T3 Code manages")
+    t3194Expect(hook.contains("guard let claudeRoot = HookProvisioningRules.statusLineFolder(in: SourceRegistry.current) else {")
+                && hook.contains("return .managedByAnotherApp")
+                && hook.contains("let settingsPath = claudeRoot.appendingPathComponent(\"settings.json\").path")
+                && !hook.contains("primary(.claude).root"),
+                "the status line goes only to the folder the shared rule names, never one T3 Code manages")
     let router = source(services + "AppControlRouter.swift")
     t3194Expect(router.contains("checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)"), "doctor reports the folders")
     t3194Expect(scanner.contains("let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)")

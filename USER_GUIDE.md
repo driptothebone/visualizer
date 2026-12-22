@@ -8,8 +8,8 @@ The menu-bar popover's wide rectangular gear opens the dashboard window on Setti
 
 | Tool | Default | Override visible to visualizer |
 | --- | --- | --- |
-| Claude Code | `~/.claude`, identity `~/.claude.json`, plus T3 Code's own Claude folders (under `~/.t3/userdata/providers`, or named in T3 Code's settings) | `CLAUDE_CONFIG_DIR`; custom identity is `<root>/.claude.json`. One inside T3 Code's provider folders, or naming a folder T3 Code's settings declare, is read as a T3 Code folder, not instead of `~/.claude` |
-| Codex CLI | `~/.codex`, including `sessions` and `archived_sessions`, plus Codex folders T3 Code's settings name | `CODEX_HOME`. One inside T3 Code's provider folders, or naming a folder T3 Code's settings declare, is read as a T3 Code folder, not instead of `~/.codex` |
+| Claude Code | `~/.claude`, identity `~/.claude.json`, plus T3 Code's own Claude folders (under `~/.t3/userdata/providers`, or named in T3 Code's settings) | `CLAUDE_CONFIG_DIR`; custom identity is `<root>/.claude.json`. One inside T3 Code's provider folders is read as a T3 Code folder, not instead of `~/.claude`; one elsewhere is the primary folder, even when T3 Code's settings also name it |
+| Codex CLI | `~/.codex`, including `sessions` and `archived_sessions`, plus Codex folders T3 Code's settings name | `CODEX_HOME`. One inside T3 Code's provider folders is read as a T3 Code folder, not instead of `~/.codex`; one elsewhere is the primary folder, even when T3 Code's settings also name it |
 | Hermes | Hidden, dot-prefixed `hermes` folder in your home; profiles under `<root>/profiles/<name>` | `HERMES_HOME` |
 | OpenCode | `~/.local/share/opencode` | `XDG_DATA_HOME` → `<data home>/opencode` |
 | GLM / Kimi limits | The primary OpenCode folder's `auth.json`, separately opted in | Same OpenCode override |

@@ -45,27 +45,24 @@ public struct SourceRegistry: Sendable {
             .hermes: homeURL.appendingPathComponent(".hermes"),
             .opencode: homeURL.appendingPathComponent(".local/share/opencode")]
         // #194: a CLAUDE_CONFIG_DIR or CODEX_HOME inside T3 Code's provider
-        // folders, or naming a folder T3 Code's settings give one of its
-        // instances, was inherited from a shell T3 Code started; it names one
-        // of T3 Code's own folders, not this Mac's choice. It is read as one
-        // of them, and the primary folder stays what it would be otherwise,
-        // so a launch from Finder and one from T3 Code read the same folders.
+        // folders was inherited from a shell T3 Code started; it names one of
+        // T3 Code's own folders, not this Mac's choice. It is read as one of
+        // them, and the primary folder stays what it would be otherwise, so
+        // a launch from Finder and one from T3 Code read the same folders.
         // (T3 Code sets no other tool-home variable.) The same variable
-        // naming a folder T3 Code does not declare is the user's own and
-        // keeps its meaning; a folder chosen in Settings wins over both.
+        // naming a folder anywhere else is the person's own and stays the
+        // primary folder, as in 1.5.38, even when T3 Code's settings also
+        // give that folder to one of its instances: a shell T3 Code starts
+        // and a person's own export look alike, so only the path decides.
+        // A folder chosen in Settings wins over both.
         let claudeHomes = t3ClaudeHomes(homeURL)
         let codexHomes = t3CodexHomes(homeURL)
-        func ownEnvironment(_ key: String, homes: [T3ProviderFolders.Home]) -> (own: URL?, inherited: URL?) {
+        func ownEnvironment(_ key: String) -> (own: URL?, inherited: URL?) {
             guard let folder = envURL(key) else { return (nil, nil) }
-            if T3ProviderFolders.isProviderFolder(folder, home: homeURL) { return (nil, folder.standardizedFileURL) }
-            let canonical = T3ProviderFolders.canonicalPath(folder)
-            if homes.contains(where: { T3ProviderFolders.canonicalPath($0.root) == canonical }) {
-                return (nil, folder.standardizedFileURL)
-            }
-            return (folder, nil)
+            return T3ProviderFolders.isProviderFolder(folder, home: homeURL) ? (nil, folder.standardizedFileURL) : (folder, nil)
         }
-        let claudeEnvironment = ownEnvironment("CLAUDE_CONFIG_DIR", homes: claudeHomes)
-        let codexEnvironment = ownEnvironment("CODEX_HOME", homes: codexHomes)
+        let claudeEnvironment = ownEnvironment("CLAUDE_CONFIG_DIR")
+        let codexEnvironment = ownEnvironment("CODEX_HOME")
         let declared: [Kind: URL?] = [
             .claude: claudeEnvironment.own, .codex: codexEnvironment.own,
             .hermes: envURL("HERMES_HOME"), .opencode: envURL("XDG_DATA_HOME")?.appendingPathComponent("opencode")]
@@ -85,8 +82,9 @@ public struct SourceRegistry: Sendable {
         // (T3 Code's shadow homes link it back to the shared home) adds
         // nothing, so it is left out too.
         func t3Sources(_ kind: Kind, inherited: URL?, homes: [T3ProviderFolders.Home], marker: String?) -> [Source] {
-            // An inherited folder T3 Code's settings also declare is listed
-            // as declared, under its instance name, as on a normal launch.
+            // An inherited folder (inside T3 Code's provider folders) that its
+            // settings also declare is listed as declared, under its instance
+            // name, as on a normal launch.
             let declaredAlready = inherited.map { folder in
                 homes.contains { T3ProviderFolders.canonicalPath($0.root) == T3ProviderFolders.canonicalPath(folder) }
             } ?? false

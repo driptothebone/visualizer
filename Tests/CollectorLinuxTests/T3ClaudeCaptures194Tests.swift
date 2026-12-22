@@ -1,11 +1,13 @@
 @testable import ClaudeVisualizerCore
 import Foundation
+@testable import VisualizerCollectorKit
 import XCTest
 
 /// #194 review: a status-line capture counts for the primary Claude account
 /// only when its session ran in the primary Claude folder (Claude Code's
-/// `transcript_path`), and an inherited folder T3 Code's settings declare is
-/// T3 Code's, wherever it is. Synthetic folders and captures only.
+/// `transcript_path`). A `CLAUDE_CONFIG_DIR` or `CODEX_HOME` outside T3 Code's
+/// own provider folders stays the primary folder, as in 1.5.38, even when T3
+/// Code's settings also declare it. Synthetic folders and captures only.
 final class T3ClaudeCaptures194Tests: XCTestCase {
     private var root: URL!
     private var home: URL { root.appendingPathComponent("home", isDirectory: true) }
@@ -289,15 +291,18 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
         XCTAssertNil(moved.limits, "no capture comes from the chosen folder")
     }
 
-    // MARK: An inherited folder T3 Code declares, outside its own tree
+    // MARK: A folder T3 Code's settings declare, and the environment
 
     private func sourcesSummary(_ registry: SourceRegistry, _ kind: SourceRegistry.Kind) -> [String] {
         registry.all(kind).map { "\($0.id)|\($0.provenance.rawValue)|\($0.root.standardizedFileURL.path)" }
     }
 
-    func testAnInheritedFolderT3CodeDeclaresIsT3CodesAndBothLaunchesReadTheSame() throws {
-        let claudeWork = home.appendingPathComponent("claude-work", isDirectory: true)
-        let codexWork = home.appendingPathComponent("codex-work", isDirectory: true)
+    private var claudeWork: URL { home.appendingPathComponent("claude-work", isDirectory: true) }
+    private var codexWork: URL { home.appendingPathComponent("codex-work", isDirectory: true) }
+
+    /// `~/.claude` and `~/.codex`, plus a standalone Claude and Codex home
+    /// outside T3 Code's tree that a T3 Code instance also uses.
+    private func declaredWorkHomes() throws {
         try makeClaudeFolder(conventional)
         try makeClaudeFolder(claudeWork)
         try makeFolder(home.appendingPathComponent(".codex/sessions"))
@@ -306,38 +311,162 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
             "claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"]],
             "codex-work": ["driver": "codex", "config": ["homePath": "~/codex-work"]],
         ])
-        let finder = registry()
-        let inherited = registry(environment: ["CLAUDE_CONFIG_DIR": claudeWork.path, "CODEX_HOME": codexWork.path])
-        for kind in [SourceRegistry.Kind.claude, .codex] {
-            XCTAssertEqual(sourcesSummary(inherited, kind), sourcesSummary(finder, kind), "\(kind)")
-            XCTAssertEqual(inherited.primary(kind).provenance, .conventional, "\(kind)")
-            XCTAssertEqual(inherited.t3Sources(kind).count, 1, "\(kind)")
-        }
-        XCTAssertEqual(inherited.primary(.claude).root.standardizedFileURL.path, conventional.standardizedFileURL.path)
-        // The status line goes to the primary folder, never the declared one.
-        XCTAssertNotEqual(inherited.primary(.claude).root.standardizedFileURL.path, claudeWork.standardizedFileURL.path)
-        // A capture from the declared folder is not the primary account's.
-        let ownership = ClaudeCaptureOwnership(registry: inherited)
-        XCTAssertFalse(ownership.counts(transcriptPath: try transcript(in: claudeWork, session: "w")))
-        XCTAssertTrue(ownership.counts(transcriptPath: try transcript(in: conventional, session: "p")))
     }
 
-    func testASettingsChoiceStillWinsAndAnUndeclaredEnvironmentFolderIsAnOverride() throws {
-        let claudeWork = home.appendingPathComponent("claude-work", isDirectory: true)
-        let mine = home.appendingPathComponent("claude-mine", isDirectory: true)
-        try makeClaudeFolder(conventional)
-        try makeClaudeFolder(claudeWork)
-        try makeClaudeFolder(mine)
-        try writeT3Settings(["claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"]]])
+    /// Review 2: a person exported `CLAUDE_CONFIG_DIR` and `CODEX_HOME` for
+    /// a standalone home in a normal shell, and also pointed a T3 Code
+    /// instance at it. Both stay the primary folders, as in 1.5.38: the
+    /// identity, the limits and the status line follow them.
+    func testAnExportedHomeThatT3CodeAlsoDeclaresStaysPrimary() throws {
+        try declaredWorkHomes()
+        let exported = registry(environment: ["CLAUDE_CONFIG_DIR": claudeWork.path, "CODEX_HOME": codexWork.path])
+        let claude = exported.primary(.claude)
+        XCTAssertEqual(claude.root.standardizedFileURL.path, claudeWork.standardizedFileURL.path)
+        XCTAssertEqual(claude.provenance, .environment)
+        XCTAssertEqual(claude.claudeIdentityURL?.standardizedFileURL.path,
+                       claudeWork.appendingPathComponent(".claude.json").standardizedFileURL.path, "its own sign-in")
+        XCTAssertEqual(exported.primary(.codex).root.standardizedFileURL.path, codexWork.standardizedFileURL.path)
+        XCTAssertEqual(exported.primary(.codex).provenance, .environment)
+        for kind in SourceRegistry.t3Kinds {
+            XCTAssertEqual(exported.t3Sources(kind).count, 0, "the primary folder is not listed again (\(kind))")
+        }
+        XCTAssertEqual(HookProvisioningRules.statusLineFolder(in: exported)?.standardizedFileURL.path,
+                       claudeWork.standardizedFileURL.path, "the person's own folder, as in 1.5.38")
 
-        let chosen = registry(environment: ["CLAUDE_CONFIG_DIR": claudeWork.path], overrides: [.claude: claudeWork])
+        // Captures from both Claude homes: the default home's is fresher.
+        try writeCapture(session: "work", transcriptPath: try transcript(in: claudeWork, session: "work"),
+                         weekly: 82, fiveHour: 60, age: 120)
+        try writeCapture(session: "default", transcriptPath: try transcript(in: conventional, session: "default"),
+                         weekly: 19, fiveHour: 5, apiMilliseconds: 9_000, age: 5)
+        var reader = Reader()
+        let reading = try reader.round(captures, ownership: ClaudeCaptureOwnership(registry: exported))
+        XCTAssertEqual(reading.limits?.sevenDay?.usedPercentage, 82, "the exported home's own reading")
+        XCTAssertEqual(reading.limits?.fiveHour?.usedPercentage, 60)
+    }
+
+    /// The same declared homes without the variable: `~/.claude` and
+    /// `~/.codex` are primary, the declared ones are read as T3 Code's, never
+    /// written to, and their captures are not the default account's.
+    func testTheSameDeclaredHomeWithoutTheVariableIsT3Codes() throws {
+        try declaredWorkHomes()
+        let finder = registry()
+        XCTAssertEqual(finder.primary(.claude).root.standardizedFileURL.path, conventional.standardizedFileURL.path)
+        XCTAssertEqual(finder.primary(.claude).provenance, .conventional)
+        XCTAssertEqual(finder.primary(.codex).root.standardizedFileURL.path,
+                       home.appendingPathComponent(".codex").standardizedFileURL.path)
+        XCTAssertEqual(finder.t3Sources(.claude).map { $0.root.standardizedFileURL.path }, [claudeWork.standardizedFileURL.path])
+        XCTAssertEqual(finder.t3Sources(.codex).map { $0.root.standardizedFileURL.path }, [codexWork.standardizedFileURL.path])
+        XCTAssertEqual(HookProvisioningRules.statusLineFolder(in: finder)?.standardizedFileURL.path,
+                       conventional.standardizedFileURL.path, "never the declared folder")
+
+        try writeCapture(session: "default", transcriptPath: try transcript(in: conventional, session: "default"),
+                         weekly: 19, age: 120)
+        try writeCapture(session: "work", transcriptPath: try transcript(in: claudeWork, session: "work"),
+                         weekly: 82, fiveHour: 60, apiMilliseconds: 9_000, age: 5)
+        var reader = Reader()
+        XCTAssertEqual(try reader.round(captures, ownership: ClaudeCaptureOwnership(registry: finder)).limits?.sevenDay?.usedPercentage,
+                       19, "the declared folder's fresher capture is not the default account's")
+    }
+
+    /// An inherited folder inside T3 Code's provider folders still never
+    /// becomes primary, whether its settings declare it or not, and a launch
+    /// from Finder and one from T3 Code read the same folders.
+    func testAnInheritedFolderInsideT3CodesTreeStaysT3Codes() throws {
+        let t3Codex = providers.appendingPathComponent("codex-instance", isDirectory: true)
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(t3Claude)
+        try makeFolder(home.appendingPathComponent(".codex/sessions"))
+        try makeFolder(t3Codex.appendingPathComponent("sessions"))
+        let inheritedEnvironment = ["CLAUDE_CONFIG_DIR": t3Claude.path, "CODEX_HOME": t3Codex.path]
+        for declared in [false, true] {
+            if declared {
+                try writeT3Settings([
+                    "claude-instance": ["driver": "claudeAgent", "config": ["homePath": t3Claude.path]],
+                    "codex-instance": ["driver": "codex", "config": ["homePath": t3Codex.path]],
+                ])
+            }
+            let inherited = registry(environment: inheritedEnvironment)
+            XCTAssertEqual(inherited.primary(.claude).root.standardizedFileURL.path, conventional.standardizedFileURL.path)
+            XCTAssertEqual(inherited.primary(.claude).provenance, .conventional)
+            XCTAssertEqual(inherited.primary(.codex).provenance, .conventional)
+            XCTAssertEqual(inherited.t3Sources(.claude).map { $0.root.standardizedFileURL.path }, [t3Claude.standardizedFileURL.path])
+            XCTAssertEqual(inherited.t3Sources(.codex).map { $0.root.standardizedFileURL.path }, [t3Codex.standardizedFileURL.path])
+            if declared {
+                let finder = registry()
+                for kind in SourceRegistry.t3Kinds {
+                    XCTAssertEqual(sourcesSummary(inherited, kind), sourcesSummary(finder, kind), "\(kind)")
+                }
+            }
+            XCTAssertEqual(HookProvisioningRules.statusLineFolder(in: inherited)?.standardizedFileURL.path,
+                           conventional.standardizedFileURL.path)
+        }
+        try writeCapture(session: "default", transcriptPath: try transcript(in: conventional, session: "default"),
+                         weekly: 19, age: 120)
+        try writeCapture(session: "t3", transcriptPath: try transcript(in: t3Claude, session: "t3"),
+                         weekly: 82, apiMilliseconds: 9_000, age: 5)
+        var reader = Reader()
+        let ownership = ClaudeCaptureOwnership(registry: registry(environment: inheritedEnvironment))
+        XCTAssertEqual(try reader.round(captures, ownership: ownership).limits?.sevenDay?.usedPercentage, 19)
+    }
+
+    /// A folder chosen in Settings wins over the variable and over T3 Code's
+    /// settings; the status line follows it, except under `~/.t3`.
+    func testASettingsChoiceWinsOverEverything() throws {
+        try declaredWorkHomes()
+        let mine = home.appendingPathComponent("claude-mine", isDirectory: true)
+        let mineCodex = home.appendingPathComponent("codex-mine", isDirectory: true)
+        try makeClaudeFolder(mine)
+        try makeFolder(mineCodex.appendingPathComponent("sessions"))
+
+        let chosen = registry(environment: ["CLAUDE_CONFIG_DIR": mine.path, "CODEX_HOME": mineCodex.path],
+                              overrides: [.claude: claudeWork, .codex: codexWork])
         XCTAssertEqual(chosen.primary(.claude).provenance, .userSetting)
         XCTAssertEqual(chosen.primary(.claude).root.standardizedFileURL.path, claudeWork.standardizedFileURL.path)
+        XCTAssertEqual(chosen.primary(.codex).provenance, .userSetting)
+        XCTAssertEqual(chosen.primary(.codex).root.standardizedFileURL.path, codexWork.standardizedFileURL.path)
         XCTAssertEqual(chosen.t3Sources(.claude).count, 0, "the chosen folder is not listed twice")
+        XCTAssertEqual(chosen.t3Sources(.codex).count, 0)
+        XCTAssertEqual(HookProvisioningRules.statusLineFolder(in: chosen)?.standardizedFileURL.path,
+                       claudeWork.standardizedFileURL.path)
 
+        // A variable naming a folder T3 Code does not declare is still an override.
         let own = registry(environment: ["CLAUDE_CONFIG_DIR": mine.path])
         XCTAssertEqual(own.primary(.claude).provenance, .environment)
         XCTAssertEqual(own.primary(.claude).root.standardizedFileURL.path, mine.standardizedFileURL.path)
         XCTAssertEqual(own.t3Sources(.claude).map { $0.root.standardizedFileURL.path }, [claudeWork.standardizedFileURL.path])
+
+        // A folder under ~/.t3 chosen in Settings is read, never written to.
+        try makeClaudeFolder(t3Claude)
+        let inside = registry(overrides: [.claude: t3Claude])
+        XCTAssertEqual(inside.primary(.claude).provenance, .userSetting)
+        XCTAssertNil(HookProvisioningRules.statusLineFolder(in: inside))
+    }
+
+    /// Review 2, follow-up 1: the Linux live readers and the ledger pick the
+    /// same primary Claude and Codex folders, for an exported home outside
+    /// T3 Code's tree (declared or not) and an inherited one inside it.
+    func testTheLinuxLiveReadersAndTheLedgerPickTheSamePrimaryFolders() throws {
+        try declaredWorkHomes()
+        let t3Codex = providers.appendingPathComponent("codex-instance", isDirectory: true)
+        try makeClaudeFolder(t3Claude)
+        try makeFolder(t3Codex.appendingPathComponent("sessions"))
+        let cases: [(String, [String: String], claude: URL, codex: URL)] = [
+            ("no variable", [:], conventional, home.appendingPathComponent(".codex")),
+            ("exported, declared by T3 Code", ["CLAUDE_CONFIG_DIR": claudeWork.path, "CODEX_HOME": codexWork.path],
+             claudeWork, codexWork),
+            ("inherited, inside T3 Code's tree", ["CLAUDE_CONFIG_DIR": t3Claude.path, "CODEX_HOME": t3Codex.path],
+             conventional, home.appendingPathComponent(".codex")),
+        ]
+        for (name, environment, claudeExpected, codexExpected) in cases {
+            let readers = CollectorReaders.standard(environment: environment, homeURL: home, machineID: "m194")
+            let bases = readers.map { ($0 as? T3NamedCollector)?.base ?? $0 }
+            let live = try XCTUnwrap(bases.compactMap { $0 as? ClaudeCodeCollector }.first, name)
+            let liveCodex = try XCTUnwrap(bases.compactMap { $0 as? CodexCollector }.first, name)
+            let ledger = CollectorUsageLedger.sources(environment: environment, homeURL: home)
+            XCTAssertEqual(live.claudeRoot.standardizedFileURL.path, claudeExpected.standardizedFileURL.path, name)
+            XCTAssertEqual(ledger.primary(.claude).root.standardizedFileURL.path, claudeExpected.standardizedFileURL.path, name)
+            XCTAssertEqual(liveCodex.codexRoot.standardizedFileURL.path, codexExpected.standardizedFileURL.path, name)
+            XCTAssertEqual(ledger.primary(.codex).root.standardizedFileURL.path, codexExpected.standardizedFileURL.path, name)
+        }
     }
 }

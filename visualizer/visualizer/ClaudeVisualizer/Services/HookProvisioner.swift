@@ -104,7 +104,6 @@ enum HookProvisioner {
 
     private static var visualizerDir: String { VisualizerPaths.liveDirectory.path }
     private static var scriptPath: String { visualizerDir + "/capture-rates.sh" }
-    private static var settingsPath: String { SourceRegistry.current.primary(.claude).root.appendingPathComponent("settings.json").path }
 
     /// Run the full provisioning pass. Safe to call on every launch.
     @discardableResult
@@ -131,12 +130,13 @@ enum HookProvisioner {
     /// Preserves all other keys; never overwrites a custom statusLine.
     private static func mergeStatusLine() -> Outcome {
         let fm = FileManager.default
-        let claudeRoot = SourceRegistry.current.primary(.claude).root
-        let claudeDir = claudeRoot.path
-        guard HookProvisioningRules.mayWriteSettings(claudeFolder: claudeRoot,
-                                                     home: fm.homeDirectoryForCurrentUser) else {
+        // #194: the primary Claude folder only, never one under `~/.t3`;
+        // another folder visualizer reads is never written to.
+        guard let claudeRoot = HookProvisioningRules.statusLineFolder(in: SourceRegistry.current) else {
             return .managedByAnotherApp
         }
+        let claudeDir = claudeRoot.path
+        let settingsPath = claudeRoot.appendingPathComponent("settings.json").path
 
         var settings: [String: Any] = [:]
         if let data = fm.contents(atPath: settingsPath) {

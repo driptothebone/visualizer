@@ -19,12 +19,25 @@ public enum HookProvisioningRules {
         case keepCustom   // a different statusLine is configured → leave it
     }
 
-    /// #194: the status line goes only into the primary Claude folder, and
-    /// never into a folder T3 Code manages (anything under `~/.t3`), even
-    /// when that is the primary folder: T3 Code owns those settings. An
-    /// entry already there is left as it is.
+    /// #194: never a folder T3 Code manages (anything under `~/.t3`, also
+    /// through a link): T3 Code owns those settings. An entry already there
+    /// is left as it is.
     public static func mayWriteSettings(claudeFolder: URL, home: URL) -> Bool {
         !T3ProviderFolders.isManagedByT3(claudeFolder, home: home)
+    }
+
+    /// #194: the one Claude folder whose `settings.json` may get the status
+    /// line (only when it has none), or nil for none at all.
+    /// - It is the primary Claude folder, never another one this registry
+    ///   reads: a folder T3 Code's settings give an instance is never
+    ///   written to while it is not the primary one.
+    /// - A primary folder outside `~/.t3`, chosen in Settings or through
+    ///   `CLAUDE_CONFIG_DIR`, is the person's own Claude folder, as in
+    ///   1.5.38, even when a T3 Code instance also uses it.
+    /// - A primary folder under `~/.t3` is never written to.
+    public static func statusLineFolder(in registry: SourceRegistry) -> URL? {
+        let primary = registry.primary(.claude).root
+        return mayWriteSettings(claudeFolder: primary, home: registry.homeURL) ? primary : nil
     }
 
     /// Decide what to do given the current `statusLine` value from settings.json
