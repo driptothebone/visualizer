@@ -32756,6 +32756,7 @@ private struct RecentSessionEventStoreSelfTest {
         runS130SubagentOpenToolTests()
         runS131NousPortalTests()
         runAgentCLITests()
+        runT3ClaudeFolders194Tests()
         RegressionTempSweep.finish()
         print("Regression tests passed")
     }

@@ -8,6 +8,11 @@ import Foundation
 /// (`ConversationParser`, `EffectiveSessionResolver`, `SubagentStatusRules`,
 /// `SameCwdGrouping`, `ScannerDecisionRules`).
 ///
+/// #194: T3 Code's own Claude folders (`T3ProviderFolders`) are read the
+/// same way after the primary one, found again every
+/// `additionalRootsRefreshInterval`, so a new one needs no restart. Each
+/// session's transcript is read in the folder its session file is in.
+///
 /// Liveness comes from the `ProcessTable`, not from `kill(pid, 0)`: a pid is
 /// live only while that process exists and did not start after the session
 /// did (a reused pid is not the session).
@@ -23,8 +28,10 @@ import Foundation
 public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     public let provider = "claude"
 
-    /// `~/.claude`, or `$CLAUDE_CONFIG_DIR`.
+    /// `~/.claude`, or `$CLAUDE_CONFIG_DIR` (the primary folder).
     public let claudeRoot: URL
+    /// How often T3 Code's own Claude folders are looked for again.
+    public static let additionalRootsRefreshInterval: TimeInterval = SourceRegistryCache.healthRefreshInterval
     /// The time zone of the weekly totals' Monday boundary (the Mac uses the
     /// local one).
     public let timeZone: TimeZone
@@ -45,29 +52,52 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     private let agentCoverage = IncrementalStateCache<PricingCoverage>()
     private var entrypoints: [String: String] = [:]
     private var entrypointScannedSize: [String: Int] = [:]
-    /// Per `sessions/<pid>.json` name, the last complete record read (#137).
+    /// Per `sessions/<pid>.json` path, the last complete record read (#137).
     private var lastGoodRecords: [String: Meta] = [:]
+    /// #194: finds T3 Code's own Claude folders; the last answer and when.
+    private let discoverAdditionalRoots: () -> [URL]
+    private var additionalRoots: [URL] = []
+    private var additionalRootsFoundAt: Date?
 
-    public init(claudeRoot: URL, timeZone: TimeZone = .current) {
+    /// - Parameter additionalRoots: T3 Code's own Claude folders, asked
+    ///   again every `additionalRootsRefreshInterval` (#194). A folder that
+    ///   is the primary one, or one listed before, is read once.
+    public init(claudeRoot: URL, timeZone: TimeZone = .current,
+                additionalRoots: @escaping () -> [URL] = { [] }) {
         self.claudeRoot = claudeRoot.standardizedFileURL
         self.timeZone = timeZone
+        self.discoverAdditionalRoots = additionalRoots
     }
 
     /// The primary Claude root of `sources` (`SourceRegistry.current` honours
-    /// `$CLAUDE_CONFIG_DIR`).
+    /// `$CLAUDE_CONFIG_DIR`), then T3 Code's own Claude folders: the one an
+    /// inherited `CLAUDE_CONFIG_DIR` names, and those found in its provider
+    /// folders (#194).
     public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
-        self.init(claudeRoot: sources.primary(.claude).root, timeZone: timeZone)
+        let named = sources.t3ClaudeSources.map(\.root)
+        let home = sources.homeURL
+        self.init(claudeRoot: sources.primary(.claude).root, timeZone: timeZone,
+                  additionalRoots: { named + T3ProviderFolders.claudeHomes(home: home) })
     }
 
-    private var sessionsDir: String { claudeRoot.appendingPathComponent("sessions").path }
-    private var projectsDir: String { claudeRoot.appendingPathComponent("projects").path }
-
-    private func projectDir(cwd: String) -> String {
-        "\(projectsDir)/\(PathFormatting.claudeProjectDirName(from: cwd))"
+    /// The Claude folders read this pass: the primary one first.
+    private func roots(now: Date) -> [String] {
+        if let foundAt = additionalRootsFoundAt, now >= foundAt,
+           now.timeIntervalSince(foundAt) < Self.additionalRootsRefreshInterval {
+            // Found recently: no listing this pass.
+        } else {
+            additionalRoots = T3ProviderFolders.distinct(discoverAdditionalRoots(), excluding: claudeRoot)
+            additionalRootsFoundAt = now
+        }
+        return [claudeRoot.path] + additionalRoots.map(\.path)
     }
 
-    private func transcriptPath(cwd: String, sessionId: String) -> String {
-        "\(projectDir(cwd: cwd))/\(sessionId).jsonl"
+    private func projectDir(cwd: String, root: String) -> String {
+        "\(root)/projects/\(PathFormatting.claudeProjectDirName(from: cwd))"
+    }
+
+    private func transcriptPath(cwd: String, sessionId: String, root: String) -> String {
+        "\(projectDir(cwd: cwd, root: root))/\(sessionId).jsonl"
     }
 
     public func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
@@ -87,14 +117,28 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             transcriptCoverage.endPass()
             agentCoverage.endPass()
         }
-        guard let files = try TranscriptFiles.optionalListing(sessionsDir) else {
-            return CollectorReading(sessions: [])
+        let claudeRoots = roots(now: now)
+        var listed: [(root: String, name: String)] = []
+        for (index, root) in claudeRoots.enumerated() {
+            let sessionsDir = "\(root)/sessions"
+            let files: [String]?
+            if index == 0 {
+                // The primary folder: one that cannot be read leaves the tool
+                // unread this pass (throws), as before.
+                files = try TranscriptFiles.optionalListing(sessionsDir)
+                if files == nil && claudeRoots.count == 1 { return CollectorReading(sessions: []) }
+            } else {
+                // A T3 Code folder that cannot be read is left out on its own.
+                files = try? TranscriptFiles.optionalListing(sessionsDir)
+            }
+            for name in (files ?? []).filter({ $0.hasSuffix(".json") }).sorted() {
+                listed.append((root, name))
+            }
         }
-        let names = files.filter { $0.hasSuffix(".json") }.sorted()
-        let listed = Set(names)
-        lastGoodRecords = lastGoodRecords.filter { listed.contains($0.key) }
-        let metas = names.compactMap { name in
-            liveMeta(named: name, processes: processes)
+        let listedPaths = Set(listed.map { "\($0.root)/sessions/\($0.name)" })
+        lastGoodRecords = lastGoodRecords.filter { listedPaths.contains($0.key) }
+        let metas = listed.compactMap { entry in
+            liveMeta(named: entry.name, root: entry.root, processes: processes)
         }
         let registered = Set(metas.map(\.sessionId))
         var byId: [String: (session: ClaudeRow, isDirectMatch: Bool)] = [:]
@@ -150,6 +194,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         let entrypoint: String?
         let status: String?
         let updatedAt: Date?
+        /// The Claude folder the session file is in (#194).
+        let root: String
     }
 
     /// One `sessions/<pid>.json`, when it names a live session (the Mac's
@@ -157,24 +203,25 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     /// directories are skipped). A read that catches Claude Code rewriting
     /// the file (empty or cut off) keeps the last good record while its
     /// process lives (#137, `ClaudeSessionRecordRules`).
-    private func liveMeta(named name: String, processes: ProcessTable) -> Meta? {
-        let read = ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: "\(sessionsDir)/\(name)"),
-                                                 record: Self.meta(from:))
+    private func liveMeta(named name: String, root: String, processes: ProcessTable) -> Meta? {
+        let path = "\(root)/sessions/\(name)"
+        let read = ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: path),
+                                                 record: { Self.meta(from: $0, root: root) })
         let alive: (Meta) -> Bool = {
             Self.isAlive(pid: Int32($0.pid), sessionStartedAt: $0.startedAt, processes: processes)
         }
-        guard let meta = ClaudeSessionRecordRules.usableRecord(read, lastGood: lastGoodRecords[name], isAlive: alive),
+        guard let meta = ClaudeSessionRecordRules.usableRecord(read, lastGood: lastGoodRecords[path], isAlive: alive),
               alive(meta),
               ScannerDecisionRules.isClaudeOneShotRun(cwd: meta.cwd, entrypoint: meta.entrypoint)
                 || TranscriptFiles.isDirectory(meta.cwd) else {
-            lastGoodRecords[name] = nil
+            lastGoodRecords[path] = nil
             return nil
         }
-        if ClaudeSessionRecordRules.isComplete(read) { lastGoodRecords[name] = meta }
+        if ClaudeSessionRecordRules.isComplete(read) { lastGoodRecords[path] = meta }
         return meta
     }
 
-    private static func meta(from json: [String: Any]) -> Meta? {
+    private static func meta(from json: [String: Any], root: String) -> Meta? {
         guard let pid = int(json["pid"]), pid > 0, pid <= Int(Int32.max),
               let sessionId = json["sessionId"] as? String, !sessionId.isEmpty,
               !sessionId.contains("/"), sessionId != ".", sessionId != "..",
@@ -184,7 +231,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                     startedAt: Date(timeIntervalSince1970: startedAtMs / 1000),
                     entrypoint: json["entrypoint"] as? String,
                     status: json["status"] as? String,
-                    updatedAt: double(json["updatedAt"]).map { Date(timeIntervalSince1970: $0 / 1000) })
+                    updatedAt: double(json["updatedAt"]).map { Date(timeIntervalSince1970: $0 / 1000) },
+                    root: root)
     }
 
     static func isAlive(pid: Int32, sessionStartedAt: Date, processes: ProcessTable) -> Bool {
@@ -228,35 +276,37 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         guard ScannerDecisionRules.runFollowsTranscriptRotation(cwd: meta.cwd, entrypoint: meta.entrypoint) else {
             return meta
         }
-        let folder = projectDir(cwd: meta.cwd)
+        let folder = projectDir(cwd: meta.cwd, root: meta.root)
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return meta }
         let candidates: [EffectiveSessionResolver.Candidate] = names.filter { $0.hasSuffix(".jsonl") }.compactMap { name in
             let path = "\(folder)/\(name)"
             guard let modified = TranscriptFiles.modificationDate(path) else { return nil }
             let sessionId = String(name.dropLast(6))
             return .init(sessionId: sessionId, modDate: modified,
-                         entrypoint: transcriptEntrypoint(sessionId: sessionId, cwd: meta.cwd))
+                         entrypoint: transcriptEntrypoint(sessionId: sessionId, cwd: meta.cwd, root: meta.root))
         }
         let resolution = EffectiveSessionResolver.resolve(.init(
             parentSessionId: meta.sessionId,
             parentEntrypoint: meta.entrypoint,
-            parentModDate: TranscriptFiles.modificationDate(transcriptPath(cwd: meta.cwd, sessionId: meta.sessionId)),
+            parentModDate: TranscriptFiles.modificationDate(transcriptPath(cwd: meta.cwd, sessionId: meta.sessionId,
+                                                                           root: meta.root)),
             candidates: candidates,
             registeredOtherSessionIds: registeredOthers,
             now: now))
-        guard case .swapTo(let sessionId) = resolution, transcriptBelongsToCwd(sessionId: sessionId, cwd: meta.cwd) else {
+        guard case .swapTo(let sessionId) = resolution,
+              transcriptBelongsToCwd(sessionId: sessionId, cwd: meta.cwd, root: meta.root) else {
             return meta
         }
         return Meta(pid: meta.pid, sessionId: sessionId, cwd: meta.cwd,
-                    startedAt: transcriptStartedAt(sessionId: sessionId, cwd: meta.cwd) ?? meta.startedAt,
+                    startedAt: transcriptStartedAt(sessionId: sessionId, cwd: meta.cwd, root: meta.root) ?? meta.startedAt,
                     entrypoint: candidates.first { $0.sessionId == sessionId }?.entrypoint,
-                    status: meta.status, updatedAt: meta.updatedAt)
+                    status: meta.status, updatedAt: meta.updatedAt, root: meta.root)
     }
 
     /// The transcript's `entrypoint`, from its first 2 MB (cached as the Mac
     /// does: it never changes within a session).
-    private func transcriptEntrypoint(sessionId: String, cwd: String) -> String? {
-        let path = transcriptPath(cwd: cwd, sessionId: sessionId)
+    private func transcriptEntrypoint(sessionId: String, cwd: String, root: String) -> String? {
+        let path = transcriptPath(cwd: cwd, sessionId: sessionId, root: root)
         if let cached = entrypoints[path] { return cached }
         let size = (TranscriptFiles.attributes(path)?[.size] as? NSNumber)?.intValue ?? 0
         if let scanned = entrypointScannedSize[path], size <= scanned { return nil }
@@ -273,8 +323,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         return nil
     }
 
-    private func transcriptBelongsToCwd(sessionId: String, cwd: String) -> Bool {
-        let path = transcriptPath(cwd: cwd, sessionId: sessionId)
+    private func transcriptBelongsToCwd(sessionId: String, cwd: String, root: String) -> Bool {
+        let path = transcriptPath(cwd: cwd, sessionId: sessionId, root: root)
         guard let handle = FileHandle(forReadingAtPath: path) else { return false }
         defer { try? handle.close() }
         let size = (TranscriptFiles.attributes(path)?[.size] as? NSNumber)?.intValue ?? 0
@@ -287,8 +337,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         return ClaudeJSONLMetadata.chunkContainsExactCwd(tail, cwd: cwd)
     }
 
-    private func transcriptStartedAt(sessionId: String, cwd: String) -> Date? {
-        guard let data = TranscriptFiles.head(transcriptPath(cwd: cwd, sessionId: sessionId), limit: 16 * 1024),
+    private func transcriptStartedAt(sessionId: String, cwd: String, root: String) -> Date? {
+        guard let data = TranscriptFiles.head(transcriptPath(cwd: cwd, sessionId: sessionId, root: root), limit: 16 * 1024),
               let text = String(data: data, encoding: .utf8) else { return nil }
         for line in text.split(whereSeparator: \.isNewline) {
             guard let json = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
@@ -301,13 +351,14 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     // MARK: - One session
 
     private func readSession(meta: Meta, effective: Meta, weekStart: Date, now: Date) throws -> ClaudeRow {
-        let path = transcriptPath(cwd: effective.cwd, sessionId: effective.sessionId)
+        let path = transcriptPath(cwd: effective.cwd, sessionId: effective.sessionId, root: effective.root)
         // A transcript that is there but cannot be read makes the tool unread
         // this pass (throws); only a missing one is "no transcript yet".
         let size = try TranscriptFiles.readableSize(path)
         let attributes = size == nil ? nil : TranscriptFiles.attributes(path)
         let modified = attributes?[.modificationDate] as? Date
-        let entrypoint = effective.entrypoint ?? transcriptEntrypoint(sessionId: effective.sessionId, cwd: effective.cwd)
+        let entrypoint = effective.entrypoint
+            ?? transcriptEntrypoint(sessionId: effective.sessionId, cwd: effective.cwd, root: effective.root)
         let state = transcripts.state(for: path) { IncrementalParserState() }
         let coverage = transcriptCoverage.state(for: path) { PricingCoverage(carriesModel: false) }
         if let size {
@@ -325,8 +376,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                 ?? effective.updatedAt ?? modified ?? effective.startedAt)
             : nil
         let sessionIds = [effective.sessionId, meta.sessionId]
-        let subagents = try scanSubagents(cwd: effective.cwd, sessionIds: sessionIds, parentState: state,
-                                          weekStart: weekStart)
+        let subagents = try scanSubagents(cwd: effective.cwd, root: effective.root, sessionIds: sessionIds,
+                                          parentState: state, weekStart: weekStart)
         let weeklyAgents = subagents.weekly
         let activeAgents = ScannerDecisionRules.activeChildAgentCount(in: subagents.agents)
         if currentTaskStart == nil, OperationalRules.hasActiveWork(currentTaskIsActive: isWorking,
@@ -377,7 +428,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     /// agents under `subagents/workflows/<id>/`, and the week's usage of all
     /// of them (it belongs to the parent's weekly totals). A subagent folder
     /// that exists but cannot be read makes the whole tool unread this pass.
-    private func scanSubagents(cwd: String, sessionIds: [String], parentState: IncrementalParserState,
+    private func scanSubagents(cwd: String, root: String, sessionIds: [String], parentState: IncrementalParserState,
                                weekStart: Date)
         throws -> (agents: [SubagentInfo], weekly: ClaudeUsageTotals, weeklyUnpriced: Bool,
                    unpricedAgentIds: Set<String>) {
@@ -391,7 +442,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         var counted = Set<String>()
         var seenSessions = Set<String>()
         for sessionId in sessionIds where seenSessions.insert(sessionId).inserted {
-            let sessionDir = "\(projectDir(cwd: cwd))/\(sessionId)"
+            let sessionDir = "\(projectDir(cwd: cwd, root: root))/\(sessionId)"
             let subagentsDir = "\(sessionDir)/subagents"
             for name in try TranscriptFiles.optionalListing(subagentsDir) ?? []
             where name.hasPrefix("agent-") && name.hasSuffix(".jsonl") {

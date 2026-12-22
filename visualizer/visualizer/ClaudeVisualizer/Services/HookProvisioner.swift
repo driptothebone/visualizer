@@ -22,13 +22,16 @@ import ClaudeVisualizerCore
 /// - the capture script is (re)written every launch so it stays current,
 /// - the `statusLine` entry is added to `settings.json` ONLY when absent —
 ///   a user's existing custom statusLine is never overwritten (statusLine
-///   allows only one command).
+///   allows only one command),
+/// - only the primary Claude folder's `settings.json` is touched, and never
+///   one in a folder T3 Code manages (#194); an entry already there stays.
 enum HookProvisioner {
     /// Result of a provisioning pass, for logging/diagnostics.
     enum Outcome: Equatable {
         case wired               // statusLine was absent; we added it
         case alreadyOurs         // statusLine already points at capture-rates.sh
         case customStatusLinePresent  // user has a different statusLine; left untouched
+        case managedByAnotherApp // #194: the Claude folder is T3 Code's; never written
         case failed(String)
     }
 
@@ -128,7 +131,12 @@ enum HookProvisioner {
     /// Preserves all other keys; never overwrites a custom statusLine.
     private static func mergeStatusLine() -> Outcome {
         let fm = FileManager.default
-        let claudeDir = SourceRegistry.current.primary(.claude).root.path
+        let claudeRoot = SourceRegistry.current.primary(.claude).root
+        let claudeDir = claudeRoot.path
+        guard HookProvisioningRules.mayWriteSettings(claudeFolder: claudeRoot,
+                                                     home: fm.homeDirectoryForCurrentUser) else {
+            return .managedByAnotherApp
+        }
 
         var settings: [String: Any] = [:]
         if let data = fm.contents(atPath: settingsPath) {

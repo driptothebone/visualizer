@@ -123,7 +123,7 @@ public struct HermesCollector: SessionCollector {
     public static func defaultRoot(environment: [String: String] = ProcessInfo.processInfo.environment,
                                    home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
         SourceRegistry(environment: environment, homeURL: home, health: { _ in .found },
-                       profileNames: { _ in [] }, fileExists: { _ in false })
+                       profileNames: { _ in [] }, fileExists: { _ in false }, t3ClaudeHomes: { _ in [] })
             .primary(SourceRegistry.Kind(rawValue: "hermes")!).root
     }
 

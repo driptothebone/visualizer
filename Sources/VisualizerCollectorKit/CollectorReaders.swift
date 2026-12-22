@@ -9,6 +9,8 @@ import Foundation
 ///
 /// The registry is resolved once, at start, with no file checks: a tool that
 /// is not installed simply has no files, so its reader reports no sessions.
+/// The Claude reader also reads T3 Code's own Claude folders (#194), which it
+/// looks for again every few seconds.
 public enum CollectorReaders {
     /// The providers `standard` registers, in order.
     public static let providers = ["claude", "codex", "hermes", "opencode", "antigravity"]
@@ -34,8 +36,11 @@ public enum CollectorReaders {
                                 machineID: String, timeZone: TimeZone = .current,
                                 provenanceDirectory: URL? = nil) -> [SessionCollector] {
         let homeURL = homeURL ?? Self.homeURL(environment: environment)
+        // T3 Code's own Claude folders are looked for by the Claude reader
+        // itself, again every few seconds (#194), not once here.
         let sources = SourceRegistry(environment: environment, homeURL: homeURL, health: { _ in .found },
-                                     profileNames: { _ in [] }, fileExists: { _ in false })
+                                     profileNames: { _ in [] }, fileExists: { _ in false },
+                                     t3ClaudeHomes: { _ in [] })
         let titles = T3ThreadTitles(home: homeURL, provenanceDirectory: provenanceDirectory)
         return [
             T3NamedCollector(base: ClaudeCodeCollector(sources: sources, timeZone: timeZone), titles: titles),

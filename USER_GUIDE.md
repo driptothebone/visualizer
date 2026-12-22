@@ -8,13 +8,13 @@ The menu-bar popover's wide rectangular gear opens the dashboard window on Setti
 
 | Tool | Default | Override visible to visualizer |
 | --- | --- | --- |
-| Claude Code | `~/.claude`, identity `~/.claude.json` | `CLAUDE_CONFIG_DIR`; custom identity is `<root>/.claude.json` |
+| Claude Code | `~/.claude`, identity `~/.claude.json`, plus T3 Code's own Claude folders under `~/.t3/userdata/providers` | `CLAUDE_CONFIG_DIR`; custom identity is `<root>/.claude.json`. One inside T3 Code's provider folders is read as a T3 Code folder, not instead of `~/.claude` |
 | Codex CLI | `~/.codex`, including `sessions` and `archived_sessions` | `CODEX_HOME` |
 | Hermes | Hidden, dot-prefixed `hermes` folder in your home; profiles under `<root>/profiles/<name>` | `HERMES_HOME` |
 | OpenCode | `~/.local/share/opencode` | `XDG_DATA_HOME` → `<data home>/opencode` |
 | GLM / Kimi limits | The primary OpenCode folder's `auth.json`, separately opted in | Same OpenCode override |
 
-Hermes profiles also contribute `home/.claude`, `home/.codex` and `home/.local/share/opencode` under their profile folder. **Settings → Diagnostics → Tool folders** shows resolved paths and `found`, `missing`, `permissionDenied` or `unsupportedFormat`. **Choose folder…** replaces a primary tool root, not adds an arbitrary scan location; **Reset** removes that choice. Restart visualizer after changing it. A chosen folder wins over an absolute environment override, then the default. Profile rows have no separate chooser. See the [full discovery guide](docs/USER_GUIDE.md#where-visualizer-looks) for account-file and environment details.
+T3 Code's own Claude folders are read for usage and live sessions together with the primary one, each call counted once, and never written to. Hermes profiles also contribute `home/.claude`, `home/.codex` and `home/.local/share/opencode` under their profile folder. **Settings → Diagnostics → Tool folders** shows resolved paths and `found`, `missing`, `permissionDenied` or `unsupportedFormat`. **Choose folder…** replaces a primary tool root, not adds an arbitrary scan location; **Reset** removes that choice. Restart visualizer after changing it. A chosen folder wins over an absolute environment override, then the default. Profile rows have no separate chooser. See the [full discovery guide](docs/USER_GUIDE.md#where-visualizer-looks) for account-file and environment details.
 
 ## Quick links
 

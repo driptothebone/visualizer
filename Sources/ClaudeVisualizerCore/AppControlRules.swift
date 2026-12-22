@@ -934,6 +934,25 @@ public enum AppControlDoctor {
         id: "local_network.approval", area: "local_network", status: "unknown",
         summary: "macOS asks once before visualizer may reach another machine on your local network; that answer cannot be read.",
         humanStep: "If macOS asks whether visualizer may find devices on your local network, click Allow (System Settings › Privacy & Security › Local Network).")
+
+    /// #194: which Claude Code folders the app reads. Kinds and a count
+    /// only, never a path or a folder name.
+    public static func sourcesCheck(_ registry: SourceRegistry) -> DoctorCheck {
+        let primary: String
+        switch registry.primary(.claude).provenance {
+        case .userSetting: primary = "the folder chosen in Settings"
+        case .environment: primary = "the folder CLAUDE_CONFIG_DIR names"
+        default: primary = "~/.claude"
+        }
+        let t3 = registry.t3ClaudeSources.count
+        guard t3 > 0 else {
+            return DoctorCheck(id: "sources.claude", area: "sources", status: "ok",
+                               summary: "Claude Code: reading \(primary).")
+        }
+        let folders = t3 == 1 ? "1 T3 Code folder" : "\(t3) T3 Code folders"
+        return DoctorCheck(id: "sources.claude", area: "sources", status: "ok",
+                           summary: "Claude Code: reading \(primary) and \(folders) (read only, each call counted once).")
+    }
 }
 
 // MARK: - Backups

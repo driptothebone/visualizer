@@ -19,6 +19,14 @@ public enum HookProvisioningRules {
         case keepCustom   // a different statusLine is configured → leave it
     }
 
+    /// #194: the status line goes only into the primary Claude folder, and
+    /// never into a folder T3 Code manages (anything under `~/.t3`), even
+    /// when that is the primary folder: T3 Code owns those settings. An
+    /// entry already there is left as it is.
+    public static func mayWriteSettings(claudeFolder: URL, home: URL) -> Bool {
+        !T3ProviderFolders.isManagedByT3(claudeFolder, home: home)
+    }
+
     /// Decide what to do given the current `statusLine` value from settings.json
     /// (pass `nil` when the key is absent).
     public static func decide(existingStatusLine: [String: Any]?) -> StatusLineDecision {
