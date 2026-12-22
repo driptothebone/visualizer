@@ -153,4 +153,193 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         XCTAssertNil(reopened.projectID(forWorkingDirectory: notes.path))
         XCTAssertNil(reopened.projectID(forWorkingDirectory: home.path))
     }
+
+    // MARK: Linked worktrees of the home repository inside home
+
+    /// `git worktree add`: the checkout's `.git` file and Git's admin folder,
+    /// with `common` (the home repository's Git directory) on the other end.
+    @discardableResult
+    private func addWorktree(_ path: String, common: URL? = nil) throws -> (folder: URL, admin: URL) {
+        let worktree = try folder(path)
+        let common = common ?? home.appendingPathComponent(".git")
+        let admin = common.appendingPathComponent("worktrees/\(worktree.lastPathComponent)", isDirectory: true)
+        try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        try Data("\(worktree.path)/.git\n".utf8).write(to: admin.appendingPathComponent("gitdir"))
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.appendingPathComponent(".git"))
+        try FileManager.default.createDirectory(at: worktree.appendingPathComponent("src"), withIntermediateDirectories: true)
+        return (worktree, admin)
+    }
+
+    private func remove(_ worktree: (folder: URL, admin: URL)) throws {
+        try FileManager.default.removeItem(at: worktree.folder)
+        try FileManager.default.removeItem(at: worktree.admin)
+    }
+
+    /// Records as the release saved them: every walk went on into home, and
+    /// nothing says where a record came from. Through JSON, as in the ledger.
+    private func releaseRecords(_ paths: [String]) throws -> [String: UsageProjectResolver.RepositoryIdentity] {
+        let release = resolver(home: root.appendingPathComponent("homes/other"))
+        for path in paths { XCTAssertEqual(release.projectID(forWorkingDirectory: path), "alex", path) }
+        return try saved(release)
+    }
+
+    private func saved(_ resolver: UsageProjectResolver) throws -> [String: UsageProjectResolver.RepositoryIdentity] {
+        try JSONDecoder().decode([String: UsageProjectResolver.RepositoryIdentity].self,
+                                 from: JSONEncoder().encode(resolver.recordedRepositories))
+    }
+
+    private func reopened(_ records: [String: UsageProjectResolver.RepositoryIdentity]) -> UsageProjectResolver {
+        let resolver = resolver()
+        resolver.restoreRecordedRepositories(records)
+        return resolver
+    }
+
+    private func assertAnswers(_ resolver: UsageProjectResolver, _ paths: [String], line: UInt = #line) {
+        for path in paths {
+            XCTAssertEqual(resolver.projectID(forWorkingDirectory: path), "alex", path, line: line)
+            XCTAssertEqual(resolver.projectID(forSessionDirectory: path), "alex", path, line: line)
+            XCTAssertNotNil(resolver.repositoryIdentity(forWorkingDirectory: path), path, line: line)
+        }
+    }
+
+    private func assertNoProject(_ resolver: UsageProjectResolver, _ paths: [String], line: UInt = #line) {
+        for path in paths {
+            XCTAssertNil(resolver.projectID(forWorkingDirectory: path), path, line: line)
+            XCTAssertNil(resolver.projectID(forSessionDirectory: path), path, line: line)
+            XCTAssertNil(resolver.repositoryIdentity(forWorkingDirectory: path), path, line: line)
+        }
+    }
+
+    /// Seen by this build while it existed: the record knows its source, also
+    /// beside an inherited record from the release.
+    func testARemovedWorktreeInsideHomeKeepsTheRecordOfThisBuild() throws {
+        let notes = try folder("scratch/notes").path
+        let old = try releaseRecords([notes])
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        let paths = [worktree.folder.path, worktree.folder.path + "/src"]
+        let live = reopened(old)
+        assertAnswers(live, paths)
+        let records = try saved(live)
+        try remove(worktree)
+        let later = reopened(records)
+        assertAnswers(later, paths)
+        assertNoProject(later, [notes, home.path])
+    }
+
+    /// Review 2: recorded by the release, removed before the update. No
+    /// record of the home folder itself: no walk ever ended there, so every
+    /// record of its repository came from a worktree's own `.git` file.
+    func testAReleaseRecordOfAWorktreeInsideHomeAnswersAfterRemoval() throws {
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        let paths = [worktree.folder.path, worktree.folder.path + "/src"]
+        let old = try releaseRecords(paths)
+        try remove(worktree)
+        let updated = reopened(old)
+        assertAnswers(updated, paths)
+        // Decided once: an inherited record restored later changes nothing.
+        let decided = try saved(updated)
+        let later = reopened(decided)
+        later.restoreRecordedRepositories(try releaseRecords([try folder("scratch/notes").path]))
+        later.restoreRecordedRepositories(old)
+        assertAnswers(later, paths)
+        assertNoProject(later, [home.path + "/scratch/notes", home.path])
+    }
+
+    /// Recorded by the release beside a plain folder, still there at the
+    /// update and removed later without being used again: Git's own list of
+    /// worktrees tells the two apart at the update.
+    func testAWorktreeInsideHomeThatOutlivesTheUpdateAnswersAfterRemoval() throws {
+        let notes = try folder("scratch/notes").path
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        let paths = [worktree.folder.path, worktree.folder.path + "/src"]
+        let old = try releaseRecords(paths + [notes])
+        let updated = reopened(old)
+        let records = try saved(updated)
+        try remove(worktree)
+        try FileManager.default.removeItem(atPath: notes)
+        let later = reopened(records)
+        assertAnswers(later, paths)
+        assertNoProject(later, [notes, home.path])
+    }
+
+    /// Deleted by hand, so Git still lists it, also with a relative path.
+    func testAWorktreeInsideHomeDeletedWithoutGitAnswers() throws {
+        let notes = try folder("scratch/notes").path
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        try Data("../../../worktrees/dotfiles-feature/.git\n".utf8).write(to: worktree.admin.appendingPathComponent("gitdir"))
+        let source = worktree.folder.path + "/src"
+        let old = try releaseRecords([source, notes])
+        try FileManager.default.removeItem(at: worktree.folder)
+        let updated = reopened(old)
+        assertAnswers(updated, [source])
+        assertNoProject(updated, [notes])
+    }
+
+    /// Nothing left tells them apart: recorded by the release beside a plain
+    /// folder and removed through Git before the update. No guess is made.
+    func testAReleaseRecordNothingExplainsGivesNoProject() throws {
+        let notes = try folder("scratch/notes").path
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        let old = try releaseRecords([worktree.folder.path, notes])
+        try remove(worktree)
+        try FileManager.default.removeItem(atPath: notes)
+        assertNoProject(reopened(old), [worktree.folder.path, notes])
+    }
+
+    /// Review 2, follow-up 1: home's `.git` is a file (`--separate-git-dir`).
+    func testAHomeWithASeparateGitDirectory() throws {
+        let common = root.appendingPathComponent("elsewhere/dotfiles/.git", isDirectory: true)
+        try FileManager.default.createDirectory(at: common, withIntermediateDirectories: true)
+        try FileManager.default.removeItem(at: home.appendingPathComponent(".git"))
+        try Data("gitdir: \(common.path)\n".utf8).write(to: home.appendingPathComponent(".git"))
+        let notes = try folder("scratch/notes").path
+        let worktree = try addWorktree("worktrees/feature", common: common)
+        let release = resolver(home: root.appendingPathComponent("homes/other"))
+        for path in [notes, worktree.folder.path] { XCTAssertEqual(release.projectID(forWorkingDirectory: path), "dotfiles") }
+        let updated = reopened(try saved(release))
+        assertNoProject(updated, [notes, home.path])
+        try remove(worktree)
+        XCTAssertEqual(reopened(try saved(updated)).projectID(forWorkingDirectory: worktree.folder.path), "dotfiles")
+    }
+
+    /// Review 2, follow-up 2: a recorded root under a skipped root is named
+    /// from its path alone, and home there is still home.
+    func testARecordedRootUnderASkippedRoot() {
+        let resolver = UsageProjectResolver(homeDirectory: home, terminalHomes: [], temporaryRoots: [],
+                                            skippedRoots: [root.path], t3Worktrees: T3WorktreeProjects(home: home))
+        XCTAssertEqual(resolver.projectID(forRecordedRepositoryRoot: root.path + "/far/app"), "app")
+        XCTAssertNil(resolver.projectID(forRecordedRepositoryRoot: home.path))
+    }
+
+    /// The saved form of every other record does not change.
+    func testOnlyRecordsOfTheHomeRepositoryCarryTheirSource() throws {
+        let app = try folder("code/app")
+        try makeRepository(app)
+        let resolver = resolver()
+        XCTAssertEqual(resolver.projectID(forWorkingDirectory: app.path), "app")
+        let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+        for identity in resolver.recordedRepositories.values {
+            let text = String(decoding: try encoder.encode(identity), as: UTF8.self)
+            XCTAssertEqual(text, "{\"commonDirectoryID\":\"\(identity.commonDirectoryID)\",\"name\":\"app\"}")
+        }
+    }
+
+    /// What the restore works out is written back to the ledger. The shared
+    /// resolver is the one a ledger restores into; only the opaque identity
+    /// of this account's home is used, and nothing on disk is read for it.
+    func testTheLedgerSavesWhereARecordCameFrom() throws {
+        let path = root.appendingPathComponent("usage-ledger.db").path
+        let common = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.appendingPathComponent(".git")
+        let id = ReadOnlyPseudonym.make("git-common", raw: common.resolvingSymlinksInPath().path)
+        let key = "git-path-home-worktree-fixture-\(UUID().uuidString)"
+        let store = try UsageLedgerStore(path: path)
+        try store.writeMetadata(key: "git_resolution." + key, value: "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\"}")
+        store.close()
+        let updated = try UsageLedgerStore(path: path)
+        defer { updated.close() }
+        _ = try updated.inTransaction { try updated.applyFactsInOpenTransaction([]) }
+        XCTAssertEqual(try updated.metadataValue(forKey: "git_resolution." + key),
+                       "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\",\"ownMarker\":true}")
+    }
 }

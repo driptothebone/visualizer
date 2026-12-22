@@ -56,6 +56,34 @@ func runHomeRepository185Tests() {
         check(reopened.projectID(forWorkingDirectory: worktree.appendingPathComponent("src").path) == "alex", "a removed worktree of the home repository outside home keeps its saved record")
         check(reopened.repositoryIdentity(forWorkingDirectory: worktree.appendingPathComponent("src").path) != nil, "a removed worktree of the home repository outside home keeps its saved identity")
         check(reopened.projectID(forWorkingDirectory: notes.path) == nil, "a plain folder under home still has no project")
+        // The same inside home, from the release's record alone (no record of
+        // home itself: no walk ever ended there), and beside a plain folder's
+        // record while Git still lists the worktree.
+        let inside = home.appendingPathComponent("worktrees/dotfiles-inside", isDirectory: true)
+        let insideAdmin = home.appendingPathComponent(".git/worktrees/dotfiles-inside", isDirectory: true)
+        let insideSource = inside.appendingPathComponent("src")
+        for folder in [insideAdmin, insideSource, notes] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        try Data("../..\n".utf8).write(to: insideAdmin.appendingPathComponent("commondir"))
+        try Data("\(inside.path)/.git\n".utf8).write(to: insideAdmin.appendingPathComponent("gitdir"))
+        try Data("gitdir: \(insideAdmin.path)\n".utf8).write(to: inside.appendingPathComponent(".git"))
+        let release = resolver(home: root.appendingPathComponent("homes/other"))
+        check(release.projectID(forWorkingDirectory: insideSource.path) == "alex", "fixture: the release records the worktree inside home")
+        let onlyWorktree = release.recordedRepositories
+        check(release.projectID(forWorkingDirectory: notes.path) == "alex", "fixture: the release records the plain folder too")
+        let updated = resolver(home: home)
+        updated.restoreRecordedRepositories(release.recordedRepositories)
+        let kept = updated.recordedRepositories
+        try fm.removeItem(at: inside)
+        try fm.removeItem(at: insideAdmin)
+        for records in [onlyWorktree, kept] {
+            let later = resolver(home: home)
+            later.restoreRecordedRepositories(records)
+            check(later.projectID(forWorkingDirectory: insideSource.path) == "alex", "a removed worktree of the home repository inside home keeps its saved record")
+            check(later.projectID(forWorkingDirectory: notes.path) == nil, "beside it, a plain folder under home still has no project")
+        }
+        let unexplained = resolver(home: home)
+        unexplained.restoreRecordedRepositories(release.recordedRepositories)
+        check(unexplained.projectID(forWorkingDirectory: insideSource.path) == nil, "a record nothing explains gives no project")
     } catch {
         check(false, "fixture: \(error)")
     }
