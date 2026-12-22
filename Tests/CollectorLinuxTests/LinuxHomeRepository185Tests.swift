@@ -276,209 +276,15 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         assertNoProject(updated, [notes])
     }
 
-    /// Nothing left tells them apart from the folder alone: recorded by the
-    /// release beside a plain folder, and removed through Git before the
-    /// update. Without a session's branch no guess is made.
+    /// Nothing left tells them apart: recorded by the release beside a plain
+    /// folder and removed through Git before the update. No guess is made.
     func testAReleaseRecordNothingExplainsGivesNoProject() throws {
         let notes = try folder("scratch/notes").path
         let worktree = try addWorktree("worktrees/dotfiles-feature")
         let old = try releaseRecords([worktree.folder.path, notes])
         try remove(worktree)
         try FileManager.default.removeItem(atPath: notes)
-        let updated = reopened(old)
-        assertNoProject(updated, [worktree.folder.path, notes])
-        XCTAssertNil(updated.projectID(forSessionDirectory: worktree.folder.path, branch: nil))
-        XCTAssertNil(updated.projectID(forSessionDirectory: worktree.folder.path, branch: SessionBranch(name: "feature", atMs: 1_000)),
-                     "home has no branch log")
-    }
-
-    // MARK: Decided by the session's branch (review 3)
-
-    private func git(_ arguments: String...) throws { try git(arguments) }
-
-    private func git(_ arguments: [String]) throws {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["git", "-C", home.path, "-c", "user.name=alex", "-c", "user.email=alex@example.invalid"] + arguments
-        process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin", "HOME": home.path,
-                               "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw XCTSkip("git \(arguments.first ?? "") is not usable here") }
-    }
-
-    /// The review's case with real Git: a plain folder and a linked worktree
-    /// in home, both recorded by the release, the worktree removed with
-    /// `git worktree remove` before the update.
-    func testTheSessionsBranchDecidesARemovedWorktreeWithRealGit() throws {
-        try FileManager.default.removeItem(at: home.appendingPathComponent(".git"))
-        try git("init", "-q", "-b", "main", ".")
-        try git("commit", "-q", "--allow-empty", "-m", "start")
-        let notes = try folder("scratch/notes").path
-        let worktree = home.path + "/worktrees/feature", detached = home.path + "/worktrees/detached"
-        try git("worktree", "add", "-q", "-b", "feature", worktree)
-        try git("worktree", "add", "-q", "--detach", detached)
-        let old = try releaseRecords([worktree, detached, notes])
-        try git("worktree", "remove", worktree)
-        try git("worktree", "remove", detached)
-        try FileManager.default.removeItem(atPath: notes)
-
-        let updated = reopened(old)
-        assertNoProject(updated, [worktree, detached, notes])
-        let later = Int64(Date().timeIntervalSince1970 * 1000) + 10 * 60 * 1000
-        XCTAssertNil(updated.projectID(forSessionDirectory: notes, branch: SessionBranch(name: "main", atMs: later)),
-                     "a plain folder's session names home's own branch")
-        XCTAssertNil(updated.projectID(forSessionDirectory: worktree, branch: SessionBranch(name: "feature", atMs: 1_000)),
-                     "before the log begins")
-        let revision = updated.homeWorktreeRevision
-        XCTAssertEqual(updated.projectID(forSessionDirectory: worktree, branch: SessionBranch(name: "feature", atMs: later)), "alex")
-        XCTAssertEqual(updated.projectID(forSessionDirectory: detached, branch: SessionBranch(name: nil, atMs: later)), "alex")
-        XCTAssertGreaterThan(updated.homeWorktreeRevision, revision, "the ledger saves it")
-        // Decided for every lookup, and kept.
-        assertAnswers(updated, [worktree, detached])
-        let reopened = reopened(try saved(updated))
-        assertAnswers(reopened, [worktree, detached])
-        assertNoProject(reopened, [notes, home.path])
-        XCTAssertFalse(reopened.isUndecidedHomeRecord(worktree))
-    }
-
-    private func line(_ seconds: Int, _ what: String, _ old: String = "aaaa", _ new: String = "aaaa") -> String {
-        "\(old) \(new) A Name <a@example.invalid> \(seconds) +0100\t\(what)\n"
-    }
-    private func proves(_ log: HomeBranchLog, _ name: String?, _ seconds: Int64) -> Bool {
-        log.provesAnotherWorktree(SessionBranch(name: name, atMs: seconds * 1000)) { ["main", "work", "new-name"].contains($0) }
-    }
-
-    func testTheHomeBranchLog() {
-        let commit = String(repeating: "a1", count: 20)
-        let log = HomeBranchLog(log: line(1_000, "commit (initial): a") + line(5_000, "checkout: moving from main to work")
-            + line(9_000, "commit: b: checkout page") + line(20_000, "checkout: moving from work to v1.0")
-            + line(30_000, "checkout: moving from \(commit) to main") + line(40_000, "rebase (start): checkout work")
-            + line(50_000, "rebase (finish): returning to refs/heads/main")
-            + line(60_000, "Branch: renamed refs/heads/main to refs/heads/new-name")
-            + line(60_000, "Branch: renamed refs/heads/main to refs/heads/new-name"), head: "ref: refs/heads/new-name\n")
-        XCTAssertEqual(log.spans.map(\.place), [.on("main"), .on("work"), .detached, .on("main"), .unknown, .on("main"), .on("new-name")])
-        XCTAssertTrue(proves(log, "feature", 2_000))
-        XCTAssertFalse(proves(log, "main", 2_000), "home was on it")
-        XCTAssertTrue(proves(log, "work", 2_000), "home was not on it yet")
-        XCTAssertFalse(proves(log, "main", 5_030), "home had just left it")
-        XCTAssertTrue(proves(log, "main", 5_100), "a worktree made for the branch home just left")
-        XCTAssertFalse(proves(log, "feature", 999), "before the log")
-        XCTAssertTrue(proves(log, nil, 10_000), "detached, while home was on a branch")
-        XCTAssertTrue(proves(log, "feature", 25_000), "home was on a tag")
-        XCTAssertFalse(proves(log, nil, 25_000), "so was the session")
-        XCTAssertFalse(proves(log, nil, 45_000), "home was in a rebase")
-        XCTAssertFalse(proves(log, "feature", 45_000), "tools can name a branch in a rebase")
-        XCTAssertFalse(proves(log, nil, 1_010), "the log does not reach back the whole margin")
-        XCTAssertTrue(proves(log, "main", 70_000), "renamed away")
-        let still = HomeBranchLog(log: line(1_000, "clone: from somewhere"), head: "ref: refs/heads/main\n")
-        XCTAssertFalse(proves(still, "main", 9_000))
-        XCTAssertTrue(proves(still, "feature", 9_000))
-        XCTAssertFalse(proves(HomeBranchLog(log: "", head: "ref: refs/heads/main\n"), "feature", 9_000), "no log, no proof")
-        XCTAssertFalse(proves(HomeBranchLog(log: line(1_000, "clone: from somewhere"), head: ""), "feature", 9_000), "HEAD is unreadable")
-    }
-
-    /// What the log leaves out is never proof.
-    func testTheHomeBranchLogWithMovesMissing() {
-        let main = "ref: refs/heads/main\n"
-        // Git drops old entries of commits nothing leads to any more.
-        let dropped = HomeBranchLog(log: line(1_000, "commit: a", "0000", "aaaa") + line(9_000, "commit: b", "bbbb", "cccc"), head: main)
-        XCTAssertEqual(dropped.spans.map(\.place), [.unknown, .unknown, .on("main")])
-        XCTAssertFalse(proves(dropped, "feature", 5_000), "home can have been on it in between")
-        XCTAssertTrue(proves(dropped, "feature", 9_100))
-        // A move Git did not log shows at the next one, or in HEAD itself.
-        let unlogged = HomeBranchLog(log: line(1_000, "clone: from x") + line(5_000, "checkout: moving from main to work")
-            + line(9_000, "checkout: moving from orphan to main"), head: main)
-        XCTAssertEqual(unlogged.spans.map(\.place), [.on("main"), .unknown, .on("main")])
-        XCTAssertFalse(proves(unlogged, "orphan", 8_000))
-        let now = HomeBranchLog(log: line(1_000, "checkout: moving from work to main"), head: "ref: refs/heads/orphan\n")
-        XCTAssertFalse(proves(now, "orphan", 9_000))
-        // The rebase of a pull, and a log that begins before one.
-        let pulled = HomeBranchLog(log: line(1_000, "clone: from x") + line(5_000, "pull --rebase o main (start): checkout abc")
-            + line(6_000, "pull --rebase o main (finish): returning to refs/heads/main") + line(7_000, "pull: Fast-forward"), head: main)
-        XCTAssertEqual(pulled.spans.map(\.place), [.on("main"), .unknown, .on("main")])
-        XCTAssertFalse(proves(pulled, nil, 5_500))
-        // `checkout --detach main` logs "to main".
-        let detached = HomeBranchLog(log: line(1_000, "checkout: moving from work to main"), head: String(repeating: "a1", count: 20) + "\n")
-        XCTAssertFalse(proves(detached, nil, 9_000))
-    }
-
-    /// The same with the log this machine's Git writes: wherever home is, a
-    /// session there never looks like one in another worktree.
-    func testHomesOwnSessionsNeverProveAnotherWorktreeWithRealGit() throws {
-        try FileManager.default.removeItem(at: home.appendingPathComponent(".git"))
-        let git = home.appendingPathComponent(".git")
-        let steps: [[String]] = [
-            ["init", "-q", "-b", "main", "."], ["commit", "-q", "--allow-empty", "-m", "one"], ["commit", "-q", "--allow-empty", "-m", "two"],
-            ["checkout", "-q", "-b", "work"], ["commit", "-q", "--allow-empty", "-m", "three"], ["checkout", "-q", "-"],
-            ["checkout", "-q", "HEAD~1"], ["checkout", "-q", "main"], ["checkout", "-q", "--detach", "main"], ["checkout", "-q", "main"],
-            ["rebase", "-q", "--no-ff", "HEAD~1"], ["branch", "-m", "main", "new-name"], ["checkout", "-q", "--orphan", "orphan"],
-            ["commit", "-q", "--allow-empty", "-m", "four"], ["symbolic-ref", "HEAD", "refs/heads/work"], ["checkout", "-q", "new-name"],
-        ]
-        for step in steps {
-            try self.git(step)
-            let head = try String(contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = head.hasPrefix("ref: refs/heads/") ? String(head.dropFirst("ref: refs/heads/".count)) : nil
-            guard let log = HomeBranchLog.read(directory: git) else { continue }
-            let later = SessionBranch(name: name, atMs: Int64(Date().timeIntervalSince1970 * 1000) + 600_000)
-            XCTAssertFalse(log.provesAnotherWorktree(later, isBranch: { _ in true }), step.joined(separator: " "))
-        }
-        let log = try XCTUnwrap(HomeBranchLog.read(directory: git))
-        XCTAssertEqual(log.spans.last?.place, .on("new-name"))
-        XCTAssertTrue(log.provesAnotherWorktree(SessionBranch(name: "feature", atMs: Int64(Date().timeIntervalSince1970 * 1000) + 600_000), isBranch: { _ in true }))
-    }
-
-    /// What each tool's own lines say about the branch.
-    func testTheBranchASessionNames() throws {
-        let time = "2026-12-01T10:00:00.000Z", ms: Int64 = 1_796_119_200_000
-        XCTAssertEqual(SessionBranch.claude(["gitBranch": "feature", "timestamp": time]), SessionBranch(name: "feature", atMs: ms))
-        XCTAssertEqual(SessionBranch.claude(["gitBranch": "HEAD", "timestamp": time]), SessionBranch(name: nil, atMs: ms))
-        XCTAssertNil(SessionBranch.claude(["gitBranch": "", "timestamp": time]))
-        XCTAssertNil(SessionBranch.claude(["timestamp": time]))
-        func meta(_ git: [String: Any]?) -> [String: Any] {
-            var payload: [String: Any] = ["id": "s", "cwd": "/srv/x", "timestamp": time]
-            payload["git"] = git
-            return ["type": "session_meta", "timestamp": time, "payload": payload]
-        }
-        XCTAssertEqual(SessionBranch.codex(meta(["branch": "feature", "commit_hash": "aa"])), SessionBranch(name: "feature", atMs: ms))
-        XCTAssertEqual(SessionBranch.codex(meta(["commit_hash": "aa"])), SessionBranch(name: nil, atMs: ms))
-        XCTAssertNil(SessionBranch.codex(meta([:])))
-        XCTAssertNil(SessionBranch.codex(meta(nil)))
-        // A read resumed after the first line goes back for it.
-        let rollout = root.appendingPathComponent("rollout.jsonl")
-        var data = try JSONSerialization.data(withJSONObject: meta(["branch": "feature"]))
-        data.append(Data("\n{\"type\":\"turn_context\"}\n".utf8))
-        try data.write(to: rollout)
-        typealias Codex = CLILedgerReader.CodexState
-        XCTAssertEqual(Codex.firstLineBranch(rollout.path, cwd: "/srv/x"), SessionBranch(name: "feature", atMs: ms))
-        XCTAssertNil(Codex.firstLineBranch(rollout.path, cwd: "/srv/other"), "the session moved to another folder")
-        XCTAssertNil(Codex.firstLineBranch(nil, cwd: "/srv/x"))
-    }
-
-    /// Review 3, follow-up 2: home stopped being under Git after the start.
-    func testAHomeNoLongerUnderGitNamesNoCheckout() throws {
-        let worktree = try addWorktree("worktrees/feature")
-        let resolver = resolver()
-        XCTAssertEqual(resolver.projectID(forWorkingDirectory: worktree.folder.path), "alex")
-        try FileManager.default.removeItem(at: home.appendingPathComponent(".git"))
-        let answer = resolver.t3WorktreeAnswer(forGoneDirectory: home.path + "/worktrees/gone", in: .init(
-            availability: .read, records: [home.path + "/worktrees/gone": .init(projects: 1, checkout: home.path)], readID: 1))
-        XCTAssertEqual(answer, .checkoutGone)
-    }
-
-    /// Review 3, follow-up 1: the release saw plain folders only through
-    /// another spelling of home, so its record of home is under that one.
-    /// (Letter case on a Mac; the lookup is by path, so any spelling shows it.)
-    func testARecordOfHomeCountsUnderTheSpellingItWasMadeWith() throws {
-        let notes = try folder("scratch/notes").path
-        let worktree = try addWorktree("worktrees/feature")
-        var old = try releaseRecords([notes])
-        XCTAssertEqual(old.count, 2, "the folder and home")
-        assertNoProject(reopened(old), [notes])
-        old.merge(try releaseRecords([worktree.folder.path])) { first, _ in first }
-        assertAnswers(reopened(old), [worktree.folder.path])
+        assertNoProject(reopened(old), [worktree.folder.path, notes])
     }
 
     /// Review 2, follow-up 1: home's `.git` is a file (`--separate-git-dir`).
@@ -519,41 +325,21 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         }
     }
 
-    /// Where letter case tells folders apart, a folder that only looks like
-    /// home is another folder: its repository keeps its records.
-    func testAFolderSpelledLikeHomeInAnotherCaseIsNotHome() throws {
-        let other = home.deletingLastPathComponent().appendingPathComponent("ALEX", isDirectory: true)
-        guard !FileManager.default.fileExists(atPath: other.path) else { throw XCTSkip("this volume ignores letter case") }
-        let docs = other.appendingPathComponent("docs", isDirectory: true)
-        for folder in [other.appendingPathComponent(".git/objects"), docs] {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-        let first = resolver()
-        XCTAssertEqual(first.projectID(forWorkingDirectory: docs.path), "ALEX")
-        XCTAssertNil(first.repositoryIdentity(forWorkingDirectory: docs.path)?.ownMarker, "not a worktree of home's repository")
-        try FileManager.default.removeItem(at: docs)
-        let updated = reopened(first.recordedRepositories)
-        XCTAssertEqual(updated.projectID(forWorkingDirectory: docs.path), "ALEX")
-        XCTAssertFalse(updated.isUndecidedHomeRecord(docs.path))
-    }
-
-    /// What is worked out about a saved record is written back to the ledger.
-    /// The shared resolver is the one a ledger restores into: only a path
-    /// that does not exist under this account's home is looked up.
+    /// What the restore works out is written back to the ledger. The shared
+    /// resolver is the one a ledger restores into; only the opaque identity
+    /// of this account's home is used, and nothing on disk is read for it.
     func testTheLedgerSavesWhereARecordCameFrom() throws {
         let path = root.appendingPathComponent("usage-ledger.db").path
-        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
-        let gone = home.appendingPathComponent("visualizer-185-fixture-\(UUID().uuidString)").path
-        let id = ReadOnlyPseudonym.make("git-common", raw: home.appendingPathComponent(".git").resolvingSymlinksInPath().path)
-        let key = "git_resolution." + ReadOnlyPseudonym.make("git-path", raw: URL(fileURLWithPath: gone).standardizedFileURL.resolvingSymlinksInPath().path)
+        let common = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.appendingPathComponent(".git")
+        let id = ReadOnlyPseudonym.make("git-common", raw: common.resolvingSymlinksInPath().path)
+        let key = "git-path-home-worktree-fixture-\(UUID().uuidString)"
         let store = try UsageLedgerStore(path: path)
-        try store.writeMetadata(key: key, value: "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\"}")
+        try store.writeMetadata(key: "git_resolution." + key, value: "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\"}")
         store.close()
         let updated = try UsageLedgerStore(path: path)
         defer { updated.close() }
-        XCTAssertEqual(UsageProjectResolver.shared.projectID(forWorkingDirectory: gone), "alex")
         _ = try updated.inTransaction { try updated.applyFactsInOpenTransaction([]) }
-        XCTAssertEqual(try updated.metadataValue(forKey: key),
+        XCTAssertEqual(try updated.metadataValue(forKey: "git_resolution." + key),
                        "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\",\"ownMarker\":true}")
     }
 }

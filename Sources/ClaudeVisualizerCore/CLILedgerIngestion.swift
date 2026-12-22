@@ -447,9 +447,7 @@ public enum CLILedgerReader {
         case .claudeCode:
             state = .claude(ClaudeState(position: position, basis: basis))
         case .codexCLI:
-            var codex = CodexState(position: position, basis: basis)
-            codex.path = file.path
-            state = .codex(codex)
+            state = .codex(CodexState(position: position, basis: basis))
         }
         var sink = Sink(coverage: coverage, emitUsage: emitUsage)
 
@@ -660,7 +658,7 @@ public enum CLILedgerReader {
             let type = json["type"] as? String
             guard let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
-            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String, branch: .claude(json))
+            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String)
 
             if type == "system", json["subtype"] as? String == "turn_duration" {
                 guard let duration = CLILedgerText.int64(json["durationMs"]), duration > 0 else { return }
@@ -815,21 +813,6 @@ public enum CLILedgerReader {
         static let tokenCountMarker = Data("\"token_count\"".utf8)
         static let turnContextMarker = Data("\"turn_context\"".utf8)
         static let sessionMetaMarker = Data("\"session_meta\"".utf8)
-        /// The rollout being read (`firstLineBranch`).
-        var path: String?
-
-        /// The branch the rollout's `session_meta` names, when it is about
-        /// `cwd`. Read only for a folder whose record needs it.
-        static func firstLineBranch(_ path: String?, cwd: String) -> SessionBranch? {
-            guard let path, let handle = FileHandle(forReadingAtPath: path) else { return nil }
-            defer { try? handle.close() }
-            guard let head = try? handle.read(upToCount: 1024 * 1024), let end = head.firstIndex(of: 0x0A),
-                  let json = (try? JSONSerialization.jsonObject(with: head[..<end])) as? [String: Any],
-                  json["type"] as? String == "session_meta",
-                  (json["payload"] as? [String: Any])?["cwd"] as? String == cwd else { return nil }
-            return .codex(json)
-        }
-
         static let taskCompleteMarker = Data("\"task_complete\"".utf8)
         /// Model-issued tool calls (`response_item` payload types). The closing
         /// quote keeps each `*_output` item from matching.
@@ -858,7 +841,7 @@ public enum CLILedgerReader {
             case "session_meta":
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd)
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, branch: .codex(json))
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd)
                 }
                 let parent = (payload["parent_thread_id"] as? String)
                     ?? (((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"]
@@ -873,9 +856,7 @@ public enum CLILedgerReader {
                 if let value = payload["model"] as? String { model = CLILedgerText.boundedIdentifier(value) ?? model }
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd) ?? label
-                    // #185: only the first line names the branch; a read
-                    // resumed after it goes back for it when it decides.
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, branch: Self.firstLineBranch(path, cwd: cwd)) ?? project
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd) ?? project
                 }
                 return
             default:

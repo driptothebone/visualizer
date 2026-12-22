@@ -20,7 +20,6 @@ public final class UsageLedgerStore {
     static let projectMetadataRestoreLimit = 200_000
     var reconciledGitNames: Set<String> = []
     var reconciledGitResolutions: Set<String> = []
-    var reconciledHomeWorktrees = UsageProjectResolver.shared.homeWorktreeRevision
     public static let currentSchemaVersion = UsageLedgerSchema.version
     public static let busyTimeoutMilliseconds = 2_000
 
@@ -1238,7 +1237,7 @@ extension UsageLedgerStore {
     /// fact set and rewrite its import receipt in ONE commit (a nested
     /// `BEGIN IMMEDIATE` would fail).
     func applyFactsInOpenTransaction(_ facts: [UsageLedgerFact]) throws -> [UsageLedgerFactOutcome] {
-        if Set(UsageProjectResolver.shared.gitProjectNames) != reconciledGitNames || Set(UsageProjectResolver.shared.recordedRepositories.keys) != reconciledGitResolutions || UsageProjectResolver.shared.homeWorktreeRevision != reconciledHomeWorktrees { try reconcileProjectNames() }
+        if Set(UsageProjectResolver.shared.gitProjectNames) != reconciledGitNames || Set(UsageProjectResolver.shared.recordedRepositories.keys) != reconciledGitResolutions { try reconcileProjectNames() }
         var outcomes: [UsageLedgerFactOutcome] = []
         for fact in facts {
             outcomes.append(try upsert(fact))

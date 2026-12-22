@@ -65,12 +65,6 @@ repository name that project's folder resolves to through Git is kept, along
 with the same opaque Git identity kept for any folder visualizer resolves;
 folders, projects, thread ids and titles are not stored, logged or shared.
 
-If your home folder is itself a Git repository, visualizer can read that
-repository's own branch log (`logs/HEAD`) and branch names, only to tell
-whether a session in a missing folder ran in one of its worktrees. It keeps
-that one answer with the folder's opaque Git identity; branch names, times and
-the names and email addresses in the log are not stored, logged or shared.
-
 ## Local storage and the usage ledger
 
 Visualizer-owned data lives in `~/Library/Application Support/visualizer`.
