@@ -719,22 +719,103 @@ final class T3ClaudeFolders194Tests: XCTestCase {
         XCTAssertEqual(T3ProviderFolders.configured(settingsURL: settingsFile, home: home), .init())
     }
 
-    func testT3CodesSettingsAreReadAgainOnlyWhenTheFileChanges() throws {
+    func testT3CodesSettingsAreDecodedAgainOnlyWhenTheFileChanges() throws {
         try makeClaudeFolder(claudeWork)
         try writeSettings(["claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"]]])
+        let decodes = T3ProviderFolders.decodeCount
         XCTAssertEqual(T3ProviderFolders.configuredCached(home: home).claude.map(\.name), ["claude-work"])
-        // The folder goes, the file stays: the kept answer is used, unread.
-        let parked = root.appendingPathComponent("parked-claude", isDirectory: true)
-        try FileManager.default.moveItem(at: claudeWork, to: parked)
         XCTAssertEqual(T3ProviderFolders.configuredCached(home: home).claude.map(\.name), ["claude-work"])
-        // The file changes: it is read again.
-        try FileManager.default.moveItem(at: parked, to: claudeWork)
+        XCTAssertEqual(T3ProviderFolders.decodeCount, decodes + 1, "an unchanged file is decoded once")
         try makeClaudeFolder(home.appendingPathComponent("claude-second"))
         try writeSettings(["claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"]],
                            "claude-second": ["driver": "claudeAgent", "config": ["homePath": "~/claude-second"]]])
         XCTAssertEqual(T3ProviderFolders.configuredCached(home: home).claude.map(\.name), ["claude-second", "claude-work"])
+        XCTAssertEqual(T3ProviderFolders.decodeCount, decodes + 2, "a changed file is decoded again")
         try FileManager.default.removeItem(at: settingsFile)
         XCTAssertEqual(T3ProviderFolders.configuredCached(home: home), .init())
+    }
+
+    func testAFolderThatAppearsOrGoesIsSeenWithAnUnchangedSettingsFile() throws {
+        // A new account: its folder is not there yet, then has no `projects`.
+        try writeSettings(["claude-work": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"]],
+                           "codex-work": ["driver": "codex", "config": ["homePath": "~/codex-work"]]])
+        let decodes = T3ProviderFolders.decodeCount
+        XCTAssertEqual(T3ProviderFolders.configuredCached(home: home), .init())
+        try makeFolder(claudeWork)
+        try makeFolder(codexWork)
+        XCTAssertEqual(T3ProviderFolders.configuredCached(home: home), .init(), "no projects / sessions yet")
+        try makeClaudeFolder(claudeWork)
+        try makeCodexFolder(codexWork)
+        let found = T3ProviderFolders.configuredCached(home: home)
+        XCTAssertEqual(found.claude.map(\.name), ["claude-work"])
+        XCTAssertEqual(found.codex.map(\.name), ["codex-work"])
+        XCTAssertEqual(claudeRoots(registry()).last, claudeWork.path, "and the registry reads it")
+        // The folder goes: it is no longer listed.
+        try FileManager.default.removeItem(at: claudeWork)
+        XCTAssertEqual(T3ProviderFolders.configuredCached(home: home).claude, [])
+        XCTAssertEqual(T3ProviderFolders.decodeCount, decodes + 1, "the settings file itself was decoded once")
+    }
+
+    // MARK: A folder set through an instance's own environment (review of #197)
+
+    private func entry(_ name: String, _ value: String, sensitive: Bool? = false, redacted: Bool? = nil,
+                       secret: Bool = false) -> [String: Any] {
+        var object: [String: Any] = ["name": name, "value": value]
+        if let sensitive { object["sensitive"] = sensitive }
+        if let redacted { object["valueRedacted"] = redacted }
+        if secret { object["secret"] = ["provider": "synthetic", "id": "synthetic-secret-reference"] }
+        return object
+    }
+
+    func testAFolderSetThroughAnInstancesOwnEnvironmentIsRead() throws {
+        try makeClaudeFolder(conventional)
+        try makeClaudeFolder(claudeWork)
+        try makeCodexFolder(codexWork)
+        try writeSettings([
+            "claude-env": ["driver": "claudeAgent", "environment": [
+                entry("SYNTHETIC_TOKEN", "synthetic-secret-token", sensitive: true),
+                entry("CLAUDE_CONFIG_DIR", "~/claude-work"),
+                entry("OTHER", "synthetic-secret-plain"),
+            ]],
+            "codex-env": ["driver": "codex", "config": ["homePath": ""], "environment": [entry("CODEX_HOME", codexWork.path)]],
+        ])
+        let declared = T3ProviderFolders.declared(settingsURL: settingsFile, home: home)
+        XCTAssertEqual(declared, [.init(name: "claude-env", driver: "claudeAgent", path: "~/claude-work"),
+                                  .init(name: "codex-env", driver: "codex", path: codexWork.path)])
+        let sources = registry()
+        XCTAssertEqual(claudeRoots(sources), [conventional.path, claudeWork.path])
+        XCTAssertEqual(sources.t3Sources(.codex).map(\.id), ["codex:t3:codex-env"])
+        let everything = "\(declared) \(String(reflecting: declared)) \(T3ProviderFolders.configuredCached(home: home))"
+            + sources.sources.map { "\($0.id) \($0.label) \($0.root.path)" }.joined()
+        XCTAssertFalse(everything.contains("synthetic-secret"), "no other entry's value is kept")
+    }
+
+    func testT3CodesOrderBetweenTheFolderSettingAndTheEnvironment() throws {
+        try makeClaudeFolder(claudeWork)
+        try makeClaudeFolder(home.appendingPathComponent("claude-env"))
+        try makeClaudeFolder(home.appendingPathComponent("claude-later"))
+        try writeSettings([
+            // The folder setting wins over the environment, as in T3 Code.
+            "setting-wins": ["driver": "claudeAgent", "config": ["homePath": "~/claude-work"],
+                             "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env")]],
+            // A later entry of the same name replaces an earlier one.
+            "later-wins": ["driver": "claudeAgent",
+                           "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env"), entry("CLAUDE_CONFIG_DIR", "~/claude-later")]],
+            // An entry that is not read (sensitive, redacted, a secret
+            // reference) leaves no folder, also over an earlier one.
+            "sensitive": ["driver": "claudeAgent", "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env", sensitive: true)]],
+            "redacted": ["driver": "claudeAgent", "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env", redacted: true)]],
+            "secret": ["driver": "claudeAgent", "environment": [entry("CLAUDE_CONFIG_DIR", "", sensitive: nil, secret: true)]],
+            "unread-last": ["driver": "claudeAgent", "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env"),
+                                                                      entry("CLAUDE_CONFIG_DIR", "~/claude-env", sensitive: true)]],
+            // Only the variable of the instance's own tool.
+            "wrong-variable": ["driver": "claudeAgent", "environment": [entry("CODEX_HOME", "~/claude-env")]],
+            "codex-wrong": ["driver": "codex", "environment": [entry("CLAUDE_CONFIG_DIR", "~/claude-env")]],
+            "bad-shape": ["driver": "claudeAgent", "environment": ["not an entry", ["name": 3], entry("CLAUDE_CONFIG_DIR", "~/claude-later")]],
+        ])
+        let declared = T3ProviderFolders.declared(settingsURL: settingsFile, home: home)
+        XCTAssertEqual(declared.map { "\($0.name)=\($0.path)" },
+                       ["bad-shape=~/claude-later", "later-wins=~/claude-later", "setting-wins=~/claude-work"])
     }
 
     func testAFolderNamedTwiceIsReadOnceAndThePrimaryIsNeverAnExtra() throws {

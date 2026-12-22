@@ -266,6 +266,47 @@ private func testT3194FoldersNamedInT3CodesSettings() {
                 "a settings file that is a link is not followed")
 }
 
+private func testT3194SettingsFoldersAreCheckedAtEachRefresh() {
+    let fixture = T3194Home()
+    defer { fixture.remove() }
+    let fm = FileManager.default
+    let settings = fixture.home.appendingPathComponent(".t3/userdata/settings.json")
+    try! fm.createDirectory(at: settings.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let object: [String: Any] = ["providerInstances": [
+        "claude-env": ["driver": "claudeAgent", "environment": [
+            ["name": "SYNTHETIC", "value": "synthetic-secret-value", "sensitive": false],
+            ["name": "CLAUDE_CONFIG_DIR", "value": "~/claude-env", "sensitive": false]]],
+        "claude-hidden": ["driver": "claudeAgent", "environment": [
+            ["name": "CLAUDE_CONFIG_DIR", "value": "~/claude-env", "sensitive": true]]],
+    ]]
+    try! JSONSerialization.data(withJSONObject: object).write(to: settings)
+    let declared = T3ProviderFolders.declared(settingsURL: settings, home: fixture.home)
+    t3194Expect(declared.map(\.name) == ["claude-env"] && !"\(declared)".contains("synthetic-secret"),
+                "an instance's own CLAUDE_CONFIG_DIR is read; a sensitive one and every other value are not")
+    t3194Expect(T3ProviderFolders.configuredCached(home: fixture.home).claude.isEmpty, "not there yet")
+    let folder = fixture.home.appendingPathComponent("claude-env", isDirectory: true)
+    fixture.makeClaudeFolder(folder)
+    t3194Expect(T3ProviderFolders.configuredCached(home: fixture.home).claude.map(\.name) == ["claude-env"],
+                "a folder that appears later is read with the settings file unchanged")
+    try! fm.removeItem(at: folder)
+    t3194Expect(T3ProviderFolders.configuredCached(home: fixture.home).claude.isEmpty, "and one that goes is dropped")
+}
+
+private func testT3194CodexRowsAndTheAccount() {
+    let roots = CodexSessionRoots(primary: "/h/.codex/sessions", additional: ["/h/work/sessions"], canonical: { $0 })
+    t3194Expect(roots.feedsAccount("/h/.codex/sessions/2026/09/22/rollout-a.jsonl")
+                && !roots.feedsAccount("/h/work/sessions/2026/09/22/rollout-a.jsonl"),
+                "only the primary folder's rollouts feed the Codex limits and goals")
+    let matcher = roots.openFileMatcher(listed: roots.all, realPath: { $0 == "/h/work/sessions" ? "/disk/work/sessions" : $0 })
+    t3194Expect(matcher?.configuredPath(forOpenPath: "/disk/work/sessions/2026/09/22/rollout-b.jsonl")
+                    == "/h/work/sessions/2026/09/22/rollout-b.jsonl",
+                "an open rollout is matched on the real path and published in the configured spelling")
+    t3194Expect(roots.openFileMatcher(listed: roots.all, realPath: { $0 == roots.primary ? nil : $0 }) == nil,
+                "the primary folder unresolvable is unread, as before")
+    let plain = CodexSessionRoots(primary: "/h/.codex/sessions", additional: [], canonical: { $0 })
+    t3194Expect(plain.all == ["/h/.codex/sessions"], "without T3 Code's Codex folders: the primary folder alone")
+}
+
 private func testT3194OneListingRuleForBothScans() {
     t3194Expect(ClaudeSessionListing.merge(primary: nil, primaryIsMissing: { true }, additional: []) == nil,
                 "without T3 Code's folders a missing primary folder is unread, as before")
@@ -312,6 +353,19 @@ private func testT3194AppIsWiredThroughTheRules() {
                 "the status line is never written into a folder T3 Code manages")
     let router = source(services + "AppControlRouter.swift")
     t3194Expect(router.contains("checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)"), "doctor reports the folders")
+    t3194Expect(scanner.contains("let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)")
+                && scanner.contains("let feedsAccount = codexRoots.feedsAccount(jsonlPath)")
+                && scanner.contains("if feedsAccount, let goal = codexGoals[sessionId] {")
+                && scanner.contains("if feedsAccount {\n                quotaObservations.append(")
+                && scanner.contains("guard !roots.additional.isEmpty else { return [roots.primary] }"),
+                "Codex rows read T3 Code's folders; only the primary folder's feed the limits and goals")
+    let codexScan = source(services + "CodexProviderScanService.swift")
+    t3194Expect(codexScan.contains("roots.openFileMatcher(listed: listed, realPath:")
+                && codexScan.contains("private func findRecentCodexJsonls(roots: CodexSessionRoots, listed: [String]) -> [String]?")
+                && codexScan.contains("let roots = CodexSessionRoots(registry: registry)")
+                && codexScan.contains("codexHome: registry.primary(.codex).root.path")
+                && !codexScan.contains("codexHome: roots"),
+                "the Codex scan matches every folder; the trusted install stays the primary folder's")
     let codexQuota = source("Sources/ClaudeVisualizerCore/HermesCodexQuotaReader.swift")
     t3194Expect(codexQuota.contains("registry.sources.filter { $0.kind != .claude && $0.provenance != .t3Provider }"),
                 "Codex quota never reads a T3 Code folder's sign-in")
@@ -331,5 +385,7 @@ func runT3ClaudeFolders194Tests() {
     testT3194AnInheritedCodexHomeIsNeverPrimary()
     testT3194FoldersNamedInT3CodesSettings()
     testT3194OneListingRuleForBothScans()
+    testT3194SettingsFoldersAreCheckedAtEachRefresh()
+    testT3194CodexRowsAndTheAccount()
     testT3194AppIsWiredThroughTheRules()
 }

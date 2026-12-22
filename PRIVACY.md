@@ -59,8 +59,13 @@ To read the Claude Code and Codex folders T3 Code runs those tools with,
 visualizer lists folder names under `~/.t3/userdata/providers` and reads T3
 Code's settings file, `~/.t3/userdata/settings.json`, only as a regular file
 of at most 4 MiB, never through a link, and only when it has changed. From it,
-only each provider instance's driver and home folder are decoded; environment
-values, sign-ins and every other setting are dropped unread. Those folders'
+only each provider instance's driver and home folder are decoded, plus the
+value of the instance's own `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
+(Codex) environment entry. Every other environment entry is matched by name
+only, and its value is never decoded, kept or logged; an entry marked
+sensitive or redacted, or kept as a secret, is skipped whatever its name.
+Sign-ins and every other setting are dropped unread. Whether each named folder
+still exists is checked again every few seconds. Those folders'
 transcripts are read like the primary folder's; their sign-in files are not
 read, and nothing in them is written. Outside this Mac such a folder is named
 only by its T3 Code instance name, never by its path; `visualizer doctor`

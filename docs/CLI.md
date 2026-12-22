@@ -521,7 +521,7 @@ Each is a macOS notification, on or off, default on.
 | Setting id | Values | Default | What it does |
 | --- | --- | --- | --- |
 | `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Diagnostics › Tool folders › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. T3 Code's own Claude folders are read as well, whatever this is. |
-| `sources.folder-codex` | folder or empty | empty | The same for Codex. Codex folders T3 Code's settings name are read for usage as well, whatever this is. |
+| `sources.folder-codex` | folder or empty | empty | The same for Codex. T3 Code's own Codex folders are read as well, whatever this is. |
 | `sources.folder-hermes` | folder or empty | empty | The same for Hermes. |
 | `sources.folder-opencode` | folder or empty | empty | The same for OpenCode. |
 

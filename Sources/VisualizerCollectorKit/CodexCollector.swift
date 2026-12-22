@@ -45,19 +45,48 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// The rollout source label the Mac publishes (and the projection keeps).
     static let rolloutSource = "Codex CLI rollout"
 
-    public init(homeDirectory: URL, codexRoot: URL, timeZone: TimeZone = .current) {
+    /// #194: how often T3 Code's own Codex folders are looked for again.
+    public static let additionalRootsRefreshInterval = SourceRegistryCache.healthRefreshInterval
+    /// #194: finds T3 Code's own Codex folders; the last answer and when.
+    private let discoverAdditionalRoots: () -> [URL]
+    private var sessionRoots: CodexSessionRoots
+    private var additionalRootsFoundAt: Date?
+
+    /// - Parameter additionalRoots: T3 Code's own Codex folders, asked again
+    ///   every `additionalRootsRefreshInterval` (#194). Their rollouts are
+    ///   rows too; a folder whose `sessions` is the primary one is read once.
+    public init(homeDirectory: URL, codexRoot: URL, timeZone: TimeZone = .current,
+                additionalRoots: @escaping () -> [URL] = { [] }) {
         self.homeDirectory = homeDirectory.standardizedFileURL
         self.codexRoot = codexRoot.standardizedFileURL
         self.timeZone = timeZone
+        self.discoverAdditionalRoots = additionalRoots
+        self.sessionRoots = CodexSessionRoots(primaryRoot: codexRoot.standardizedFileURL, additionalRoots: [])
     }
 
     /// The primary Codex root of `sources` (`SourceRegistry.current` honours
-    /// `$CODEX_HOME`).
+    /// `$CODEX_HOME`), then T3 Code's own Codex folders: the one an inherited
+    /// `CODEX_HOME` names and those T3 Code's settings name (#194).
     public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
-        self.init(homeDirectory: sources.homeURL, codexRoot: sources.primary(.codex).root, timeZone: timeZone)
+        let named = sources.t3Sources(.codex).map(\.root)
+        let home = sources.homeURL
+        self.init(homeDirectory: sources.homeURL, codexRoot: sources.primary(.codex).root, timeZone: timeZone,
+                  additionalRoots: { named + T3ProviderFolders.codexFolders(home: home).map(\.root) })
     }
 
-    private var sessionsDir: String { codexRoot.appendingPathComponent("sessions").path }
+    private var sessionsDir: String { sessionRoots.primary }
+
+    /// The Codex `sessions` folders this pass, T3 Code's looked for again at
+    /// most every `additionalRootsRefreshInterval`.
+    private func roots(now: Date) -> CodexSessionRoots {
+        if let foundAt = additionalRootsFoundAt, now >= foundAt,
+           now.timeIntervalSince(foundAt) < Self.additionalRootsRefreshInterval {
+            return sessionRoots
+        }
+        sessionRoots = CodexSessionRoots(primaryRoot: codexRoot, additionalRoots: discoverAdditionalRoots())
+        additionalRootsFoundAt = now
+        return sessionRoots
+    }
 
     public func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
         lock.lock()
@@ -75,16 +104,28 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
             coverages.endPass()
         }
 
-        guard let sessionsAttributes = try? FileManager.default.attributesOfItem(atPath: sessionsDir) else {
-            if try TranscriptFiles.optionalListing(sessionsDir) == nil { return CollectorReading(sessions: []) }
-            throw ToolFilesUnreadable()
+        let roots = self.roots(now: now)
+        // The primary folder as before: missing is no rows (or, with T3
+        // Code's folders, empty), unreadable is the tool unread. A T3 Code
+        // folder that is not a readable folder is left out on its own (#194).
+        var listed: [String] = []
+        if let sessionsAttributes = try? FileManager.default.attributesOfItem(atPath: sessionsDir) {
+            guard sessionsAttributes[.type] as? FileAttributeType == .typeDirectory else { throw ToolFilesUnreadable() }
+            listed.append(sessionsDir)
+        } else {
+            if try TranscriptFiles.optionalListing(sessionsDir) != nil { throw ToolFilesUnreadable() }
+            if roots.additional.isEmpty { return CollectorReading(sessions: []) }
         }
-        guard sessionsAttributes[.type] as? FileAttributeType == .typeDirectory else { throw ToolFilesUnreadable() }
+        for folder in roots.additional where (try? TranscriptFiles.optionalListing(folder)) != nil {
+            listed.append(folder)
+        }
+        guard !listed.isEmpty else { return CollectorReading(sessions: []) }
 
-        let owners = try openRolloutOwners(processes: processes)
+        let owners = try openRolloutOwners(processes: processes, roots: roots, listed: listed)
         // Session rows: today's and yesterday's rollouts, clustered as on the
-        // Mac; a dated folder that exists but cannot be read is unread.
-        let dated = try recentRolloutFiles(now: now, strict: true)
+        // Mac; a dated folder of the primary one that exists but cannot be
+        // read is unread.
+        let dated = try recentRolloutFiles(now: now, strict: true, roots: roots, listed: listed)
         let recent = CodexRolloutVisibility.recentSessionSelection(
             files: dated, now: now, window: DomainTiming.Codex.recentRolloutWindow,
             clusterWindow: DomainTiming.Codex.recentRolloutClusterWindow)
@@ -102,14 +143,20 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
                                weekStart: week, now: now, tokensObserved: observation.observed,
                                totalCostCovered: !coverage.unpricedTotal,
                                weeklyCostCovered: !coverage.unpricedWeekly)
-            quota.append(.init(isDisplayable: row.isDisplayable, rateLimits: state.latestRateLimits))
+            // #194: only the primary folder's rollouts are this account's.
+            if roots.feedsAccount(path) {
+                quota.append(.init(isDisplayable: row.isDisplayable, rateLimits: state.latestRateLimits))
+            }
             if row.isDisplayable { rows.append(row) }
         }
         // The account quota: every rollout of the last day (bounded), not
         // only displayed ones. Finished one-shot runs carry the freshest
-        // reading on a machine that only runs headless Codex.
+        // reading on a machine that only runs headless Codex. The primary
+        // folder's only (#194).
+        let harvestFiles = listed.contains(sessionsDir)
+            ? (try? recentRolloutFiles(now: now, strict: false, roots: roots, listed: [sessionsDir])) ?? [] : []
         let harvest = CodexRolloutVisibility.quotaHarvestSelection(
-            files: (try? recentRolloutFiles(now: now, strict: false)) ?? [], now: now,
+            files: harvestFiles, now: now,
             window: DomainTiming.Codex.quotaHarvestWindow, limit: DomainTiming.Codex.quotaHarvestFileLimit)
         for file in harvest where !selection.visiblePaths.contains(file.path) {
             quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).0.latestRateLimits))
@@ -118,8 +165,8 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
 
         // No rollout open by a trusted Codex process: every row would be
         // dead (the Mac returns early with no rows); the quota still stands.
-        let roots = owners.isEmpty ? [] : groupByLineage(rows, now: now)
-        return CollectorReading(sessions: roots.map { $0.collectorSession(now: now) },
+        let lineageRoots = owners.isEmpty ? [] : groupByLineage(rows, now: now)
+        return CollectorReading(sessions: lineageRoots.map { $0.collectorSession(now: now) },
                                 rateLimits: limits.flatMap { Self.rateLimits($0, now: now) })
     }
 
@@ -150,9 +197,13 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// process whose open files cannot be read while it is still running
     /// makes the pass unread (as a failed `lsof` does on the Mac); one that
     /// exited in between is simply gone.
-    private func openRolloutOwners(processes: ProcessTable) throws -> [String: Int] {
-        let canonicalSessions = URL(fileURLWithPath: sessionsDir).resolvingSymlinksInPath().path + "/"
-        let plainSessions = sessionsDir + "/"
+    private func openRolloutOwners(processes: ProcessTable, roots: CodexSessionRoots,
+                                   listed: [String]) throws -> [String: Int] {
+        // Each folder's real path and its configured spelling; the configured
+        // spelling is what is published. A pid's open files are read once.
+        guard let matcher = roots.openFileMatcher(
+            listed: listed, realPath: { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path },
+            matchConfiguredSpelling: true) else { throw ToolFilesUnreadable() }
         var owners: [String: Int] = [:]
         let trusted = processes.processes().filter { process in
             guard let executable = process.executablePath,
@@ -166,22 +217,32 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
                 if processes.process(pid: process.pid) == nil { continue }
                 throw ToolFilesUnreadable()
             }
-            for path in paths where path.hasSuffix(".jsonl") {
-                let relative: Substring
-                if path.hasPrefix(canonicalSessions) {
-                    relative = path.dropFirst(canonicalSessions.count)
-                } else if path.hasPrefix(plainSessions) {
-                    relative = path.dropFirst(plainSessions.count)
-                } else { continue }
-                let key = plainSessions + relative
+            for path in paths {
+                guard let key = matcher.configuredPath(forOpenPath: path) else { continue }
                 owners[key] = owners[key] ?? Int(process.pid)
             }
         }
         return owners
     }
 
-    /// Today's and yesterday's rollouts with their modification dates.
-    private func recentRolloutFiles(now: Date, strict: Bool) throws -> [CodexRolloutVisibility.DatedFile] {
+    /// Today's and yesterday's rollouts with their modification dates, from
+    /// each listed folder, the primary first; a rollout copied into two
+    /// folders once. With `strict`, a dated folder of the primary one that
+    /// cannot be read throws; one of a T3 Code folder leaves that folder out.
+    private func recentRolloutFiles(now: Date, strict: Bool, roots: CodexSessionRoots,
+                                    listed: [String]) throws -> [CodexRolloutVisibility.DatedFile] {
+        var files: [CodexRolloutVisibility.DatedFile] = []
+        for folder in listed {
+            if folder == roots.primary {
+                files += try recentRolloutFiles(in: folder, now: now, strict: strict)
+            } else if let extra = try? recentRolloutFiles(in: folder, now: now, strict: strict) {
+                files += extra
+            }
+        }
+        return listed.count == 1 ? files : CodexSessionRoots.distinctByFileName(files, path: \.path)
+    }
+
+    private func recentRolloutFiles(in sessionsDir: String, now: Date, strict: Bool) throws -> [CodexRolloutVisibility.DatedFile] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         var files: [CodexRolloutVisibility.DatedFile] = []

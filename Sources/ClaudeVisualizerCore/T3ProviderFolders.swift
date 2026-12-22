@@ -74,7 +74,7 @@ public enum T3ProviderFolders {
     }
 
     /// The folders T3 Code's own settings name for its Claude and Codex
-    /// instances (`providerInstances.<id>.config.homePath`).
+    /// instances, after the folder checks.
     public struct Configured: Equatable, Sendable {
         public var claude: [Home] = []
         public var codex: [Home] = []
@@ -84,22 +84,36 @@ public enum T3ProviderFolders {
         }
     }
 
+    /// What is decoded for one instance, and all that is kept: its id, its
+    /// driver and the folder T3 Code runs it with, as written (before `~` is
+    /// expanded and before any folder check).
+    public struct Declared: Equatable, Sendable {
+        public let name: String
+        public let driver: String
+        public let path: String
+    }
+
     /// T3 Code's settings file (`~/.t3/userdata/settings.json`).
     public static func settingsURL(home: URL) -> URL {
         home.appendingPathComponent(".t3/userdata/settings.json", isDirectory: false)
     }
 
-    /// T3 Code's driver kinds for Claude Code and Codex.
+    /// T3 Code's driver kinds for Claude Code and Codex, and the variable
+    /// each one's folder is passed in.
     static let claudeDriver = "claudeAgent"
     static let codexDriver = "codex"
+    static func folderVariable(driver: String) -> String? {
+        driver == claudeDriver ? "CLAUDE_CONFIG_DIR" : driver == codexDriver ? "CODEX_HOME" : nil
+    }
     /// Far above any settings file T3 Code writes; a bigger one is not read.
     static let maximumSettingsBytes = 4 << 20
     static let maximumInstances = 64
     static let maximumNameBytes = 64
+    static let maximumEnvironmentEntries = 256
 
     /// Only these fields of T3 Code's settings are decoded. Everything else
-    /// (environment values, sign-in, models) is dropped unread, and an entry
-    /// of the wrong shape is skipped, never an error.
+    /// (sign-in, models, every other environment entry) is dropped unread,
+    /// and an entry of the wrong shape is skipped, never an error.
     private struct SettingsFile: Decodable {
         let providerInstances: [String: Instance]?
         private enum Keys: String, CodingKey { case providerInstances }
@@ -109,62 +123,130 @@ public enum T3ProviderFolders {
         }
     }
 
+    /// One instance: its driver, its `config.homePath`, and, for Claude Code
+    /// or Codex only, the value of its own `CLAUDE_CONFIG_DIR` or
+    /// `CODEX_HOME` environment entry. Each environment entry's name is
+    /// decoded first; a value only for that one name, and never for an entry
+    /// marked sensitive or redacted or kept as a secret reference.
     private struct Instance: Decodable {
         let driver: String?
         let homePath: String?
-        private enum Keys: String, CodingKey { case driver, config }
+        let environmentPath: String?
+        private enum Keys: String, CodingKey { case driver, config, environment }
         private enum ConfigKeys: String, CodingKey { case homePath }
         init(from decoder: Decoder) throws {
             guard let container = try? decoder.container(keyedBy: Keys.self) else {
                 driver = nil
                 homePath = nil
+                environmentPath = nil
                 return
             }
             driver = try? container.decodeIfPresent(String.self, forKey: .driver)
             let config = try? container.nestedContainer(keyedBy: ConfigKeys.self, forKey: .config)
             homePath = (try? config?.decodeIfPresent(String.self, forKey: .homePath)) ?? nil
+            var found: String?
+            if let wanted = driver.flatMap(T3ProviderFolders.folderVariable(driver:)),
+               var entries = try? container.nestedUnkeyedContainer(forKey: .environment) {
+                var read = 0
+                while !entries.isAtEnd, read < T3ProviderFolders.maximumEnvironmentEntries,
+                      let entry = try? entries.superDecoder() {
+                    read += 1
+                    // As T3 Code applies them: a later entry of the same name
+                    // replaces an earlier one; one whose value is not read
+                    // leaves no folder.
+                    switch EnvironmentEntry.read(entry, wanted: wanted) {
+                    case .other: break
+                    case .unread: found = nil
+                    case .value(let value): found = value
+                    }
+                }
+            }
+            environmentPath = found
         }
     }
 
-    /// The Claude and Codex folders T3 Code's settings name, read from the
-    /// file only: a regular file (no link followed) of at most
-    /// `maximumSettingsBytes`, inside real `~/.t3` and `~/.t3/userdata`
-    /// folders. A home path may start with `~`; it must then be absolute and
-    /// lead to an existing folder holding a `projects` folder (Claude) or a
-    /// `sessions` folder (Codex). Codex's shadow homes are left out: T3 Code
-    /// links their session folders to the shared home, which is read instead.
-    /// Nothing else from the file is kept, logged or shown.
-    public static func configured(settingsURL: URL, home: URL) -> Configured {
+    private enum EnvironmentEntry {
+        case other
+        case unread
+        case value(String)
+
+        private enum Keys: String, CodingKey { case name, value, sensitive, valueRedacted, secret }
+
+        static func read(_ decoder: Decoder, wanted: String) -> EnvironmentEntry {
+            guard let container = try? decoder.container(keyedBy: Keys.self),
+                  let name = try? container.decode(String.self, forKey: .name) else { return .other }
+            guard name.trimmingCharacters(in: .whitespaces) == wanted else { return .other }
+            for flag in [Keys.sensitive, .valueRedacted] where container.contains(flag) {
+                guard (try? container.decode(Bool.self, forKey: flag)) == false else { return .unread }
+            }
+            guard !container.contains(.secret),
+                  let value = try? container.decode(String.self, forKey: .value) else { return .unread }
+            return .value(value)
+        }
+    }
+
+    /// The instances T3 Code's settings declare for Claude Code and Codex,
+    /// with the folder T3 Code runs each with: `config.homePath` when set,
+    /// else the instance's own `CLAUDE_CONFIG_DIR` / `CODEX_HOME` entry
+    /// (T3 Code's own order). The file is read only as a regular file (no
+    /// link followed) of at most `maximumSettingsBytes`, inside real `~/.t3`
+    /// and `~/.t3/userdata` folders. Nothing else from it is kept, logged or
+    /// shown.
+    public static func declared(settingsURL: URL, home: URL) -> [Declared] {
         let t3 = home.standardizedFileURL.appendingPathComponent(t3RelativePath, isDirectory: true)
         guard isRealDirectory(t3.path),
               isRealDirectory(settingsURL.deletingLastPathComponent().path),
               let data = boundedRegularFile(settingsURL, maximumBytes: maximumSettingsBytes),
               let file = try? JSONDecoder().decode(SettingsFile.self, from: data),
-              let instances = file.providerInstances else { return Configured() }
-        var result = Configured()
+              let instances = file.providerInstances else { return [] }
+        declaredLock.lock(); decodes += 1; declaredLock.unlock()
+        var result: [Declared] = []
         for id in instances.keys.sorted().prefix(maximumInstances) {
             guard isShortName(id), let instance = instances[id], let driver = instance.driver,
-                  driver == claudeDriver || driver == codexDriver,
-                  let root = expandedFolder(instance.homePath, home: home) else { continue }
-            if driver == claudeDriver, holdsFolder(root, "projects") {
-                result.claude.append(Home(name: id, root: root))
-            } else if driver == codexDriver, holdsFolder(root, "sessions") {
-                result.codex.append(Home(name: id, root: root))
+                  folderVariable(driver: driver) != nil else { continue }
+            let home = instance.homePath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let environment = instance.environmentPath?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let path = home.isEmpty ? environment : home
+            guard !path.isEmpty else { continue }
+            result.append(Declared(name: id, driver: driver, path: path))
+        }
+        return result
+    }
+
+    /// The declared folders that are there now: `~` expanded, absolute, an
+    /// existing folder holding a `projects` folder (Claude) or a `sessions`
+    /// folder (Codex). Codex's shadow homes are not declared here: T3 Code
+    /// links their session folders to the shared home, which is read instead.
+    public static func checked(_ declared: [Declared], home: URL) -> Configured {
+        var result = Configured()
+        for entry in declared {
+            guard let root = expandedFolder(entry.path, home: home) else { continue }
+            if entry.driver == claudeDriver, holdsFolder(root, "projects") {
+                result.claude.append(Home(name: entry.name, root: root))
+            } else if entry.driver == codexDriver, holdsFolder(root, "sessions") {
+                result.codex.append(Home(name: entry.name, root: root))
             }
         }
         return result
     }
 
-    private struct ConfiguredEntry {
-        let stamp: String
-        let value: Configured
+    /// `declared` and `checked` together, uncached.
+    public static func configured(settingsURL: URL, home: URL) -> Configured {
+        checked(declared(settingsURL: settingsURL, home: home), home: home)
     }
-    private static let configuredLock = NSLock()
-    nonisolated(unsafe) private static var configuredCache: [String: ConfiguredEntry] = [:]
 
-    /// `configured(settingsURL:home:)`, read again only when the settings
-    /// file's stamp (inode, size, modification time) moved. The callers ask at
-    /// most every `SourceRegistryCache.healthRefreshInterval`.
+    private struct DeclaredEntry {
+        let stamp: String
+        let value: [Declared]
+    }
+    private static let declaredLock = NSLock()
+    nonisolated(unsafe) private static var declaredCache: [String: DeclaredEntry] = [:]
+
+    /// The settings file is decoded again only when its stamp (inode, size,
+    /// modification time) moved; the folder checks run on every call, so an
+    /// instance whose folder appears or goes later is picked up without a
+    /// settings change. The callers ask at most every
+    /// `SourceRegistryCache.healthRefreshInterval`.
     public static func configuredCached(home: URL) -> Configured {
         let url = settingsURL(home: home)
         var info = stat()
@@ -174,18 +256,24 @@ public enum T3ProviderFolders {
         #else
         let stamp = "\(info.st_ino):\(info.st_size):\(info.st_mtim.tv_sec):\(info.st_mtim.tv_nsec)"
         #endif
-        configuredLock.lock()
-        if let entry = configuredCache[url.path], entry.stamp == stamp {
-            configuredLock.unlock()
-            return entry.value
+        declaredLock.lock()
+        let kept = declaredCache[url.path].flatMap { $0.stamp == stamp ? $0.value : nil }
+        declaredLock.unlock()
+        let declared: [Declared]
+        if let kept {
+            declared = kept
+        } else {
+            declared = Self.declared(settingsURL: url, home: home)
+            declaredLock.lock()
+            declaredCache[url.path] = DeclaredEntry(stamp: stamp, value: declared)
+            declaredLock.unlock()
         }
-        configuredLock.unlock()
-        let value = configured(settingsURL: url, home: home)
-        configuredLock.lock()
-        configuredCache[url.path] = ConfiguredEntry(stamp: stamp, value: value)
-        configuredLock.unlock()
-        return value
+        return checked(declared, home: home)
     }
+
+    /// How many times the settings file was decoded (for tests).
+    static var decodeCount: Int { declaredLock.lock(); defer { declaredLock.unlock() }; return decodes }
+    nonisolated(unsafe) private static var decodes = 0
 
     /// Every T3 Code Claude folder: those found in its provider folders, then
     /// those its settings name.

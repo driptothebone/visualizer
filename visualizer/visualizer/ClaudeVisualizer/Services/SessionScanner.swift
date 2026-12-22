@@ -3196,9 +3196,10 @@ class SessionScanner {
         guard let previousWeekStart = calendar.date(byAdding: .day, value: -7, to: currentWeekStart) else { return }
         let twoWeeksAgo = previousWeekStart.timeIntervalSince1970
 
-        let codexSessionsDir = SourceRegistry.current.primary(.codex).root.appendingPathComponent("sessions").path
+        let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)
         guard let aliveSessionIds = await currentLiveCodexSessionIds(
-            codexSessionsDir: codexSessionsDir,
+            roots: codexRoots,
+            listed: Self.codexListedSessionRoots(codexRoots),
             weekStart: currentWeekStart
         ), let codexJsonlPaths = await codexProviderScanner.listCodexJsonlPaths(withinDays: 14) else {
             return
@@ -3274,13 +3275,35 @@ class SessionScanner {
     }
 
     private func currentLiveCodexSessionIds(
-        codexSessionsDir: String,
+        roots: CodexSessionRoots,
+        listed: [String],
         weekStart: Date
     ) async -> Set<String>? {
         await codexProviderScanner.currentLiveCodexSessionIds(
-            codexSessionsDir: codexSessionsDir,
+            roots: roots,
+            listed: listed,
             weekStart: weekStart
         )
+    }
+
+    /// #194: the Codex `sessions` folders read this pass. Without T3 Code's
+    /// own Codex folders, the primary folder alone, exactly as before. With
+    /// them: the primary folder unless it is verifiably missing, and each of
+    /// T3 Code's that is a folder that can be listed (one that cannot is left
+    /// out on its own).
+    nonisolated static func codexListedSessionRoots(_ roots: CodexSessionRoots) -> [String] {
+        guard !roots.additional.isEmpty else { return [roots.primary] }
+        let fm = FileManager.default
+        var listed: [String] = []
+        var isDirectory: ObjCBool = false
+        var primaryInfo = stat()
+        if !(lstat(roots.primary, &primaryInfo) != 0 && errno == ENOENT) { listed.append(roots.primary) }
+        for folder in roots.additional
+        where fm.fileExists(atPath: folder, isDirectory: &isDirectory) && isDirectory.boolValue
+            && (try? fm.contentsOfDirectory(atPath: folder)) != nil {
+            listed.append(folder)
+        }
+        return listed
     }
 
     private func backfillCodexArchives(sessionLogPaths: [String: String], generation: UInt64) async {
@@ -3754,7 +3777,10 @@ class SessionScanner {
         // Plan 5 keeps its connector work on the existing full-scan cadence.
         await refreshSubscriptionCapacityConnector(generation: generation, now: Date())
         let fm = FileManager.default
-        let codexSessionsDir = SourceRegistry.current.primary(.codex).root.appendingPathComponent("sessions").path
+        // #194: the primary Codex folder and T3 Code's own.
+        let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)
+        let codexSessionsDir = codexRoots.primary
+        let codexListedRoots = Self.codexListedSessionRoots(codexRoots)
         let weekStart = codexWeeklyAccumulator.weekStart
         if let prev = lastCodexWeekStart, prev != weekStart {
             codexParserStates.removeAll()
@@ -3776,7 +3802,9 @@ class SessionScanner {
             }
         }
 
-        guard sessionsDirectoryExists else {
+        // With T3 Code's own Codex folders, a missing primary `sessions`
+        // folder is empty: those folders are still read (#194).
+        guard sessionsDirectoryExists || codexListedRoots.contains(where: { $0 != codexSessionsDir }) else {
             await finalizeDeadCodexSessions(activeIds: [], generation: generation)
             guard permitsPublication(generation) else { return }
             codexOpenSessionIds = []
@@ -3830,7 +3858,8 @@ class SessionScanner {
         let previousCodexSnapshot = previousCodexSessions
         let previousSessionIds = Set(previousRawCodexSessions.keys).union(codexParserStates.keys)
         guard let rolloutSelection = await codexProviderScanner.rolloutSelection(
-            codexSessionsDir: codexSessionsDir,
+            roots: codexRoots,
+            listed: codexListedRoots,
             previousSessionIds: previousSessionIds,
             processTable: processTable
         ) else { return }
@@ -3967,7 +3996,10 @@ class SessionScanner {
             // Runtime capacity is carried independently from request usage.
             session.runtimeModel = state.model
             session.contextWindowLimitHint = state.contextWindowLimit
-            if let goal = codexGoals[sessionId] {
+            // #194: goals and limits are the primary account's; a rollout in
+            // a T3 Code folder can be another account's.
+            let feedsAccount = codexRoots.feedsAccount(jsonlPath)
+            if feedsAccount, let goal = codexGoals[sessionId] {
                 session.goalActive = GoalRules.codexGoalIsActive(status: goal.status)
                 session.goalObjective = goal.objective.isEmpty ? nil : goal.objective
             }
@@ -3983,12 +4015,14 @@ class SessionScanner {
             // authoritative `rate_limits` snapshot, and an account-level fact
             // must not be discarded because its session row is no longer shown
             // (F-078). Policy lives in `harvestCodexRateLimits`.
-            quotaObservations.append(
-                ScannerDecisionRules.CodexQuotaObservation(
-                    isDisplayable: shouldDisplay,
-                    rateLimits: state.latestRateLimits
+            if feedsAccount {
+                quotaObservations.append(
+                    ScannerDecisionRules.CodexQuotaObservation(
+                        isDisplayable: shouldDisplay,
+                        rateLimits: state.latestRateLimits
+                    )
                 )
-            )
+            }
         }
 
         bestRateLimits = ScannerDecisionRules.harvestCodexRateLimits(
