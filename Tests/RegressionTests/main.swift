@@ -5163,13 +5163,13 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
            "unreadable Codex rollout discovery must abort publication rather than manufacture an empty authoritative scan")
     expect(scanner.contains("case .unavailable:\n            return"),
            "a failed Codex process lookup must retain prior live rows instead of marking every session dead")
-    expect(scanner.contains("localAccountFingerprint: codexWeeklyQuotaAccountFingerprint"),
-           "peer Codex quota reconciliation must be tied to the proved local account")
+    expect(scanner.contains(#"fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")"#),
+           "Codex reconciliation uses local account evidence and every linked reader")
     // Both Macs sign in to one Anthropic account, so a Claude window is one
     // resource observed twice. Returning the bare local value made the two
     // machines report different percentages for the same quota.
-    expect(scanner.contains("localAccountFingerprint: claudeAccountFingerprint"),
-           "peer Claude quota must be reconciled against the proved local account, not left local-only")
+    expect(scanner.contains(#"fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude")"#),
+           "Claude reconciliation uses local account evidence and every linked reader")
     expect(!scanner.contains("var sharedRateLimits: RateLimits? {\n        rateLimits\n    }"),
            "shared Claude quota must not collapse back to the unreconciled local value")
     // The rollout path is the ONLY Codex quota source on a Mac without a Hermes
@@ -5222,8 +5222,8 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
     expect(hermesPublication.contains("NotificationManager.shared.checkAndNotify(")
             && hermesPublication.contains("provider: .hermes"),
            "Hermes publication must feed provider-scoped native notifications after baseline capture")
-    expect(!scanner.contains("return RateLimits.merged(rateLimits, remote)"),
-           "unidentified Claude peer quota must never replace the local account view")
+    expect(source("Sources/ClaudeVisualizerCore/PeerRules.swift").contains("guard proof != nil || proofs.count < 2,"),
+           "an anonymous reading cannot choose between two proven accounts")
 
     let provider = source("visualizer/visualizer/ClaudeVisualizer/Services/HermesProviderScanService.swift")
     expect(provider.contains("freshSettings == nil || freshRecords == nil"), "a failed source must retain the complete prior Hermes generation")
