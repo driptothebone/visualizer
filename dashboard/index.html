@@ -1952,10 +1952,18 @@ function limitCards(machines, accountMachines = machines) {
       proofs.get(provider).add(proof);
     }
   }
+  // Different encodings are incomparable. Use the namespace that establishes
+  // the most distinct accounts and treat other encodings as missing there.
+  for (const [provider, known] of proofs) {
+    const modern = [...known].filter(key => key.startsWith("correlator:"));
+    const legacy = [...known].filter(key => key.startsWith("legacy:"));
+    proofs.set(provider, new Set(modern.length >= legacy.length ? modern : legacy));
+  }
   const accounts = new Map();
   for (const source of sources) {
-    const {provider, proof} = source;
+    const {provider} = source;
     const known = proofs.get(provider);
+    const proof = known?.has(source.proof) ? source.proof : null;
     // An anonymous reading can refine a single account. With two proven
     // accounts there is no safe way to assign it to either.
     if (!proof && known?.size > 1) continue;
@@ -1980,6 +1988,15 @@ function limitCards(machines, accountMachines = machines) {
   }
   const currentProviders = new Set([...accounts.values()].filter(entry =>
     Object.values(entry.winners).some(winner => winner.authority > 0)).map(entry => entry.provider));
+  for (const machine of new Set([...accountMachines, ...machines])) {
+    for (const [provider, capacity] of Object.entries(obj(obj(machine.state).capacity))) {
+      const entries = obj(capacity).windows;
+      if (Array.isArray(entries) && entries.some(raw => {
+        const window = obj(raw);
+        return window.rendersPercent === true && window.isStale !== true && Number.isFinite(window.usedPercent);
+      })) currentProviders.add(provider);
+    }
+  }
   const history = new Map();
   machines.forEach((machine, index) => {
     for (const row of Array.isArray(obj(machine.state).quotaHistory) ? obj(machine.state).quotaHistory : []) {
@@ -2076,7 +2093,7 @@ function renderLimitsOverview() {
     const origin = card.shared ? `<span class="origin">same account</span>` : "";
     return `<article class="limit-machine"><div class="limit-machine-title">${escapeHTML(card.title)}${origin}</div>${body}</article>`;
   }).filter(Boolean).join("");
-  container.innerHTML = `<div class="limits-heading"><h2>Provider limits</h2><span>5-hour, weekly and model limits</span></div>`
+  container.innerHTML = `<div class="limits-heading"><h2>Provider limits</h2></div>`
     + (cards ? `<div class="limits-grid">${cards}</div>` : `<div class="empty">No fresh provider limits yet.</div>`);
 }
 // A complete usage-window observation from Nous Portal.

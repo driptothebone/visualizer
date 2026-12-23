@@ -59,7 +59,7 @@ const mixed = dashboardFixture({sameAccount: true});
 mixed.machines[1].state.rateLimits.claude.weeklyAccountFingerprint = 'fixture-account-a';
 delete mixed.machines[1].state.rateLimits.claude.weeklyAccountCorrelator;
 api.setPayload(mixed);
-assert.equal((dom('limitsOverview').match(/class="limit-machine"/g) || []).length, 2, 'do not equate identity namespaces');
+assert.equal((dom('limitsOverview').match(/class="limit-machine"/g) || []).length, 1, 'incomparable encodings do not prove two accounts');
 
 // #22: visible sections in successful and unavailable states, weekly gate.
 assert.match(html, /id="weeklyCombined"/);
