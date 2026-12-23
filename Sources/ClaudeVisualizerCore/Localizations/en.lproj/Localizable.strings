@@ -1655,3 +1655,5 @@
 "Backups" = "Backups";
 "A dated backup is saved before clearing and before importing, so Restore last backup can undo either. Importing adds missing usage and keeps newer records. A backup file can also be dropped on Import backup. Source logs and display settings are never changed." = "A dated backup is saved before clearing and before importing, so Restore last backup can undo either. Importing adds missing usage and keeps newer records. A backup file can also be dropped on Import backup. Source logs and display settings are never changed.";
 "Use the account name exactly as Usage reports show it under Providers." = "Use the account name exactly as Usage reports show it under Providers.";
+"Search profiles and projects" = "Search profiles and projects";
+"No matches" = "No matches";

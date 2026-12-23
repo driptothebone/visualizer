@@ -144,6 +144,18 @@ final class ThemedMenuLongListTests: XCTestCase {
     /// neither raise AppKit's "too many Update Constraints passes" exception
     /// (which quit the app: replacing the panel's root view inside its own
     /// layout pass) nor hang. Repeatedly, in both themes.
+    func testSearchAcceptsPunctuationAndSpokenDigitsWithoutChangingTheLabel() {
+        XCTAssertTrue(MenuSearchQuery("3Doodle").matches("three-doodle"))
+        XCTAssertTrue(MenuSearchQuery("threedoodle").matches("3Doodle"))
+        XCTAssertTrue(MenuSearchQuery("audiohub").matches("Audio-Hub"))
+        XCTAssertTrue(MenuSearchQuery("Audio-hub").matches("audiohub"))
+        XCTAssertTrue(MenuSearchQuery("cafe v2").matches("Café_v2"))
+        XCTAssertTrue(MenuSearchQuery("haiku4.5").matches("Claude Haiku 4.5"))
+        XCTAssertFalse(MenuSearchQuery("4.5").matches("Claude Haiku 5.5"))
+        XCTAssertFalse(MenuSearchQuery("audio-hub index").matches("AudioHub"))
+        XCTAssertFalse(MenuSearchQuery("-").matches("No project"))
+    }
+
     func testOpeningAFiveHundredEntryMenuWhileReRenderingDoesNotCrash() throws {
         defer { closeAll() }
         for theme in VisualTheme.allCases {

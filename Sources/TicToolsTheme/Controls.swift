@@ -161,19 +161,22 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
     /// #203 (local extension): the label the control is sized for, so it
     /// keeps its width when its list changes (a filtered list).
     private let widthLabel: String?
+    private let alwaysSearchable: Bool
 
     @Environment(\.visualTheme) private var theme
     @State private var nativeWidth: CGFloat = 0
     @State private var localOpen: String?
 
     public init(_ title: String, selection: Binding<Value>, options: [(value: Value, label: String)],
-                openMenu: Binding<String?>? = nil, allowsCompression: Bool = false, widthLabel: String? = nil) {
+                openMenu: Binding<String?>? = nil, allowsCompression: Bool = false, widthLabel: String? = nil,
+                alwaysSearchable: Bool = false) {
         self.title = title
         self._selection = selection
         self.options = options
         self.sharedOpen = openMenu
         self.allowsCompression = allowsCompression
         self.widthLabel = widthLabel
+        self.alwaysSearchable = alwaysSearchable
     }
 
     private var openMenu: Binding<String?> {
@@ -182,7 +185,7 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
 
     public var body: some View {
         let retro = theme.isRetro
-        let long = options.count > ThemedMenuMetrics.searchThreshold
+        let long = alwaysSearchable || options.count > ThemedMenuMetrics.searchThreshold
         let themed = retro || long
         ZStack(alignment: .leading) {
             nativePicker(long ? sizingOptions : options)

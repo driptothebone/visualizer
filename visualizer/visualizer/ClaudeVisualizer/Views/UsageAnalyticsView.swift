@@ -485,7 +485,8 @@ struct UsageAnalyticsView: View {
         labeled(title) {
             ThemedMenuPicker(title, selection: selection,
                 options: (model.filterMenus[kind] ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
-                openMenu: $openMenu, allowsCompression: true, widthLabel: model.filterWidthLabels[kind])
+                openMenu: $openMenu, allowsCompression: true, widthLabel: model.filterWidthLabels[kind],
+                alwaysSearchable: kind == "project" || kind == "model")
                 .controlSize(.small)
                 .analyticsPickerFrame(title)
         }

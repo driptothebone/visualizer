@@ -115,13 +115,11 @@ final class ThemedMenuModel {
     }
 
     private func refilter() {
-        let tokens = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        if tokens.isEmpty {
+        if query.isEmpty {
             visible = Array(labels.indices)
         } else {
-            visible = labels.indices.filter { index in
-                tokens.allSatisfy { labels[index].range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-            }
+            let search = MenuSearchQuery(query)
+            visible = labels.indices.filter { search.matches(labels[$0]) }
         }
         if let highlighted, visible.contains(highlighted) { return }
         highlighted = visible.first

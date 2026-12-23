@@ -1655,3 +1655,5 @@
 "Backups" = "Sauvegardes";
 "A dated backup is saved before clearing and before importing, so Restore last backup can undo either. Importing adds missing usage and keeps newer records. A backup file can also be dropped on Import backup. Source logs and display settings are never changed." = "Une sauvegarde datée est enregistrée avant chaque effacement et chaque import, si bien que Restaurer la dernière sauvegarde peut annuler l’un ou l’autre. L’import ajoute l’utilisation manquante et garde les enregistrements plus récents. Un fichier de sauvegarde peut aussi être déposé sur Importer une sauvegarde. Les journaux sources et les réglages d’affichage ne sont jamais modifiés.";
 "Use the account name exactly as Usage reports show it under Providers." = "Utilisez le nom du compte exactement comme les rapports d’utilisation l’affichent sous Fournisseurs.";
+"Search profiles and projects" = "Rechercher un profil ou un projet";
+"No matches" = "Aucun résultat";
