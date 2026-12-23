@@ -36,6 +36,24 @@ public enum QuotaHistoryCapture {
         }
     }
 
+    /// This Mac's own reading of one account (the statusline, usage API,
+    /// Codex rollout or account API): one record per window that has an
+    /// observation date and is not stale. No account, no record.
+    public static func local(_ limits: RateLimits?, provider: String, source: String,
+                             account: String?, profile: String = "local", now: Date) -> [QuotaHistoryRecord] {
+        guard let account else { return [] }
+        let scope = QuotaHistoryScope(provider: provider, source: source, profile: profile)
+        let windows: [(String, Int, RateLimits.RateWindow?)] = [
+            ("fiveHour", 300, limits?.fiveHour), ("weekly", 10080, limits?.sevenDay),
+            ("fableWeekly", 10080, limits?.fableWeekly)
+        ]
+        return windows.compactMap { id, duration, window in
+            guard let window, let observedAt = window.observedAt, !window.isStale(now: now) else { return nil }
+            return QuotaHistoryRecord(scope: scope, account: account, windowID: id, durationMinutes: duration,
+                percentage: window.usedPercentage, observedAt: observedAt, resetsAt: window.resetsAt)
+        }
+    }
+
     /// Read the committed SUCCESS, not its time-degraded display copy. A failed
     /// attempt is not evidence, even if a caller accidentally carries windows.
     public static func capacity(_ success: SubscriptionCapacityObservation, now: Date) -> [QuotaHistoryRecord] {

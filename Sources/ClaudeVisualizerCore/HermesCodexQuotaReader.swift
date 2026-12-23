@@ -189,7 +189,9 @@ public actor HermesCodexQuotaReader {
         guard !accountsInFlight, !Task.isCancelled else { return [] }
         accountsInFlight = true
         defer { accountsInFlight = false }
-        let sources = registry.sources.filter { $0.kind != .claude }
+        // #194: T3 Code's own Codex folders are read for usage only; their
+        // sign-in is never read and their account never polled here.
+        let sources = registry.sources.filter { $0.kind != .claude && $0.provenance != .t3Provider }
         var grouped: [String: [(SourceRegistry.Source, Account)]] = [:]
         for source in sources {
             guard let credentials = try? loadAccounts(source: source, global: registry.primary(.hermes).root, now: now) else { continue }

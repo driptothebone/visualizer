@@ -19,8 +19,10 @@ import Darwin
 ///   a profile added, removed or renamed is picked up on the next read, as
 ///   before;
 /// - `healthRefreshInterval` passed — the health labels, a tool folder that
-///   appears inside an existing profile, the Hermes runtime and the process
-///   environment are re-read at that cadence instead of on every read.
+///   appears inside an existing profile, the Hermes runtime, T3 Code's own
+///   Claude and Codex folders (#194; its settings file only when its stamp
+///   moved) and the process environment are re-read at that cadence instead
+///   of on every read.
 public final class SourceRegistryCache: @unchecked Sendable {
     public static let healthRefreshInterval: TimeInterval = 10
     public static let shared = SourceRegistryCache()
@@ -110,7 +112,8 @@ public final class SourceRegistryCache: @unchecked Sendable {
         // registry is being built moves the stamp past this one, so the next
         // read rebuilds instead of keeping a listing that missed it.
         let folder = SourceRegistry(environment: environment, homeURL: home, overrides: overrides,
-                                    health: { _ in .missing }, profileNames: { _ in [] }, fileExists: { _ in false })
+                                    health: { _ in .missing }, profileNames: { _ in [] }, fileExists: { _ in false },
+                                    t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
             .primary(Self.profileHomeKind).root.appendingPathComponent("profiles")
         let stamp = inputs.folderStamp(folder)
         let registry = inputs.build(environment, home, overrides)

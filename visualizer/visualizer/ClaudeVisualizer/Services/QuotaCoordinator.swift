@@ -56,7 +56,12 @@ final class QuotaCoordinator {
         async let accounts = codex.scanAccounts(registry: sources, now: now)
         var claude: [ClaudeResult] = []
         var seenAccounts = Set<String>()
-        let homes = sources.all(.claude).filter { $0.profileName == nil || $0.health == .found || $0.claudeIdentityURL.map { FileManager.default.fileExists(atPath: $0.path) } == true }
+        // #194: T3 Code's own Claude folders are read for usage and live
+        // sessions only. Their limits are not polled here: the probe would
+        // read that folder's sign-in, and a second account's limits must
+        // never be mixed into this Mac's.
+        let homes = sources.all(.claude).filter { $0.provenance != .t3Provider }
+            .filter { $0.profileName == nil || $0.health == .found || $0.claudeIdentityURL.map { FileManager.default.fileExists(atPath: $0.path) } == true }
         for source in homes {
             let fingerprint = Self.claudeIdentity(source)
             // Same subscription in several tool homes is still one account.

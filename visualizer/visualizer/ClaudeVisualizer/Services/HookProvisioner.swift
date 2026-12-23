@@ -22,13 +22,16 @@ import ClaudeVisualizerCore
 /// - the capture script is (re)written every launch so it stays current,
 /// - the `statusLine` entry is added to `settings.json` ONLY when absent —
 ///   a user's existing custom statusLine is never overwritten (statusLine
-///   allows only one command).
+///   allows only one command),
+/// - only the primary Claude folder's `settings.json` is touched, and never
+///   one in a folder T3 Code manages (#194); an entry already there stays.
 enum HookProvisioner {
     /// Result of a provisioning pass, for logging/diagnostics.
     enum Outcome: Equatable {
         case wired               // statusLine was absent; we added it
         case alreadyOurs         // statusLine already points at capture-rates.sh
         case customStatusLinePresent  // user has a different statusLine; left untouched
+        case managedByAnotherApp // #194: the Claude folder is T3 Code's; never written
         case failed(String)
     }
 
@@ -101,7 +104,6 @@ enum HookProvisioner {
 
     private static var visualizerDir: String { VisualizerPaths.liveDirectory.path }
     private static var scriptPath: String { visualizerDir + "/capture-rates.sh" }
-    private static var settingsPath: String { SourceRegistry.current.primary(.claude).root.appendingPathComponent("settings.json").path }
 
     /// Run the full provisioning pass. Safe to call on every launch.
     @discardableResult
@@ -128,7 +130,13 @@ enum HookProvisioner {
     /// Preserves all other keys; never overwrites a custom statusLine.
     private static func mergeStatusLine() -> Outcome {
         let fm = FileManager.default
-        let claudeDir = SourceRegistry.current.primary(.claude).root.path
+        // #194: the primary Claude folder only, never one under `~/.t3`;
+        // another folder visualizer reads is never written to.
+        guard let claudeRoot = HookProvisioningRules.statusLineFolder(in: SourceRegistry.current) else {
+            return .managedByAnotherApp
+        }
+        let claudeDir = claudeRoot.path
+        let settingsPath = claudeRoot.appendingPathComponent("settings.json").path
 
         var settings: [String: Any] = [:]
         if let data = fm.contents(atPath: settingsPath) {
