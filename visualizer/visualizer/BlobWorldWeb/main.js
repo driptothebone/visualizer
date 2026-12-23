@@ -1,9 +1,11 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-85";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-85";
+import { NATIVE_CLOCK } from "./idle.js?v=16bit-blob-86";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-86";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-86";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
 
+const native = globalThis[NATIVE_CLOCK] === true;
 const config = {
   // This 2D scene uses sprites and text. Avoid the overhead of WebGL
   // compositing when the field can be drawn directly to a Canvas.
@@ -12,7 +14,8 @@ const config = {
   backgroundColor: "#0a0612",
   pixelArt: true,
   antialias: false,
-  transparent: true,
+  transparent: native,
+  clearBeforeRender: native,
   roundPixels: true,
   fps: { smoothStep: false },
   scale: {
@@ -24,6 +27,7 @@ const config = {
 };
 
 function startGame() {
+  if (native) document.getElementById("game").classList.add("native-composite");
   game = new Phaser.Game(config);
   game.events.once("postrender", () => {
     document.getElementById("blob-loading")?.remove();

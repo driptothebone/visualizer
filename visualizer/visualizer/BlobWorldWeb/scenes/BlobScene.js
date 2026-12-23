@@ -1,11 +1,11 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-85";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-85";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-85";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-86";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-86";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-86";
 
-import { FrameGovernor } from "../idle.js?v=16bit-blob-85";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-85";
+import { FrameGovernor, NATIVE_CLOCK } from "../idle.js?v=16bit-blob-86";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-86";
 
-console.log("[BlobScene] v16bit-blob-85 loaded");
+console.log("[BlobScene] v16bit-blob-86 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
 // tweens; isMotionBusy() also keeps frames running until it finishes).
@@ -689,13 +689,25 @@ export class BlobScene extends Phaser.Scene {
     this.generateScanlineTile();
     this.generateSweepBand();
 
-    // Keep full-field decoration in separate browser layers. Moving blobs
-    // only repaint the transparent game canvas, not the grid and scanlines.
-    const backdrop = document.getElementById("game");
-    backdrop.style.setProperty("--blob-grid", this.backdropImage("crt-grid-tile"));
-    backdrop.style.setProperty("--blob-scanlines", this.backdropImage("crt-scanline-tile"));
-    backdrop.style.setProperty("--blob-vignette", this.drawVignette(width, height));
-    this.layoutSweep(height);
+    // WebKit benefits from compositing the static decoration separately.
+    // Plain browser Canvas is cheaper with the decoration in the scene.
+    const native = window[NATIVE_CLOCK] === true;
+    if (native) {
+      const backdrop = document.getElementById("game");
+      backdrop.style.setProperty("--blob-grid", this.backdropImage("crt-grid-tile"));
+      backdrop.style.setProperty("--blob-scanlines", this.backdropImage("crt-scanline-tile"));
+    } else {
+      this.layoutBackdropTile("backdrop", "crt-grid-tile", width, height, -10, 1);
+      this.layoutBackdropTile("crt-scanlines", "crt-scanline-tile", width, height, 40, 0.16);
+    }
+    this.drawVignette(width, height);
+    this.layoutSweep(width, height);
+  }
+
+  layoutBackdropTile(name, key, width, height, depth, alpha) {
+    const tile = this.children.getByName(name) ?? this.add.tileSprite(0, 0, 8, 8, key);
+    tile.setName(name).setDepth(depth).setAlpha(alpha);
+    tile.setSize(width, height).setPosition(width / 2, height / 2);
   }
 
   backdropImage(key) {
@@ -706,12 +718,20 @@ export class BlobScene extends Phaser.Scene {
   /// way a phosphor refresh does. Pure decoration, so per the s111 rule its
   /// tween is ALWAYS-RUNNING; it never depends on state bookkeeping to be
   /// alive. Rebuilt on resize because the travel range depends on the height.
-  layoutSweep(height) {
-    const band = document.getElementById("blob-sweep");
-    band.style.backgroundImage = this.backdropImage("crt-sweep-band");
-    const sweep = { y: -60 };
-    const positionBand = () => { band.style.transform = `translateY(${sweep.y}px)`; };
-    positionBand();
+  layoutSweep(width, height) {
+    let sweep;
+    let positionBand;
+    if (window[NATIVE_CLOCK] === true) {
+      const band = document.getElementById("blob-sweep");
+      band.style.backgroundImage = this.backdropImage("crt-sweep-band");
+      sweep = { y: -60 };
+      positionBand = () => { band.style.transform = `translateY(${sweep.y}px)`; };
+      positionBand();
+    } else {
+      sweep = this.children.getByName("crt-sweep") ?? this.add.image(0, 0, "crt-sweep-band");
+      sweep.setName("crt-sweep").setDepth(39).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.06);
+      sweep.setDisplaySize(width, 90).setPosition(width / 2, -60);
+    }
     this.sweepTween?.remove();
     this.sweepTween = this.tweens.add({
       targets: sweep,
@@ -755,11 +775,16 @@ export class BlobScene extends Phaser.Scene {
       }
       tex.refresh();
     }
+    if (window[NATIVE_CLOCK] === true) {
+      document.getElementById("game").style.setProperty("--blob-vignette", this.backdropImage(key));
+    } else {
+      const image = this.children.getByName("crt-vignette") ?? this.add.image(w / 2, h / 2, key);
+      image.setName("crt-vignette").setDepth(-9).setTexture(key).setPosition(w / 2, h / 2);
+    }
     if (this.vignetteTextureKey && this.vignetteTextureKey !== key) {
       this.textures.remove(this.vignetteTextureKey);
     }
     this.vignetteTextureKey = key;
-    return this.backdropImage(key);
   }
 
   generateGridTile() {

@@ -23,8 +23,6 @@
         overflow: hidden;
       }
       #game {
-        position: relative;
-        isolation: isolate;
         width: 100vw;
         height: 100vh;
         display: flex;
@@ -41,18 +39,24 @@
         pointer-events: none;
         z-index: 1;
       }
-      #game::before, #game::after, #blob-sweep {
+      #game.native-composite {
+        position: relative;
+        isolation: isolate;
+      }
+      #blob-sweep { display: none; }
+      #game.native-composite::before, #game.native-composite::after, .native-composite #blob-sweep {
         position: absolute;
         inset: 0;
         pointer-events: none;
       }
-      #game::before {
+      #game.native-composite::before {
         content: "";
         background-image: var(--blob-vignette), var(--blob-grid);
         background-repeat: no-repeat, repeat;
         background-size: 100% 100%, auto;
       }
-      #blob-sweep {
+      .native-composite #blob-sweep {
+        display: block;
         z-index: 2;
         top: -45px;
         height: 90px;
@@ -60,15 +64,17 @@
         opacity: 0.06;
         mix-blend-mode: plus-lighter;
       }
-      #game::after {
+      #game.native-composite::after {
         content: "";
         z-index: 3;
         opacity: 0.16;
         background-image: var(--blob-scanlines);
       }
-      #game canvas {
+      #game.native-composite canvas {
         position: relative;
         z-index: 1;
+      }
+      #game canvas {
         image-rendering: pixelated;
         image-rendering: crisp-edges;
       }
@@ -78,6 +84,6 @@
     <div id="game"><div id="blob-sweep" aria-hidden="true"></div></div>
     <div id="blob-loading" role="status">Loading Blob World…</div>
     <script src="./vendor/phaser-3.80.1.min.js"></script>
-    <script type="module" src="./main.js?v=16bit-blob-85"></script>
+    <script type="module" src="./main.js?v=16bit-blob-86"></script>
   </body>
 </html>

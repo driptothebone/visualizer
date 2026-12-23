@@ -497,11 +497,11 @@ test("BlobScene backdrop is the CRT ops-room, not the cave", async () => {
   // raster sweep, and a Bayer-dithered pixel vignette in the corners.
   assert.doesNotMatch(source, /cave-tile/, "the cave backdrop is retired");
   const html = await readFile(new URL("../index.html", sceneURL), "utf8");
-  assert.match(html, /#game::before \{[^}]*background-image: var\(--blob-vignette\), var\(--blob-grid\)/,
+  assert.match(html, /#game\.native-composite::before \{[^}]*background-image: var\(--blob-vignette\), var\(--blob-grid\)/,
     "the browser composites the vignette and grid below the game canvas");
-  assert.match(html, /#game::after \{[^}]*z-index: 3;[^}]*background-image: var\(--blob-scanlines\)/,
+  assert.match(html, /#game\.native-composite::after \{[^}]*z-index: 3;[^}]*background-image: var\(--blob-scanlines\)/,
     "scanlines overlay the whole scene above the game canvas");
-  assert.match(html, /#game canvas \{[^}]*z-index: 1;/);
+  assert.match(html, /#game\.native-composite canvas \{[^}]*z-index: 1;/);
   assert.match(html, /#blob-sweep \{[^}]*z-index: 2;[^}]*mix-blend-mode: plus-lighter;/);
   assert.match(source, /BAYER_4X4/, "the vignette is ordered-dithered, keeping the pixel vibe");
   assert.match(source, /crt-vignette-\$\{w\}x\$\{h\}/,
@@ -511,7 +511,8 @@ test("BlobScene backdrop is the CRT ops-room, not the cave", async () => {
   // above the grid, below every blob; only the uniform scanlines sit on top.
   const vignetteBlock = source.match(/drawVignette\(width, height\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";
   assert.ok(vignetteBlock, "the vignette builder remains inspectable");
-  assert.match(vignetteBlock, /return this\.backdropImage\(key\)/);
+  assert.match(vignetteBlock, /setProperty\("--blob-vignette", this\.backdropImage\(key\)\)/);
+  assert.match(vignetteBlock, /setDepth\(-9\)/);
   assert.match(source, /this\.textures\.remove\(this\.vignetteTextureKey\)/,
     "stale vignette sizes evict their canvas texture");
 
