@@ -197,7 +197,8 @@ func testS127ClaudeTranscriptsDedupeStreamedResponsesAndAccrueAcrossReads() {
     s127Expect(opus?.totals.toolCallCount == 1, "one tool_use block")
     s127Expect(opus?.totals.activeMilliseconds == 90_000, "turn_duration becomes active time")
     s127Expect(opus?.totals.reasoningTokens == 100, "thinking tokens are kept as diagnostics")
-    s127Expect(opus?.project == "alpha", "the project label is the cwd basename, never the path")
+    s127Expect(opus?.project == UsageProjectAssignments.noProjectPrefix,
+               "the unverified Claude folder groups under No project")
     // $4 input, $5 cache write, $0.20 cache read, $20 output per MTok.
     s127Expect(opus?.money == 120 + 5_000 + 60_000 + 5_100, "the API equivalent uses the pinned registry rates")
     let appCost = ModelPricing.forModel("claude-opus-5-5")
@@ -306,8 +307,10 @@ func testS127CodexRolloutsCountCumulativeDeltasLongContextAndParents() {
     let rows = s127Rows(store, source: CLILedgerMeasurementSource.codexCLI)
     s127Expect(rows.count == 1, "one (day, model, project) fact (\(rows))")
     let fact = rows.first
-    s127Expect(fact?.model == "gpt-6-sol" && fact?.project == "beta" && fact?.child == s127CodexThread,
-               "the fact carries the turn's model, the project label and the thread id")
+    s127Expect(fact?.model == "gpt-6-sol" && fact?.child == s127CodexThread,
+               "the fact carries the turn's model and thread id")
+    s127Expect(fact?.project == UsageProjectAssignments.noProjectPrefix,
+               "the unverified Codex folder groups under No project")
     s127Expect(fact?.totals.inputTokens == 300_600 && fact?.totals.cacheReadTokens == 400
                && fact?.totals.outputTokens == 200 && fact?.totals.totalTokens == 301_200,
                "cumulative totals become deltas; cached input is split out of input (\(String(describing: fact)))")
@@ -555,12 +558,12 @@ func testS127LegacyArchiveImportsWeekOnlySplitByProjectAndIsIdempotent() {
         UsageLedgerFilter(grain: .week, periodFrom: "2026-W30", periodTo: "2026-W31", measurementSources: [source]),
         grouping: [.project, .quality, .provider], limit: 20
     ).aggregates
-    let byProfile = weeks.reduce(into: [String: Int64]()) { $0[$1.groupKey[0] ?? "(remainder)"] = $1.counters.totalTokens }
+    let byProject = weeks.reduce(into: [String: Int64]()) { $0[$1.groupKey[0] ?? ""] = $1.counters.totalTokens }
     // Archived 100 / 200 / 100 tokens, CORRECTED for the old per-line
     // overcount (input ÷ 1.9116, output ÷ 2.4342, a remainder's input+output
     // ÷ 2.4325): 1 + 41, 1 + 82, 41.
-    s127Expect(byProfile == ["alpha": 42, "beta": 83, "(remainder)": 41],
-               "the week splits by project plus a remainder with no project, corrected (\(byProfile))")
+    s127Expect(weeks.count == 3 && byProject == ["alpha": 42, "beta": 83, UsageProjectAssignments.noProjectPrefix: 41],
+               "the corrected week keeps both named summaries and puts the remainder in No project (\(byProject))")
     s127Expect(weeks.allSatisfy { $0.groupKey[1] == MeasurementQuality.estimated.rawValue && $0.groupKey[2] == "anthropic" },
                "Claude weekly totals are labelled estimated (the app counted every streamed line)")
     let money = weeks.reduce(Int64(0)) { $0 + $1.money.subscriptionAPIEquivalent.value }
@@ -573,7 +576,8 @@ func testS127LegacyArchiveImportsWeekOnlySplitByProjectAndIsIdempotent() {
                           measurementSources: [UsageLedgerLegacyLane.codex.measurementSource]),
         grouping: [.project, .quality], limit: 20
     ).aggregates
-    s127Expect(codexWeeks.count == 1 && codexWeeks.first?.groupKey == [nil, MeasurementQuality.reconstructed.rawValue]
+    s127Expect(codexWeeks.count == 1
+               && codexWeeks.first?.groupKey == [UsageProjectAssignments.noProjectPrefix, MeasurementQuality.reconstructed.rawValue]
                && codexWeeks.first?.counters.totalTokens == 900,
                "an inconsistent week stays one unsplit reconstructed fact (\(codexWeeks))")
 
@@ -949,7 +953,8 @@ func testS127LedgerFactsAndCursorsCarryNoPathsOrPrompts() {
                       "SENTINEL-INSTRUCTIONS", "/Users/", "projects", ".jsonl", "rollout-2026"] {
         s127Expect(!text.contains(forbidden), "no fact or cursor retains \(forbidden)")
     }
-    s127Expect(text.contains("alpha") && text.contains("beta"), "the project LABEL is kept, never the path")
+    s127Expect(text.contains("alpha") && text.contains("beta"),
+               "the ledger retains both folder basenames as repair hints without their paths")
 }
 
 func testS127TranscriptCursorPositionRoundTripsAndCounterLanesAreUnchanged() {
