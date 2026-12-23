@@ -1,7 +1,7 @@
 {
   "version": 1,
   "reviewer": "release-review",
-  "reviewedAt": "2026-12-14",
+  "reviewedAt": "2026-12-23",
   "entries": [
     {
       "path": "Tests/CollectorLinuxTests/DecemberPricingBoundaryTests.swift",
@@ -3796,22 +3796,6 @@
       "reviewedAt": "2026-11-08"
     },
     {
-      "path": "Sources/ClaudeVisualizerCore/UsageHistory.swift",
-      "rule": "credential_shape",
-      "matchSha256": "449b11820b0f6526",
-      "reason": "Reviewed 1.5.7: A key-prefix substring inside an ordinary word or a privacy-marker list; not a key.",
-      "reviewer": "maintainer",
-      "reviewedAt": "2026-11-08"
-    },
-    {
-      "path": "Sources/ClaudeVisualizerCore/UsageHistory.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "449b11820b0f6526",
-      "reason": "Reviewed 1.5.7: A key-prefix substring inside an ordinary word or a privacy-marker list; not a key.",
-      "reviewer": "maintainer",
-      "reviewedAt": "2026-11-08"
-    },
-    {
       "path": "Tests/Fixtures/golden/hermes-header-counts.json",
       "rule": "forbidden_word_id",
       "matchSha256": "a56145270ce6b3be",
@@ -3965,14 +3949,6 @@
     },
     {
       "path": "Sources/VisualizerCollectorKit/ClaudeCodeCollector.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "e026f56c08dcdea4",
-      "reason": "Reviewed #173: Swift member names and enum cases naming a provider lane (`claudeRoot`, `claudeModelIsPriced`, the Hermes enum case), plus a doc comment naming the tool's default folder; no real path, account or user data.",
-      "reviewer": "tic-builder-opus",
-      "reviewedAt": "2026-11-15"
-    },
-    {
-      "path": "Sources/VisualizerCollectorKit/TranscriptCollectorSupport.swift",
       "rule": "forbidden_value",
       "matchSha256": "e026f56c08dcdea4",
       "reason": "Reviewed #173: Swift member names and enum cases naming a provider lane (`claudeRoot`, `claudeModelIsPriced`, the Hermes enum case), plus a doc comment naming the tool's default folder; no real path, account or user data.",
@@ -4444,22 +4420,6 @@
       "reviewedAt": "2026-12-14"
     },
     {
-      "path": "visualizer/visualizer/ClaudeVisualizer/Services/AppControlAccounts.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "e026f56c08dcdea4",
-      "reason": "Swift member access selects the Claude reader and its published quota health.",
-      "reviewer": "release-review",
-      "reviewedAt": "2026-12-14"
-    },
-    {
-      "path": "visualizer/visualizer/ClaudeVisualizer/Services/AppControlAccounts.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "d7be0814d5468c40",
-      "reason": "The hermesConversation property identifies placeholder rows to exclude.",
-      "reviewer": "release-review",
-      "reviewedAt": "2026-12-14"
-    },
-    {
       "path": "visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift",
       "rule": "forbidden_value",
       "matchSha256": "e026f56c08dcdea4",
@@ -4488,6 +4448,606 @@
       "rule": "forbidden_value",
       "matchSha256": "d7be0814d5468c40",
       "reason": "Swift hermes enum cases select the Hermes provider page and its profile list in Settings (#209); no profile directory.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/ClaudeCaptureOwnership.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The Claude scanner selects standard tool home folders and T3 capture locations, without identifying any profile.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/HermesGatewayOwner.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "The comment describes how macOS resolves its standard temporary directories.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/PeerUsageNameGate.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Swift member names and enum values select the Hermes tool in PeerUsageNameGate.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/T3ProviderFolders.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The Claude scanner selects standard tool home folders and T3 capture locations, without identifying any profile.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsageLedgerLegacyQueryEngine.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member names and enum values select the Claude tool in UsageLedgerLegacyQueryEngine.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsageLedgerLift.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member names and enum values select the Claude tool in UsageLedgerLift.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsagePricingResolution.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member names and enum values select the Claude tool in UsagePricingResolution.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsageProjectRepair.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Swift member names and enum values select the Hermes tool in UsageProjectRepair.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsageProjectRepair.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift member names and enum values select the Claude tool in UsageProjectRepair.swift.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/Analytics210Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated Analytics210Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/AnalyticsMenuChoices203Tests.swift",
+      "rule": "credential_shape",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/AnalyticsMenuChoices203Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/AnalyticsMenuChoices203Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated AnalyticsMenuChoices203Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorDaemonRoundTests.swift",
+      "rule": "credential_shape",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorDaemonRoundTests.swift",
+      "rule": "credential_shape",
+      "matchSha256": "feb48d0281b091fc",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorDaemonRoundTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "3b122b9d4638c4dd",
+      "reason": "Synthetic Linux home paths exercise the filter that keeps account names out of shared usage.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorDaemonRoundTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorDaemonRoundTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated CollectorDaemonRoundTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/CollectorParityLinuxTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated CollectorParityLinuxTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxFolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated LinuxFolderRecordTime200Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxFolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated LinuxFolderRecordTime200Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxFolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated LinuxFolderRecordTime200Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxFolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated LinuxFolderRecordTime200Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxHomeRepository185Tests.swift",
+      "rule": "credential_shape",
+      "matchSha256": "442e0fe64fca4608",
+      "reason": "A Swift chain of FileManager properties and a path method matches the dotted token pattern.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated LinuxT3SessionLinkTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated LinuxT3SessionLinkTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated LinuxT3SessionLinkTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3WorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated LinuxT3WorktreeProjectTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3WorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated LinuxT3WorktreeProjectTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxT3WorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated LinuxT3WorktreeProjectTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxWorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated LinuxWorktreeProjectTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxWorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated LinuxWorktreeProjectTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxWorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated LinuxWorktreeProjectTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/LinuxWorktreeProjectTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated LinuxWorktreeProjectTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/T3ClaudeCaptures194Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated T3ClaudeCaptures194Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/T3ClaudeFolders194Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated T3ClaudeFolders194Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/CollectorLinuxTests/T3ClaudeFolders194Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated T3ClaudeFolders194Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/Fixtures/collector-parity/expected.json",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The collector comparison uses Claude as a dictionary key for its synthetic sessions.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/HermesGatewayOwnerPathTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "System temporary directory spelling in isolated HermesGatewayOwnerPathTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/HermesGatewayOwnerPathTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated HermesGatewayOwnerPathTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/LivePricingCoverageTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated LivePricingCoverageTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/PartialCLIPriceTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated PartialCLIPriceTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/PeerUsageFrozenDays205Tests.swift",
+      "rule": "credential_shape",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/PeerUsageFrozenDays205Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "449b11820b0f6526",
+      "reason": "Negative test for refusing a key-shaped placeholder as a shared name. Only the public prefix matched.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "71205e4480342d97",
+      "reason": "The parser test rejects a local file URL as a shared Git origin.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated ProjectAttribution205Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated ProjectAttribution205Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
+      "rule": "personal_email",
+      "matchSha256": "0ea7b48e40c9097f",
+      "reason": "Git SSH user and reserved example host in the synthetic origin URL parser test.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
+      "rule": "personal_email",
+      "matchSha256": "8c411c9ae2641b80",
+      "reason": "Git SSH user and reserved example host in the synthetic origin URL parser test.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/UsageDrilldown211Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated UsageDrilldown211Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/UsageDrilldown211Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated UsageDrilldown211Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/UsageRollupOracleTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated UsageRollupOracleTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/WeeklyRolloverRunning143Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated WeeklyRolloverRunning143Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/WeeklyRolloverTotals160Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated WeeklyRolloverTotals160Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/WeeklySubprocessChildren26Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated WeeklySubprocessChildren26Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/CollectorParityMacTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated CollectorParityMacTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/CollectorParityMacTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated CollectorParityMacTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/PeerPresentationMatrixTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated PeerPresentationMatrixTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/T3LocalSessionNamingTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated T3LocalSessionNamingTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/UsageExplorerViewTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated UsageExplorerViewTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/UsageExplorerViewTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated UsageExplorerViewTests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PeerSessionViewTests/WeeklyPriceInvalidationTests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "System temporary directory spelling in isolated WeeklyPriceInvalidationTests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PollingBenchmarks/Drilldown.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Hermes member names, enum values and synthetic folders in the isolated Drilldown fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/PollingBenchmarks/Drilldown.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated Drilldown fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/FolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated FolderRecordTime200Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/FolderRecordTime200Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated FolderRecordTime200Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/HomeRepository185Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "System temporary directory spelling in isolated HomeRepository185Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/T3ClaudeFolders194Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated T3ClaudeFolders194Tests fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/T3SessionLink195Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "System temporary directory spelling in isolated T3SessionLink195Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/T3SessionLink195Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated T3SessionLink195Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/RegressionTests/T3SessionLink195Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "c1eb9a13efba2c47",
+      "reason": "System temporary directory spelling in isolated T3SessionLink195Tests fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/TestSupport/CollectorParity.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "172e42f7f6aa8c93",
+      "reason": "System temporary directory spelling in isolated CollectorParity fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/TestSupport/CollectorParity.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "ac351c7174c8f47a",
+      "reason": "System temporary directory spelling in isolated CollectorParity fixtures, including the macOS directory aliases.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/TestSupport/CollectorParity.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Claude member names, enum values and synthetic folders in the isolated CollectorParity fixtures.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "docs/CAPABILITY-MATRIX.md",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Public Claude tool directory names describe the supported session sources.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-23"
     }
