@@ -25,8 +25,10 @@ import ClaudeVisualizerCore
 /// checkpoints in the repository do, of every run of every thread with a run
 /// naming the folder, and of each one's start; the folder's name must have
 /// T3 Code's fingerprint shape, and the session's own thread must be one of
-/// them. Visualizer's own saved record of the folder only vetoes: it
-/// names a path. T3 Code's state is synthetic, in this test's own home
+/// them. Each ref must have been written when its own run was captured
+/// (review 5): at or after that run's capture, before the next run's
+/// request, and ref 0 between the first run's request and capture.
+/// Visualizer's own saved record of the folder only vetoes: it names a path. T3 Code's state is synthetic, in this test's own home
 /// folder; public API only. The Linux side is
 /// `Tests/CollectorLinuxTests/LinuxT3SessionLinkTests.swift`.
 func runT3SessionLink195MacTests() {
@@ -181,6 +183,42 @@ func runT3SessionLink195MacTests() {
             /// run and of 0, the first run's baseline (where they all ran).
             var checkpointIn: URL? = nil
         }
+        /// T3 Code's order of events, in these fixtures: run n is requested at
+        /// 10:00 plus n × 100 s, its checkpoint is captured 50 s later and
+        /// committed in the same second, and the first run's baseline (ref 0)
+        /// is written 10 s after that run is requested.
+        let day: Int64 = 1_796_119_200   // 2026-12-01T10:00:00Z
+        func requestedAt(_ ordinal: Int) -> Int64 { day + Int64(ordinal) * 100 }
+        func capturedAt(_ ordinal: Int) -> Int64 { requestedAt(ordinal) + 50 }
+        func checkpointTime(_ ordinal: Int, first: Int = 1) -> Int64 { ordinal == 0 ? requestedAt(first) + 10 : capturedAt(ordinal) }
+        func iso(_ seconds: Int64) -> String {
+            var time = time_t(seconds)
+            var parts = tm()
+            gmtime_r(&time, &parts)
+            return String(format: "%04d-%02d-%02dT%02d:%02d:%02d.000Z", Int(parts.tm_year) + 1900, Int(parts.tm_mon) + 1,
+                          Int(parts.tm_mday), Int(parts.tm_hour), Int(parts.tm_min), Int(parts.tm_sec))
+        }
+        /// A commit of the empty tree with committer time `time`, written loose
+        /// into `repository`'s Git folder as Git writes one (zlib, here in
+        /// stored blocks); its SHA-1 id.
+        func looseCommit(at time: Int64, in repository: URL) throws -> String {
+            let body = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@example.invalid> \(time) +0000\n"
+                + "committer t <t@example.invalid> \(time) +0000\n\ncheckpoint\n"
+            let object = Data("commit \(body.utf8.count)\u{0}".utf8) + Data(body.utf8)
+            let id = Insecure.SHA1.hash(data: object).map { String(format: "%02x", $0) }.joined()
+            let file = repository.appendingPathComponent(".git/objects/\(id.prefix(2))/\(id.dropFirst(2))")
+            if fm.fileExists(atPath: file.path) { return id }
+            var a: UInt32 = 1, b: UInt32 = 0
+            for byte in object { a = (a + UInt32(byte)) % 65521; b = (b + a) % 65521 }
+            var stream = Data([0x78, 0x01, 0x01, UInt8(object.count & 0xff), UInt8(object.count >> 8),
+                               UInt8(~object.count & 0xff), UInt8((~object.count >> 8) & 0xff)])
+            stream += object
+            let adler = b << 16 | a
+            stream += Data([UInt8(adler >> 24), UInt8((adler >> 16) & 0xff), UInt8((adler >> 8) & 0xff), UInt8(adler & 0xff)])
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try stream.write(to: file)
+            return id
+        }
         /// T3 Code's checkpoint ref (`CheckpointService.scopeRef`): K is base64url
         /// (no padding) of the ASCII first 32 hex digits of SHA-256(scope id).
         func checkpointRef(_ scope: String, ordinal: Int = 1) -> String {
@@ -191,7 +229,7 @@ func runT3SessionLink195MacTests() {
         }
         /// Git itself, isolated from the machine's and user's configuration.
         @discardableResult
-        func git(_ arguments: [String], in directory: URL) throws -> String {
+        func git(_ arguments: [String], in directory: URL, environment: [String: String] = [:]) throws -> String {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             process.arguments = ["git", "-c", "user.name=visualizer-tests", "-c", "user.email=tests@example.invalid",
@@ -199,6 +237,8 @@ func runT3SessionLink195MacTests() {
             process.currentDirectoryURL = directory
             process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
                                    "HOME": work.path, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"]
+                .merging(environment) { $1 }
+            process.standardInput = FileHandle.nullDevice
             let output = Pipe()
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
@@ -207,6 +247,17 @@ func runT3SessionLink195MacTests() {
             process.waitUntilExit()
             if process.terminationStatus != 0 { throw NSError(domain: "git " + (arguments.first ?? ""), code: Int(process.terminationStatus)) }
             return String(decoding: data, as: UTF8.self)
+        }
+        /// A checkpoint ref through `git update-ref` in the repository of
+        /// `directory`, a commit at `time` (default: the ordinal's capture, or
+        /// the first run's baseline for 0).
+        func checkpoint(_ scope: String, ordinal: Int, at time: Int64? = nil, in directory: URL) throws {
+            let date = "\(time ?? checkpointTime(ordinal)) +0000"
+            let tree = try git(["mktree"], in: directory).trimmingCharacters(in: .whitespacesAndNewlines)
+            let commit = try git(["commit-tree", tree, "-m", "checkpoint"], in: directory,
+                                 environment: ["GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            try git(["update-ref", checkpointRef(scope, ordinal: ordinal), commit], in: directory)
         }
         func writeT3(_ home: URL, projects: [(String, String)], threads: [(id: String, project: String, worktree: String, deleted: Bool)],
                      more: [T3Thread] = [], checkpointIn: URL? = nil,
@@ -246,25 +297,28 @@ func runT3SessionLink195MacTests() {
                 let branch = thread.branch.map { ",\"branch\":\"\($0)\"" } ?? ""
                 text += "INSERT INTO orchestration_v2_projection_threads VALUES ('\(thread.id)', '\(thread.project)', 'secret', \(deleted), \(deleted), '{\"worktreePath\":\"\(thread.worktree)\"\(branch)}');"
                 for ordinal in 1...max(1, thread.run) {
-                    text += "INSERT INTO orchestration_v2_projection_runs VALUES ('\(thread.id)-run-\(ordinal)', '\(thread.id)', \(ordinal), 'claudeAgent', NULL, 'completed', '2026-12-01T10:00:00Z', NULL, '{}');"
+                    text += "INSERT INTO orchestration_v2_projection_runs VALUES ('\(thread.id)-run-\(ordinal)', '\(thread.id)', \(ordinal), 'claudeAgent', NULL, 'completed', '\(iso(requestedAt(ordinal)))', NULL, '{}');"
                 }
                 guard thread.scoped else { continue }
                 let scope = "\(thread.id)-0"
-                text += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', '\(thread.id)', 'run-\(thread.run)', 'node', 'root_run', '{\"cwd\":\"\(thread.worktree)\",\"runId\":\"run-\(thread.run)\"}');"
+                text += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', '\(thread.id)', '\(thread.id)-run-\(thread.run)', 'node', 'root_run', '{\"cwd\":\"\(thread.worktree)\",\"runId\":\"\(thread.id)-run-\(thread.run)\"}');"
                 for (ordinal, run) in thread.checkpoints.sorted(by: { $0.key < $1.key }) {
-                    text += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-\(ordinal)', '\(thread.id)', '\(scope)', 'run-\(run)', 'node', \(ordinal), \(ordinal), 'ready', '2026-12-01T10:00:00Z', '{}');"
+                    text += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-\(ordinal)', '\(thread.id)', '\(scope)', '\(thread.id)-run-\(run)', 'node', \(ordinal), \(ordinal), 'ready', '\(iso(capturedAt(ordinal)))', '{}');"
                 }
                 guard let repository = thread.checkpointIn else { continue }
                 for ordinal in 0...max(1, thread.run) {
                     let ref = repository.appendingPathComponent(".git/" + checkpointRef(scope, ordinal: ordinal))
                     try? fm.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
-                    try? Data((String(repeating: "a", count: 40) + "\n").utf8).write(to: ref)
+                    guard let commit = try? looseCommit(at: checkpointTime(ordinal), in: repository) else {
+                        check(false, "checkpoint commit"); return
+                    }
+                    try? Data((commit + "\n").utf8).write(to: ref)
                 }
             }
             for (index, link) in links.enumerated() {
                 text += "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-\(index)', '\(link.thread)', NULL, '\(link.driver)', NULL, 'stopped', '2026-12-01T10:00:00Z', '{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.native)\",\"strength\":\"\(link.strength)\"}}', '\(link.driver)', '\(link.driver)');"
             }
-            check(sqlite3_exec(db, text, nil, nil, nil) == SQLITE_OK, "T3 fixture: \(String(cString: sqlite3_errmsg(db)))")
+            check(sqlite3_exec(db, "BEGIN;" + text + "COMMIT;", nil, nil, nil) == SQLITE_OK, "T3 fixture: \(String(cString: sqlite3_errmsg(db)))")
         }
         func resolver(_ home: URL) -> UsageProjectResolver {
             UsageProjectResolver(searchBoundary: nil, homeDirectory: home, terminalHomes: [], temporaryRoots: [],
@@ -431,7 +485,7 @@ func runT3SessionLink195MacTests() {
         for (folder, branch) in zip(folders, ["t3code/unrelated-195", "t3code/recovered-195"]) {
             try fm.createDirectory(at: URL(fileURLWithPath: folder).deletingLastPathComponent(), withIntermediateDirectories: true)
             try git(["worktree", "add", "-q", "-b", branch, folder], in: monorepo)
-            for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder)) }
+            for ordinal in [0, 1] { try checkpoint("t-1-0", ordinal: ordinal, in: URL(fileURLWithPath: folder)) }
             try git(["worktree", "remove", "--force", folder], in: monorepo)
         }
         try fm.createDirectory(at: work.appendingPathComponent("moved"), withIntermediateDirectories: true)
@@ -481,10 +535,10 @@ func runT3SessionLink195MacTests() {
         defer { toB.store.close() }
         let toA = try scene("to-a", claude: [(id(62), ranInA)], codex: [])
         defer { toA.store.close() }
-        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: repoB) }
+        for ordinal in [0, 1] { try checkpoint("t-1-0", ordinal: ordinal, in: repoB) }
         try fm.createDirectory(at: URL(fileURLWithPath: ranInA).deletingLastPathComponent(), withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branchA, ranInA], in: repoA)
-        for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: ranInA)) }
+        for ordinal in [1, 2] { try checkpoint("t-1-0", ordinal: ordinal, in: URL(fileURLWithPath: ranInA)) }
         try git(["worktree", "remove", "--force", ranInA], in: repoA)
         let movedA = work.appendingPathComponent("moved-a/repo-a", isDirectory: true)
         try fm.createDirectory(at: movedA.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -540,7 +594,7 @@ func runT3SessionLink195MacTests() {
         defer { vetoedScene.store.close() }
         try fm.createDirectory(at: URL(fileURLWithPath: folder4).deletingLastPathComponent(), withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branch4, folder4], in: mono4)
-        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
+        for ordinal in [0, 1] { try checkpoint("t-1-0", ordinal: ordinal, in: URL(fileURLWithPath: folder4)) }
         try git(["worktree", "remove", "--force", folder4], in: mono4)
         let archived = work.appendingPathComponent("archive/mono4-old", isDirectory: true)
         try fm.createDirectory(at: archived.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -574,8 +628,8 @@ func runT3SessionLink195MacTests() {
         // folder), and the old thread `t-1` continues there (run 2: its
         // baseline 1 and checkpoint 2).
         try git(["worktree", "add", "-q", "-b", branch4, folder4], in: mono4)
-        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-2-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
-        for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder4)) }
+        for ordinal in [0, 1] { try checkpoint("t-2-0", ordinal: ordinal, in: URL(fileURLWithPath: folder4)) }
+        for ordinal in [1, 2] { try checkpoint("t-1-0", ordinal: ordinal, in: URL(fileURLWithPath: folder4)) }
         check(try git(["worktree", "list", "--porcelain"], in: mono4).contains(leaf4), "Git registers the folder")
         // Visualizer sees the folder in the replacement while it exists.
         let recordedResolver = resolver(recordedScene.home)
@@ -616,6 +670,34 @@ func runT3SessionLink195MacTests() {
                 links: [("t-1", "claudeAgent", id(76), "strong")])
         try repairs(numberedScene)
         check(projects(numberedScene, id(76)) == ["app-195"], "a numbered folder recovers by its checkpoints")
+
+        // Review 5: the thread ran in A, then in B, then in A again, in
+        // folders of the same name. T3 Code's order: run 3 is requested, and
+        // while it is starting (before its `startedAt`) it writes the missing
+        // ref 2 into A as its baseline. A then holds every run's ref and 0,
+        // but ref 2 was written after run 3 was requested: the row stays.
+        let review5 = try scene("review5", claude: [(id(79), "wt-review5")], codex: [])
+        defer { review5.store.close() }
+        let fiveA = try gitRepository("five-a"), fiveB = try gitRepository("five-b"), fiveOnly = try gitRepository("five-only")
+        for (ordinal, time) in [(0, checkpointTime(0)), (1, capturedAt(1)), (2, requestedAt(3) + 5), (3, capturedAt(3))] {
+            try checkpoint("t-1-0", ordinal: ordinal, at: time, in: fiveA)
+        }
+        for (ordinal, time) in [(1, requestedAt(2) + 5), (2, capturedAt(2))] { try checkpoint("t-1-0", ordinal: ordinal, at: time, in: fiveB) }
+        let ranThrice = T3Thread(id: "t-1", project: "p-5", worktree: worktree("wt-review5"), run: 3, checkpoints: [1: 1, 2: 2, 3: 3])
+        writeT3(review5.home, projects: [("p-5", fiveA.path)], threads: [], more: [ranThrice],
+                links: [("t-1", "claudeAgent", id(79), "strong")])
+        try repairs(review5)
+        check(projects(review5, id(79)) == [label("wt-review5")], "review 5: ref 2 in A is run 3's baseline, the row stays")
+        check((try review5.store.metadataValue(forKey: linksKey) ?? "").contains("\"t3RepositoryUnproven\":1"), "counted")
+        // The same three runs, all in one repository: the row moves.
+        let allHere = try scene("review5-all", claude: [(id(80), "wt-review5")], codex: [])
+        defer { allHere.store.close() }
+        var ranHere = ranThrice
+        ranHere.checkpointIn = fiveOnly
+        writeT3(allHere.home, projects: [("p-5", fiveOnly.path)], threads: [], more: [ranHere],
+                links: [("t-1", "claudeAgent", id(80), "strong")])
+        try repairs(allHere)
+        check(projects(allHere, id(80)) == ["five-only"], "every run captured in one repository: the row moves")
 
         // A repair this build starts with no T3 Code database: its walk ends,
         // and the session links are looked at again at the next starts.

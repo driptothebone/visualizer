@@ -5,19 +5,68 @@ import ClaudeVisualizerCore
 @MainActor
 enum PathResolver {
 
-    /// The base Claude data directory: ~/.claude
+    /// The base Claude data directory (the primary folder): ~/.claude
     static var claudeHome: String {
         SourceRegistry.current.primary(.claude).root.path
     }
 
-    /// Directory containing active session files
+    /// Directory containing active session files (the primary folder's)
     static var sessionsDir: String {
         claudeHome + "/sessions"
     }
 
-    /// Directory containing project conversation logs
+    /// Directory containing project conversation logs (the primary folder's)
     static var projectsDir: String {
         claudeHome + "/projects"
+    }
+
+    // MARK: - #194: T3 Code's own Claude folders
+
+    /// T3 Code's own Claude folders, read for live sessions after the
+    /// primary one (`SourceRegistry.claudeSessionHomes`).
+    static var additionalClaudeHomes: [String] {
+        SourceRegistry.current.t3ClaudeSources.map(\.root.path)
+    }
+
+    /// Every Claude folder whose live sessions are read, the primary first.
+    static var claudeHomes: [String] { [claudeHome] + additionalClaudeHomes }
+
+    /// The Claude folder each session was found in, for the sessions that
+    /// are not in the primary folder. Kept after a session ends, so its
+    /// transcript is still found when it is finalized; bounded by
+    /// `beginSessionHomeScan`.
+    private static var sessionHomes: [String: String] = [:]
+    private static let sessionHomeCap = 2048
+
+    /// Called once at the start of each full scan, before it notes the live
+    /// sessions again: past the cap the notes are dropped and rebuilt.
+    static func beginSessionHomeScan() {
+        if sessionHomes.count > sessionHomeCap { sessionHomes.removeAll(keepingCapacity: true) }
+    }
+
+    /// Records the Claude folder a session's files are in.
+    static func noteSessionHome(_ sessionId: String, home: String) {
+        if home == claudeHome {
+            sessionHomes.removeValue(forKey: sessionId)
+        } else {
+            sessionHomes[sessionId] = home
+        }
+    }
+
+    /// The Claude folder a session's files are in: the one it was found in,
+    /// else the primary folder.
+    static func claudeHome(forSession sessionId: String) -> String {
+        sessionHomes[sessionId] ?? claudeHome
+    }
+
+    /// The project logs folder of the Claude folder a session is in.
+    static func projectsDir(forSession sessionId: String) -> String {
+        claudeHome(forSession: sessionId) + "/projects"
+    }
+
+    /// A transcript path in one given Claude folder.
+    static func jsonlPath(home: String, cwd: String, sessionId: String) -> String {
+        "\(home)/projects/\(projectDirName(from: cwd))/\(sessionId).jsonl"
     }
 
     /// Transforms a working directory path into the project directory name
@@ -31,10 +80,10 @@ enum PathResolver {
         PathFormatting.claudeProjectDirName(from: cwd)
     }
 
-    /// Returns the full path to a session's JSONL conversation log
+    /// Returns the full path to a session's JSONL conversation log, in the
+    /// Claude folder the session was found in (#194).
     static func jsonlPath(cwd: String, sessionId: String) -> String {
-        let dirName = projectDirName(from: cwd)
-        return "\(projectsDir)/\(dirName)/\(sessionId).jsonl"
+        jsonlPath(home: claudeHome(forSession: sessionId), cwd: cwd, sessionId: sessionId)
     }
 
     // MARK: - Git Worktree Detection

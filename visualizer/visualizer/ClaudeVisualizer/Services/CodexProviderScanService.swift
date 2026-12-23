@@ -62,14 +62,18 @@ actor CodexProviderScanService {
         return (merged, harvested)
     }
 
+    /// #194: `roots` are the primary Codex `sessions` folder and T3 Code's
+    /// own (`CodexSessionRoots`); `listed` the ones read this pass. Without
+    /// T3 Code's folders that is the primary folder alone, as before.
     func rolloutSelection(
-        codexSessionsDir: String,
+        roots: CodexSessionRoots,
+        listed: [String],
         previousSessionIds: Set<String>,
         processTable: [ProcessTableEntry]? = KernelProcessTable.snapshot()
     ) -> (openPaths: Set<String>, ownerPids: [String: Int], visiblePaths: [String])? {
-        guard let ownerPids = codexOpenRolloutOwners(processTable: processTable) else { return nil }
+        guard let ownerPids = codexOpenRolloutOwners(processTable: processTable, roots: roots, listed: listed) else { return nil }
         let openPaths = Set(ownerPids.keys)
-        guard let recentPaths = findRecentCodexJsonls(basedir: codexSessionsDir) else {
+        guard let recentPaths = findRecentCodexJsonls(roots: roots, listed: listed) else {
             return nil
         }
         let selection = CodexRolloutVisibility.selectVisibleRollouts(
@@ -80,10 +84,11 @@ actor CodexProviderScanService {
         return (openPaths, ownerPids, selection.visiblePaths)
     }
 
-    func currentLiveCodexSessionIds(codexSessionsDir: String, weekStart: Date, processTable: [ProcessTableEntry]? = KernelProcessTable.snapshot()) -> Set<String>? {
-        guard let owners = codexOpenRolloutOwners(processTable: processTable) else { return nil }
+    func currentLiveCodexSessionIds(roots: CodexSessionRoots, listed: [String], weekStart: Date,
+                                    processTable: [ProcessTableEntry]? = KernelProcessTable.snapshot()) -> Set<String>? {
+        guard let owners = codexOpenRolloutOwners(processTable: processTable, roots: roots, listed: listed) else { return nil }
         let openRolloutPaths = Set(owners.keys)
-        guard let recentPaths = findRecentCodexJsonls(basedir: codexSessionsDir) else {
+        guard let recentPaths = findRecentCodexJsonls(roots: roots, listed: listed) else {
             return nil
         }
         let selection = CodexRolloutVisibility.selectVisibleRollouts(
@@ -109,8 +114,20 @@ actor CodexProviderScanService {
         ).displaySessionIds
     }
 
+    /// The last `withinDays` days of rollouts in every Codex `sessions`
+    /// folder (#194: T3 Code's own too, for history and weekly totals), the
+    /// primary folder's first and a rollout copied into two folders once. A
+    /// dated folder of the primary one that cannot be read makes this nil, as
+    /// before; one of a T3 Code folder leaves that folder out.
     func listCodexJsonlPaths(withinDays: Int) -> [String]? {
-        let basedir = registry.primary(.codex).root.appendingPathComponent("sessions").path
+        let roots = CodexSessionRoots(registry: registry)
+        guard let primary = listCodexJsonlPaths(basedir: roots.primary, withinDays: withinDays) else { return nil }
+        guard !roots.additional.isEmpty else { return primary }
+        let extra = roots.additional.flatMap { listCodexJsonlPaths(basedir: $0, withinDays: withinDays) ?? [] }
+        return CodexSessionRoots.distinctByFileName(primary + extra, path: { $0 })
+    }
+
+    private func listCodexJsonlPaths(basedir: String, withinDays: Int) -> [String]? {
         let fm = FileManager.default
         let calendar = Calendar.current
         let now = Date()
@@ -209,9 +226,19 @@ actor CodexProviderScanService {
         ).map { ($0.path, $0.modDate) }
     }
 
-    private func findRecentCodexJsonls(basedir: String) -> [String]? {
-        guard let files = enumerateRecentRolloutFiles(basedir: basedir, strictDirectoryRead: true) else {
-            return nil
+    private func findRecentCodexJsonls(roots: CodexSessionRoots, listed: [String]) -> [String]? {
+        var files: [CodexRolloutVisibility.DatedFile] = []
+        for basedir in listed {
+            if let found = enumerateRecentRolloutFiles(basedir: basedir, strictDirectoryRead: true) {
+                files += found
+            } else if basedir == roots.primary {
+                // The primary folder unreadable: the pass is unread, as before.
+                return nil
+            }
+            // A T3 Code folder that cannot be read is left out on its own.
+        }
+        if listed.count > 1 {
+            files = CodexSessionRoots.distinctByFileName(files, path: \.path)
         }
         return CodexRolloutVisibility.recentSessionSelection(
             files: files,
@@ -221,7 +248,8 @@ actor CodexProviderScanService {
         )
     }
 
-    private func codexOpenRolloutOwners(processTable: [ProcessTableEntry]?) -> [String: Int]? {
+    private func codexOpenRolloutOwners(processTable: [ProcessTableEntry]?, roots: CodexSessionRoots,
+                                        listed: [String]) -> [String: Int]? {
         guard let pidList = allCodexPids(processTable: processTable) else { return nil }
         guard !pidList.isEmpty else { return [:] }
 
@@ -230,17 +258,21 @@ actor CodexProviderScanService {
         // libproc is lsof's own data source. Reading the live descriptors each
         // round also notices an existing process opening/closing a rollout;
         // a PID-only cache cannot do that without delaying new sessions.
-        let sessionsRoot = registry.primary(.codex).root.appendingPathComponent("sessions").path + "/"
         // Kernel vnode paths use real paths (resolved temp folders, symlinked homes).
         // Publish the configured spelling so it still joins directory results.
-        guard let resolved = realpath(String(sessionsRoot.dropLast()), nil) else { return nil }
-        let kernelRoot = String(cString: resolved) + "/"
-        free(resolved)
+        // #194: every listed folder is matched; each pid's descriptors are
+        // read once. The primary folder unresolvable is unread, as before.
+        guard let matcher = roots.openFileMatcher(listed: listed, realPath: { folder in
+            guard let resolved = realpath(folder, nil) else { return nil }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }) else { return nil }
         var owners: [String: Int] = [:]
         for pid in pidList {
             guard let paths = Self.openVnodePaths(pid: pid) else { return nil }
-            for path in paths where path.hasPrefix(kernelRoot) && path.hasSuffix(".jsonl") {
-                owners[sessionsRoot + path.dropFirst(kernelRoot.count)] = pid
+            for path in paths {
+                guard let configured = matcher.configuredPath(forOpenPath: path) else { continue }
+                owners[configured] = pid
             }
         }
         guard let identitiesAfter = codexProcessIdentities(for: pidList),

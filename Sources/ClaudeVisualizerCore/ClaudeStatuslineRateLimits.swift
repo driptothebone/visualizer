@@ -122,6 +122,37 @@ public enum ClaudeStatuslineRateLimits {
         return result
     }
 
+    /// The merged reading of the statusline files in `files` (path →
+    /// modification date), each dated by `clock` (when its content last
+    /// changed), not by its modification date (s127). Readings observed
+    /// before `readingsCountFrom` (this Mac's last account switch, issue #4)
+    /// are dropped before they can win the merge. The caller passes only the
+    /// files that count for the primary account (`ClaudeCapturePoll`, #194).
+    public static func load(
+        files: [String: Date],
+        clock: inout ObservationClock,
+        readingsCountFrom: Date? = nil,
+        now: Date = Date(),
+        contents: (String) -> Data? = { FileManager.default.contents(atPath: $0) }
+    ) -> RateLimits? {
+        clock.retain(paths: Set(files.keys))
+        var result: RateLimits?
+        for (path, modificationDate) in files.sorted(by: { $0.key < $1.key }) {
+            guard let data = contents(path),
+                  let reading = ClaudeStatuslineRateLimits.reading(
+                      data: data,
+                      path: path,
+                      modificationDate: modificationDate,
+                      clock: &clock
+                  ) else {
+                continue
+            }
+            result = RateLimits.merged(result, reading.observed(since: readingsCountFrom), now: now)
+        }
+        guard result?.fiveHour != nil || result?.sevenDay != nil else { return nil }
+        return result
+    }
+
     /// Reads one statusline file's bytes, dating its reading through `clock`.
     public static func reading(
         data: Data,

@@ -18,7 +18,10 @@ Typical source locations include `~/.claude`, `~/.codex`, `~/.hermes`, and
 and credentials. Visualizer does not manage Hermes gateways. It can run bounded
 helper processes for account usage and process discovery, including Hermes' account
 client. The native Codex quota reader does not launch the Codex app-server.
-Claude status-line setup preserves an existing custom status line.
+Claude status-line setup preserves an existing custom status line. From each
+status-line capture visualizer stores locally, it reads the rate limits, the
+cost timing and the session's transcript path; the path is used only to tell
+whether the session ran in the primary Claude folder, and is not kept or sent.
 
 `SourceRegistry` honors an absolute `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `HERMES_HOME` or `XDG_DATA_HOME` (with `opencode` appended). A user-selected
@@ -55,19 +58,38 @@ when no exact title is available. Unrelated OpenCode labels are unchanged.
 The web dashboard applies its safe-label rules, and peers receive T3 titles
 only when the source machine opts in to **Share session names**.
 
+To read the Claude Code and Codex folders T3 Code runs those tools with,
+visualizer lists folder names under `~/.t3/userdata/providers` and reads T3
+Code's settings file, `~/.t3/userdata/settings.json`, only as a regular file
+of at most 4 MiB, never through a link, and only when it has changed. From it,
+only each provider instance's driver and home folder are decoded, plus the
+value of the instance's own `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
+(Codex) environment entry. Every other environment entry is matched by name
+only, and its value is never decoded, kept or logged; an entry marked
+sensitive or redacted, or kept as a secret, is skipped whatever its name.
+Sign-ins and every other setting are dropped unread. Whether each named folder
+still exists is checked again every few seconds. Those folders'
+transcripts are read like the primary folder's; their sign-in files are not
+read, and nothing in them is written. Outside this Mac such a folder is named
+only by its T3 Code instance name, never by its path; `visualizer doctor`
+gives only a count.
+
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
 id, worktree folder and project, and that project's folder. To check that the
 folder belonged to that project's repository, it also reads, for each of those
-threads, the ordinal of each of its runs (through T3 Code's index of runs by
-thread and ordinal), its checkpoint scopes (scope id, kind, run id, and the
-working folder `cwd` and repository path in their record) and, for a scope
-whose working folder is that folder, the checkpoint of the scope's run (its run
-id, ordinal, run ordinal and status). From files in the repository's Git folder
-(never by running Git, and writing nothing) it reads whether the refs of those
-checkpoints exist (`refs/t3/orchestration-v2/checkpoints/…` as loose refs or in
-`packed-refs`), and, when the project's folder is a linked worktree, its
-`commondir`. Thread ids, scope ids, run ids and ref names stay in memory. It reads this at most
+threads, the id, ordinal and request time of each of its runs (through T3
+Code's index of runs by thread and ordinal), its checkpoint scopes (scope id,
+kind, run id, and the working folder `cwd` and repository path in their record)
+and, for a scope whose working folder is that folder, its finished checkpoints
+(run id, ordinal, run ordinal, status and capture time). From files in the
+repository's Git folder (never by running Git, and writing nothing) it reads
+the refs of those checkpoints (`refs/t3/orchestration-v2/checkpoints/…` as
+loose refs or in `packed-refs`), the commit each names and, of that commit,
+only its committer time (from loose objects or pack files, including object
+folders listed in `objects/info/alternates`), and, when the project's folder
+is a linked worktree, its `commondir`. Thread ids, scope ids, run ids, ref
+names, commit ids and times stay in memory. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
 is missing. The one-time catch-up of older usage also reads it, at most once
 every ten minutes while it runs, even when no session is being read. The

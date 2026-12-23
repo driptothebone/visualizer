@@ -615,6 +615,10 @@ class SessionScanner {
         let meta: SessionMeta
         let fileSize: Int
         let modDate: Date?
+        /// #194: the file it was read from. The same `<pid>.json` name can
+        /// be in two Claude folders; a record from one never stands in for
+        /// the other's (`cachedSessionMeta(_:path:)`).
+        let path: String
     }
     private struct SyntheticSdkProcess {
         let id: String
@@ -627,6 +631,16 @@ class SessionScanner {
         var entrypoint: String?
     }
     @ObservationIgnored private var sessionMetaCache: [String: CachedSessionMeta] = [:]
+    /// #194: per `sessions/<pid>.json` name whose record was read from one
+    /// of T3 Code's own Claude folders at the last full scan, that folder. A
+    /// name not listed is read from the primary folder. A name in two
+    /// folders (a record Claude left behind, its pid since reused) is read
+    /// from the one whose record started last (`ClaudeSessionListing`).
+    @ObservationIgnored private var sessionFileHomes: [String: String] = [:]
+    /// #194: per file path, the last good record of a name listed in more
+    /// than one folder, as either scan last read it (never a size/date
+    /// shortcut, never a record whose process ended).
+    @ObservationIgnored private var sessionCollisionRecords = ClaudeSessionCollisionRecords<SessionMeta>()
     @ObservationIgnored private var unregisteredClaudeProcessStarts: [Int: Date] = [:]
 
     // Transcript-entrypoint detection cache. Unlike Claude `cli` transcripts
@@ -1038,6 +1052,81 @@ class SessionScanner {
         }
     }
 
+    /// #194: the primary folder's `sessions` files, then those of T3 Code's
+    /// own Claude folders (`ClaudeSessionListing`). The full scan and the
+    /// one-second pass both list every folder, one small listing each; which
+    /// folders exist is looked up again only every few seconds
+    /// (`SourceRegistry.current`). nil when the primary folder cannot be
+    /// read, as before.
+    private func claudeSessionListing(authoritative: Bool = false) async -> ClaudeSessionListing.Listing? {
+        let sessionsDir = PathResolver.sessionsDir
+        let additionalHomes = PathResolver.additionalClaudeHomes
+        let primary: [String]?
+        if authoritative {
+            if case .contents(let contents) = await claudeProviderScanner.authoritativeDirectoryContents(atPath: sessionsDir) {
+                primary = contents
+            } else {
+                primary = nil
+            }
+        } else {
+            primary = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
+        }
+        var primaryIsMissing = false
+        if primary == nil, !additionalHomes.isEmpty,
+           case .contents(let contents) = await claudeProviderScanner.authoritativeOptionalDirectoryContents(atPath: sessionsDir) {
+            // Verified missing reads as empty; anything else stays unread.
+            primaryIsMissing = contents.isEmpty
+        }
+        var additional: [(home: String, files: [String]?)] = []
+        for home in additionalHomes {
+            let files = await claudeProviderScanner.directoryContents(atPath: home + "/sessions")
+            additional.append((home, files))
+        }
+        // A name in more than one folder: the record that started last wins
+        // (only those records are read here). #137: one caught mid-rewrite
+        // keeps its own file's last good record, which is kept while the
+        // name still collides.
+        var collidingPaths = Set<String>()
+        let listing = ClaudeSessionListing.merge(primary: primary, primaryIsMissing: { primaryIsMissing }, additional: additional,
+                                                 startedAt: { home, file in
+            let path = Self.sessionFilePath(file, home: home)
+            collidingPaths.insert(path)
+            return self.sessionRecordStart(file, path: path)
+        })
+        if listing != nil { sessionCollisionRecords.keep(only: collidingPaths) }
+        return listing
+    }
+
+    /// #194: one session file's path, in the primary folder (nil home) or
+    /// one of T3 Code's.
+    private static func sessionFilePath(_ file: String, home: String?) -> String {
+        home.map { "\($0)/sessions/\(file)" } ?? "\(PathResolver.sessionsDir)/\(file)"
+    }
+
+    /// #194: the last good record of `file`, only when it was read from
+    /// `path`: a record from another folder never stands in for this one.
+    private func cachedSessionMeta(_ file: String, path: String) -> CachedSessionMeta? {
+        guard let cached = sessionMetaCache[file], cached.path == path else { return nil }
+        return cached
+    }
+
+    /// #194: when the usable record of `file` at `path` (a name listed in
+    /// more than one folder) started, or nil. A complete read is kept.
+    private func sessionRecordStart(_ file: String, path: String) -> Date? {
+        sessionCollisionRecords.usableRecord(
+            path: path,
+            read: ClaudeSessionRecordRules.read(FileManager.default.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
+            fallback: cachedSessionMeta(file, path: path)?.meta,
+            isAlive: { Self.isAlive(pid: $0.pid) }
+        )?.startedAt
+    }
+
+    /// #194: the last good record of `file` at `path`: the one kept for a
+    /// name in two folders, else the full scan's of that same file.
+    private func lastGoodSessionRecord(_ file: String, path: String) -> SessionMeta? {
+        sessionCollisionRecords.lastGood(path) ?? cachedSessionMeta(file, path: path)?.meta
+    }
+
     /// Discover transient Claude children on the one-second path. Jobbot uses
     /// `--no-session-persistence`, so its live `claude --print` process may
     /// have no sidecar metadata and can complete between full scans.
@@ -1045,24 +1134,30 @@ class SessionScanner {
         generation: UInt64,
         publicationRevision: UInt64
     ) async -> Bool {
-        guard !sessions.isEmpty,
-              let files = await claudeProviderScanner.directoryContents(atPath: PathResolver.sessionsDir) else {
-            return false
-        }
+        guard !sessions.isEmpty else { return false }
+        let listing = await claudeSessionListing()
+        guard let listing else { return false }
         guard permitsPublication(generation),
               claudePublicationRevision.permits(publicationRevision) else { return false }
 
+        // #194: T3 Code's folders are listed here exactly as the primary one
+        // is (one small listing each), so a session started there a moment
+        // ago counts as registered at once and never shows as an extra row.
+        let additionalFiles = listing.fileHomes
+        let files = listing.files
         let fm = FileManager.default
         var processes: [SyntheticSdkProcess] = []
         var registeredPids: Set<Int> = []
         for file in files where file.hasSuffix(".json") {
-            let path = "\(PathResolver.sessionsDir)/\(file)"
+            let path = Self.sessionFilePath(file, home: additionalFiles[file])
             // #137: a record caught mid-rewrite keeps the full scan's last
             // good record, so its live pid is not mistaken for an
             // unregistered Claude process for one tick.
+            let read = ClaudeSessionRecordRules.read(fm.contents(atPath: path), record: { Self.sessionMeta(from: $0) })
+            if case .record(let complete) = read { sessionCollisionRecords.update(path, with: complete) }
             guard let record = ClaudeSessionRecordRules.usableRecord(
-                    ClaudeSessionRecordRules.read(fm.contents(atPath: path), record: { Self.sessionMeta(from: $0) }),
-                    lastGood: sessionMetaCache[file]?.meta,
+                    read,
+                    lastGood: lastGoodSessionRecord(file, path: path),
                     isAlive: { Self.isAlive(pid: $0.pid) }
                   ),
                   Self.isAlive(pid: record.pid) else {
@@ -1192,15 +1287,13 @@ class SessionScanner {
         if hookBlockEntries != hookSnapshot.entries { hookBlockEntries = hookSnapshot.entries }
         if recentHookBlocks != hookSnapshot.recentEntries { recentHookBlocks = hookSnapshot.recentEntries }
 
-        let scannedFiles = await claudeProviderScanner.authoritativeDirectoryContents(atPath: sessionsDir)
+        // #194: T3 Code's own Claude folders are listed after the primary one.
+        guard let listing = await claudeSessionListing(authoritative: true) else { return }
         guard permitsPublication(generation) else { return }
-        let files: [String]
-        switch scannedFiles {
-        case .contents(let contents):
-            files = contents
-        case .unavailable:
-            return
-        }
+        let files = listing.files
+        let fileHomes = listing.fileHomes
+        sessionFileHomes = fileHomes
+        PathResolver.beginSessionHomeScan()
         let currentMetaFiles = Set(files.filter { $0.hasSuffix(".json") })
         sessionMetaCache = sessionMetaCache.filter { currentMetaFiles.contains($0.key) }
 
@@ -1225,13 +1318,16 @@ class SessionScanner {
         var liveMetas: [(file: String, meta: SessionMeta)] = []
         var registeredLivePids: Set<Int> = []
         for file in files where file.hasSuffix(".json") {
-            let filePath = "\(sessionsDir)/\(file)"
+            let fileHome = fileHomes[file]
+            let filePath = fileHome.map { "\($0)/sessions/\(file)" } ?? "\(sessionsDir)/\(file)"
+            // #194: the cached record only when it came from this same file.
+            let cachedMeta = cachedSessionMeta(file, path: filePath)
             let attrs = try? fm.attributesOfItem(atPath: filePath)
             let fileSize = attrs?[.size] as? Int ?? 0
             let modDate = attrs?[.modificationDate] as? Date
 
             let meta: SessionMeta
-            if let cached = sessionMetaCache[file],
+            if let cached = cachedMeta,
                cached.fileSize == fileSize,
                cached.modDate == modDate {
                 guard Self.isAlive(pid: cached.meta.pid) else {
@@ -1261,7 +1357,7 @@ class SessionScanner {
                 )
                 guard let m = ClaudeSessionRecordRules.usableRecord(
                     read,
-                    lastGood: sessionMetaCache[file]?.meta,
+                    lastGood: sessionCollisionRecords.lastGood(filePath) ?? cachedMeta?.meta,
                     isAlive: { Self.isAlive(pid: $0.pid) }
                 ) else {
                     sessionMetaCache.removeValue(forKey: file)
@@ -1278,10 +1374,12 @@ class SessionScanner {
                     continue
                 }
                 if ClaudeSessionRecordRules.isComplete(read) {
-                    sessionMetaCache[file] = CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate)
+                    sessionMetaCache[file] = CachedSessionMeta(meta: m, fileSize: fileSize, modDate: modDate, path: filePath)
+                    sessionCollisionRecords.update(filePath, with: m)
                 }
                 meta = m
             }
+            PathResolver.noteSessionHome(meta.sessionId, home: fileHome ?? PathResolver.claudeHome)
             liveMetas.append((file: file, meta: meta))
         }
 
@@ -1856,10 +1954,12 @@ class SessionScanner {
             return meta
         }
         let fm = FileManager.default
-        let fallbackPath = PathResolver.jsonlPath(cwd: meta.cwd, sessionId: meta.sessionId)
+        // #194: a rotation stays in the Claude folder the session runs in.
+        let home = PathResolver.claudeHome(forSession: meta.sessionId)
+        let fallbackPath = PathResolver.jsonlPath(home: home, cwd: meta.cwd, sessionId: meta.sessionId)
         let fallbackModDate = (try? fm.attributesOfItem(atPath: fallbackPath))?[.modificationDate] as? Date
 
-        let projDir = "\(PathResolver.projectsDir)/\(PathResolver.projectDirName(from: meta.cwd))"
+        let projDir = "\(home)/projects/\(PathResolver.projectDirName(from: meta.cwd))"
         guard let files = await claudeProviderScanner.directoryContents(atPath: projDir) else { return meta }
 
         let candidates: [EffectiveSessionResolver.Candidate] = files
@@ -1872,7 +1972,7 @@ class SessionScanner {
                 return EffectiveSessionResolver.Candidate(
                     sessionId: sessionId,
                     modDate: mod,
-                    entrypoint: jsonlEntrypoint(sessionId: sessionId, cwd: meta.cwd)
+                    entrypoint: jsonlEntrypoint(sessionId: sessionId, cwd: meta.cwd, home: home)
                 )
             }
 
@@ -1892,16 +1992,17 @@ class SessionScanner {
         )
 
         guard case .swapTo(let newSessionId) = resolution,
-              jsonlBelongsToCwd(sessionId: newSessionId, cwd: meta.cwd) else {
+              jsonlBelongsToCwd(sessionId: newSessionId, cwd: meta.cwd, home: home) else {
             return meta
         }
+        PathResolver.noteSessionHome(newSessionId, home: home)
 
         let newEntrypoint = candidates.first { $0.sessionId == newSessionId }?.entrypoint
         return SessionMeta(
             pid: meta.pid,
             sessionId: newSessionId,
             cwd: meta.cwd,
-            startedAt: sessionStartedAt(cwd: meta.cwd, sessionId: newSessionId) ?? meta.startedAt,
+            startedAt: sessionStartedAt(cwd: meta.cwd, sessionId: newSessionId, home: home) ?? meta.startedAt,
             entrypoint: newEntrypoint,
             status: meta.status,
             updatedAt: meta.updatedAt
@@ -1914,10 +2015,11 @@ class SessionScanner {
     /// entrypoints are cached forever (they don't change mid-session); when
     /// still unresolved, the last-scanned size is recorded so subsequent
     /// scans only re-read new bytes as the file grows.
-    private func jsonlEntrypoint(sessionId: String, cwd: String) -> String? {
+    private func jsonlEntrypoint(sessionId: String, cwd: String, home: String? = nil) -> String? {
         if let cached = jsonlEntrypointCache[sessionId] { return cached }
 
-        let path = PathResolver.jsonlPath(cwd: cwd, sessionId: sessionId)
+        let path = home.map { PathResolver.jsonlPath(home: $0, cwd: cwd, sessionId: sessionId) }
+            ?? PathResolver.jsonlPath(cwd: cwd, sessionId: sessionId)
         let fm = FileManager.default
         let fileSize = (try? fm.attributesOfItem(atPath: path))?[.size] as? Int ?? 0
         if let previousSize = jsonlEntrypointLastScannedSize[sessionId], fileSize <= previousSize {
@@ -1973,8 +2075,8 @@ class SessionScanner {
         )
     }
 
-    private func jsonlBelongsToCwd(sessionId: String, cwd: String) -> Bool {
-        let path = PathResolver.jsonlPath(cwd: cwd, sessionId: sessionId)
+    private func jsonlBelongsToCwd(sessionId: String, cwd: String, home: String) -> Bool {
+        let path = PathResolver.jsonlPath(home: home, cwd: cwd, sessionId: sessionId)
         guard let fh = FileHandle(forReadingAtPath: path) else { return false }
         defer { try? fh.close() }
 
@@ -1996,8 +2098,8 @@ class SessionScanner {
         return false
     }
 
-    private func sessionStartedAt(cwd: String, sessionId: String) -> Date? {
-        let path = PathResolver.jsonlPath(cwd: cwd, sessionId: sessionId)
+    private func sessionStartedAt(cwd: String, sessionId: String, home: String) -> Date? {
+        let path = PathResolver.jsonlPath(home: home, cwd: cwd, sessionId: sessionId)
         guard let fh = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? fh.close() }
 
@@ -2366,18 +2468,10 @@ class SessionScanner {
 
     private func rememberQuota(_ limits: RateLimits?, provider: String, source: String,
                                account: String?, profile: String = "local") {
-        guard let account else { return }
+        guard account != nil else { return }
         let now = Date()
-        let scope = QuotaHistoryScope(provider: provider, source: source, profile: profile)
-        let windows: [(String, Int, RateLimits.RateWindow?)] = [
-            ("fiveHour", 300, limits?.fiveHour), ("weekly", 10080, limits?.sevenDay),
-            ("fableWeekly", 10080, limits?.fableWeekly)
-        ]
-        saveQuotaHistory(windows.compactMap { id, duration, window in
-            guard let window, let observedAt = window.observedAt, !window.isStale(now: now) else { return nil }
-            return QuotaHistoryRecord(scope: scope, account: account, windowID: id, durationMinutes: duration,
-                percentage: window.usedPercentage, observedAt: observedAt, resetsAt: window.resetsAt)
-        }, now: now)
+        saveQuotaHistory(QuotaHistoryCapture.local(limits, provider: provider, source: source,
+                                                   account: account, profile: profile, now: now), now: now)
     }
 
     private func rememberQuota(_ observation: SubscriptionCapacityObservation, now: Date) {
@@ -2565,15 +2659,20 @@ class SessionScanner {
     func refreshQuotaCaptures() async {
         let dir = VisualizerPaths.liveDirectory.path
         let readingsCountFrom = claudeReadingsCountFrom
+        // #194: only captures whose session ran in the primary Claude folder
+        // count for its account, in both capture folders.
+        let ownership = ClaudeCaptureOwnership(registry: SourceRegistry.current)
         let result = await claudeProviderScanner.rateLimitsIfChanged(
             directory: dir,
             recencyWindow: RateLimits.loadRecencyWindow,
-            readingsCountFrom: readingsCountFrom
+            readingsCountFrom: readingsCountFrom,
+            ownership: ownership
         )
         let legacyDir = VisualizerPaths.legacyDirectory().path
         let legacyResult = legacyDir == dir ? nil : await legacyRateLimitScanner.rateLimitsIfChanged(
             directory: legacyDir, recencyWindow: RateLimits.loadRecencyWindow,
-            readingsCountFrom: readingsCountFrom
+            readingsCountFrom: readingsCountFrom,
+            ownership: ownership
         )
         guard !Task.isCancelled else { return }
         if result.changed {
@@ -2599,7 +2698,7 @@ class SessionScanner {
         let fm = FileManager.default
         let now = Date()
         let projDirName = PathResolver.projectDirName(from: cwd)
-        let projDir = "\(PathResolver.projectsDir)/\(projDirName)"
+        let projDir = "\(PathResolver.projectsDir(forSession: preferredSessionId))/\(projDirName)"
         let agentFile = "agent-\(agentId).jsonl"
         var matches: [(sessionId: String, fileAge: TimeInterval, path: String)] = []
         var seen: Set<String> = []
@@ -2650,7 +2749,7 @@ class SessionScanner {
 
     private func scanSubagentDirectory(cwd: String, sessionId: String, parentIsActive: Bool) async -> [SubagentInfo]? {
         let projDirName = PathResolver.projectDirName(from: cwd)
-        let subagentsDir = "\(PathResolver.projectsDir)/\(projDirName)/\(sessionId)/subagents"
+        let subagentsDir = "\(PathResolver.projectsDir(forSession: sessionId))/\(projDirName)/\(sessionId)/subagents"
         let scan = await claudeProviderScanner.authoritativeOptionalDirectoryContents(atPath: subagentsDir)
         let files: [String]
         switch scan {
@@ -2795,7 +2894,7 @@ class SessionScanner {
     /// given ids — the parent of the `subagents/` tree.
     private func sessionDirs(cwd: String, sessionIds: [String]) -> [String] {
         let projDirName = PathResolver.projectDirName(from: cwd)
-        return sessionIds.map { "\(PathResolver.projectsDir)/\(projDirName)/\($0)" }
+        return sessionIds.map { "\(PathResolver.projectsDir(forSession: $0))/\(projDirName)/\($0)" }
     }
 
     /// F-036: journal completion sets, re-read only when the journal file's
@@ -2844,7 +2943,7 @@ class SessionScanner {
     /// recency so a large fan-out cannot blow up the per-scan cost.
     private func scanWorkflowSubagentDirectory(cwd: String, sessionId: String) async -> [SubagentInfo]? {
         let projDirName = PathResolver.projectDirName(from: cwd)
-        let workflowsDir = "\(PathResolver.projectsDir)/\(projDirName)/\(sessionId)/subagents/workflows"
+        let workflowsDir = "\(PathResolver.projectsDir(forSession: sessionId))/\(projDirName)/\(sessionId)/subagents/workflows"
         let workflowScan = await claudeProviderScanner.authoritativeOptionalDirectoryContents(atPath: workflowsDir)
         let wfDirs: [String]
         switch workflowScan {
@@ -2940,115 +3039,134 @@ class SessionScanner {
 
     private func bootstrapFromHistory(generation: UInt64) async {
         let fm = FileManager.default
-        let projectsDir = PathResolver.projectsDir
         let currentWeekStart = weeklyAccumulator.weekStart
         let calendar = Calendar.current
         guard let previousWeekStart = calendar.date(byAdding: .day, value: -7, to: currentWeekStart) else { return }
         let twoWeeksAgo = previousWeekStart.timeIntervalSince1970
 
         var aliveSessionIds = Set<String>()
-        let sessionsDir = PathResolver.sessionsDir
-        let initialSessionFiles = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
-        guard permitsPublication(generation) else { return }
-        if let sessionFiles = initialSessionFiles {
-            for file in sessionFiles where file.hasSuffix(".json") {
-                let filePath = "\(sessionsDir)/\(file)"
-                guard let data = fm.contents(atPath: filePath),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let pid = json["pid"] as? Int,
-                      let sessionId = json["sessionId"] as? String else { continue }
-                if Self.isAlive(pid: pid) { aliveSessionIds.insert(sessionId) }
+        // #194: every Claude folder read for live sessions, the primary first.
+        let homes = PathResolver.claudeHomes
+        for home in homes {
+            let sessionsDir = "\(home)/sessions"
+            let initialSessionFiles = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
+            guard permitsPublication(generation) else { return }
+            if let sessionFiles = initialSessionFiles {
+                for file in sessionFiles where file.hasSuffix(".json") {
+                    let filePath = "\(sessionsDir)/\(file)"
+                    guard let data = fm.contents(atPath: filePath),
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let pid = json["pid"] as? Int,
+                          let sessionId = json["sessionId"] as? String else { continue }
+                    if Self.isAlive(pid: pid) { aliveSessionIds.insert(sessionId) }
+                }
             }
         }
-
-        let scannedProjectDirs = await claudeProviderScanner.directoryContents(atPath: projectsDir)
-        guard permitsPublication(generation) else { return }
-        guard let projectDirs = scannedProjectDirs else { return }
 
         var previousWeekTokens = 0
         var previousWeekActiveTime: TimeInterval = 0
         var previousWeekCost: Double = 0
         var sessionLogPaths: [String: String] = [:]
+        var idsFromEarlierHomes = Set<String>()
 
-        for projectDir in projectDirs {
-            let dirPath = "\(projectsDir)/\(projectDir)"
-            let scannedFiles = await claudeProviderScanner.directoryContents(atPath: dirPath)
+        for home in homes {
+            let projectsDir = "\(home)/projects"
+            let scannedProjectDirs = await claudeProviderScanner.directoryContents(atPath: projectsDir)
             guard permitsPublication(generation) else { return }
-            guard let files = scannedFiles else { continue }
-            for file in files where file.hasSuffix(".jsonl") {
-                let filePath = "\(dirPath)/\(file)"
-                guard let attrs = try? fm.attributesOfItem(atPath: filePath),
-                      let modDate = attrs[.modificationDate] as? Date,
-                      modDate.timeIntervalSince1970 >= twoWeeksAgo else { continue }
-                let sessionId = String(file.dropLast(6))
-                sessionLogPaths[sessionId] = filePath
-                if aliveSessionIds.contains(sessionId) { continue }
-                if weeklyAccumulator.closedSessionIds.contains(sessionId) { continue }
-
-                // Bootstrap parses whole two-week-old transcripts — off-main
-                // (F-092); the autoreleasepool lives in the parse actor.
-                let currentStats = await transcriptParser.parseConversation(
-                    at: filePath,
-                    weekStart: currentWeekStart,
-                    forceFinalizeOpenTurn: true
-                )
-                let currentSubagents = await transcriptParser.subagentWeeklyUsage(
-                    sessionDirs: [String(filePath.dropLast(6))],
-                    weekStart: currentWeekStart
-                )
-                guard permitsPublication(generation) else { return }
-                if currentStats.weeklyTokensConsumed > 0 || currentStats.weeklyCostUSD > 0 || currentSubagents.tokens > 0 {
-                    weeklyAccumulator.addClosedSession(
-                        id: sessionId, tokens: currentStats.weeklyTokensConsumed + currentSubagents.tokens,
-                        activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost,
-                        subprocessParentId: currentStats.subprocessParentSessionId
-                    )
-                }
-
-                let prevStats = await transcriptParser.parseConversation(
-                    at: filePath,
-                    weekStart: previousWeekStart,
-                    weekEnd: currentWeekStart,
-                    forceFinalizeOpenTurn: true
-                )
-                let prevSubagents = await transcriptParser.subagentWeeklyUsage(
-                    sessionDirs: [String(filePath.dropLast(6))],
-                    weekStart: previousWeekStart,
-                    weekEnd: currentWeekStart
-                )
-                guard permitsPublication(generation) else { return }
-                previousWeekTokens += prevStats.weeklyTokensConsumed + prevSubagents.tokens
-                previousWeekActiveTime += prevStats.weeklyActiveTime
-                previousWeekCost += prevStats.weeklyCostUSD + prevSubagents.cost
+            // Without T3 Code's folders, as before: no primary projects folder,
+            // no bootstrap. With them, a missing folder is skipped on its own.
+            guard let projectDirs = scannedProjectDirs else {
+                if homes.count == 1 { return }
+                continue
             }
+            var idsInThisHome = Set<String>()
+            for projectDir in projectDirs {
+                let dirPath = "\(projectsDir)/\(projectDir)"
+                let scannedFiles = await claudeProviderScanner.directoryContents(atPath: dirPath)
+                guard permitsPublication(generation) else { return }
+                guard let files = scannedFiles else { continue }
+                for file in files where file.hasSuffix(".jsonl") {
+                    let filePath = "\(dirPath)/\(file)"
+                    guard let attrs = try? fm.attributesOfItem(atPath: filePath),
+                          let modDate = attrs[.modificationDate] as? Date,
+                          modDate.timeIntervalSince1970 >= twoWeeksAgo else { continue }
+                    let sessionId = String(file.dropLast(6))
+                    // #194: a transcript in two Claude folders counts once.
+                    if idsFromEarlierHomes.contains(sessionId) { continue }
+                    idsInThisHome.insert(sessionId)
+                    sessionLogPaths[sessionId] = filePath
+                    if aliveSessionIds.contains(sessionId) { continue }
+                    if weeklyAccumulator.closedSessionIds.contains(sessionId) { continue }
+
+                    // Bootstrap parses whole two-week-old transcripts — off-main
+                    // (F-092); the autoreleasepool lives in the parse actor.
+                    let currentStats = await transcriptParser.parseConversation(
+                        at: filePath,
+                        weekStart: currentWeekStart,
+                        forceFinalizeOpenTurn: true
+                    )
+                    let currentSubagents = await transcriptParser.subagentWeeklyUsage(
+                        sessionDirs: [String(filePath.dropLast(6))],
+                        weekStart: currentWeekStart
+                    )
+                    guard permitsPublication(generation) else { return }
+                    if currentStats.weeklyTokensConsumed > 0 || currentStats.weeklyCostUSD > 0 || currentSubagents.tokens > 0 {
+                        weeklyAccumulator.addClosedSession(
+                            id: sessionId, tokens: currentStats.weeklyTokensConsumed + currentSubagents.tokens,
+                            activeTime: currentStats.weeklyActiveTime, cost: currentStats.weeklyCostUSD + currentSubagents.cost,
+                            subprocessParentId: currentStats.subprocessParentSessionId
+                        )
+                    }
+
+                    let prevStats = await transcriptParser.parseConversation(
+                        at: filePath,
+                        weekStart: previousWeekStart,
+                        weekEnd: currentWeekStart,
+                        forceFinalizeOpenTurn: true
+                    )
+                    let prevSubagents = await transcriptParser.subagentWeeklyUsage(
+                        sessionDirs: [String(filePath.dropLast(6))],
+                        weekStart: previousWeekStart,
+                        weekEnd: currentWeekStart
+                    )
+                    guard permitsPublication(generation) else { return }
+                    previousWeekTokens += prevStats.weeklyTokensConsumed + prevSubagents.tokens
+                    previousWeekActiveTime += prevStats.weeklyActiveTime
+                    previousWeekCost += prevStats.weeklyCostUSD + prevSubagents.cost
+                }
+            }
+            idsFromEarlierHomes.formUnion(idsInThisHome)
         }
 
-        let finalSessionFiles = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
-        guard permitsPublication(generation) else { return }
-        if let sessionFiles = finalSessionFiles {
-            for file in sessionFiles where file.hasSuffix(".json") {
-                let filePath = "\(sessionsDir)/\(file)"
-                guard let data = fm.contents(atPath: filePath),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let pid = json["pid"] as? Int,
-                      let sessionId = json["sessionId"] as? String,
-                      let cwd = json["cwd"] as? String else { continue }
-                guard Self.isAlive(pid: pid) else { continue }
-                let jsonlPath = PathResolver.jsonlPath(cwd: cwd, sessionId: sessionId)
-                let prevStats = await transcriptParser.parseConversation(
-                    at: jsonlPath,
-                    weekStart: previousWeekStart,
-                    weekEnd: currentWeekStart
-                )
-                let prevSubagents = await transcriptParser.subagentWeeklyUsage(
-                    sessionDirs: [String(jsonlPath.dropLast(6))],
-                    weekStart: previousWeekStart,
-                    weekEnd: currentWeekStart
-                )
-                guard permitsPublication(generation) else { return }
-                previousWeekTokens += prevStats.weeklyTokensConsumed + prevSubagents.tokens
-                previousWeekActiveTime += prevStats.weeklyActiveTime
-                previousWeekCost += prevStats.weeklyCostUSD + prevSubagents.cost
+        for home in homes {
+            let sessionsDir = "\(home)/sessions"
+            let finalSessionFiles = await claudeProviderScanner.directoryContents(atPath: sessionsDir)
+            guard permitsPublication(generation) else { return }
+            if let sessionFiles = finalSessionFiles {
+                for file in sessionFiles where file.hasSuffix(".json") {
+                    let filePath = "\(sessionsDir)/\(file)"
+                    guard let data = fm.contents(atPath: filePath),
+                          let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                          let pid = json["pid"] as? Int,
+                          let sessionId = json["sessionId"] as? String,
+                          let cwd = json["cwd"] as? String else { continue }
+                    guard Self.isAlive(pid: pid) else { continue }
+                    let jsonlPath = PathResolver.jsonlPath(home: home, cwd: cwd, sessionId: sessionId)
+                    let prevStats = await transcriptParser.parseConversation(
+                        at: jsonlPath,
+                        weekStart: previousWeekStart,
+                        weekEnd: currentWeekStart
+                    )
+                    let prevSubagents = await transcriptParser.subagentWeeklyUsage(
+                        sessionDirs: [String(jsonlPath.dropLast(6))],
+                        weekStart: previousWeekStart,
+                        weekEnd: currentWeekStart
+                    )
+                    guard permitsPublication(generation) else { return }
+                    previousWeekTokens += prevStats.weeklyTokensConsumed + prevSubagents.tokens
+                    previousWeekActiveTime += prevStats.weeklyActiveTime
+                    previousWeekCost += prevStats.weeklyCostUSD + prevSubagents.cost
+                }
             }
         }
 
@@ -3132,9 +3250,10 @@ class SessionScanner {
         guard let previousWeekStart = calendar.date(byAdding: .day, value: -7, to: currentWeekStart) else { return }
         let twoWeeksAgo = previousWeekStart.timeIntervalSince1970
 
-        let codexSessionsDir = SourceRegistry.current.primary(.codex).root.appendingPathComponent("sessions").path
+        let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)
         guard let aliveSessionIds = await currentLiveCodexSessionIds(
-            codexSessionsDir: codexSessionsDir,
+            roots: codexRoots,
+            listed: Self.codexListedSessionRoots(codexRoots),
             weekStart: currentWeekStart
         ), let codexJsonlPaths = await codexProviderScanner.listCodexJsonlPaths(withinDays: 14) else {
             return
@@ -3210,13 +3329,35 @@ class SessionScanner {
     }
 
     private func currentLiveCodexSessionIds(
-        codexSessionsDir: String,
+        roots: CodexSessionRoots,
+        listed: [String],
         weekStart: Date
     ) async -> Set<String>? {
         await codexProviderScanner.currentLiveCodexSessionIds(
-            codexSessionsDir: codexSessionsDir,
+            roots: roots,
+            listed: listed,
             weekStart: weekStart
         )
+    }
+
+    /// #194: the Codex `sessions` folders read this pass. Without T3 Code's
+    /// own Codex folders, the primary folder alone, exactly as before. With
+    /// them: the primary folder unless it is verifiably missing, and each of
+    /// T3 Code's that is a folder that can be listed (one that cannot is left
+    /// out on its own).
+    nonisolated static func codexListedSessionRoots(_ roots: CodexSessionRoots) -> [String] {
+        guard !roots.additional.isEmpty else { return [roots.primary] }
+        let fm = FileManager.default
+        var listed: [String] = []
+        var isDirectory: ObjCBool = false
+        var primaryInfo = stat()
+        if !(lstat(roots.primary, &primaryInfo) != 0 && errno == ENOENT) { listed.append(roots.primary) }
+        for folder in roots.additional
+        where fm.fileExists(atPath: folder, isDirectory: &isDirectory) && isDirectory.boolValue
+            && (try? fm.contentsOfDirectory(atPath: folder)) != nil {
+            listed.append(folder)
+        }
+        return listed
     }
 
     private func backfillCodexArchives(sessionLogPaths: [String: String], generation: UInt64) async {
@@ -3388,12 +3529,13 @@ class SessionScanner {
         // #137: a record caught mid-rewrite reports the last good status
         // rather than none (which would flip a working session to the
         // parser's guess for one tick).
+        let path = Self.sessionFilePath(file, home: sessionFileHomes[file])
         guard let record = ClaudeSessionRecordRules.usableRecord(
             ClaudeSessionRecordRules.read(
-                FileManager.default.contents(atPath: "\(PathResolver.sessionsDir)/\(file)"),
+                FileManager.default.contents(atPath: path),
                 record: { Self.sessionMeta(from: $0) }
             ),
-            lastGood: sessionMetaCache[file]?.meta,
+            lastGood: lastGoodSessionRecord(file, path: path),
             isAlive: { Self.isAlive(pid: $0.pid) }
         ) else {
             return (nil, nil)
@@ -3689,7 +3831,10 @@ class SessionScanner {
         // Plan 5 keeps its connector work on the existing full-scan cadence.
         await refreshSubscriptionCapacityConnector(generation: generation, now: Date())
         let fm = FileManager.default
-        let codexSessionsDir = SourceRegistry.current.primary(.codex).root.appendingPathComponent("sessions").path
+        // #194: the primary Codex folder and T3 Code's own.
+        let codexRoots = CodexSessionRoots(registry: SourceRegistry.current)
+        let codexSessionsDir = codexRoots.primary
+        let codexListedRoots = Self.codexListedSessionRoots(codexRoots)
         let weekStart = codexWeeklyAccumulator.weekStart
         if let prev = lastCodexWeekStart, prev != weekStart {
             codexParserStates.removeAll()
@@ -3711,7 +3856,9 @@ class SessionScanner {
             }
         }
 
-        guard sessionsDirectoryExists else {
+        // With T3 Code's own Codex folders, a missing primary `sessions`
+        // folder is empty: those folders are still read (#194).
+        guard sessionsDirectoryExists || codexListedRoots.contains(where: { $0 != codexSessionsDir }) else {
             await finalizeDeadCodexSessions(activeIds: [], generation: generation)
             guard permitsPublication(generation) else { return }
             codexOpenSessionIds = []
@@ -3765,7 +3912,8 @@ class SessionScanner {
         let previousCodexSnapshot = previousCodexSessions
         let previousSessionIds = Set(previousRawCodexSessions.keys).union(codexParserStates.keys)
         guard let rolloutSelection = await codexProviderScanner.rolloutSelection(
-            codexSessionsDir: codexSessionsDir,
+            roots: codexRoots,
+            listed: codexListedRoots,
             previousSessionIds: previousSessionIds,
             processTable: processTable
         ) else { return }
@@ -3902,7 +4050,10 @@ class SessionScanner {
             // Runtime capacity is carried independently from request usage.
             session.runtimeModel = state.model
             session.contextWindowLimitHint = state.contextWindowLimit
-            if let goal = codexGoals[sessionId] {
+            // #194: goals and limits are the primary account's; a rollout in
+            // a T3 Code folder can be another account's.
+            let feedsAccount = codexRoots.feedsAccount(jsonlPath)
+            if feedsAccount, let goal = codexGoals[sessionId] {
                 session.goalActive = GoalRules.codexGoalIsActive(status: goal.status)
                 session.goalObjective = goal.objective.isEmpty ? nil : goal.objective
             }
@@ -3918,12 +4069,14 @@ class SessionScanner {
             // authoritative `rate_limits` snapshot, and an account-level fact
             // must not be discarded because its session row is no longer shown
             // (F-078). Policy lives in `harvestCodexRateLimits`.
-            quotaObservations.append(
-                ScannerDecisionRules.CodexQuotaObservation(
-                    isDisplayable: shouldDisplay,
-                    rateLimits: state.latestRateLimits
+            if feedsAccount {
+                quotaObservations.append(
+                    ScannerDecisionRules.CodexQuotaObservation(
+                        isDisplayable: shouldDisplay,
+                        rateLimits: state.latestRateLimits
+                    )
                 )
-            )
+            }
         }
 
         bestRateLimits = ScannerDecisionRules.harvestCodexRateLimits(

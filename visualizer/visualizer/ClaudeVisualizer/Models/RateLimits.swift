@@ -27,26 +27,9 @@ extension RateLimits {
         clock: inout ClaudeStatuslineRateLimits.ObservationClock,
         readingsCountFrom: Date? = nil
     ) -> RateLimits? {
-        let fm = FileManager.default
-        clock.retain(paths: Set(files.keys))
-
-        let now = Date()
-        var result: RateLimits?
-        for (path, modificationDate) in files.sorted(by: { $0.key < $1.key }) {
-            guard let data = fm.contents(atPath: path),
-                  let reading = ClaudeStatuslineRateLimits.reading(
-                      data: data,
-                      path: path,
-                      modificationDate: modificationDate,
-                      clock: &clock
-                  ) else {
-                continue
-            }
-            result = RateLimits.merged(result, reading.observed(since: readingsCountFrom), now: now)
-        }
-
-        guard result?.fiveHour != nil || result?.sevenDay != nil else { return nil }
-        return result
+        // The loop lives in ClaudeVisualizerCore so the Linux tests cover it
+        // (#194); only the files that count for the primary account reach it.
+        ClaudeStatuslineRateLimits.load(files: files, clock: &clock, readingsCountFrom: readingsCountFrom)
     }
 }
 
