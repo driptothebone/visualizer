@@ -504,7 +504,7 @@ public enum UsageHistoryCollector {
     ) throws {
         var all = UsageLedgerFilter(grain: .day, periodFrom: from, periodTo: to, measurementSources: sources,
                                     harness: harness, profileID: profileID, billingClass: billing)
-        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups
+        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups; all.model = projectFilter?.model
         let installations = try store.query(all, grouping: [.installation], limit: UsageLedgerQueryLimits.maximumLimit)
         if installations.truncated { collection.truncated = true }
         for installation in installations.aggregates.compactMap({ $0.groupKey.first ?? nil }).sorted() {
@@ -528,7 +528,7 @@ public enum UsageHistoryCollector {
         var filter = UsageLedgerFilter(grain: .day, periodFrom: from, periodTo: to, measurementSources: sources,
                                        harness: harness, profileID: profileID, billingClass: billing)
         filter.installationID = installation
-        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups
+        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups; filter.model = projectFilter?.model
         let limit = UsageLedgerQueryLimits.maximumLimit
         let models = try store.query(filter, grouping: [.day, .harness, .provider, .model], limit: limit)
         let classes = try store.query(filter, grouping: [.day, .harness, .billingClass, .machine], limit: limit)
@@ -584,7 +584,7 @@ public enum UsageHistoryCollector {
         // cells name.
         var all = UsageLedgerFilter(grain: .week, periodFrom: from, periodTo: to, measurementSources: sources,
                                     harness: harness, profileID: profileID, billingClass: billing)
-        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups
+        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups; all.model = projectFilter?.model
         let installations = try store.query(all, grouping: [.installation], limit: limit)
         if installations.truncated { collection.truncated = true }
         for installation in installations.aggregates.compactMap({ $0.groupKey.first ?? nil }).sorted() {
@@ -690,7 +690,7 @@ public enum UsageHistoryCollector {
     ) throws -> [String: GroupPrices] {
         guard !sources.isEmpty, sources.count <= UsageLedgerQueryLimits.maximumMeasurementSources else { return [:] }
         var filter = UsageLedgerFilter(grain: grain, periodFrom: from, periodTo: to, measurementSources: sources, installationID: installationID, harness: harness, profileID: profileID, billingClass: billing)
-        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups
+        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups; filter.model = projectFilter?.model
         try filter.validate()
         let engine = UsageLedgerQueryEngine.make(store: store, filter: filter, grain: grain)
         let context = engine.withSQL(grouping: grouping), predicates = engine.predicateSQL()
@@ -1442,6 +1442,9 @@ public enum UsageHistoryDocument {
     /// when a person chooses it. Keys are the ones `filterChoices` lists.
     /// Nil when a key names no choice in this history. A Profile is always
     /// Hermes, so a Profile with another Tool is an empty history.
+    ///
+    /// #210: `model` is a model series key (`UsageHistoryLabels.model`); it
+    /// selects every ledger model name that key stands for.
     public static func buildFiltered(
         store: UsageLedgerStore,
         measurementSources: [String],
@@ -1452,6 +1455,7 @@ public enum UsageHistoryDocument {
         tool: String?,
         profile: String?,
         project: String?,
+        model: String? = nil,
         projectAssignments: [String: String]? = nil,
         projectGroups: [String: [String]]? = nil,
         checkpoint: () throws -> Void = {}
@@ -1484,24 +1488,36 @@ public enum UsageHistoryDocument {
                     rawProjects = found.raws
                 }
             }
+            // #210: every ledger model name the model key stands for.
+            var rawModels: [String]?
+            if let model {
+                guard let first = range.first else { return nil }
+                let raws = try modelNames(store: store, measurementSources: measurementSources, first: first, last: range.last,
+                                          key: model, checkpoint: checkpoint)
+                guard !raws.isEmpty else { return nil }
+                rawModels = raws
+            }
             var collection = UsageHistoryCollection()
             var hours: UsageHistoryHourCollection?
             let excluded = rawProfiles != nil && rawTool != nil && rawTool != UsageHarness.hermes.rawValue
             if let first = range.first, !excluded {
                 // #203: a fold ("Other machine") selects each of its raw
                 // values; their facts are disjoint, so the parts add up.
+                // #210: so do a model key's ledger names.
                 for rawProfile in rawProfiles.map({ $0.map(Optional.some) }) ?? [nil] {
                     for rawProject in rawProjects.map({ $0.map(Optional.some) }) ?? [nil] {
-                        var selected: UsageLedgerFilter?
-                        if let rawProject {
-                            var filter = UsageLedgerFilter(projectID: rawProject)
-                            filter.projectAssignments = assignments; filter.projectGroups = groups
-                            selected = filter
+                        for rawModel in rawModels.map({ $0.map(Optional.some) }) ?? [nil] {
+                            var selected: UsageLedgerFilter?
+                            if rawProject != nil || rawModel != nil {
+                                var filter = UsageLedgerFilter(projectID: rawProject, model: rawModel)
+                                if rawProject != nil { filter.projectAssignments = assignments; filter.projectGroups = groups }
+                                selected = filter
+                            }
+                            collection.merge(try UsageHistoryCollector.collect(
+                                store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
+                                harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
+                                checkpoint: checkpoint))
                         }
-                        collection.merge(try UsageHistoryCollector.collect(
-                            store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
-                            harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
-                            checkpoint: checkpoint))
                     }
                 }
                 // Existing usage_hour keys record neither profile nor project:
@@ -1509,6 +1525,15 @@ public enum UsageHistoryDocument {
                 if rawProfiles == nil && rawProjects == nil {
                     hours = try UsageHistoryCollector.collectHours(
                         store: store, measurementSources: measurementSources, days: UsageHistoryHours.days(endingAt: now))
+                    // #210: an hour's model cells name their model; its class
+                    // cells (billing, machine) do not, so a Model's hours keep
+                    // only its model cells and the rest of its day stays
+                    // "Hour not recorded" for those groupings.
+                    if let model, var scoped = hours {
+                        scoped.modelCells = scoped.modelCells.filter { UsageHistoryLabels.model($0.model ?? "unknown").key == model }
+                        scoped.classCells = []
+                        hours = scoped
+                    }
                 }
             }
             if let rawTool {
@@ -1526,6 +1551,40 @@ public enum UsageHistoryDocument {
                               localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
                               hours: hours, now: now)
         }
+    }
+
+    /// #210: the ledger model names (the lifted model column) whose
+    /// history key is `key`, over the history's days and weeks.
+    static func modelNames(store: UsageLedgerStore, measurementSources: [String], first: String, last: String,
+                           key: String, checkpoint: () throws -> Void = {}) throws -> [String] {
+        var names = Set<String>()
+        func read(_ filter: UsageLedgerFilter) throws {
+            try checkpoint()
+            let result = try store.query(filter, grouping: [.model], limit: UsageLedgerQueryLimits.maximumLimit)
+            for aggregate in result.aggregates {
+                let raw = (aggregate.groupKey.first ?? nil) ?? ""
+                if UsageHistoryLabels.model(raw.isEmpty ? "unknown" : raw).key == key { names.insert(raw) }
+            }
+        }
+        var start = first
+        while true {
+            let end = min(AccountingCalendar.dayKey(start, shiftedByDays: UsageLedgerQueryLimits.maximumDayRange - 1) ?? last, last)
+            try read(UsageLedgerFilter(grain: .day, periodFrom: start, periodTo: end, measurementSources: measurementSources))
+            guard end < last, let next = AccountingCalendar.dayKey(end, shiftedByDays: 1) else { break }
+            start = next
+        }
+        guard let firstDate = AccountingCalendar.date(fromDayKey: first), let lastDate = AccountingCalendar.date(fromDayKey: last) else {
+            throw UsageHistoryError.invalidRange
+        }
+        var week = AccountingCalendar.weekKey(for: firstDate)
+        let lastWeek = AccountingCalendar.weekKey(for: lastDate)
+        while true {
+            let end = min(AccountingCalendar.weekKey(week, shiftedByWeeks: UsageLedgerQueryLimits.maximumWeekRange - 1) ?? lastWeek, lastWeek)
+            try read(UsageLedgerFilter(grain: .week, periodFrom: week, periodTo: end, measurementSources: measurementSources))
+            guard end < lastWeek, let next = AccountingCalendar.weekKey(end, shiftedByWeeks: 1) else { break }
+            week = next
+        }
+        return names.sorted()
     }
 
     static func encode(

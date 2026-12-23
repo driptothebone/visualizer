@@ -1535,3 +1535,4 @@
 "visualizer still can't read this key. In Keychain Access, check that visualizer is listed under Access Control for this item, then retry." = "visualizer still can't read this key. In Keychain Access, check that visualizer is listed under Access Control for this item, then retry.";
 "No saved key was found. Add one in this provider's details." = "No saved key was found. Add one in this provider's details.";
 "Approve only visualizer for this item in Keychain Access, then choose Retry in Providers." = "Approve only visualizer for this item in Keychain Access, then choose Retry in Providers.";
+"Include archived" = "Include archived";

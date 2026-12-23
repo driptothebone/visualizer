@@ -38,11 +38,65 @@ public struct DesktopUsageAnalytics: Sendable {
             case .all: return String(localized: "All time", bundle: VisualizerLocalization.bundle)
             }
         }
+
+        /// #210: the groupings that suit the range. Today and Yesterday are
+        /// drawn hour by hour and offer none; a week is one row of days; a
+        /// month-long range is days or weeks; three months and longer offer
+        /// months too.
+        public var grains: [Grain] {
+            switch self {
+            case .today, .yesterday: return []
+            case .sevenDays: return [.day]
+            case .thirtyDays, .month, .lastMonth: return [.day, .week]
+            case .ninetyDays, .threeMonths, .all: return [.day, .week, .month]
+            }
+        }
     }
 
     public enum Grain: String, CaseIterable, Sendable {
         case day, week, month
-        public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        public var label: String {
+            switch self {
+            case .day: return String(localized: "Day", bundle: VisualizerLocalization.bundle)
+            case .week: return String(localized: "Week", bundle: VisualizerLocalization.bundle)
+            case .month: return String(localized: "Month", bundle: VisualizerLocalization.bundle)
+            }
+        }
+        var order: Int { Grain.allCases.firstIndex(of: self) ?? 0 }
+    }
+
+    /// #210: one choice of the grouping control. `grain == nil` is the hour,
+    /// the only grouping of a one-day range, so the control keeps its place
+    /// and says how the chart is drawn.
+    public struct GrainOption: Equatable, Hashable, Sendable {
+        public let grain: Grain?
+        public let label: String
+    }
+
+    public static var hourLabel: String { String(localized: "Hour", bundle: VisualizerLocalization.bundle) }
+
+    /// #210: the grouping control's choices for `range`, in order.
+    public static func grainOptions(for range: Range) -> [GrainOption] {
+        let grains = range.grains
+        guard !grains.isEmpty else { return [GrainOption(grain: nil, label: hourLabel)] }
+        return grains.map { GrainOption(grain: $0, label: $0.label) }
+    }
+
+    /// #210: the most choices any range offers (Day, Week, Month): the
+    /// control keeps this width so nothing beside it moves.
+    public static var widestGrainOptions: [GrainOption] {
+        Grain.allCases.map { GrainOption(grain: $0, label: $0.label) }
+    }
+
+    /// #210: the grain a range is drawn in: the chosen one when the range
+    /// offers it, otherwise the automatic one, kept to the range's choices.
+    public static func effectiveGrain(range: Range, chosen: Grain?, dayCount: Int) -> Grain {
+        let grains = range.grains
+        guard !grains.isEmpty else { return .day }
+        if let chosen, grains.contains(chosen) { return chosen }
+        let automatic = autoGrain(dayCount: dayCount)
+        if grains.contains(automatic) { return automatic }
+        return grains.last { $0.order <= automatic.order } ?? grains[0]
     }
 
     public enum Metric: String, CaseIterable, Sendable {
@@ -92,7 +146,25 @@ public struct DesktopUsageAnalytics: Sendable {
 
     public enum Dimension: String, CaseIterable, Sendable {
         case provider, tool, model, billing, machine
-        public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+        public var label: String {
+            switch self {
+            case .provider: return String(localized: "Provider", bundle: VisualizerLocalization.bundle)
+            case .tool: return String(localized: "Tool", bundle: VisualizerLocalization.bundle)
+            case .model: return String(localized: "Model", bundle: VisualizerLocalization.bundle)
+            case .billing: return String(localized: "Billing", bundle: VisualizerLocalization.bundle)
+            case .machine: return String(localized: "Machine", bundle: VisualizerLocalization.bundle)
+            }
+        }
+        /// "models", "tools": the series in a sentence ("3 of 12 models").
+        public var pluralNoun: String {
+            switch self {
+            case .provider: return String(localized: "providers", bundle: VisualizerLocalization.bundle)
+            case .tool: return String(localized: "tools", bundle: VisualizerLocalization.bundle)
+            case .model: return String(localized: "models", bundle: VisualizerLocalization.bundle)
+            case .billing: return String(localized: "billing classes", bundle: VisualizerLocalization.bundle)
+            case .machine: return String(localized: "machines", bundle: VisualizerLocalization.bundle)
+            }
+        }
     }
 
     public static let defaultRange: Range = .sevenDays
@@ -101,6 +173,10 @@ public struct DesktopUsageAnalytics: Sendable {
 
     /// What the viewer chose. Mirrors the web's `state`: changing the range
     /// returns the grain to automatic; changing the grouping shows every series.
+    ///
+    /// #210: `isolated` shows one series alone (one click on its legend key);
+    /// another click on it shows every series again. `model` filters every
+    /// grouping to one model's usage (read like a Tool choice).
     public struct Selection: Equatable, Sendable {
         public var range: Range
         /// `nil` = automatic (the web's `historyAutoGrain`).
@@ -113,14 +189,19 @@ public struct DesktopUsageAnalytics: Sendable {
         public var profile: String?
         /// Reserved for explicit projectID facts, never inferred from paths.
         public var project: String?
+        /// #210: a model series key, or `nil` for every model.
+        public var model: String?
         public var includeArchived = false
         public var hidden: Set<String>
+        /// #210: the one series shown alone, or `nil`.
+        public var isolated: String?
 
         public init(range: Range = DesktopUsageAnalytics.defaultRange, grain: Grain? = nil,
                     metric: Metric = DesktopUsageAnalytics.defaultMetric,
                     dimension: Dimension = DesktopUsageAnalytics.defaultDimension,
                     machine: String? = nil, tool: String? = nil, profile: String? = nil,
-                    project: String? = nil, hidden: Set<String> = []) {
+                    project: String? = nil, model: String? = nil, hidden: Set<String> = [],
+                    isolated: String? = nil) {
             self.range = range
             self.grain = grain
             self.metric = metric
@@ -129,12 +210,47 @@ public struct DesktopUsageAnalytics: Sendable {
             self.tool = tool
             self.profile = profile
             self.project = project
+            self.model = model
             self.hidden = hidden
+            self.isolated = isolated
         }
 
         public mutating func choose(range: Range) { self.range = range; grain = nil }
-        public mutating func choose(dimension: Dimension) { self.dimension = dimension; hidden = [] }
-        public mutating func toggle(series key: String) {
+        public mutating func choose(dimension: Dimension) { self.dimension = dimension; hidden = []; isolated = nil }
+        /// #210: a grain the range does not offer stays automatic.
+        public mutating func choose(grain: Grain?) { self.grain = grain.flatMap { range.grains.contains($0) ? $0 : nil } }
+
+        /// Whether `key`'s series is drawn.
+        public func shows(_ key: String) -> Bool {
+            if let isolated { return key == isolated }
+            return !hidden.contains(key)
+        }
+
+        /// The keys out of `keys` whose series are not drawn.
+        public func hiddenKeys(among keys: [String]) -> Set<String> {
+            Set(keys.filter { !shows($0) })
+        }
+
+        /// True when every series is drawn.
+        public var showsEverySeries: Bool { isolated == nil && hidden.isEmpty }
+
+        /// #210: one click shows `key` alone; a click on the series already
+        /// shown alone shows every series again.
+        public mutating func isolate(_ key: String) {
+            isolated = isolated == key ? nil : key
+            hidden = []
+        }
+
+        /// Every series again.
+        public mutating func showAll() { isolated = nil; hidden = [] }
+
+        /// Hides or shows one series. A series shown alone first becomes
+        /// "every other one of `keys` hidden", so the others stay hidden.
+        public mutating func toggle(series key: String, among keys: [String] = []) {
+            if let only = isolated {
+                isolated = nil
+                hidden = Set(keys.filter { $0 != only })
+            }
             if hidden.contains(key) { hidden.remove(key) } else { hidden.insert(key) }
         }
     }
@@ -500,30 +616,39 @@ public struct DesktopUsageAnalytics: Sendable {
     }
 
     /// #170: one Tool, Profile and Project choice together (nil = all).
+    /// #210: and one Model (its series key).
     public struct FilterChoice: Hashable, Sendable {
         public var tool: String?
         public var profile: String?
         public var project: String?
-        public init(tool: String? = nil, profile: String? = nil, project: String? = nil) {
-            self.tool = tool; self.profile = profile; self.project = project
+        public var model: String?
+        public init(tool: String? = nil, profile: String? = nil, project: String? = nil, model: String? = nil) {
+            self.tool = tool; self.profile = profile; self.project = project; self.model = model
         }
-        public var isEmpty: Bool { tool == nil && profile == nil && project == nil }
+        public init(_ selection: Selection) {
+            self.init(tool: selection.tool, profile: selection.profile, project: selection.project, model: selection.model)
+        }
+        public var isEmpty: Bool { tool == nil && profile == nil && project == nil && model == nil }
         /// A Profile is always Hermes: with another Tool it is empty by rule
         /// and needs no read.
         public var isEmptyByRule: Bool { profile != nil && tool != nil && tool != "hermes" }
         /// The web dashboard's read route for this choice
-        /// (`/api/usage-history/filter/tool/<key>/...`).
+        /// (`/api/usage-history/filter/tool/<key>/...`). The route does not
+        /// read a Model yet (#212), so a choice with one names it and fails
+        /// closed there rather than reading the choice without it.
         public var routePath: String {
             "/api/usage-history/filter" + [("tool", tool), ("profile", profile), ("project", project)]
                 .compactMap { kind, key in key.map { "/\(kind)/\($0)" } }.joined()
+                + (model.map { "/model/" + ($0.addingPercentEncoding(withAllowedCharacters: Self.routeKeyCharacters) ?? "") } ?? "")
         }
+        private static let routeKeyCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
     }
 
     /// #170: the choice whose history must still be read before `present`
     /// can show `selection`, or nil when it can show it now. Only documents
     /// that list their choices read them on demand.
     public func pendingFilter(for selection: Selection) -> FilterChoice? {
-        let choice = FilterChoice(tool: selection.tool, profile: selection.profile, project: selection.project)
+        let choice = FilterChoice(selection)
         guard readsChoicesOnDemand, !choice.isEmpty, !choice.isEmptyByRule, chosenDocuments[choice] == nil else { return nil }
         return choice
     }
@@ -560,9 +685,14 @@ public struct DesktopUsageAnalytics: Sendable {
         return try attaching(read(pending), for: pending)
     }
 
-    public func filtered(tool: String?, profile: String?, project: String? = nil) -> DesktopUsageAnalytics {
-        let chosen = FilterChoice(tool: tool, profile: profile, project: project)
+    public func filtered(tool: String?, profile: String?, project: String? = nil, model: String? = nil) -> DesktopUsageAnalytics {
+        let chosen = FilterChoice(tool: tool, profile: profile, project: project, model: model)
         if !chosen.isEmptyByRule, let document = chosenDocuments[chosen] { return document }
+        // #210: a Model is only ever read on demand; without its history the
+        // view is empty, never every model's numbers.
+        if model != nil {
+            return DesktopUsageAnalytics(copying: self, days: [], weeks: [], hours: [], slices: false)
+        }
         let choice: (String, String)? = project.map { ("project", $0) }
             ?? profile.map { ("profile", $0) } ?? tool.map { ("tool", $0) }
         guard let (kind, key) = choice else { return self }
@@ -951,6 +1081,279 @@ public struct DesktopUsageAnalytics: Sendable {
         .sorted { $0.value != $1.value ? $0.value > $1.value : $0.label.localizedCompare($1.label) == .orderedAscending }
     }
 
+    // MARK: - Series over the period (#210)
+
+    /// One series' usage over the whole period: what the legend and the
+    /// table list. Values are in the metric's unit (dollars for money).
+    public struct SeriesTotal: Equatable, Sendable, Identifiable {
+        public let key: String
+        public let label: String
+        public let slot: Int
+        /// The chosen metric.
+        public let value: Double
+        /// The part of `value` that is an estimate (pay-per-use spend).
+        public let estimated: Double
+        public let tokens: Double
+        /// The table's money column (`costMetric(for:)`).
+        public let cost: Double
+        /// `value` over every listed series' value; 0 when they add to 0.
+        public let share: Double
+        /// Records the price list could not price (every pricing gap).
+        public let unpricedRecords: Double
+        /// Self-hosted tokens with no price set.
+        public let noPriceTokens: Double
+        public let isShown: Bool
+        public var id: String { key }
+        /// The "Other" fold of a dimension with more series than colours.
+        public var isFold: Bool { key == UsageHistoryLabels.otherKey }
+        /// True when part of the usage behind `cost` has no price.
+        public var isPartlyUnpriced: Bool { unpricedRecords > 0 || noPriceTokens > 0 }
+    }
+
+    /// What a list leaves out (the legend past its first keys, the table
+    /// past its first rows, the series not drawn): how many and how much.
+    public struct Remainder: Equatable, Sendable {
+        public let count: Int
+        public let value: Double
+        public let estimated: Double
+        public let tokens: Double
+        public let cost: Double
+        public let share: Double
+        public let isPartlyUnpriced: Bool
+        /// Every cost behind it is unpriced.
+        public let hasNoPrice: Bool
+
+        init(_ rows: [SeriesTotal]) {
+            count = rows.count
+            value = rows.reduce(0) { $0 + $1.value }
+            estimated = rows.reduce(0) { $0 + $1.estimated }
+            tokens = rows.reduce(0) { $0 + $1.tokens }
+            cost = rows.reduce(0) { $0 + $1.cost }
+            share = rows.reduce(0) { $0 + $1.share }
+            isPartlyUnpriced = rows.contains(where: \.isPartlyUnpriced)
+            hasNoPrice = cost == 0 && isPartlyUnpriced
+        }
+    }
+
+    /// The table's money column: the chosen money metric, otherwise the
+    /// total at API prices.
+    public static func costMetric(for metric: Metric) -> Metric { metric.isMoney ? metric : .total }
+
+    /// Sums each series of `dimension` over `buckets` (the period's buckets,
+    /// week-only totals included where the grain folds them) and keeps the
+    /// ones with any usage, largest first by `metric`, then tokens, then name.
+    func seriesTotals(_ buckets: [Bucket], dimension: Dimension, metric: Metric,
+                      shows: (String) -> Bool) -> [SeriesTotal] {
+        let costMetric = Self.costMetric(for: metric)
+        let gapFields = UsagePricingResolution.Gap.allCases.map(\.metric)
+        var rows: [(item: SeriesItem, vector: [Double])] = []
+        for item in series(for: dimension) {
+            var vector: [Double]?
+            for bucket in buckets {
+                vector = Self.add(vector, bucket.parts[dimension]?[String(item.position)])
+                vector = Self.add(vector, bucket.parts[dimension]?["\(item.position):week"])
+            }
+            if let vector { rows.append((item, vector)) }
+        }
+        let totals = rows.compactMap { row -> SeriesTotal? in
+            let value = metricValue(row.vector, metric)
+            let tokens = metricValue(row.vector, .tokens)
+            let cost = metricValue(row.vector, costMetric)
+            let facts = field(row.vector, "facts")
+            let calls = field(row.vector, "calls")
+            guard value > 0 || tokens > 0 || cost > 0 || facts > 0 || calls > 0 else { return nil }
+            return SeriesTotal(key: row.item.key, label: row.item.label, slot: row.item.slot, value: value,
+                               estimated: Swift.min(value, metricEstimate(row.vector, metric)), tokens: tokens, cost: cost,
+                               share: 0, unpricedRecords: gapFields.reduce(0) { $0 + field(row.vector, $1) },
+                               noPriceTokens: field(row.vector, SelfHostedModels.noPriceTokensMetric),
+                               isShown: shows(row.item.key))
+        }
+        let sum = totals.reduce(0) { $0 + $1.value }
+        return totals.map { row in
+            SeriesTotal(key: row.key, label: row.label, slot: row.slot, value: row.value, estimated: row.estimated,
+                        tokens: row.tokens, cost: row.cost, share: sum > 0 ? row.value / sum : 0,
+                        unpricedRecords: row.unpricedRecords, noPriceTokens: row.noPriceTokens, isShown: row.isShown)
+        }
+        .sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            if lhs.tokens != rhs.tokens { return lhs.tokens > rhs.tokens }
+            if lhs.cost != rhs.cost { return lhs.cost > rhs.cost }
+            return lhs.label.localizedStandardCompare(rhs.label) == .orderedAscending
+        }
+    }
+
+    /// "42%", "<1%" for a sliver, "—" for nothing.
+    public static func shareText(_ share: Double) -> String {
+        guard share.isFinite, share > 0 else { return "—" }
+        if share < 0.01 { return "<1%" }
+        if share > 0.99 && share < 1 { return ">99%" }
+        return "\(Int((share * 100).rounded()))%"
+    }
+
+    /// A table cost cell: "no price" when nothing behind it has one, "≥ $12.30"
+    /// when part of it has none (the figure is a floor), "—" when the
+    /// history file has no such column.
+    public static func costText(_ cost: Double, metric: Metric, partlyUnpriced: Bool, available: Bool = true) -> String {
+        guard available else { return "—" }
+        let money = costMetric(for: metric)
+        if cost <= 0 && partlyUnpriced && money == .total {
+            return String(localized: "no price", bundle: VisualizerLocalization.bundle)
+        }
+        let text = format(money, cost)
+        return partlyUnpriced && money == .total ? "≥ " + text : text
+    }
+}
+
+extension DesktopUsageAnalytics.Presentation {
+    /// #210: the legend's keys: the first `limit` series with usage
+    /// (largest first), and what the rest add up to. `nil` lists them all.
+    public func legend(limit: Int?) -> (items: [DesktopUsageAnalytics.SeriesTotal], rest: DesktopUsageAnalytics.Remainder?) {
+        guard let limit, ranked.count > limit + 1 else { return (ranked, nil) }
+        return (Array(ranked.prefix(limit)), DesktopUsageAnalytics.Remainder(Array(ranked.dropFirst(limit))))
+    }
+
+    /// #210: the table: one row per drawn series (largest first, the first
+    /// `limit` of them), then what the other drawn series add up to, what
+    /// the series not drawn add up to, and every series' total, so the rows
+    /// always add up to the period's usage.
+    public struct Table: Sendable {
+        public let rows: [DesktopUsageAnalytics.SeriesTotal]
+        public let more: DesktopUsageAnalytics.Remainder?
+        public let hidden: DesktopUsageAnalytics.Remainder?
+        public let total: DesktopUsageAnalytics.Remainder
+    }
+
+    public func table(limit: Int?) -> Table {
+        let shown = ranked.filter(\.isShown)
+        let notShown = ranked.filter { !$0.isShown }
+        let cut = limit.map { shown.count > $0 + 1 } ?? false
+        let rows = cut ? Array(shown.prefix(limit ?? 0)) : shown
+        return Table(rows: rows,
+                     more: cut ? DesktopUsageAnalytics.Remainder(Array(shown.dropFirst(limit ?? 0))) : nil,
+                     hidden: notShown.isEmpty ? nil : DesktopUsageAnalytics.Remainder(notShown),
+                     total: DesktopUsageAnalytics.Remainder(ranked))
+    }
+}
+
+extension DesktopUsageAnalytics {
+    // MARK: - Model filter (#210)
+
+    /// #210: the Model menu: "All models", then every model with usage in
+    /// `selection`'s range under its other choices (Tool, Profile, Project,
+    /// machine) when their history is at hand, else in all usage; most
+    /// tokens first. The current model always stays. Empty for a document
+    /// whose choices are not read on demand: a model is only ever read.
+    public func modelOptions(_ selection: Selection, now: Date) -> [MachineOption] {
+        let all = MachineOption(key: nil, label: String(localized: "All models", bundle: VisualizerLocalization.bundle))
+        guard readsChoicesOnDemand else { return [all] }
+        var others = selection
+        others.model = nil
+        let machine = selection.machine.flatMap { key in machineOptions.first { $0.key == key }?.key }
+        let source = (pendingFilter(for: others) == nil
+            ? filtered(tool: others.tool, profile: others.profile, project: others.project)
+            : self).forMachine(machine)
+        let today = source.today(now: now)
+        let built = source.buckets(range: selection.range, grain: .day, today: today)
+        // Week-only totals of a day view still say a model was used.
+        let weeks = source.buckets(range: selection.range, grain: .week, today: today)
+        var used = source.seriesTotals(built.buckets + weeks.buckets.filter(\.weekOnly), dimension: .model,
+                                       metric: .tokens, shows: { _ in true })
+        // A model can appear twice (its days and its weeks): one entry each.
+        var seen = Set<String>()
+        used = used.filter { seen.insert($0.key).inserted }
+        var options = [all] + used.map { MachineOption(key: $0.key, label: $0.label) }
+        if let current = selection.model, !options.contains(where: { $0.key == current }) {
+            let label = series(for: .model).first { $0.key == current }?.label ?? current
+            options.append(MachineOption(key: current, label: label))
+        }
+        return options
+    }
+
+    // MARK: - Sessions behind a row (#210, opened by #211)
+
+    /// #210: "open the sessions behind this": the period, the machine, the
+    /// filters and the row, in the history document's own keys. Built by
+    /// `drilldown(_:presentation:key:)`; the app hands it to whoever opens
+    /// the sessions.
+    public struct DrilldownRequest: Equatable, Hashable, Sendable {
+        /// First and last accounting day of the period, both included
+        /// ("2026-12-17" ... "2026-12-23"), in `accountingZone`. Today and
+        /// Yesterday are one day (`fromDay == toDay`).
+        public let fromDay: String
+        public let toDay: String
+        public let accountingZone: String
+        /// The range preset the period came from.
+        public let range: Range
+        /// True when the period's view counts weekly-only totals (Week and
+        /// Month grains); a Day view leaves them out.
+        public let includesWeeklyTotals: Bool
+        /// The row: its Group by dimension and series key. `nil` asks for
+        /// every session of the view (its filters only).
+        public let dimension: Dimension?
+        public let key: String?
+        /// The row's label, or the view's ("All usage").
+        public let label: String
+        /// A machine series key (`ReadOnlyPseudonym.machine` of the ledger
+        /// machine id), nil for all machines, and its label.
+        public let machine: String?
+        public let machineLabel: String?
+        /// Active filters in the keys the history lists: a tool key
+        /// (`UsageHistoryLabels.tool`), a profile or project choice key
+        /// (`filterChoices`, a fold included), a model series key
+        /// (`UsageHistoryLabels.model`). nil = every one.
+        public let tool: String?
+        public let profile: String?
+        public let project: String?
+        public let model: String?
+
+        public init(fromDay: String, toDay: String, accountingZone: String, range: Range, includesWeeklyTotals: Bool,
+                    dimension: Dimension?, key: String?, label: String, machine: String?, machineLabel: String?,
+                    tool: String?, profile: String?, project: String?, model: String?) {
+            self.fromDay = fromDay; self.toDay = toDay; self.accountingZone = accountingZone; self.range = range
+            self.includesWeeklyTotals = includesWeeklyTotals; self.dimension = dimension; self.key = key; self.label = label
+            self.machine = machine; self.machineLabel = machineLabel
+            self.tool = tool; self.profile = profile; self.project = project; self.model = model
+        }
+
+        /// The row's key for `dimension`, else the filter's: what the
+        /// sessions must match in that dimension.
+        public func key(for dimension: Dimension) -> String? {
+            if self.dimension == dimension, let key { return key }
+            switch dimension {
+            case .tool: return tool
+            case .model: return model
+            case .machine: return machine
+            case .provider, .billing: return nil
+            }
+        }
+    }
+
+    /// #210: the request to open the sessions behind `key` (a series of
+    /// `selection.dimension`), or behind the whole view when `key` is nil.
+    /// Nil for the "Other" fold (it is no one thing) and a period without
+    /// days.
+    public func drilldown(_ selection: Selection, presentation: Presentation, key: String?) -> DrilldownRequest? {
+        guard let from = presentation.window.start, let to = presentation.window.end, from <= to else { return nil }
+        if key == UsageHistoryLabels.otherKey { return nil }
+        let machine = selection.machine.flatMap { key in machineOptions.first { $0.key == key } }
+        let label: String
+        if let key {
+            guard let row = presentation.ranked.first(where: { $0.key == key })
+                    ?? series(for: selection.dimension).first(where: { $0.key == key })
+                        .map({ SeriesTotal(key: $0.key, label: $0.label, slot: $0.slot, value: 0, estimated: 0, tokens: 0, cost: 0,
+                                           share: 0, unpricedRecords: 0, noPriceTokens: 0, isShown: true) }) else { return nil }
+            label = row.label
+        } else {
+            label = String(localized: "All usage", bundle: VisualizerLocalization.bundle)
+        }
+        return DrilldownRequest(fromDay: from, toDay: to, accountingZone: accountingZone, range: selection.range,
+                                includesWeeklyTotals: !presentation.isSingleDay && presentation.grain != .day,
+                                dimension: key == nil ? nil : selection.dimension, key: key, label: label,
+                                machine: machine?.key, machineLabel: machine?.label,
+                                tool: selection.tool, profile: selection.profile, project: selection.project,
+                                model: selection.model)
+    }
+
     // MARK: - Scale and formatting
 
     public struct Scale: Equatable, Sendable {
@@ -1043,6 +1446,20 @@ public struct DesktopUsageAnalytics: Sendable {
         /// Set when the chosen machine has no recorded usage at all: the row
         /// says so instead of drawing an empty chart that reads as zero.
         public let unavailableReason: String?
+        /// #210: the grouping and metric shown.
+        public let dimension: Dimension
+        public let metric: Metric
+        /// #210: every series with usage in the period (whichever are
+        /// drawn), largest first by the metric, then by tokens.
+        public let ranked: [SeriesTotal]
+        /// #210: the metric over every series with usage, drawn or not. The
+        /// headline (`rangeTotal`) is what is drawn.
+        public let allTotal: Double
+        /// #210: "claude-opus-5 only", "3 of 12 models": what the headline
+        /// leaves out, nil when every series is drawn.
+        public let visibility: String?
+        /// Whether the document has the table's cost column.
+        public let costAvailable: Bool
     }
 
     /// One day, hour by hour (round 3, owner: "why can't we keep the same view
@@ -1108,20 +1525,28 @@ public struct DesktopUsageAnalytics: Sendable {
         // A machine that left the document reads as all machines, never as
         // an empty history under a stale name.
         let machine = selection.machine.flatMap { key in machineOptions.first { $0.key == key } }
-        let doc = filtered(tool: selection.tool, profile: selection.profile, project: selection.project).forMachine(machine?.key)
+        let doc = filtered(tool: selection.tool, profile: selection.profile, project: selection.project,
+                           model: selection.model).forMachine(machine?.key)
         let today = doc.today(now: now)
         let all = doc.window(.all, today: today)
         let span = Self.daySpan(all.start, all.end)
         let rangeWindow = doc.window(selection.range, today: today)
         let single = rangeWindow.isSingleDay
+        // #210: only a grain the range offers; a one-day range is hourly.
         let grain: Grain = single ? .day
-            : (selection.grain ?? Self.autoGrain(dayCount: (Self.daySpan(rangeWindow.start, rangeWindow.end) ?? 0) + 1))
+            : Self.effectiveGrain(range: selection.range, chosen: selection.grain,
+                                  dayCount: (Self.daySpan(rangeWindow.start, rangeWindow.end) ?? 0) + 1)
         let built = doc.buckets(range: selection.range, grain: grain, today: today)
+        // #210: a series shown alone hides every other one of the dimension.
+        let dimensionSeries = doc.series(for: selection.dimension)
+        var drawn = selection
+        drawn.hidden = selection.hiddenKeys(among: dimensionSeries.map(\.key))
+        drawn.isolated = nil
         let dayStacks = doc.stacks(built.buckets, dimension: selection.dimension, metric: selection.metric,
-                                   hidden: selection.hidden)
+                                   hidden: drawn.hidden)
         // Today and Yesterday: the SAME chart, 24 hourly columns.
         let hourly = single ? rangeWindow.start.flatMap { day in
-            built.buckets.first.map { doc.hourly(day: day, dayBucket: $0, selection: selection) }
+            built.buckets.first.map { doc.hourly(day: day, dayBucket: $0, selection: drawn) }
         } : nil
         let stacks = hourly?.stacks ?? dayStacks
         let scale = Self.niceScale(stacks.map(\.total).max().map { Swift.max(0, $0) } ?? 0)
@@ -1194,6 +1619,23 @@ public struct DesktopUsageAnalytics: Sendable {
         notes += doc.coverageText
         let formatted = Self.format(metric, rangeTotal)
         let estimatedMark = rangeEstimated > 0 ? String(localized: "est. ", bundle: VisualizerLocalization.bundle) : ""
+        // #210: every series with usage in the period, largest first, and
+        // the whole view's total whichever series are drawn.
+        let ranked = doc.seriesTotals(built.buckets, dimension: selection.dimension, metric: metric, shows: selection.shows)
+        let allTotal = ranked.reduce(0) { $0 + $1.value }
+        let allEstimated = ranked.reduce(0) { $0 + $1.estimated }
+        let shownCount = ranked.filter(\.isShown).count
+        let visibility: String?
+        if shownCount == ranked.count {
+            visibility = nil
+        } else if shownCount == 1, let only = ranked.first(where: \.isShown) {
+            visibility = VisualizerLocalization.format("%@ only", VisualizerLocalization.argument(only.label))
+        } else {
+            visibility = VisualizerLocalization.format("%@ of %@ %@", VisualizerLocalization.argument(shownCount),
+                                                       VisualizerLocalization.argument(ranked.count),
+                                                       VisualizerLocalization.argument(selection.dimension.pluralNoun))
+        }
+        let allMark = allEstimated > 0 ? String(localized: "est. ", bundle: VisualizerLocalization.bundle) : ""
         return Presentation(
             scopeLabel: machine?.label ?? String(localized: "all machines", bundle: VisualizerLocalization.bundle),
             window: rangeWindow,
@@ -1206,7 +1648,7 @@ public struct DesktopUsageAnalytics: Sendable {
             rangeEstimated: rangeEstimated,
             activeBuckets: active,
             headline: formatted,
-            headlineDetail: "\(estimatedMark)\(metric.inlineLabel) · \(windowText)",
+            headlineDetail: "\(estimatedMark)\(metric.inlineLabel)\(visibility.map { " · " + $0 } ?? "") · \(windowText)",
             activity: single
                 ? (stacks.isEmpty ? nil : VisualizerLocalization.format("%@ of %@ hours with usage", VisualizerLocalization.argument(active), VisualizerLocalization.argument(stacks.count)))
                 : VisualizerLocalization.format("%@ of %@ %@%@ with usage", VisualizerLocalization.argument(active), VisualizerLocalization.argument(stacks.count), VisualizerLocalization.argument(grain.rawValue), VisualizerLocalization.argument(stacks.count == 1 ? "" : "s")),
@@ -1215,10 +1657,16 @@ public struct DesktopUsageAnalytics: Sendable {
             hourly: hourly?.detail,
             compactSummary: doc.days.isEmpty && doc.weeks.isEmpty
                 ? String(localized: "no usage recorded", bundle: VisualizerLocalization.bundle)
-                : "\(selection.range.label) · \(estimatedMark)\(formatted)",
+                : "\(selection.range.label) · \(allMark)\(Self.format(metric, allTotal))",
             unavailableReason: doc.days.isEmpty && doc.weeks.isEmpty
                 ? VisualizerLocalization.format("Usage is unavailable: the ledger has recorded no usage for %@ yet.", VisualizerLocalization.argument(machine?.label ?? "any machine"))
-                : nil
+                : nil,
+            dimension: selection.dimension,
+            metric: metric,
+            ranked: ranked,
+            allTotal: allTotal,
+            visibility: visibility,
+            costAvailable: doc.metricAvailable(Self.costMetric(for: metric))
         )
     }
 

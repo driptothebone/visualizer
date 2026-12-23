@@ -189,7 +189,12 @@ func runRound3AnalyticsTests() {
     // --- 3. The view: one chart, a stated reason, the table's unplaced row -----
     let view = round3Source("visualizer/visualizer/ClaudeVisualizer/Views/UsageAnalyticsView.swift")
     round3Expect(view.contains("} else if let message = p.hourly?.chartUnavailable {"), "the view says why instead of drawing zeros")
-    round3Expect(view.contains("[p.hourly?.unplaced].compactMap { $0 }.filter { $0.total > 0 }"), "the table keeps the unplaced row")
+    // #210: the table has one row per series over the whole day, so the
+    // usage without an hour is in its rows and they add up to the headline.
+    round3Expect(view.contains("seriesTable(p)") && view.contains("p.table(limit:"), "the table lists the period's series")
+    let todayRows = web.present(.init(range: .today, metric: .tokens), now: sep22)
+    round3Expect(todayRows.ranked.reduce(0) { $0 + $1.value } == todayRows.rangeTotal,
+                 "the day's rows include its usage without an hour: \(todayRows.ranked.map(\.value)) vs \(todayRows.rangeTotal)")
     round3Expect(!view.contains("func breakdown("), "no separate one-day view any more")
     round3Expect(view.contains("Text(tip.emptyText)"), "an empty hour's tooltip says not read yet / no usage")
     round3Expect(!view.contains("p.notes"), "owner 2026-10-04: no notes text under the chart")

@@ -1535,3 +1535,4 @@
 "visualizer still can't read this key. In Keychain Access, check that visualizer is listed under Access Control for this item, then retry." = "visualizer ne peut toujours pas lire cette clé. Dans Trousseaux d’accès, vérifiez que visualizer figure dans Contrôle d’accès pour cet élément, puis réessayez.";
 "No saved key was found. Add one in this provider's details." = "Aucune clé enregistrée n’a été trouvée. Ajoutez-en une dans les détails de ce fournisseur.";
 "Approve only visualizer for this item in Keychain Access, then choose Retry in Providers." = "Dans Trousseaux d’accès, autorisez uniquement visualizer pour cet élément, puis choisissez Réessayer dans Fournisseurs.";
+"Include archived" = "Inclure les archivés";

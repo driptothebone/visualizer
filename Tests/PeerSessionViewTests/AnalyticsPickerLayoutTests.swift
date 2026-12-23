@@ -111,7 +111,7 @@ final class AnalyticsPickerLayoutTests: XCTestCase {
                 let (repeatImage, _) = try snapshot(content())
                 let actual = try pixels(image)
                 XCTAssertEqual(actual, try pixels(repeatImage), "repeat-render determinism: \(theme)/\(scenario)")
-                XCTAssertEqual(Set(frames.keys), Set(["Range", "Grain", "Refresh", "Machine", "Tool", "Profile", "Project", "Show", "Group by"]), "geometry must actually report")
+                XCTAssertEqual(Set(frames.keys), Set(["Range", "Grain", "Refresh", "Machine", "Tool", "Model", "Profile", "Project", "Show", "Group by"]), "geometry must actually report")
                 if !baseline {
                     XCTAssertLessThanOrEqual(fittingWidth, 520.01, "\(theme)/\(scenario)")
                     for (title, frame) in frames {
@@ -140,6 +140,39 @@ final class AnalyticsPickerLayoutTests: XCTestCase {
         if let output {
             try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys])
                 .write(to: output.appendingPathComponent("analytics-manifest.json"))
+        }
+    }
+
+    /// #210: changing the range changes the grouping's choices (Hour, Day,
+    /// Day/Week, Day/Week/Month) but no control moves or changes size.
+    @MainActor
+    func testControlsKeepTheirPlaceWhateverTheRange() throws {
+        for theme in VisualTheme.allCases {
+            let defaults = isolatedDefaults("analytics-210-layout")
+            defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
+            var reference: [String: CGRect]?
+            for range in [DesktopUsageAnalytics.Range.sevenDays, .today, .thirtyDays, .all, .yesterday] {
+                let model = UsageAnalyticsModel(fixture: try fixture(short: true),
+                                               selection: DesktopUsageAnalytics.Selection(range: range, metric: .tokens),
+                                               clock: { Date(timeIntervalSince1970: 1_793_145_600) })
+                var frames: [String: CGRect] = [:]
+                let view = UsageAnalyticsView(model: model)
+                    .onPreferenceChange(AnalyticsPickerFrames.self) { frames = $0 }
+                    .frame(maxWidth: 520)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                    .environment(\.colorScheme, theme == .standard ? .light : .dark)
+                    .defaultAppStorage(defaults)
+                _ = try snapshot(view)
+                XCTAssertNotNil(frames["Grain"], "the grouping control is there for \(range) (\(theme))")
+                if let reference {
+                    for (title, frame) in reference {
+                        XCTAssertEqual(frames[title], frame, "\(title) stays put for \(range) (\(theme))")
+                    }
+                } else {
+                    reference = frames
+                }
+            }
         }
     }
 
