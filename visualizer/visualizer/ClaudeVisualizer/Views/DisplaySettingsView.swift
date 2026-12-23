@@ -44,6 +44,7 @@ struct DisplaySettingsView: View {
                         .padding(.bottom, 8)
                 }
             }
+            .localized(in: VisualizerLocalization.bundle)
             .zIndex(3)
 
             SettingsGroup(title: String(localized: "Dashboard", bundle: VisualizerLocalization.bundle)) {

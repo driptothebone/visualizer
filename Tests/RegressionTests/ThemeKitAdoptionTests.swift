@@ -161,6 +161,13 @@ private func testAppSurfacesUseTheKitRoot() {
     themeExpect(display.contains("AppearanceSettingsSection {") && display.contains("title: \"Colour menu-bar icon\""),
                 "Settings › Appearance uses the kit's Appearance group with the menu-bar row inside")
 
+    let appearance = themeSource("Sources/TicToolsTheme/AppearanceSettingsSection.swift")
+    themeExpect(!appearance.contains("theme.detail") && !appearance.contains("sweepDetail")
+                && !appearance.contains("accentDetail") && !appearance.contains("title: \"Appearance\"")
+                && appearance.contains("detail: theme.isRetro ? label(\"Fixed in Retro CRT\") : nil")
+                && display.contains(".localized(in: VisualizerLocalization.bundle)"),
+                "the appearance controls keep only the fixed Retro accent note, in the app's language")
+
     let chrome = themeSource(themeViews + "VisualizerTheme.swift")
     themeExpect(chrome.contains("window.titleVisibility = .hidden")
                 && chrome.contains("window.titlebarAppearsTransparent = retro")

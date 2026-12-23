@@ -1738,3 +1738,14 @@
 "%@ tasks · %@ agents · %@ local alert" = "%@ tâches · %@ agents · %@ alerte locale";
 "%@ tasks · %@ agent · %@ local alert" = "%@ tâches · %@ agent · %@ alerte locale";
 "Include archived" = "Inclure les archivés";
+
+"Theme" = "Thème";
+"Accent colour" = "Couleur d’accent";
+"CRT refresh sweep" = "Balayage CRT";
+"App colour" = "Couleur de l’app";
+"System accent" = "Accent système";
+"Fixed in Retro CRT" = "Fixe en mode CRT rétro";
+"Retro CRT only" = "Mode CRT rétro uniquement";
+"Reduce Motion is on" = "Réduire les animations est activé";
+"Standard" = "Standard";
+"Retro CRT" = "CRT rétro";

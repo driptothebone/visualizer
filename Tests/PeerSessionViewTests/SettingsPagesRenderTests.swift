@@ -231,6 +231,12 @@ final class SettingsPagesRenderTests: XCTestCase {
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
 
             try render("appearance", theme: theme, defaults: defaults, DisplaySettingsView())
+            let kit = isolatedDefaults("appearance-kit")
+            kit.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
+            kit.set(AccentChoice.system.rawValue, forKey: AccentChoice.defaultsKey)
+            try render("appearance-system-accent", theme: theme, defaults: kit,
+                       AppearanceSettingsSection().localized(in: VisualizerLocalization.bundle)
+                           .environment(\.ticToolsReduceMotionOverride, true))
             try render("providers", theme: theme, defaults: defaults,
                        ProviderDirectoryView(rows: providerRows()) { _ in XCTFail("rendering opens no page") })
             for (name, model) in providerPages(defaults) {

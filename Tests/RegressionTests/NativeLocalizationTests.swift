@@ -31,6 +31,10 @@ func runNativeLocalizationTests() {
     let fr = Bundle(path: bundle.path(forResource: "fr", ofType: "lproj")!)!
     check(VisualizerLocalization.text("Settings", bundle: en) == "Settings", "English fallback")
     check(VisualizerLocalization.text("Settings", bundle: fr) == "Réglages", "French lookup")
+    check(VisualizerLocalization.text("Theme", bundle: fr) == "Thème"
+          && VisualizerLocalization.text("Accent colour", bundle: fr) == "Couleur d’accent"
+          && VisualizerLocalization.text("CRT refresh sweep", bundle: fr) == "Balayage CRT",
+          "the shared Appearance controls use the French app bundle")
     check(VisualizerLocalization.text("Active tasks", bundle: fr) == "Tâches actives", "French dashboard")
     check(VisualizerLocalization.text("Show in Dock", bundle: fr) == "Afficher dans le Dock", "French Settings")
     check(VisualizerLocalization.text("claude-fable-5", bundle: fr) == "claude-fable-5", "unknown identifiers are unchanged")
