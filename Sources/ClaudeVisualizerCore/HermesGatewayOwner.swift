@@ -71,8 +71,12 @@ public struct HermesGatewayOwner: Decodable, Sendable {
         }
     }
 
+    /// Hermes reports, and hashes into its short socket path, the home as
+    /// Python resolves it: the physical path. Foundation's
+    /// `resolvingSymlinksInPath` drops macOS's `/private` prefix, so under
+    /// `/private/var` or `/private/tmp` it never equals what Hermes sends.
     private static func canonical(_ url: URL) -> String {
-        url.standardizedFileURL.resolvingSymlinksInPath().path
+        VisualizerCLILocal.physicalPath(url) ?? url.standardizedFileURL.path
     }
 
     private struct Reply: Decodable {
