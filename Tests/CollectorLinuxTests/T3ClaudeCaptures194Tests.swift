@@ -600,6 +600,58 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
     }
 
     /// A path of another shape: the deepest known folder that holds it.
+    /// Review 5: another home named through a link, its `projects` linked to
+    /// the primary's, the transcript spelled through the home's real path.
+    func testAnotherHomeSpelledThroughItsRealPathNeverCounts() throws {
+        try makeClaudeFolder(conventional)
+        let shared = try transcript(in: conventional, session: "shared")
+        let real = home.appendingPathComponent("work-real", isDirectory: true)
+        try makeFolder(real.appendingPathComponent("sessions", isDirectory: true))
+        try FileManager.default.createSymbolicLink(at: real.appendingPathComponent("projects"),
+                                                   withDestinationURL: conventional.appendingPathComponent("projects"))
+        let alias = home.appendingPathComponent("work-alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: real)
+        try writeT3Settings(["work": ["driver": "claudeAgent", "config": ["homePath": alias.path]]])
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertEqual(ownership.others.count, 1)
+        for spelling in [alias, real] {
+            let path = spelling.appendingPathComponent("projects/-srv-fixture/shared.jsonl").path
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "precondition: the link leads to the primary")
+            XCTAssertFalse(ownership.counts(transcriptPath: path), "another account's folder, however it is spelled")
+            XCTAssertFalse(ownership.counts(transcriptPath: spelling.appendingPathComponent("projects/shared.jsonl").path),
+                           "another layout: the same")
+        }
+        XCTAssertTrue(ownership.counts(transcriptPath: shared), "the primary's own capture still counts")
+    }
+
+    /// The same when `~/.t3` itself is a link: its real path is T3 Code's too,
+    /// for a folder visualizer does not list.
+    func testALinkedT3FolderSpelledThroughItsRealPathNeverCounts() throws {
+        try makeClaudeFolder(conventional)
+        let shared = try transcript(in: conventional, session: "shared")
+        let realT3 = home.appendingPathComponent("t3-real", isDirectory: true)
+        let inside = realT3.appendingPathComponent("userdata/providers/claude-instance", isDirectory: true)
+        try makeFolder(inside)
+        try FileManager.default.createSymbolicLink(at: inside.appendingPathComponent("projects"),
+                                                   withDestinationURL: conventional.appendingPathComponent("projects"))
+        try FileManager.default.createSymbolicLink(at: home.appendingPathComponent(".t3"), withDestinationURL: realT3)
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        for spelling in [t3Claude, inside] {
+            let path = spelling.appendingPathComponent("projects/-srv-fixture/shared.jsonl").path
+            XCTAssertTrue(FileManager.default.fileExists(atPath: path), "precondition")
+            XCTAssertFalse(ownership.counts(transcriptPath: path))
+        }
+        XCTAssertTrue(ownership.counts(transcriptPath: shared))
+    }
+
+    /// A chosen folder that is a link into T3 Code's folder stays the primary.
+    func testAPrimaryThatLinksIntoT3CodesFolderStillCounts() throws {
+        try makeClaudeFolder(t3Claude)
+        try FileManager.default.createSymbolicLink(at: conventional, withDestinationURL: t3Claude)
+        let ownership = ClaudeCaptureOwnership(registry: registry())
+        XCTAssertTrue(ownership.counts(transcriptPath: try transcript(in: conventional, session: "a")))
+    }
+
     func testAPathOfAnotherShapeGoesToTheDeepestKnownHome() throws {
         let inner = conventional.appendingPathComponent("inner", isDirectory: true)
         try makeClaudeFolder(conventional)
