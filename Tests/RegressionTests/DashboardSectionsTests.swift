@@ -207,6 +207,18 @@ private func testSettingsHasOneSectionsListAndTheWindowReadsIt() {
     sectionsExpect(row.contains(".background { Color.clear.contentShape(Rectangle()) }")
                    && !row.contains("\n        .contentShape(Rectangle())"),
                    "a section row never clips its open Show / Auto / Hide menu")
+    // #209: a name that does not fit beside the controls gets its own line,
+    // and names and choices are shown in the system language. Read raw:
+    // `sectionsSource` drops the localization wrapper this checks for.
+    sectionsExpect(row.contains("ViewThatFits(in: .horizontal)"), "a long section name is never cut by its controls")
+    let raw = (try? String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent(views + "DisplaySettingsView.swift"), encoding: .utf8)) ?? ""
+    for needle in ["let name = VisualizerLocalization.text(section.title)",
+                   "ThemedMenuPicker(VisualizerLocalization.text(section.title), selection: Binding(",
+                   ".map { ($0, VisualizerLocalization.text($0.displayName)) }",
+                   "openMenu == VisualizerLocalization.text(section.title)"] {
+        sectionsExpect(raw.contains(needle), "section names and choices are localized: \(needle)")
+    }
 
     // The window: every section in the saved order, the overview included.
     let detail = sectionsSource(views + "DetailWindowView.swift")

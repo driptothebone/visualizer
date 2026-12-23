@@ -435,11 +435,32 @@ struct SettingsDisclosureRow<Content: View>: View {
 /// A control that does not fit beside the label at its natural width moves
 /// under the label instead, so a label never wraps to a word per line and a
 /// control is never squeezed (#209).
+///
+/// Moving down is not enough for a menu: it keeps its natural width, so a
+/// long choice drew past the page. A menu takes the `stacked` form and passes
+/// it on as `allowsCompression`: natural width beside the label, at most the
+/// row's width under it.
 struct SettingsControlRow<Control: View>: View {
-    let title: String
-    var detail: String? = nil
-    var icon: String? = nil
-    @ViewBuilder var control: () -> Control
+    private let title: String
+    private let detail: String?
+    private let icon: String?
+    private let control: (_ stacked: Bool) -> Control
+
+    init(title: String, detail: String? = nil, icon: String? = nil,
+         @ViewBuilder control: @escaping () -> Control) {
+        self.title = title
+        self.detail = detail
+        self.icon = icon
+        self.control = { _ in control() }
+    }
+
+    init(title: String, detail: String? = nil, icon: String? = nil,
+         @ViewBuilder control: @escaping (_ stacked: Bool) -> Control) {
+        self.title = title
+        self.detail = detail
+        self.icon = icon
+        self.control = control
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
@@ -450,12 +471,12 @@ struct SettingsControlRow<Control: View>: View {
                 HStack(alignment: .center, spacing: 10) {
                     labels(fixed: true)
                     Spacer(minLength: 8)
-                    control()
+                    control(false)
                         .fixedSize(horizontal: true, vertical: false)
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     labels(fixed: false)
-                    control()
+                    control(true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

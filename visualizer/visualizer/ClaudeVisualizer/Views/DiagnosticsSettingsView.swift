@@ -75,10 +75,11 @@ struct DiagnosticsSettingsView: View {
                     title: String(localized: "Flag models without a verified price", bundle: VisualizerLocalization.bundle),
                     isOn: Binding(get: { monitor.checkUnpriced }, set: { monitor.checkUnpriced = $0 })
                 )
-                SettingsControlRow(title: String(localized: "Compare with models.dev", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Compare with models.dev", bundle: VisualizerLocalization.bundle)) { stacked in
                     ThemedMenuPicker(String(localized: "Compare with models.dev", bundle: VisualizerLocalization.bundle),
                                      selection: Binding(get: { monitor.catalogSource }, set: { monitor.catalogSource = $0 }),
-                                     options: PricingHealthMonitor.CatalogSource.allCases.map { ($0, $0.title) })
+                                     options: PricingHealthMonitor.CatalogSource.allCases.map { ($0, VisualizerLocalization.text($0.title)) },
+                                     allowsCompression: stacked)
                     .accessibilityLabel(String(localized: "Compare with the models.dev catalogue", bundle: VisualizerLocalization.bundle))
                 }
                 // A real network consequence: Download goes online.

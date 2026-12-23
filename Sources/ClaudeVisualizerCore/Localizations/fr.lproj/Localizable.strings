@@ -1701,3 +1701,4 @@
 "No price for %@ of %@ records: %@." = "Aucun prix pour %@ des %@ enregistrements : %@.";
 "Couldn't load this breakdown." = "Impossible de charger cette répartition.";
 "%@ of the tokens listed here aren't marked as subscription or pay-per-use." = "%@ des tokens listés ici ne sont marqués ni abonnement ni paiement à l’usage.";
+"%@, %@ of %@, %@" = "%@, %@ sur %@, %@";
