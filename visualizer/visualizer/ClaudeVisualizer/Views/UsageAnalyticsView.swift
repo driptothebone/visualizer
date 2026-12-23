@@ -57,6 +57,10 @@ final class UsageAnalyticsModel {
     /// is shown as its last copy and read again, never as current.
     @ObservationIgnored private var historyGeneration = 0
     private(set) var isLoading = false
+    /// #203: the Tool, Profile and Project menus (choices with usage in the
+    /// chosen range, most usage first, the current choice always), computed
+    /// with the presentation, never in a body the scanner re-renders.
+    private(set) var filterMenus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
     var selection = DesktopUsageAnalytics.Selection() {
         didSet { if selection != oldValue { recompute() } }
     }
@@ -120,6 +124,7 @@ final class UsageAnalyticsModel {
         if let project = selection.project, analytics?.filterOptions("project").contains(where: { $0.key == project }) == false {
             selection.project = nil; return
         }
+        updateFilterMenus()
         // #170: the chosen Tool/Profile/Project is read when chosen. Until it
         // arrives the chart shows that choice's last answer, if one was read,
         // and otherwise nothing: never another choice's numbers.
@@ -134,6 +139,18 @@ final class UsageAnalyticsModel {
         }
         filterNotice = nil
         presentation = analytics?.present(selection, now: clock())
+    }
+
+    private func updateFilterMenus() {
+        var menus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
+        if let analytics {
+            let archived = UsageProfileArchive.load(), now = clock()
+            for (kind, current) in [("tool", selection.tool), ("profile", selection.profile), ("project", selection.project)] {
+                menus[kind] = analytics.filterOptions(kind, includeArchived: selection.includeArchived, archivedProfiles: archived,
+                                                      range: selection.range, now: now, keeping: current)
+            }
+        }
+        if menus != filterMenus { filterMenus = menus }
     }
 
     /// #170: reads one choice's history off the main actor, then attaches it
@@ -460,7 +477,7 @@ struct UsageAnalyticsView: View {
     private func filterPicker(_ kind: String, title: String, selection: Binding<String?>) -> some View {
         labeled(title) {
             ThemedMenuPicker(title, selection: selection,
-                options: (model.analytics?.filterOptions(kind, includeArchived: model.selection.includeArchived) ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
+                options: (model.filterMenus[kind] ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
                 openMenu: $openMenu, allowsCompression: true)
                 .controlSize(.small)
                 .analyticsPickerFrame(title)
