@@ -180,7 +180,9 @@ final class UsageHistory161Tests: XCTestCase {
             // lists, and it says so; the totals never move.
             XCTAssertEqual(bounded.document["detailNotice"] as? String, UsageHistoryDocument.filterChoicesOverSizeNotice)
             XCTAssertEqual((bounded.document["filterChoices"] as? [String: Any])?.count, 0)
-            XCTAssertEqual((full.document["filterChoices"] as? [String: Any])?.count, 3)
+            // The three lists, and (#203) the days their recent usage covers.
+            XCTAssertEqual(Set((full.document["filterChoices"] as? [String: Any])?.keys.map { $0 } ?? []),
+                           ["tool", "hermes", "project", "recentFrom", "recentTo"])
             XCTAssertEqual(try DesktopUsageAnalytics(data: full.json).present(.init(), now: now).rangeTotal,
                            try DesktopUsageAnalytics(data: bounded.json).present(.init(), now: now).rangeTotal)
             XCTAssertEqual(bounded.document["lastDay"] as? String, "2026-11-14")

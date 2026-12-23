@@ -6,6 +6,10 @@ import ClaudeVisualizerCore
 @testable import ClaudeVisualizer
 
 /// Real Analytics controls, synthetic history, no scanner/task/live preferences.
+/// The folder CI uploads as its "renders" artifact, if set.
+let ciRenderDirectory = ProcessInfo.processInfo.environment["VISUALIZER_RENDER_DIR"]
+    .map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+
 final class AnalyticsPickerLayoutTests: XCTestCase {
     private let longProfile = "gamma-builder-sol-fast-with-a-deliberately-long-development-profile-name 12"
     private let longTool = "fixture-tool-with-a-deliberately-long-development-tool-name 12"
@@ -74,8 +78,10 @@ final class AnalyticsPickerLayoutTests: XCTestCase {
         guard let path = ProcessInfo.processInfo.environment["VISUALIZER_ANALYTICS_RENDER_DIR"] else { return nil }
         let output = URL(fileURLWithPath: path).standardizedFileURL
         let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
-        XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
-        guard output.path.hasPrefix(scratch.path + "/") else { return nil }
+        // CI names its artifact folder explicitly (VISUALIZER_RENDER_DIR).
+        let allowed = output.path.hasPrefix(scratch.path + "/") || output.path == ciRenderDirectory
+        XCTAssertTrue(allowed)
+        guard allowed else { return nil }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         return output
     }

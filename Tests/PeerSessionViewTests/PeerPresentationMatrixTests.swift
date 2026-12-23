@@ -104,8 +104,9 @@ final class PeerPresentationMatrixTests: XCTestCase {
                 if let directory = ProcessInfo.processInfo.environment["VISUALIZER_PEER_RENDER_DIR"] {
                     let output = URL(fileURLWithPath: directory).standardizedFileURL
                     let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
-                    XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
-                    guard output.path.hasPrefix(scratch.path + "/") else { return }
+                    let allowed = output.path.hasPrefix(scratch.path + "/") || output.path == ciRenderDirectory
+                    XCTAssertTrue(allowed)
+                    guard allowed else { return }
                     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                     try XCTUnwrap(image.representation(using: .png, properties: [:]))
                         .write(to: output.appendingPathComponent("concurrent-\(theme.rawValue)-\(Int(width)).png"))
@@ -122,8 +123,9 @@ final class PeerPresentationMatrixTests: XCTestCase {
         }
         if let output {
             let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
-            XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"), "exports stay in the explicit task scratch")
-            guard output.path.hasPrefix(scratch.path + "/") else { return }
+            let allowed = output.path.hasPrefix(scratch.path + "/") || output.path == ciRenderDirectory
+            XCTAssertTrue(allowed, "exports stay in the explicit task scratch or CI's render folder")
+            guard allowed else { return }
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         }
         let children = [
