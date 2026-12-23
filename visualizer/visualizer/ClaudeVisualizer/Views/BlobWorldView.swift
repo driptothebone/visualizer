@@ -106,6 +106,23 @@ struct BlobWorldView: NSViewRepresentable {
             visibilityChanged?()
         }
 
+        /// A non-clipping WKWebView can report a nonempty visibleRect
+        /// entirely outside its own bounds. It has pixels on screen only
+        /// where its bounds and all enclosing scroll viewports overlap.
+        var hasVisibleContent: Bool {
+            var area = bounds.intersection(visibleRect)
+            guard !area.isEmpty else { return false }
+            var ancestor = superview
+            while let view = ancestor {
+                if let clip = view as? NSClipView {
+                    area = area.intersection(convert(clip.bounds, from: clip))
+                    if area.isEmpty { return false }
+                }
+                ancestor = view.superview
+            }
+            return true
+        }
+
         /// The Blob World page never scrolls (a fixed full-viewport canvas), but
         /// a WKWebView still captures every wheel/trackpad event that lands on
         /// it — so with the cursor resting over this pane, the dashboard behind
@@ -189,13 +206,17 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         private func viewVisibilityChanged() {
-            webView?.enclosingScrollView?.contentView.postsBoundsChangedNotifications = true
+            var ancestor = webView?.superview
+            while let view = ancestor {
+                if let clip = view as? NSClipView { clip.postsBoundsChangedNotifications = true }
+                ancestor = view.superview
+            }
             updateFrameClock()
         }
 
         @objc private func scrolled(_ notification: Notification) {
             guard let clip = notification.object as? NSClipView,
-                  clip === webView?.enclosingScrollView?.contentView else { return }
+                  webView?.isDescendant(of: clip) == true else { return }
             updateFrameClock()
         }
 
@@ -216,7 +237,7 @@ struct BlobWorldView: NSViewRepresentable {
         private var canDraw: Bool {
             guard pageReady, let webView, let window = webView.window else { return false }
             return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-                && !webView.isHiddenOrHasHiddenAncestor && !webView.visibleRect.isEmpty && !pausesDisplay()
+                && !webView.isHiddenOrHasHiddenAncestor && webView.hasVisibleContent && !pausesDisplay()
         }
 
         func updateFrameClock() {
@@ -289,7 +310,6 @@ struct BlobWorldView: NSViewRepresentable {
         /// Returning to view fetches the latest state.
         func signalStateChanged() {
             guard canDraw, let webView,
-                  !webView.visibleRect.isEmpty,
                   BlobWorldRuntimePolicy.hostSignalsStateChange(
                       windowVisible: webView.window?.isVisible == true,
                       windowOccluded: webView.window?.occlusionState.contains(.visible) != true,

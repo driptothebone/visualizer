@@ -175,11 +175,13 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let current = try await sample(view).frames
         if !initial.reduced { XCTAssertGreaterThan(current, resumed.frames) }
 
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height - 1))
+        XCTAssertTrue(view.hasVisibleContent, "A partially visible scene stays alive")
         scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height))
-        XCTAssertTrue(view.visibleRect.isEmpty)
+        XCTAssertFalse(view.hasVisibleContent)
         try await checkStopped(view)
         scroll.contentView.scroll(to: .zero)
-        XCTAssertFalse(view.visibleRect.isEmpty)
+        XCTAssertTrue(view.hasVisibleContent)
         let afterScroll = try await sample(view).frames
         try await Task.sleep(for: .seconds(1))
         let afterReturn = try await sample(view)
