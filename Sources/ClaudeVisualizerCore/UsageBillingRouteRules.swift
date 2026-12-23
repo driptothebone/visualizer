@@ -440,7 +440,7 @@ public enum UsageRouteMoney {
               let row = (snapshot.isBuildCurrentTable ? PricingProvenance.currentEntry(provider: lane, model: model, on: date)
                 : snapshot.entry(provider: lane, model: model, on: date)) else { return nil }
         if lane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return nil }
-        guard row.entryID != PricingProvenance.fallbackEntryID(provider: lane) else { return nil }
+        guard PricingProvenance.hasNamedRate(row, for: model) else { return nil }
         // Counts are already disjoint. Cache reads/writes contribute to the
         // prompt tier; never subtract them from input a second time.
         let long = !publishedBaseRate && usesLongContext(row: row, counts: counts)

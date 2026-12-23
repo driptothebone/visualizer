@@ -986,7 +986,7 @@ public enum CLILedgerPlanner {
         // its own rate.
         guard model != CLILedgerDimensions.unspecifiedModel,
               let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date),
-              row.entryID != PricingProvenance.fallbackEntryID(provider: lane.pricingProvider) else { return nil }
+              PricingProvenance.hasNamedRate(row, for: model) else { return nil }
         var components: [UsageLedgerMoneyMath.Component] = []
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
             guard tokens > 0, let rate else { return }

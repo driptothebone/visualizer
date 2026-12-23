@@ -55,7 +55,7 @@ public enum UsagePricingResolution {
         route = UsageBillingRoute(billingClass: billing, providerID: route.providerID, pricingLane: route.pricingLane)
         guard let lane = UsageRouteMoney.pricingLane(route: route, model: model),
               let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
-              row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+              PricingProvenance.hasNamedRate(row, for: model),
               counts.inputTokens != nil, counts.outputTokens != nil else { return nil }
         return UsageRouteMoney.estimate(route: route, model: model, counts: counts, on: date)
     }
@@ -74,7 +74,7 @@ public enum UsagePricingResolution {
         if route.pricingLane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return .rateMissing }
         if let lane = UsageRouteMoney.pricingLane(route: route, model: model),
            let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
-           row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+           PricingProvenance.hasNamedRate(row, for: model),
            UsageRouteMoney.requestTierMissing(row: row, counts: counts) { return .requestTierMissing }
         return .rateMissing
     }

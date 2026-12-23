@@ -373,6 +373,13 @@ public enum PricingProvenance {
         "\(provider).fallback"
     }
 
+    /// A priced family such as Sonnet can also supply the registry's fallback.
+    /// Its matcher remains a named rate, while an unmatched model has no rate.
+    static func hasNamedRate(_ row: UsageLedgerPricingRow, for model: String) -> Bool {
+        row.entryID != fallbackEntryID(provider: row.provider)
+            || (row.modelMatcher != "default" && ModelPricingRegistry.matches(model: model.lowercased(), matcher: row.modelMatcher))
+    }
+
     private static func r(_ microUSDPerMillionTokens: Int64) -> MicroUSDRatePerMillionTokens {
         guard let rate = try? MicroUSDRatePerMillionTokens(
             microUSDPerMillionTokens: microUSDPerMillionTokens
