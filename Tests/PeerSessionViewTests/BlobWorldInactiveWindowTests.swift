@@ -25,6 +25,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let priorPolicy = app.activationPolicy()
         XCTAssertTrue(app.setActivationPolicy(.accessory))
         defer { _ = app.setActivationPolicy(priorPolicy) }
+        if !app.isRunning { app.finishLaunching() }
         let screen = try XCTUnwrap(NSScreen.main)
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -84,15 +85,18 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let scroll = NSScrollView(frame: NSRect(origin: .zero, size: frame.size))
-        let document = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 2 * frame.height))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 3 * frame.height))
         scroll.documentView = document
         view.frame = NSRect(origin: .zero, size: frame.size)
         document.addSubview(view)
         window.contentView = scroll
         scroll.contentView.scroll(to: .zero)
+        window.hidesOnDeactivate = false
+        window.level = .floating
         window.orderFrontRegardless()
-        app.deactivate()
+        if app.isActive { app.deactivate() }
         defer { window.close(); coordinator.detach() }
+        try await waitForVisibility(window, app: app, occluded: false)
 
         // Approve only the fixture URL in this test delegate. Production
         // navigation remains restricted to Blob World's fixed listener.
@@ -137,25 +141,25 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
                              styleMask: [.borderless], backing: .buffered, defer: false)
         cover.isReleasedWhenClosed = false
         cover.backgroundColor = .black
-        cover.level = .floating
+        cover.level = .modalPanel
         cover.orderFrontRegardless()
         defer { cover.close() }
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertFalse(window.occlusionState.contains(.visible))
+        try await waitForVisibility(window, app: app, occluded: true)
         try await checkStopped(view)
         cover.orderOut(nil)
-
-        try await Task.sleep(for: .seconds(1))
+        try await waitForVisibility(window, app: app, occluded: false)
         checkVisible(window, app: app)
         let resumed = try await sample(view).frames
         try await Task.sleep(for: .seconds(1))
         let current = try await sample(view).frames
         XCTAssertGreaterThan(current, resumed)
 
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height))
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height * 1.5))
+        scroll.reflectScrolledClipView(scroll.contentView)
         XCTAssertTrue(view.visibleRect.isEmpty)
         try await checkStopped(view)
         scroll.contentView.scroll(to: .zero)
+        scroll.reflectScrolledClipView(scroll.contentView)
         XCTAssertFalse(view.visibleRect.isEmpty)
         let afterScroll = try await sample(view).frames
         try await Task.sleep(for: .seconds(1))
@@ -171,6 +175,25 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         window.orderOut(nil)
         try await checkStopped(view)
         withExtendedLifetime(navigation) {}
+    }
+
+    @MainActor
+    private func waitForVisibility(_ window: NSWindow, app: NSApplication, occluded: Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(8)
+        // XCTest services its own run loop, but it doesn't consume AppKit's
+        // window events. Drain that queue while waiting for WindowServer.
+        repeat {
+            while let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+                app.sendEvent(event)
+            }
+            app.updateWindows()
+            if window.isVisible && window.occlusionState.contains(.visible) != occluded { return }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < deadline
+        struct WindowDidNotReachVisibility: Error, CustomStringConvertible {
+            let description: String
+        }
+        throw WindowDidNotReachVisibility(description: "WindowServer did not report the expected occlusion state (isVisible=\(window.isVisible), occlusionState=\(window.occlusionState.rawValue), expectedOccluded=\(occluded))")
     }
 
     @MainActor

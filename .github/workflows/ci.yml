@@ -7,6 +7,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      blob_world_smoke:
+        description: "Run only the native Blob World window and Overview fixtures"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -38,7 +43,15 @@ jobs:
           swift --version
           python3 --version
           node --version
+      - name: Run native Blob World and Overview fixtures
+        if: inputs.blob_world_smoke
+        shell: bash
+        run: |
+          export VISUALIZER_RENDER_DIR="$RUNNER_TEMP/renders"
+          mkdir -p "$VISUALIZER_RENDER_DIR"
+          swift test --filter 'BlobWorldInactiveWindowTests|DashboardOverviewActivityTests'
       - name: Run every suite (scripts/check-all.sh)
+        if: ${{ !inputs.blob_world_smoke }}
         shell: bash
         run: |
           export TMPDIR="$RUNNER_TEMP"
@@ -62,6 +75,7 @@ jobs:
           grep -Fxq 'ALL PASSED' "$RUNNER_TEMP/check-all.out"
           exit "$status"
       - name: Check both shipped products built
+        if: ${{ !inputs.blob_world_smoke }}
         shell: bash
         run: |
           products="$(swift build --show-bin-path)"
@@ -77,6 +91,7 @@ jobs:
           retention-days: 7
 
   linux:
+    if: ${{ !inputs.blob_world_smoke }}
     name: Visualizer Linux collector
     runs-on: ubuntu-24.04
     # Amazon's public mirror of the Docker official images: same tag and digest, no Docker Hub pull limit.
