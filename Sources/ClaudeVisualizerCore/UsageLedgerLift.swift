@@ -92,6 +92,9 @@ enum UsageLedgerLift {
         case unknownPrice = "lift_unknown_price"
         case reportRecorded = "lift_report_recorded"
         case reportEstimated = "lift_report_estimated"
+        case apiEstimated = "lift_api_estimated"
+        case apiUnpriced = "lift_api_unpriced"
+        case reportUnpriced = "lift_report_unpriced"
         case reportReported = "lift_report_reported"
         case toolEstimate = "lift_tool_estimate"
         case visualizerEstimate = "lift_visualizer_estimate"
@@ -115,11 +118,13 @@ enum UsageLedgerLift {
         }
         list += [
             (P.equivalentSQL, "f.lift_equivalent", 3),
+            (P.correctedOpusPriceSQL, "f.lift_corrected_opus_price", 3),
             (P.estimateSQL, "f.lift_estimate", 3),
             (P.modelSQL, "f.lift_model", 2),
             (P.selfHostedSQL, "f.lift_self_hosted", 2),
             (P.localProvenanceSQL, "f.lift_local_provenance", 2),
             (P.hasMoneySQL, "f.lift_has_money", 1),
+            (P.correctOpus56SQL, "f.lift_correct_opus", 1),
         ]
         for kind in moneyKinds { list.append((P.storedMoneySQL(kind), storedColumn(kind), 1)) }
         list += [(P.hostSQL, "f.lift_host", 1), (P.peerSQL, "f.lift_peer", 1)]
@@ -145,6 +150,7 @@ enum UsageLedgerLift {
             (2, "lift_local_provenance", P.localProvenanceSQL),
             (3, "lift_estimate", P.estimateSQL),
             (3, "lift_equivalent", P.equivalentSQL),
+            (3, "lift_corrected_opus_price", P.correctedOpusPriceSQL),
         ]
         for kind in moneyKinds { columns.append((4, "lift_money_" + kind.rawValue, P.moneySQL(kind))) }
         columns += [
@@ -159,6 +165,9 @@ enum UsageLedgerLift {
             (5, Value.reportRecorded.rawValue, P.reportRecordedSQL),
             (5, Value.reportEstimated.rawValue, P.reportEstimatedSQL),
             (5, Value.reportReported.rawValue, P.reportReportedSQL),
+            (5, Value.apiEstimated.rawValue, P.apiEstimatedSQL),
+            (5, Value.apiUnpriced.rawValue, P.apiUnpricedSQL),
+            (5, Value.reportUnpriced.rawValue, P.reportUnpricedSQL),
             (5, Value.toolEstimate.rawValue, P.toolEstimateSQL),
             (5, Value.visualizerEstimate.rawValue, P.visualizerEstimateSQL),
             (5, Value.visualizerEquivalent.rawValue, P.visualizerEquivalentSQL),
@@ -203,6 +212,7 @@ enum UsageLedgerLift {
         first.append("\(P.hostSQL) lift_host")
         first.append("\(P.peerSQL) lift_peer")
         first.append("\(P.hasMoneySQL) lift_has_money")
+        first.append("\(P.correctOpus56SQL) lift_correct_opus")
         for kind in moneyKinds { first.append("\(P.storedMoneySQL(kind)) lift_stored_\(kind.rawValue)") }
         var ctes: [String] = []
         if projects {

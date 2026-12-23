@@ -68,7 +68,13 @@ public struct DesktopUsageAnalytics: Sendable {
             }
         }
         public var isMoney: Bool { self == .total || self == .spend || self == .reported }
-        var estimateField: String? { self == .spend ? "payPerUseEstimatedMicros" : nil }
+        var estimateField: String? {
+            switch self {
+            case .total: return UsageHistoryMetrics.apiEstimatedMetric
+            case .spend: return "payPerUseEstimatedMicros"
+            default: return nil
+            }
+        }
         public var note: String? {
             switch self {
             case .total:
@@ -743,6 +749,8 @@ public struct DesktopUsageAnalytics: Sendable {
         public let segments: [Segment]
         public let total: Double
         public let estimated: Double
+        public var unpricedBySeries: [String: Int64] = [:]
+        public var unpricedTokens: Int64 { unpricedBySeries.values.reduce(0, UsageHistoryMetrics.add) }
         public var id: String { bucket.key }
     }
 
@@ -900,11 +908,20 @@ public struct DesktopUsageAnalytics: Sendable {
         return buckets.map { bucket in
             let parts = bucket.parts[dimension] ?? [:]
             var segments: [Segment] = []
+            var unpricedBySeries: [String: Int64] = [:]
             var total = 0.0
             var estimated = 0.0
             for item in list where !hidden.contains(item.key) {
                 for weekOnly in [false, true] {
                     let vector = parts[weekOnly ? "\(item.position):week" : String(item.position)]
+                    if metric == .total {
+                        let name = metrics.contains(UsageHistoryMetrics.apiUnpricedMetric)
+                            ? UsageHistoryMetrics.apiUnpricedMetric : SelfHostedModels.noPriceTokensMetric
+                        let unpriced = Int64(exactly: field(vector, name)) ?? Int64.max
+                        if unpriced > 0 {
+                            unpricedBySeries[item.key] = UsageHistoryMetrics.add(unpricedBySeries[item.key] ?? 0, unpriced)
+                        }
+                    }
                     let value = vector == nil ? 0 : metricValue(vector, metric)
                     guard value > 0 else { continue }
                     let approximate = weekOnly
@@ -916,7 +933,7 @@ public struct DesktopUsageAnalytics: Sendable {
                     estimated += share
                 }
             }
-            return Stack(bucket: bucket, segments: segments, total: total, estimated: estimated)
+            return Stack(bucket: bucket, segments: segments, total: total, estimated: estimated, unpricedBySeries: unpricedBySeries)
         }
     }
 
@@ -1075,12 +1092,11 @@ public struct DesktopUsageAnalytics: Sendable {
         let unplaced = stacks([rest], dimension: selection.dimension, metric: metric, hidden: selection.hidden)[0]
         let byTool = Self.breakdown(stacks([rest], dimension: .tool, metric: metric, hidden: []).first)
         let hourStacks = stacks(hourBuckets, dimension: selection.dimension, metric: metric, hidden: selection.hidden)
-        let dayTotal = stacks([dayBucket], dimension: selection.dimension, metric: metric, hidden: selection.hidden)[0].total
+        let dayStack = stacks([dayBucket], dimension: selection.dimension, metric: metric, hidden: selection.hidden)[0]
+        let dayTotal = dayStack.total
         let reason: String?
-        let localTokensIndex = metrics.firstIndex(of: SelfHostedModels.noPriceTokensMetric)
-        let localTokens = localTokensIndex.flatMap { index in dayBucket.total.flatMap { index < $0.count ? $0[index] : nil } } ?? 0
-        if metric == .total && dayTotal == 0 && localTokens > 0 {
-            reason = "no price · \(Int64(localTokens).formatted()) tokens"
+        if dayTotal == 0, let label = UsagePricingResolution.unpricedLabel(dayStack.unpricedTokens) {
+            reason = label
         } else if hours == nil {
             reason = String(localized: "Hourly detail is unavailable: this history file predates it. It fills in after Visualizer's next history rebuild.", bundle: VisualizerLocalization.bundle)
         } else if !covered {
@@ -1192,7 +1208,9 @@ public struct DesktopUsageAnalytics: Sendable {
             notes.append(VisualizerLocalization.format("%@ older week%@ in this range exist only as weekly totals and are not split into days — switch to Week or Month to include them.", VisualizerLocalization.argument(built.excludedWeeks), VisualizerLocalization.argument(built.excludedWeeks == 1 ? "" : "s")))
         }
         notes += doc.coverageText
-        let formatted = Self.format(metric, rangeTotal)
+        let unpriced = dayStacks.map(\.unpricedTokens).reduce(0, UsageHistoryMetrics.add)
+        let suffix = UsagePricingResolution.unpricedLabel(unpriced).map { " · " + $0 } ?? ""
+        let formatted = rangeTotal == 0 && unpriced > 0 ? "—" : Self.format(metric, rangeTotal)
         let estimatedMark = rangeEstimated > 0 ? String(localized: "est. ", bundle: VisualizerLocalization.bundle) : ""
         return Presentation(
             scopeLabel: machine?.label ?? String(localized: "all machines", bundle: VisualizerLocalization.bundle),
@@ -1206,7 +1224,7 @@ public struct DesktopUsageAnalytics: Sendable {
             rangeEstimated: rangeEstimated,
             activeBuckets: active,
             headline: formatted,
-            headlineDetail: "\(estimatedMark)\(metric.inlineLabel) · \(windowText)",
+            headlineDetail: "\(estimatedMark)\(metric.inlineLabel)\(suffix) · \(windowText)",
             activity: single
                 ? (stacks.isEmpty ? nil : VisualizerLocalization.format("%@ of %@ hours with usage", VisualizerLocalization.argument(active), VisualizerLocalization.argument(stacks.count)))
                 : VisualizerLocalization.format("%@ of %@ %@%@ with usage", VisualizerLocalization.argument(active), VisualizerLocalization.argument(stacks.count), VisualizerLocalization.argument(grain.rawValue), VisualizerLocalization.argument(stacks.count == 1 ? "" : "s")),
@@ -1215,7 +1233,7 @@ public struct DesktopUsageAnalytics: Sendable {
             hourly: hourly?.detail,
             compactSummary: doc.days.isEmpty && doc.weeks.isEmpty
                 ? String(localized: "no usage recorded", bundle: VisualizerLocalization.bundle)
-                : "\(selection.range.label) · \(estimatedMark)\(formatted)",
+                : "\(selection.range.label) · \(estimatedMark)\(formatted)\(suffix)",
             unavailableReason: doc.days.isEmpty && doc.weeks.isEmpty
                 ? VisualizerLocalization.format("Usage is unavailable: the ledger has recorded no usage for %@ yet.", VisualizerLocalization.argument(machine?.label ?? "any machine"))
                 : nil
@@ -1234,6 +1252,7 @@ public struct DesktopUsageAnalytics: Sendable {
         public let rows: [Row]
         public let totalLabel: String
         public let total: String
+        public let unpricedLabel: String?
         /// What an empty column says: "No usage", or "Not read yet" for an
         /// hour after the history file was written.
         public let emptyText: String
@@ -1249,7 +1268,8 @@ public struct DesktopUsageAnalytics: Sendable {
         let hour = stack.bucket.key.count == 13 && stack.bucket.key.dropFirst(10).first == "T"
         return Tooltip(title: hour ? hourTitle(stack.bucket.key) : stack.bucket.label, rows: rows,
                        totalLabel: VisualizerLocalization.format("Total%@", VisualizerLocalization.argument(stack.estimated > 0 ? " (est.)" : "")),
-                       total: format(metric, stack.total),
+                       total: stack.total == 0 && stack.unpricedTokens > 0 ? "—" : format(metric, stack.total),
+                       unpricedLabel: UsagePricingResolution.unpricedLabel(stack.unpricedTokens),
                        emptyText: stack.bucket.pending ? String(localized: "Not read yet", bundle: VisualizerLocalization.bundle) : String(localized: "No usage", bundle: VisualizerLocalization.bundle))
     }
 

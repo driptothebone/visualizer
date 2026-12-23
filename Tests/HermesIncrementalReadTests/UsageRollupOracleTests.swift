@@ -273,7 +273,7 @@ final class UsageRollupOracleTests: XCTestCase {
                     continue
                 }
                 let recorded: Int64 = scope == .api ? 60_000 : 75_000
-                XCTAssertEqual(mixed.apiPrice, .init(recordedMicroUSD: recorded, estimatedMicroUSD: 25_000))
+                XCTAssertEqual(mixed.apiPrice, .init(recordedMicroUSD: recorded, estimatedMicroUSD: 25_000, unpricedTokens: 100))
                 let display = UsageReportsPresentation.displayUSD(try MicroUSD(mixed.apiPrice.microUSD))
                 XCTAssertEqual(display, scope == .api ? "$0.09" : "$0.10")
                 XCTAssertEqual(mixed.totals.totalTokens, scope == .api ? 300 : 400, "keep unpriced tokens")
@@ -291,6 +291,121 @@ final class UsageRollupOracleTests: XCTestCase {
 
     /// The same model, profile and session cross providers and classes.
     /// The final read deliberately caps the provider rows.
+    func testMixedMonthReconcilesRawTokensWithReportsAndAnalytics() throws {
+        let fixture = try Fixture(seed: 0x207, factsPerDay: 0...0, bigDayFacts: 0)
+        defer { fixture.remove() }
+        let month = try UsageReportPeriod.month("2026-10")
+        let day = "2026-10-20"
+        let at = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
+        let hermes = HermesLedgerMeasurementSource.sessionModelUsage
+        let codex = CLILedgerLane.codexCLI.measurementSource
+        let claude = CLILedgerLane.claudeCode.measurementSource
+        let sol = "gpt-6.2-sol", opus = "claude-opus-5-5[1m]"
+        let opusNext = "claude-opus-5-6"
+        // Each vector is input, cache hit, cache write, output, in disjoint tokens.
+        let counters: [[Int64]] = [
+            [80_000, 7_800_000, 16_000, 20_000], [30_000, 450_000, 0, 3_000],
+            [2_000, 180_000, 8_000, 1_400], [1_000, 40_000, 3_000, 1_000],
+            [20_000, 15_000, 1_000, 1_200], [5_000, 2_000, 0, 500],
+            [1_000, 12_000, 0, 1_000], [500, 7_000, 100, 500],
+        ]
+        // Independent published rates, USD / million. Row 2 proves one long
+        // request. Row 1 has unknown request lengths and cache-write lifetime.
+        let rates: [[Double]] = [
+            [2, 0.10, 2.50, 10], [4, 0.20, 5, 15],
+            [4, 0.20, 5, 20], [4, 0.20, 5, 20],
+            [1, 0.05, 1.25, 5], [2, 0.10, 2.50, 10],
+            [0, 0, 0, 0], [4, 0.20, 5, 20],
+        ]
+        let charges = zip(counters, rates).map { tokens, rate in
+            Int64(zip(tokens, rate).reduce(0.0) { $0 + Double($1.0) * $1.1 }.rounded())
+        }
+        let providers = ["openai-codex", "openai", "anthropic", "anthropic", "openai", "openai", "openai-codex", "anthropic"]
+        let models = [sol, sol, opus, opus, "gpt-6.1-terra", sol, "unverified-model", opusNext]
+        let billing: [BillingClass] = [.subscriptionIncluded, .subscriptionIncluded, .subscriptionIncluded,
+                                       .subscriptionIncluded, .meteredAPI, .meteredAPI, .subscriptionIncluded, .subscriptionIncluded]
+        let tools = [Fixture.profileTool, Fixture.rolloutTool, Fixture.profileTool, Fixture.transcriptTool,
+                     Fixture.profileTool, Fixture.profileTool, Fixture.profileTool, Fixture.transcriptTool]
+        let sources = [hermes, codex, hermes, claude, hermes, hermes, hermes, claude]
+        let unpriced = counters[6].reduce(0, +)
+        let stored = try [5: UsageLedgerMoneyAmount(kind: .actualAPI, amount: MicroUSD(charges[5])),
+                          7: UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: MicroUSD(36_125))]
+        let oldSnapshot = PricingProvenance.makeSnapshot(rows: PricingProvenance.current.rows.filter { $0.entryID != "claude.opus-5-6" })
+        let facts = counters.indices.map { index in
+            let tokens = counters[index]
+            return UsageLedgerFact(
+                installationID: Fixture.local, measurementSource: sources[index],
+                sourceEventID: "mixed-\(index)", sourceRevision: 0, harness: tools[index],
+                profileID: tools[index] == Fixture.profileTool ? "fixture-profile" : nil,
+                childSessionID: "mixed-\(index)", provider: providers[index], model: models[index], billingClass: billing[index],
+                quality: .exactSourceRecorded, periodGrain: .day, dayKey: day,
+                counts: .init(totalTokens: tokens.reduce(0, +), inputTokens: tokens[0],
+                              cacheReadTokens: tokens[1], cacheWriteTokens: tokens[2], outputTokens: tokens[3],
+                              apiCallCount: index == 1 ? 1 : nil),
+                money: stored[index].map { [$0] } ?? [], pricingSnapshotID: index == 7 ? oldSnapshot.snapshotID : nil,
+                sourceAtMs: at, observedAtMs: at)
+        }
+        try Self.within(fixture, budget: .init(days: 0, milliseconds: 0)) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            try store.recordPricingSnapshot(oldSnapshot)
+            _ = try store.apply(facts: facts)
+        }
+        func checkMonth() throws {
+            try Self.within(fixture) {
+                let expected = charges.reduce(0, +)
+                let report = try fixture.reportSource(maximumRows: 100).readModel(
+                    scope: .local(installation: UsageReportScopeToken.token(from: "mixed-month")), period: month, now: Fixture.now)
+                let details = try UsageReportDetailSource(ledgerPath: fixture.path, measurementSources: Fixture.sources).read(
+                    period: month, scope: .both, includeBreakdowns: true, projectAssignments: [:], projectGroups: [:])
+                let summary = UsageReportDashboard.summary(model: report, details: details)
+                XCTAssertEqual(Int64(summary.totalTokens), counters.flatMap { $0 }.reduce(0, +))
+                XCTAssertEqual(summary.apiPrice.microUSD, expected)
+                XCTAssertTrue(summary.apiPrice.includesEstimate)
+                XCTAssertEqual(summary.apiPrice.unpricedTokens, unpriced)
+                XCTAssertEqual(summary.payPerUse, .init(microUSD: charges[4] + charges[5], isEstimate: true))
+                XCTAssertEqual(UsageReportDashboard.summary(details: details, scope: .both).apiPrice, summary.apiPrice)
+                let document = UsageReportBuilder.totalsDocument(report.overall)
+                XCTAssertEqual(document.apiPriceMicroUSD, expected)
+                XCTAssertEqual(document.apiUnpricedTokens, unpriced)
+                let split = UsageReportDashboard.billingSplit(classTotals: details.classTotals, scope: .both)
+                for segment in split {
+                    let indices = billing.indices.filter { billing[$0] == segment.billingClass }
+                    XCTAssertEqual(segment.apiPrice.microUSD, indices.reduce(0) { $0 + charges[$1] })
+                }
+                for section in report.sections {
+                    let prices = section.rows.map { UsageReportDashboard.apiPrice($0.totals) }
+                    let expectedSection = section.dimension == .profile
+                        ? charges.indices.filter { tools[$0] == Fixture.profileTool }.reduce(0) { $0 + charges[$1] }
+                        : expected
+                    XCTAssertEqual(prices.reduce(0) { $0 + $1.microUSD }, expectedSection, section.dimension.rawValue)
+                    XCTAssertEqual(prices.reduce(0) { $0 + $1.unpricedTokens }, unpriced, section.dimension.rawValue)
+                }
+                let sessions = try XCTUnwrap(report.sections.first { $0.dimension == .childSession })
+                for (index, charge) in charges.enumerated() {
+                    let key = UsageReportPseudonym.make("mixed-\(index)")
+                    let row = try XCTUnwrap(sessions.rows.first { $0.key == key })
+                    XCTAssertEqual(UsageReportDashboard.apiPrice(row.totals).microUSD, charge)
+                }
+                let store = try fixture.readOnlyStore()
+                defer { store.close() }
+                let history = try UsageHistoryDocument.build(store: store, measurementSources: Fixture.sources,
+                    localMachineID: Fixture.localMachine, now: Fixture.now)
+                let analytics = try DesktopUsageAnalytics(data: history.json)
+                for dimension in [DesktopUsageAnalytics.Dimension.model, .provider, .tool, .billing, .machine] {
+                    let view = analytics.present(.init(range: .lastMonth, grain: .month, metric: .total, dimension: dimension),
+                                                 now: Fixture.now)
+                    XCTAssertEqual(view.rangeTotal, Double(expected) / 1_000_000, accuracy: 0.000001)
+                    XCTAssertEqual(view.stacks.reduce(0) { $0 + $1.unpricedTokens }, unpriced)
+                    XCTAssertTrue(view.headlineDetail.contains("unpriced"))
+                }
+            }
+        }
+        try checkMonth()
+        try Self.buildAll(fixture)
+        try checkMonth()
+    }
+
     func testMixedReportPriceSourcesBeforeAndAfterRollup() throws {
         let fixture = try Fixture(seed: 0xC2_0063, factsPerDay: 0...0, bigDayFacts: 0)
         defer { fixture.remove() }

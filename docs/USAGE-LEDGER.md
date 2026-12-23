@@ -21,7 +21,7 @@ Hermes session totals (`hermes.sessions.v1`) are a reconciliation fallback, not 
 
 ## What the numbers mean
 
-Cost totals are estimates from local session logs; your provider bill is authoritative.
+Cost totals are estimates from local session logs; your provider bill is authoritative. API-price totals use the published base tier for priceable aggregates without per-request sizes, including existing Hermes history. Missing prices are counted in tokens next to the comparison totals.
 
 - **Reported API spend:** an amount supplied by the source.
 - **Estimated API spend:** a calculated or tool-estimated amount, labelled as such.

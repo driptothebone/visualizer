@@ -5,6 +5,12 @@ import SQLite3
 /// missing amounts use the current catalogue without rewriting source history,
 /// cursor revisions, imports, or their content digests.
 public enum UsagePricingResolution {
+    public static func unpricedLabel(_ tokens: Int64) -> String? {
+        guard tokens > 0 else { return nil }
+        return VisualizerLocalization.format("%@ tokens unpriced",
+                                             VisualizerLocalization.argument(tokens.formatted(.number.notation(.compactName))))
+    }
+
     public enum Gap: String, CaseIterable, Sendable {
         case modelMissing, routeMissing, aliasAmbiguous, noAPIEquivalent, rateMissing, tokensMissing, requestTierMissing
 
@@ -49,7 +55,7 @@ public enum UsagePricingResolution {
         route = UsageBillingRoute(billingClass: billing, providerID: route.providerID, pricingLane: route.pricingLane)
         guard let lane = UsageRouteMoney.pricingLane(route: route, model: model),
               let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
-              row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+              PricingProvenance.hasNamedRate(row, for: model),
               counts.inputTokens != nil, counts.outputTokens != nil else { return nil }
         return UsageRouteMoney.estimate(route: route, model: model, counts: counts, on: date)
     }
@@ -68,7 +74,7 @@ public enum UsagePricingResolution {
         if route.pricingLane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return .rateMissing }
         if let lane = UsageRouteMoney.pricingLane(route: route, model: model),
            let row = PricingProvenance.currentEntry(provider: lane, model: model, on: date),
-           row.entryID != PricingProvenance.fallbackEntryID(provider: lane),
+           PricingProvenance.hasNamedRate(row, for: model),
            UsageRouteMoney.requestTierMissing(row: row, counts: counts) { return .requestTierMissing }
         return .rateMissing
     }
@@ -112,12 +118,18 @@ public enum UsagePricingResolution {
     static let argumentsSQL = "f.provider, f.billing_class, \(modelSQL), f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens, f.api_call_count, coalesce(f.day_key, f.week_key)"
     static let estimateSQL = "COALESCE(\(selfHostedSQL), vis_pricing_amount(\(argumentsSQL)))"
     static let hasMoneySQL = "EXISTS (SELECT 1 FROM usage_money pm WHERE pm.fact_id = f.fact_id)"
-    static let gapSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL THEN 'noAPIEquivalent' WHEN \(hasMoneySQL) OR \(estimateSQL) IS NOT NULL THEN NULL ELSE vis_pricing_gap(\(argumentsSQL)) END"
+    static let gapSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL THEN 'noAPIEquivalent' WHEN \(hasMoneySQL) OR \(equivalentSQL) IS NOT NULL THEN NULL ELSE vis_pricing_gap(\(argumentsSQL)) END"
     static let equivalentSQL = "COALESCE(\(selfHostedSQL), vis_pricing_equivalent(\(argumentsSQL)))"
-    // A source amount, including zero or unknown-semantics money, prevents a
-    // second synthetic amount for the same fact. Known money is chosen once.
-    static let apiPriceSQL = "COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.estimatedAPI)), \(moneySQL(.subscriptionAPIEquivalent)), CASE WHEN NOT \(hasMoneySQL) THEN \(equivalentSQL) END, 0)"
-    static let contextTierEstimateSQL = "CASE WHEN NOT \(hasMoneySQL) AND \(equivalentSQL) IS NOT NULL AND \(gapSQL) = 'requestTierMissing' THEN 1 ELSE 0 END"
+    // Choose one price per fact. A source amount, including zero, blocks
+    // the nominal fallback. Unknown-semantics money has its own metric.
+    private static let nominalSQL = "CASE WHEN NOT \(hasMoneySQL) AND NOT \(noPriceLocalSQL) THEN \(equivalentSQL) END"
+    private static let apiAmountSQL = "COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.estimatedAPI)), CASE WHEN NOT \(noPriceLocalSQL) THEN \(moneySQL(.subscriptionAPIEquivalent)) END, \(nominalSQL))"
+    static let apiPriceSQL = "COALESCE(\(apiAmountSQL), 0)"
+    static let contextTierEstimateSQL = "CASE WHEN \(nominalSQL) IS NOT NULL AND \(estimateSQL) IS NULL THEN 1 ELSE 0 END"
+    static let apiEstimatedSQL = "CASE WHEN \(moneySQL(.actualAPI)) IS NULL THEN COALESCE(\(moneySQL(.estimatedAPI)), \(nominalSQL), 0) ELSE 0 END"
+    private static let tokensSQL = "coalesce(f.total_tokens,coalesce(f.input_tokens,0)+coalesce(f.output_tokens,0)+coalesce(f.cache_read_tokens,0)+coalesce(f.cache_write_tokens,0))"
+    static let apiUnpricedSQL = "CASE WHEN \(apiAmountSQL) IS NULL THEN \(tokensSQL) ELSE 0 END"
+    static let reportUnpricedSQL = "CASE WHEN \(moneySQL(.sourceReportedUnknown)) IS NULL THEN \(apiUnpricedSQL) ELSE 0 END"
     /// Pay-per-use spend of one fact: its actual API amount, else its
     /// estimated API amount, for `meteredAPI` facts only; and the estimated
     /// share of it. Usage history sums both per group.
@@ -127,9 +139,9 @@ public enum UsagePricingResolution {
 
     /// Pick once per fact before grouping (#30, #79). A present amount,
     /// including a recorded zero, rules out every lower-priority kind.
-    private static let reportRecordedAmountSQL = "COALESCE(\(moneySQL(.actualAPI)), \(moneySQL(.subscriptionAPIEquivalent)))"
+    private static let reportRecordedAmountSQL = "COALESCE(\(moneySQL(.actualAPI)), CASE WHEN NOT \(noPriceLocalSQL) THEN \(moneySQL(.subscriptionAPIEquivalent)) END)"
     static let reportRecordedSQL = "COALESCE(\(reportRecordedAmountSQL), 0)"
-    static let reportEstimatedSQL = "CASE WHEN \(reportRecordedAmountSQL) IS NULL THEN COALESCE(\(moneySQL(.estimatedAPI)), 0) ELSE 0 END"
+    static let reportEstimatedSQL = "CASE WHEN \(reportRecordedAmountSQL) IS NULL THEN COALESCE(\(moneySQL(.estimatedAPI)), \(nominalSQL), 0) ELSE 0 END"
     static let reportReportedSQL = "CASE WHEN \(reportRecordedAmountSQL) IS NULL AND \(moneySQL(.estimatedAPI)) IS NULL "
         + "THEN COALESCE(\(moneySQL(.sourceReportedUnknown)), 0) ELSE 0 END"
 
@@ -162,7 +174,8 @@ public enum UsagePricingResolution {
 
     static func moneySQL(_ kind: MoneyKind) -> String {
         let source = storedMoneySQL(kind)
-        let stored = kind == .subscriptionAPIEquivalent ? "CASE WHEN f.billing_class = 'localSelfHosted' THEN COALESCE(\(selfHostedSQL), \(source)) ELSE \(source) END" : source
+        let corrected = correctedStoredMoneySQL(kind, source: source)
+        let stored = kind == .subscriptionAPIEquivalent ? "CASE WHEN f.billing_class = 'localSelfHosted' THEN COALESCE(\(selfHostedSQL), \(corrected)) ELSE \(corrected) END" : corrected
         let eligible: String
         switch kind {
         case .estimatedAPI: eligible = "f.billing_class = 'meteredAPI'"
@@ -170,6 +183,32 @@ public enum UsagePricingResolution {
         default: return stored
         }
         return "COALESCE(\(stored), CASE WHEN NOT \(hasMoneySQL) AND \(eligible) THEN \(estimateSQL) END)"
+    }
+
+    /// Opus 5.6 previously matched Opus 5. Its standard rate is flat, so
+    /// cumulative counters can recover wrong generated amounts even if an
+    /// incremental update advanced the snapshot. A snapshot alone is not
+    /// sufficient: restrict this to adapters that stamp their own estimate,
+    /// and require the expected kind to be the sole money row.
+    static let correctOpus56SQL = """
+        CASE WHEN f.pricing_snapshot_id IS NOT NULL
+        AND (('/' || lower(f.model)) GLOB '*/claude-opus-5-6'
+             OR ('/' || lower(f.model)) GLOB '*/claude-opus-5-6[[]1m]')
+        AND f.measurement_source IN (\((HermesLedgerMeasurementSource.all + [CLILedgerLane.claudeCode.measurementSource])
+            .map { "'\($0)'" }.joined(separator: ",")))
+        THEN (SELECT count(*) FROM usage_money pm WHERE pm.fact_id = f.fact_id) = 1
+        ELSE 0 END
+        """
+
+    static let correctedOpusPriceSQL = "CASE WHEN (\(correctOpus56SQL)) THEN vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) END"
+
+    private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
+        guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
+        let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded
+        return """
+        CASE WHEN \(source) > 0 AND f.billing_class = '\(billing.rawValue)'
+        THEN COALESCE(\(correctedOpusPriceSQL), \(source)) ELSE \(source) END
+        """
     }
 
     /// Connection-local deterministic functions; no writes, files or network.

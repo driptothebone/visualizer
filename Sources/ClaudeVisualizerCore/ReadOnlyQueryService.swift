@@ -963,6 +963,13 @@ public final class ReadOnlyQueryService {
             "counterCoverage": aggregate.counterCoverage,
             "measurementSources": aggregate.measurementSources.sorted(),
         ]
+        if let price = aggregate.reportPrice {
+            if price.isPresent {
+                row["apiPriceMicroUSD"] = price.microUSD
+                row["apiPriceIsEstimate"] = price.includesEstimate
+            }
+            row["apiUnpricedTokens"] = price.unpricedTokens
+        }
         if let earliest = aggregate.earliestSourceAtMs { row["earliestSourceAtMs"] = earliest }
         if let latest = aggregate.latestSourceAtMs { row["latestSourceAtMs"] = latest }
         return row

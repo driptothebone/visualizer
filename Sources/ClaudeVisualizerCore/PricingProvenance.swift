@@ -373,6 +373,13 @@ public enum PricingProvenance {
         "\(provider).fallback"
     }
 
+    /// A priced family such as Sonnet can also supply the registry's fallback.
+    /// Its matcher remains a named rate, while an unmatched model has no rate.
+    static func hasNamedRate(_ row: UsageLedgerPricingRow, for model: String) -> Bool {
+        row.entryID != fallbackEntryID(provider: row.provider)
+            || (row.modelMatcher != "default" && ModelPricingRegistry.matches(model: model.lowercased(), matcher: row.modelMatcher))
+    }
+
     private static func r(_ microUSDPerMillionTokens: Int64) -> MicroUSDRatePerMillionTokens {
         guard let rate = try? MicroUSDRatePerMillionTokens(
             microUSDPerMillionTokens: microUSDPerMillionTokens
@@ -539,7 +546,7 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: nil,
             contextWindowLimitTokens: 1_000_000,
             sourceURL: ModelPricingRegistry.claudeFable52SourceURL,
-            verifiedDate: ModelPricingRegistry.novemberPricingVerifiedDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "claude",
@@ -559,8 +566,24 @@ public enum PricingProvenance {
         ),
         entry(
             provider: "claude",
-            entryID: "claude.opus-5-5",
+            entryID: "claude.opus-5-6",
             entryOrdinal: 8,
+            matchers: ["claude-opus-5-6", "claude-opus-5-6[1m]"],
+            inputMicroUSDPerMTok: r(4_000_000),
+            outputMicroUSDPerMTok: r(20_000_000),
+            cacheReadMicroUSDPerMTok: r(200_000),
+            cacheWriteMicroUSDPerMTok: r(5_000_000),
+            longContextThresholdTokens: nil,
+            longContextInputMultiplierMicroUnits: nil,
+            longContextOutputMultiplierMicroUnits: nil,
+            contextWindowLimitTokens: 1_000_000,
+            sourceURL: ModelPricingRegistry.claudeOpus56SourceURL,
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
+        ),
+        entry(
+            provider: "claude",
+            entryID: "claude.opus-5-5",
+            entryOrdinal: 9,
             matchers: ["opus-5-5"],
             inputMicroUSDPerMTok: r(4_000_000),  // $4.0/MTok
             outputMicroUSDPerMTok: r(20_000_000),  // $20.0/MTok
@@ -571,12 +594,12 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: nil,
             contextWindowLimitTokens: 1_000_000,
             sourceURL: ModelPricingRegistry.anthropicPricingSourceURL,
-            verifiedDate: ModelPricingRegistry.claudeS125VerifiedDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "claude",
             entryID: "claude.opus-5",
-            entryOrdinal: 9,
+            entryOrdinal: 10,
             matchers: ["opus-5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
             outputMicroUSDPerMTok: r(25_000_000),  // $25.0/MTok
@@ -592,7 +615,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-4-8",
-            entryOrdinal: 10,
+            entryOrdinal: 11,
             matchers: ["opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
             outputMicroUSDPerMTok: r(25_000_000),  // $25.0/MTok
@@ -608,7 +631,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus-4-1",
-            entryOrdinal: 11,
+            entryOrdinal: 12,
             matchers: ["opus-4-1", "opus-4"],
             inputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
             outputMicroUSDPerMTok: r(75_000_000),  // $75.0/MTok
@@ -624,7 +647,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.opus",
-            entryOrdinal: 12,
+            entryOrdinal: 13,
             matchers: ["opus"],
             inputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
             outputMicroUSDPerMTok: r(75_000_000),  // $75.0/MTok
@@ -640,7 +663,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.sonnet-4-6",
-            entryOrdinal: 13,
+            entryOrdinal: 14,
             matchers: ["sonnet-4-6"],
             inputMicroUSDPerMTok: r(3_000_000),  // $3.0/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
@@ -656,7 +679,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-5-5",
-            entryOrdinal: 14,
+            entryOrdinal: 15,
             matchers: ["haiku-5-5"],
             inputMicroUSDPerMTok: r(100_000),  // $0.10/MTok
             outputMicroUSDPerMTok: r(500_000),  // $0.50/MTok
@@ -672,7 +695,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-4-5",
-            entryOrdinal: 15,
+            entryOrdinal: 16,
             matchers: ["haiku-4-5"],
             inputMicroUSDPerMTok: r(1_000_000),  // $1.0/MTok
             outputMicroUSDPerMTok: r(5_000_000),  // $5.0/MTok
@@ -688,7 +711,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku-3-5",
-            entryOrdinal: 16,
+            entryOrdinal: 17,
             matchers: ["haiku-3-5"],
             inputMicroUSDPerMTok: r(800_000),  // $0.8/MTok
             outputMicroUSDPerMTok: r(4_000_000),  // $4.0/MTok
@@ -704,7 +727,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.haiku",
-            entryOrdinal: 17,
+            entryOrdinal: 18,
             matchers: ["haiku"],
             inputMicroUSDPerMTok: r(250_000),  // $0.25/MTok
             outputMicroUSDPerMTok: r(1_250_000),  // $1.25/MTok
@@ -720,7 +743,7 @@ public enum PricingProvenance {
         entry(
             provider: "claude",
             entryID: "claude.fallback",
-            entryOrdinal: 18,
+            entryOrdinal: 19,
             matchers: ["sonnet"],
             inputMicroUSDPerMTok: r(3_000_000),  // $3.0/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.0/MTok
@@ -747,7 +770,7 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: nil,
             sourceURL: ModelPricingRegistry.openAIPricingSourceURL,
-            verifiedDate: ModelPricingRegistry.terra61PricingDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "openAI",
@@ -795,7 +818,7 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: 1_050_000,
             sourceURL: ModelPricingRegistry.openAICorrectionsSourceURL,
-            verifiedDate: ModelPricingRegistry.pricingCorrectionsVerifiedDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "openAI",
@@ -861,7 +884,7 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: 1_050_000,
             sourceURL: ModelPricingRegistry.gpt56SolPricingSourceURL,
-            verifiedDate: ModelPricingRegistry.decemberPricingVerifiedDate,
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate,
             effectiveFromDay: ModelPricingRegistry.gpt56SolListPricingFromDay
         ),
         entry(
@@ -883,9 +906,25 @@ public enum PricingProvenance {
         ),
         entry(
             provider: "openAI",
-            entryID: "openAI.gpt-5.6-sol",
+            entryID: "openAI.gpt-5.6.alias-of-sol",
             entryOrdinal: 9,
-            matchers: ["gpt-5.6-codex", "gpt-5.6"],
+            matchers: ["gpt-5.6"],
+            inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
+            outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
+            cacheReadMicroUSDPerMTok: r(500_000),  // $0.50/MTok
+            cacheWriteMicroUSDPerMTok: r(6_250_000),
+            longContextThresholdTokens: 272_000,
+            longContextInputMultiplierMicroUnits: 2_000_000,
+            longContextOutputMultiplierMicroUnits: 1_500_000,
+            contextWindowLimitTokens: 1_050_000,
+            sourceURL: ModelPricingRegistry.openAIGPT56ModelSourceURL,
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
+        ),
+        entry(
+            provider: "openAI",
+            entryID: "openAI.gpt-5.6-sol",
+            entryOrdinal: 10,
+            matchers: ["gpt-5.6-codex"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
             outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
             cacheReadMicroUSDPerMTok: r(500_000),  // $0.50/MTok
@@ -900,7 +939,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.5",
-            entryOrdinal: 10,
+            entryOrdinal: 11,
             matchers: ["gpt-5.5"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
             outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
@@ -916,7 +955,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4-mini",
-            entryOrdinal: 11,
+            entryOrdinal: 12,
             matchers: ["gpt-5.4-mini"],
             inputMicroUSDPerMTok: r(750_000),  // $0.75/MTok
             outputMicroUSDPerMTok: r(4_500_000),  // $4.50/MTok
@@ -932,7 +971,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4-nano",
-            entryOrdinal: 12,
+            entryOrdinal: 13,
             matchers: ["gpt-5.4-nano"],
             inputMicroUSDPerMTok: r(200_000),  // $0.20/MTok
             outputMicroUSDPerMTok: r(1_250_000),  // $1.25/MTok
@@ -948,7 +987,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.4",
-            entryOrdinal: 13,
+            entryOrdinal: 14,
             matchers: ["gpt-5.4"],
             inputMicroUSDPerMTok: r(2_500_000),  // $2.50/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok
@@ -964,7 +1003,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5.2",
-            entryOrdinal: 14,
+            entryOrdinal: 15,
             matchers: ["gpt-5.2", "gpt-5.3-codex"],
             inputMicroUSDPerMTok: r(1_750_000),  // $1.75/MTok
             outputMicroUSDPerMTok: r(14_000_000),  // $14.00/MTok
@@ -980,7 +1019,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5-mini",
-            entryOrdinal: 15,
+            entryOrdinal: 16,
             matchers: ["gpt-5-mini"],
             inputMicroUSDPerMTok: r(250_000),  // $0.25/MTok
             outputMicroUSDPerMTok: r(2_000_000),  // $2.00/MTok
@@ -996,7 +1035,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-5-nano",
-            entryOrdinal: 16,
+            entryOrdinal: 17,
             matchers: ["gpt-5-nano", "nano"],
             inputMicroUSDPerMTok: r(50_000),  // $0.05/MTok
             outputMicroUSDPerMTok: r(400_000),  // $0.40/MTok
@@ -1012,7 +1051,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: daybreakBlueListEntryID,
-            entryOrdinal: 17,
+            entryOrdinal: 18,
             matchers: ["gpt-daybreak-blue-latest"],
             inputMicroUSDPerMTok: r(5_000_000),  // $5.00/MTok
             outputMicroUSDPerMTok: r(30_000_000),  // $30.00/MTok
@@ -1029,7 +1068,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: daybreakBlueSnapshotEntryID,
-            entryOrdinal: 18,
+            entryOrdinal: 19,
             matchers: ["gpt-daybreak-blue-latest"],
             inputMicroUSDPerMTok: r(4_000_000),
             outputMicroUSDPerMTok: r(20_000_000),
@@ -1046,7 +1085,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-6.2-sol",
-            entryOrdinal: 19,
+            entryOrdinal: 20,
             matchers: ["gpt-6.2-sol"],
             inputMicroUSDPerMTok: r(2_000_000),
             outputMicroUSDPerMTok: r(10_000_000),
@@ -1057,12 +1096,12 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: nil,
             sourceURL: ModelPricingRegistry.gpt62SolSourceURL,
-            verifiedDate: ModelPricingRegistry.novemberPricingVerifiedDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-6.2-astra",
-            entryOrdinal: 20,
+            entryOrdinal: 21,
             matchers: ["gpt-6.2-astra"],
             inputMicroUSDPerMTok: r(8_000_000),
             outputMicroUSDPerMTok: r(40_000_000),
@@ -1078,7 +1117,7 @@ public enum PricingProvenance {
         entry(
             provider: "openAI",
             entryID: "openAI.gpt-6.3-astra",
-            entryOrdinal: 21,
+            entryOrdinal: 22,
             matchers: ["gpt-6.3-astra"],
             inputMicroUSDPerMTok: r(8_000_000),
             outputMicroUSDPerMTok: r(40_000_000),
@@ -1089,12 +1128,12 @@ public enum PricingProvenance {
             longContextOutputMultiplierMicroUnits: 1_500_000,
             contextWindowLimitTokens: nil,
             sourceURL: ModelPricingRegistry.gpt63AstraSourceURL,
-            verifiedDate: ModelPricingRegistry.gpt63AstraVerifiedDate
+            verifiedDate: ModelPricingRegistry.december23PricingVerifiedDate
         ),
         entry(
             provider: "openAI",
             entryID: "openAI.fallback",
-            entryOrdinal: 22,
+            entryOrdinal: 23,
             matchers: ["gpt-5.4", "default"],
             inputMicroUSDPerMTok: r(2_500_000),  // $2.50/MTok
             outputMicroUSDPerMTok: r(15_000_000),  // $15.00/MTok

@@ -2471,6 +2471,13 @@ function renderUsageControls(summary, grain, scope, entry) {
 }
 // All five money labels are always printed, in the plan's own words: a kind the
 // payload does not carry reads `Unavailable` — never `$0.00`.
+function usageAPIPrice(totals) {
+  const price = integer(object(totals).apiPriceMicroUSD);
+  const unpriced = integer(object(totals).apiUnpricedTokens);
+  const estimated = object(totals).apiPriceIsEstimate === true;
+  return [price != null ? `${estimated ? "est. " : ""}${formatCost(price / 1e6)} at API prices` : "",
+          unpriced > 0 ? `${formatTokens(unpriced)} tokens unpriced` : ""].filter(Boolean).join(" · ");
+}
 function renderUsageMoney(totals) {
   const rows = USAGE_MONEY_ORDER.map(kind => {
     const item = usageMoneyRow(totals, kind);
@@ -2484,8 +2491,9 @@ function renderUsageMoney(totals) {
     ).join("");
     return `<div class="usage-money-row" title="${escapeHTML(COST_ESTIMATE_HELP)}" data-kind="${escapeHTML(kind)}" data-charge="${isCharge ? "true" : "false"}"><span class="usage-money-label">${escapeHTML(label)}</span><span class="usage-money-value">${value == null ? "Unavailable" : escapeHTML(value)}</span></div>${breakdown}`;
   }).join("");
+  const apiPrice = usageAPIPrice(totals);
   const quality = USAGE_QUALITY_ORDER.map(key => `${escapeHTML(usageQualityLabel(key))} ${usageQualityCount(totals, key)}`).join(" · ");
-  return `<div class="usage-block" data-block="money"><div class="section-title"><strong>Money (labelled)</strong><span>kinds never merge unlabelled</span></div>${rows}<div class="usage-quality" data-block-quality="${escapeHTML(usageWorstQuality(totals))}"><span class="usage-quality-label">Quality by contributing facts</span><span>${quality}</span></div></div>`;
+  return `<div class="usage-block" data-block="money"><div class="section-title"><strong>Money (labelled)</strong><span>kinds never merge unlabelled</span></div>${apiPrice ? `<div class="usage-meta">${escapeHTML(apiPrice)}</div>` : ""}${rows}<div class="usage-quality" data-block-quality="${escapeHTML(usageWorstQuality(totals))}"><span class="usage-quality-label">Quality by contributing facts</span><span>${quality}</span></div></div>`;
 }
 function renderUsageBilling(entry, scope) {
   const classes = usageScopedClasses(scope);
@@ -2555,7 +2563,8 @@ function renderUsageRow(row, dimension, compactLabels = null) {
   const missingParent = dimension === "parent_session" && object(row).key == null;
   const missingSession = dimension === "child_session" && object(row).key == null;
   const label = missingSession ? "No session ID recorded" : missingParent ? "No parent session recorded" : String(object(row).label || "").trim() || USAGE_UNATTRIBUTED;
-  return `<div class="usage-row"><span class="usage-row-label" title="${escapeHTML(label)}">${escapeHTML(compactLabels?.get(object(row).key) || usageRowDisplayLabel(row, dimension, label))}</span><span class="usage-row-value">${escapeHTML(formatTokens(object(totals).totalTokens))}</span><span class="usage-row-quality">${escapeHTML(usageQualityLabel(usageWorstQuality(totals)))}</span><span class="usage-row-sources">${sources || "no measurement source named"}</span>${renderUsagePriceSources(totals)}</div>`;
+  const apiPrice = usageAPIPrice(totals);
+  return `<div class="usage-row"><span class="usage-row-label" title="${escapeHTML(label)}">${escapeHTML(compactLabels?.get(object(row).key) || usageRowDisplayLabel(row, dimension, label))}</span><span class="usage-row-value">${escapeHTML(formatTokens(object(totals).totalTokens))}</span><span class="usage-row-quality">${escapeHTML(usageQualityLabel(usageWorstQuality(totals)))}</span><span class="usage-row-sources">${sources || "no measurement source named"}</span>${apiPrice ? `<span class="usage-row-prices">${escapeHTML(apiPrice)}</span>` : ""}${renderUsagePriceSources(totals)}</div>`;
 }
 // The ledger queries each dimension independently over the SAME scoped period.
 // Published rows can be capped separately, so a preceding dimension’s displayed
@@ -3095,6 +3104,7 @@ const HISTORY_OTHER_COLOR = "#5d5775";
 const HISTORY_DEFAULT_METRIC = "total";
 const HISTORY_METRICS = {
   total: {label: "Total at API prices", fields: ["apiPriceMicros"], money: true,
+          estimateField: "apiEstimatedMicros",
           note: "every fact at API prices — actual metered spend where it exists, otherwise the published-rate estimate or subscription API-price equivalent; one figure per fact, never two"},
   tokens: {label: "Tokens", fields: ["tokens"], money: false},
   /* s127 (owner): pay-per-use spend. The old "actual only" metric read the
@@ -3531,7 +3541,8 @@ function historyStacks(doc, buckets, dimension, metric, hidden, order = null) {
         const missing = historyUnpricedCount(doc, vector, metric);
         const tierEstimated = metric === "total" ? historyField(doc, vector, "pricingEstimate_contextTierUnknown") : 0;
         const userPriced = metric === "total" ? historyField(doc, vector, "pricingEstimate_userPrice") : 0;
-        const localTokens = metric === "total" ? historyField(doc, vector, "selfHostedNoPriceTokens") : 0;
+        const tokenField = doc.metrics.includes("apiUnpricedTokens") ? "apiUnpricedTokens" : "selfHostedNoPriceTokens";
+        const localTokens = metric === "total" ? historyField(doc, vector, tokenField) : 0;
         if (value > 0 || missing > 0 || userPriced > 0 || localTokens > 0) {
           const approximate = weekOnly && Boolean(bucket.approximate && bucket.approximate[dimension]
             && bucket.approximate[dimension][`${item.position}:week`]);
@@ -3609,7 +3620,7 @@ function historyValueLabel(metric, value, unpricedCount = 0, tierEstimatedCount 
 function historyLocalPriceLabel(part) {
   const labels = [];
   if (part.userPricedCount > 0) labels.push("your price · API equivalent / not a bill");
-  if (part.noPriceTokens > 0) labels.push(`no price · ${part.noPriceTokens.toLocaleString()} tokens`);
+  if (part.noPriceTokens > 0) labels.push(`${part.noPriceTokens.toLocaleString()} tokens unpriced`);
   return labels.join(" · ");
 }
 function historyTierEstimateLabel(count) {
@@ -3765,12 +3776,13 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
     const weekOnlyEstimated = weekOnly.estimated;
     const rangeTotal = dayStacks.reduce((sum, stack) => sum + stack.total, 0) + weekOnlyTotal;
     const rangeEstimated = dayStacks.reduce((sum, stack) => sum + (stack.estimated || 0), 0) + weekOnlyEstimated;
-    const rangeUnpricedCount = dayStacks.reduce((sum, stack) => sum + (stack.unpricedCount || 0), 0) + (weekOnly.unpricedCount || 0);
+    const rangeUnpricedCount = doc.metrics.includes("apiUnpricedTokens") ? 0 : dayStacks.reduce((sum, stack) => sum + (stack.unpricedCount || 0), 0) + (weekOnly.unpricedCount || 0);
     const rangeTierEstimatedCount = dayStacks.reduce((sum, stack) => sum + (stack.tierEstimatedCount || 0), 0) + (weekOnly.tierEstimatedCount || 0);
+    const rangeUnpricedTokens = dayStacks.reduce((sum, stack) => sum + (stack.noPriceTokens || 0), 0) + (weekOnly.noPriceTokens || 0);
     const rangeLocalPrice = historyLocalPriceLabel({
       userPricedCount: dayStacks.reduce((sum,s)=>sum+(s.userPricedCount||0),0)+(weekOnly.userPricedCount||0),
-      noPriceTokens: dayStacks.reduce((sum,s)=>sum+(s.noPriceTokens||0),0)+(weekOnly.noPriceTokens||0)});
-    const active = stacks.filter(stack => stack.total > 0 || stack.unpricedCount > 0 || stack.userPricedCount > 0).length;
+      noPriceTokens: rangeUnpricedTokens});
+    const active = stacks.filter(stack => stack.total > 0 || stack.unpricedCount > 0 || stack.noPriceTokens > 0 || stack.userPricedCount > 0).length;
     const spec = HISTORY_METRICS[state.metric];
     // The SVG is drawn at the panel's real pixel width (no stretched viewBox),
     // so axis text keeps its shape on a phone; a resize redraws it.
@@ -3804,7 +3816,7 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
     // Keep the estimate count with "records", not the whole provenance
     // sentence: its min-content width otherwise expands mobile viewports and
     // even the fixed Blob World overlay beyond the phone's visible screen.
-    const summary = `<div class="history-summary"${spec.money ? ` title="${escape(COST_ESTIMATE_HELP)}"` : ""}><span class="history-cost-summary"><strong>${escape(historyValueLabel(state.metric, rangeTotal, rangeUnpricedCount, rangeTierEstimatedCount)).replaceAll(" ", "&nbsp;")}</strong>&nbsp;${escape(estimatedMark + inline(spec.label)).replaceAll(" ", "&nbsp;")}&nbsp;· ${rangeUnpricedCount > 0 ? `${rangeUnpricedCount.toLocaleString()}&nbsp;records&nbsp;unpriced&nbsp;· ` : ""}${rangeTierEstimatedCount > 0 ? `${escape(historyTierEstimateLabel(rangeTierEstimatedCount)).replace(" ", "&nbsp;")}&nbsp;· ` : ""}${rangeLocalPrice ? escape(rangeLocalPrice) + " · " : ""}${escape(windowText).replaceAll(" ", "&nbsp;")}</span>${single ? (stacks.length ? `<span>${active} of ${stacks.length} hours with usage</span>` : "") : `<span>${active} of ${stacks.length} ${escape(grain)}${stacks.length === 1 ? "" : "s"} with usage${weekOnlyTotal > 0 ? ` · incl. ${escape(historyFormat(state.metric, weekOnlyTotal))} kept only as weekly totals (switch to Week to see them)` : ""}</span>`}<span>${escape(all.start || "—")} → ${escape(all.end || "—")}${span != null ? ` · ${span + 1} days of history` : ""}</span></div>`;
+    const summary = `<div class="history-summary"${spec.money ? ` title="${escape(COST_ESTIMATE_HELP)}"` : ""}><span class="history-cost-summary"><strong>${escape(historyValueLabel(state.metric, rangeTotal, rangeUnpricedCount || (rangeTotal === 0 && rangeUnpricedTokens > 0 ? 1 : 0), rangeTierEstimatedCount)).replaceAll(" ", "&nbsp;")}</strong>&nbsp;${escape(estimatedMark + inline(spec.label)).replaceAll(" ", "&nbsp;")}&nbsp;· ${rangeUnpricedCount > 0 ? `${rangeUnpricedCount.toLocaleString()}&nbsp;records&nbsp;unpriced&nbsp;· ` : ""}${rangeTierEstimatedCount > 0 ? `${escape(historyTierEstimateLabel(rangeTierEstimatedCount)).replace(" ", "&nbsp;")}&nbsp;· ` : ""}${rangeLocalPrice ? escape(rangeLocalPrice) + " · " : ""}${escape(windowText).replaceAll(" ", "&nbsp;")}</span>${single ? (stacks.length ? `<span>${active} of ${stacks.length} hours with usage</span>` : "") : `<span>${active} of ${stacks.length} ${escape(grain)}${stacks.length === 1 ? "" : "s"} with usage${weekOnlyTotal > 0 ? ` · incl. ${escape(historyFormat(state.metric, weekOnlyTotal))} kept only as weekly totals (switch to Week to see them)` : ""}</span>`}<span>${escape(all.start || "—")} → ${escape(all.end || "—")}${span != null ? ` · ${span + 1} days of history` : ""}</span></div>`;
     // Today / Yesterday with nothing to draw by the hour say why — never an
     // empty chart that reads as zero.
     const body = hourly && hourly.detail.chartUnavailable
@@ -3872,13 +3884,13 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
 
   function tableHTML(stacks, series) {
     const shown = series.filter(item => !state.hidden.has(item.key));
-    const rows = stacks.filter(stack => stack.total > 0 || stack.unpricedCount > 0 || stack.userPricedCount > 0).map(stack => {
+    const rows = stacks.filter(stack => stack.total > 0 || stack.unpricedCount > 0 || stack.noPriceTokens > 0 || stack.userPricedCount > 0).map(stack => {
       const values = shown.map(item => stack.segments.filter(s => s.key === item.key).reduce((sum, s) => ({
         value: sum.value + s.value, unpricedCount: sum.unpricedCount + (s.unpricedCount || 0),
         tierEstimatedCount: sum.tierEstimatedCount + (s.tierEstimatedCount || 0),
         userPricedCount: sum.userPricedCount + (s.userPricedCount || 0), noPriceTokens: sum.noPriceTokens + (s.noPriceTokens || 0)
       }), {value:0,unpricedCount:0,tierEstimatedCount:0,userPricedCount:0,noPriceTokens:0}));
-      return `<tr><th scope="row">${escape(stack.bucket.label)}${stack.bucket.weekOnly ? (stack.segments.some(segment => segment.approximate) ? " ≈" : " *") : ""}</th>${values.map(part => `<td>${part.value > 0 || part.unpricedCount > 0 ? escape((part.noPriceTokens > 0 && part.value === 0 ? "" : historyValueLabel(state.metric, part.value, part.unpricedCount, part.tierEstimatedCount)) + (historyLocalPriceLabel(part) ? " · " + historyLocalPriceLabel(part) : "")) : "·"}</td>`).join("")}<td>${escape(historyValueLabel(state.metric, stack.total, stack.unpricedCount, stack.tierEstimatedCount))}</td></tr>`;
+      return `<tr><th scope="row">${escape(stack.bucket.label)}${stack.bucket.weekOnly ? (stack.segments.some(segment => segment.approximate) ? " ≈" : " *") : ""}</th>${values.map(part => `<td>${part.value > 0 || part.unpricedCount > 0 || part.noPriceTokens > 0 ? escape((part.noPriceTokens > 0 && part.value === 0 ? "" : historyValueLabel(state.metric, part.value, part.unpricedCount, part.tierEstimatedCount)) + (historyLocalPriceLabel(part) ? " · " + historyLocalPriceLabel(part) : "")) : "·"}</td>`).join("")}<td>${escape(historyValueLabel(state.metric, stack.total, stack.unpricedCount || (stack.total === 0 && stack.noPriceTokens > 0 ? 1 : 0), stack.tierEstimatedCount) + (stack.noPriceTokens > 0 ? " · " + historyLocalPriceLabel({noPriceTokens: stack.noPriceTokens}) : ""))}</td></tr>`;
     }).join("");
     if (!rows) return `<div class="history-quiet">Nothing in this view.</div>`;
     return `<div class="history-table-wrap"><table><thead><tr><th scope="col">Period</th>${shown.map(item => `<th scope="col">${escape(item.label)}</th>`).join("")}<th scope="col">Total</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -3903,7 +3915,7 @@ function historyForFilters(doc, tool, profile, project = null, chosen = null) {
     const rows = stack.segments.slice().reverse().map(segment =>
       `<div class="history-tip-row"><i style="background:${segment.color}"></i><span>${escape(segment.label)}${segment.weekOnly ? (segment.approximate ? " · weekly total, approximate" : " · weekly total") : ""}${segment.estimated > 0 ? " · est." : ""}${segment.tierEstimatedCount > 0 ? ` · ${escape(historyTierEstimateLabel(segment.tierEstimatedCount))}` : ""}</span><b>${escape((segment.noPriceTokens > 0 && segment.value === 0 ? "" : historyValueLabel(state.metric, segment.value, segment.unpricedCount, segment.tierEstimatedCount)) + (historyLocalPriceLabel(segment) ? " · " + historyLocalPriceLabel(segment) : ""))}</b></div>`).join("");
     const title = historyIsHourKey(stack.bucket.key) ? historyHourTitle(stack.bucket.key) : stack.bucket.label;
-    tip.innerHTML = `<div class="history-tip-head">${escape(title)}</div>${rows || `<div class="history-quiet">${stack.bucket.pending ? "Not read yet" : "No usage"}</div>`}<div class="history-tip-row total"${HISTORY_METRICS[state.metric].money ? ` title="${escape(COST_ESTIMATE_HELP)}"` : ""}><span>Total${stack.estimated > 0 ? " (est.)" : ""}${stack.unpricedCount > 0 ? ` · ${stack.unpricedCount} records unpriced` : ""}</span><b>${escape(historyValueLabel(state.metric, stack.total, stack.unpricedCount, stack.tierEstimatedCount))}</b></div>`;
+    tip.innerHTML = `<div class="history-tip-head">${escape(title)}</div>${rows || `<div class="history-quiet">${stack.bucket.pending ? "Not read yet" : "No usage"}</div>`}<div class="history-tip-row total"${HISTORY_METRICS[state.metric].money ? ` title="${escape(COST_ESTIMATE_HELP)}"` : ""}><span>Total${stack.estimated > 0 ? " (est.)" : ""}${stack.noPriceTokens > 0 ? " · " + escape(historyLocalPriceLabel({noPriceTokens: stack.noPriceTokens})) : stack.unpricedCount > 0 ? ` · ${stack.unpricedCount} records unpriced` : ""}</span><b>${escape(historyValueLabel(state.metric, stack.total, stack.unpricedCount, stack.tierEstimatedCount))}</b></div>`;
     tip.hidden = false;
     const bounds = chart.getBoundingClientRect();
     const x = left + (index + 0.5) * slot;

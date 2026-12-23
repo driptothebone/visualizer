@@ -68,6 +68,9 @@ public struct UsagePeriodDocument: Sendable, Equatable, Codable {
         public let quality: [Quality]
         public let counterCoverage: [String: Int]
         public let selfHostedPriceLabel: String?
+        public var apiPriceMicroUSD: Int64? = nil
+        public var apiPriceIsEstimate: Bool? = nil
+        public var apiUnpricedTokens: Int64? = nil
     }
 
     public struct Money: Sendable, Equatable, Codable {
@@ -382,6 +385,7 @@ public enum UsageReportBuilder {
                 factCount: totals.qualityCounts[measurementQuality] ?? 0
             )
         }
+        let price = UsageReportDashboard.apiPrice(totals)
         return UsagePeriodDocument.Totals(
             totalTokens: totals.totalTokens,
             inputTokens: totals.inputTokens,
@@ -396,7 +400,10 @@ public enum UsageReportBuilder {
             money: money,
             quality: quality,
             counterCoverage: totals.counterCoverage,
-            selfHostedPriceLabel: totals.selfHostedPriceLabel
+            selfHostedPriceLabel: totals.selfHostedPriceLabel,
+            apiPriceMicroUSD: price.isPresent ? price.microUSD : nil,
+            apiPriceIsEstimate: price.isPresent ? price.includesEstimate : nil,
+            apiUnpricedTokens: price.unpricedTokens > 0 ? price.unpricedTokens : nil
         )
     }
 

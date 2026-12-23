@@ -422,6 +422,12 @@ struct UsageReportsView: View {
                         help: Self.apiPriceHelp(summary.apiPrice)
                     )
                 }
+                if priceReady, let coverage = UsagePricingResolution.unpricedLabel(summary.apiPrice.unpricedTokens) {
+                    Text(coverage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 Spacer(minLength: 0)
             }
 
@@ -674,11 +680,17 @@ struct UsageReportsView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if segment.apiPrice.isPresent {
-                Text("· " + Self.cellUSD(segment.apiPrice.microUSD))
+                Text("· " + (segment.apiPrice.includesEstimate ? "est. " : "") + Self.cellUSD(segment.apiPrice.microUSD))
                     .help(CostEstimateCopy.help)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            if let coverage = UsagePricingResolution.unpricedLabel(segment.apiPrice.unpricedTokens) {
+                Text("· " + coverage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
             if !segment.isCounted {
                 Text(segment.billingClass == .unknown ? "kept apart" : "not included")
@@ -953,7 +965,7 @@ struct UsageReportsView: View {
                     Text(usageReportShortCount(row.totals.totalTokens))
                         .frame(width: Column.tokens, alignment: .trailing)
                     if showsPrice {
-                        Text(row.totals.noPriceTokens > 0 && row.apiPrice.microUSD == 0 ? "no price" : (row.apiPrice.isPresent ? Self.cellUSD(row.apiPrice.microUSD) : "—"))
+                        Text(row.apiPrice.isPresent ? (row.apiPrice.includesEstimate ? "≈" : "") + Self.cellUSD(row.apiPrice.microUSD) : "—")
                             .help(CostEstimateCopy.help)
                             .frame(width: Column.price, alignment: .trailing)
                             .foregroundStyle(
@@ -974,6 +986,13 @@ struct UsageReportsView: View {
                 "\(isExpanded ? "Collapse" : "Expand") \(title): \(usageReportInteger(row.totals.totalTokens)) tokens"
                     + (row.apiPrice.isPresent ? VisualizerLocalization.format(", %@ at API prices", VisualizerLocalization.argument(Self.cellUSD(row.apiPrice.microUSD))) : "")
             )
+
+            if let coverage = UsagePricingResolution.unpricedLabel(row.apiPrice.unpricedTokens) {
+                Text(coverage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
 
             if let note = row.modelPricingNote() {
                 Text(note)

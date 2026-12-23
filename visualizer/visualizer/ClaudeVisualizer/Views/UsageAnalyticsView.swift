@@ -532,8 +532,7 @@ struct UsageAnalyticsView: View {
                 Text(p.headlineDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text([p.activity, p.historySpan].compactMap { $0 }.joined(separator: "  ·  "))
                 .font(.caption2)
@@ -638,7 +637,7 @@ struct UsageAnalyticsView: View {
                 let shown = ordered(p.series).filter { !model.selection.hidden.contains($0.key) }
                 // Today / Yesterday: the hours, then the day's usage that has
                 // no hour, so the rows add up to the headline.
-                let rows = p.stacks.filter { $0.total > 0 } + [p.hourly?.unplaced].compactMap { $0 }.filter { $0.total > 0 }
+                let rows = (p.stacks + [p.hourly?.unplaced].compactMap { $0 }).filter { $0.total > 0 || $0.unpricedTokens > 0 }
                 if rows.isEmpty {
                     Text(String(localized: "Nothing in this view.", bundle: VisualizerLocalization.bundle)).font(.caption).foregroundStyle(.tertiary)
                 } else {
@@ -656,9 +655,11 @@ struct UsageAnalyticsView: View {
                                     Text(DesktopUsageAnalytics.tableLabel(stack)).foregroundStyle(.secondary)
                                     ForEach(shown) { item in
                                         let value = DesktopUsageAnalytics.value(of: item.key, in: stack)
-                                        Text(value > 0 ? DesktopUsageAnalytics.format(metric, value) : "·")
+                                        analyticsPriceCell(value: value, metric: metric,
+                                                           unpriced: stack.unpricedBySeries[item.key] ?? 0)
                                     }
-                                    Text(DesktopUsageAnalytics.format(metric, stack.total)).fontWeight(.medium)
+                                    analyticsPriceCell(value: stack.total, metric: metric, unpriced: stack.unpricedTokens)
+                                        .fontWeight(.medium)
                                 }
                             }
                         }
@@ -667,6 +668,14 @@ struct UsageAnalyticsView: View {
                     }
                     .scrollIndicators(.automatic)
                 }
+            }
+        }
+    }
+    private func analyticsPriceCell(value: Double, metric: DesktopUsageAnalytics.Metric, unpriced: Int64) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(value > 0 ? DesktopUsageAnalytics.format(metric, value) : "·")
+            if let coverage = UsagePricingResolution.unpricedLabel(unpriced) {
+                Text(coverage).foregroundStyle(.secondary)
             }
         }
     }
@@ -812,7 +821,7 @@ struct UsageHistoryChartCanvas: View {
                 .fontWeight(.bold)
                 .foregroundStyle(.primary)
                 .padding(.bottom, 2)
-            if tip.rows.isEmpty {
+            if tip.rows.isEmpty && tip.unpricedLabel == nil {
                 Text(tip.emptyText).foregroundStyle(.tertiary)
             }
             ForEach(rows) { row in
@@ -831,6 +840,9 @@ struct UsageHistoryChartCanvas: View {
                 Text(tip.totalLabel)
                 Spacer(minLength: 4)
                 Text(tip.total).fontWeight(.semibold).foregroundStyle(.primary)
+            }
+            if let coverage = tip.unpricedLabel {
+                Text(coverage)
             }
         }
         .font(.caption)
