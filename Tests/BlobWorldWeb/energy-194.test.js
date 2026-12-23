@@ -13,7 +13,7 @@ import {
   installMotionResumeLifecycle,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
 import { StateClient, toBlobWorld } from "../../visualizer/visualizer/BlobWorldWeb/state/Client.js";
-import { installTestClock } from "./frame-clock-fixture.js";
+import { CLOCK_MS, installTestClock } from "./frame-clock-fixture.js";
 
 // #194 Energy saver: while the app says nothing of visualizer is looked at,
 // Blob World runs no frames and does not poll, and keeps its last world on
@@ -25,7 +25,6 @@ import { installTestClock } from "./frame-clock-fixture.js";
 globalThis.Phaser = { Scene: class {} };
 const { BlobScene } = await import("../../visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js");
 
-const FRAME_MS = 1000 / 60;
 const POLL_MS = 1500;
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const paused = (value) => new CustomEvent(HOST_ENERGY_SAVER_EVENT, { detail: { paused: value } });
@@ -139,7 +138,7 @@ async function makeField(statuses, { hostGlobal } = {}) {
   /// Wall time passes: a frame at each 60-Hz tick while the loop runs, and
   /// every armed interval fires when it is due.
   field.advance = async (ms) => {
-    const steps = Math.round(ms / FRAME_MS);
+    const steps = Math.round(ms / CLOCK_MS);
     for (let i = 0; i < steps; i += 1) {
       field.tickClock();
       for (const timer of [...field.intervals.values()]) {

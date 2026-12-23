@@ -1,7 +1,7 @@
 // Run the same Phaser step from a browser clock or the embedded window's
 // native clock. The embedded host supplies frames because WKWebView can
 // throttle both RAF and JS timers in an inactive app.
-export const IDLE_FPS = 10;
+export const IDLE_FPS = 8;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
 export const NATIVE_CLOCK = "blobWorldNativeClock";

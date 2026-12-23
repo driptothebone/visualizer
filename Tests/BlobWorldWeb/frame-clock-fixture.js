@@ -1,3 +1,4 @@
+export const CLOCK_MS = 1000 / 120;
 const FRAME_MS = 1000 / 60;
 
 // Browser scheduling without real delays. Only the governor decides which
@@ -23,7 +24,7 @@ export function installTestClock(field) {
     field.loop.lastTime = field.clock;
   };
   field.tickClock = () => {
-    field.clock += FRAME_MS;
+    field.clock += CLOCK_MS;
     for (const [id, entry] of [...callbacks]) {
       if (entry.due <= field.clock + 1e-6 && callbacks.delete(id)) entry.callback();
     }

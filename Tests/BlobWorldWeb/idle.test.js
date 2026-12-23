@@ -6,13 +6,12 @@ import { FrameGovernor, NATIVE_CLOCK, NATIVE_FRAME, SETTLE_MS } from "../../visu
 import {
   GAME_RESUME_EVENT,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
-import { installTestClock } from "./frame-clock-fixture.js";
+import { CLOCK_MS, installTestClock } from "./frame-clock-fixture.js";
 
 // Drive the real scene update and frame scheduler with a simulated clock.
 globalThis.Phaser = { Scene: class {} };
 const { BlobScene } = await import("../../visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js");
 
-const FRAME_MS = 1000 / 60;
 
 function makeWorld({ bodies = 6, native = false } = {}) {
   const world = {
@@ -74,7 +73,7 @@ function makeWorld({ bodies = 6, native = false } = {}) {
   };
   /// Advance wall time; a frame runs at each 60-Hz tick only while awake.
   world.advance = (ms) => {
-    const steps = Math.round(ms / FRAME_MS);
+    const steps = Math.round(ms / CLOCK_MS);
     for (let i = 0; i < steps; i += 1) {
       world.tickClock();
     }
@@ -88,18 +87,18 @@ function positions(world) {
   return [...world.scene.nodes.values()].map((view) => [view.container.x, view.container.y]);
 }
 
-test("all asleep: 600 frames in a minute and continuous drift", () => {
+test("all asleep: 480 frames in a minute and continuous drift", () => {
   const world = makeWorld();
   world.advance(SETTLE_MS + 1_000);
   const before = world.snapshot();
   const resting = positions(world);
   world.advance(60_000);
-  assert.equal(world.frames - before.frames, 600);
-  assert.equal(world.positionWrites - before.writes, 600 * 6);
+  assert.equal(world.frames - before.frames, 480);
+  assert.equal(world.positionWrites - before.writes, 480 * 6);
   assert.notDeepEqual(positions(world), resting);
 });
 
-test("interaction draws at full rate, then returns to 10 fps", () => {
+test("interaction draws at full rate, then returns to 8 fps", () => {
   const world = makeWorld();
   world.advance(SETTLE_MS + 1_000);
   for (const name of ["pointermove", "pointerdown", "wheel", "touchstart", "resize"]) {
@@ -110,7 +109,7 @@ test("interaction draws at full rate, then returns to 10 fps", () => {
     world.advance(SETTLE_MS);
     const settled = world.frames;
     world.advance(1_000);
-    assert.equal(world.frames - settled, 10, name);
+    assert.equal(world.frames - settled, 8, name);
   }
 });
 
@@ -134,7 +133,7 @@ test("dragging, despawn and celebration each keep full-rate frames", () => {
     world.advance(1_000);
     const settled = world.frames;
     world.advance(1_000);
-    assert.equal(world.frames - settled, 10);
+    assert.equal(world.frames - settled, 8);
   }
 });
 
@@ -151,7 +150,7 @@ test("a hidden browser page draws nothing, then resumes when visible", () => {
   world.hidden = false;
   world.documentTarget.dispatchEvent(new Event("visibilitychange"));
   world.advance(1_000);
-  assert.equal(world.frames - before.frames, 10);
+  assert.equal(world.frames - before.frames, 8);
 });
 
 test("native frames work without browser callbacks or focus and respect Energy saver", () => {
@@ -159,11 +158,11 @@ test("native frames work without browser callbacks or focus and respect Energy s
   world.hidden = true; // WebKit may mark the document hidden despite native visibility.
   world.advance(30_000);
   assert.equal(world.frames, 0);
-  for (let i = 0; i < 600; i += 1) {
-    world.advance(100);
-    assert.equal(world.host[NATIVE_FRAME](), 10);
+  for (let i = 0; i < 480; i += 1) {
+    world.advance(125);
+    assert.equal(world.host[NATIVE_FRAME](), 8);
   }
-  assert.equal(world.frames, 600);
+  assert.equal(world.frames, 480);
 
   world.host.dispatchEvent(new Event("pointerdown"));
   assert.equal(world.host[NATIVE_FRAME](), 60);
@@ -194,5 +193,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-80/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-81/);
 });

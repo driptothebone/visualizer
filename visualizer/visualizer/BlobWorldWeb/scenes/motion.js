@@ -1,10 +1,10 @@
-import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-80";
+import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-81";
 
 const TAU = Math.PI * 2;
 const WALL_RESTITUTION = 0.92;
 const BODY_RESTITUTION = 0.94;
-// One normal idle frame at 10 Hz. Background or wake-up gaps are bounded.
-const MAX_STEP_SECONDS = 0.1;
+// One normal idle frame at 8 Hz. Background or wake-up gaps are bounded.
+const MAX_STEP_SECONDS = 0.125;
 const SLEEP_PULSE_SCALE = 1.04;
 const WORK_BADGE_PULSE_SCALE = 1.04;
 export const CONTAINER_ANIMATION_SCALE = 1.15;

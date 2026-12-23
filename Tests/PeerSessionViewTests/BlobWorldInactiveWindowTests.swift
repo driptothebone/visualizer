@@ -111,7 +111,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU",
                      baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu))
         XCTAssertEqual(baseline.frames, 0)
-        XCTAssertTrue((8...12).contains(Double(animated.frames) / animated.seconds))
+        XCTAssertTrue((7.5...8.5).contains(Double(animated.frames) / animated.seconds))
         XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
         XCTAssertLessThanOrEqual(animated.cpu, 5, "Average host and WebKit CPU percentage of one core")
 

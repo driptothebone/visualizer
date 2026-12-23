@@ -1,5 +1,5 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-80";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-80";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-81";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-81";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
@@ -12,6 +12,7 @@ const config = {
   backgroundColor: "#0a0612",
   pixelArt: true,
   antialias: false,
+  clearBeforeRender: false, // The opaque grid covers the entire canvas.
   roundPixels: true,
   fps: { smoothStep: false },
   scale: {
