@@ -189,7 +189,9 @@ func runRound3AnalyticsTests() {
     // --- 3. The view: one chart, a stated reason, the table's unplaced row -----
     let view = round3Source("visualizer/visualizer/ClaudeVisualizer/Views/UsageAnalyticsView.swift")
     round3Expect(view.contains("} else if let message = p.hourly?.chartUnavailable {"), "the view says why instead of drawing zeros")
-    round3Expect(view.contains("[p.hourly?.unplaced].compactMap { $0 }.filter { $0.total > 0 }"), "the table keeps the unplaced row")
+    round3Expect(view.contains("p.stacks + [p.hourly?.unplaced].compactMap { $0 }")
+                 && view.contains("$0.total > 0 || $0.unpricedTokens > 0"),
+                 "the table keeps unplaced usage, including when it has no price")
     round3Expect(!view.contains("func breakdown("), "no separate one-day view any more")
     round3Expect(view.contains("Text(tip.emptyText)"), "an empty hour's tooltip says not read yet / no usage")
     round3Expect(!view.contains("p.notes"), "owner 2026-10-04: no notes text under the chart")
