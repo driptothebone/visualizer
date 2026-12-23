@@ -133,7 +133,7 @@ final class RealDataCandidateTests: XCTestCase {
                 ])
                 let guarded = try priced(store, guarded: true)
                 let unguarded = try priced(store, guarded: false)
-                XCTAssertEqual(guarded.count, 8)
+                XCTAssertEqual(guarded.count, 9)
                 // The local fact still resolves through its route: 1,000 tokens at 1 USD/M = 1,000 micro-USD.
                 XCTAssertEqual(guarded["a-local"]?[0], "1000", "self-hosted API-equivalent price")
                 XCTAssertEqual(guarded["a-local"]?[1], "Fixture local", "self-hosted display name")
