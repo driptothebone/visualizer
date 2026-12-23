@@ -21,8 +21,7 @@ struct SourceDiagnosticsView: View {
                         HStack(spacing: 8) {
                             Text(source.label)
                                 .font(.callout)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                                .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 8)
                             Text(ProviderFolderLine.healthText(source.health))
                                 .themedText(.caption)

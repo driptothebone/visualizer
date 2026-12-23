@@ -1720,3 +1720,18 @@
 "None received" = "None received";
 "This Mac could not read these records, so reports leave them out." = "This Mac could not read these records, so reports leave them out.";
 "A machine sends these names only while Share profile and project names (peer.share-names on Linux) is on there, and only for confirmed Git repositories and Hermes profiles. Usage without a name still counts." = "A machine sends these names only while Share profile and project names (peer.share-names on Linux) is on there, and only for confirmed Git repositories and Hermes profiles. Usage without a name still counts.";
+
+"No keys · Manage…" = "No keys · Manage…";
+"%@ key · Manage…" = "%@ key · Manage…";
+"%@ keys · Manage…" = "%@ keys · Manage…";
+"No dashboard keys · Manage…" = "No dashboard keys · Manage…";
+"%@ dashboard key · Manage…" = "%@ dashboard key · Manage…";
+"%@ dashboard keys · Manage…" = "%@ dashboard keys · Manage…";
+"%@ including %@ usage backup" = "%@ including %@ usage backup";
+"%@ including %@ usage backups" = "%@ including %@ usage backups";
+"%@ keys" = "%@ keys";
+
+"Alert · this Mac" = "Alert · this Mac";
+"%@ tasks · %@ agents · %@ local alert" = "%@ tasks · %@ agents · %@ local alert";
+"%@ tasks · %@ agent · %@ local alert" = "%@ tasks · %@ agent · %@ local alert";
+"Include archived" = "Include archived";

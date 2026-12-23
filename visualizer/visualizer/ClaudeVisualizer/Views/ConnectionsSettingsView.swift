@@ -209,7 +209,7 @@ struct ConnectionsSettingsView: View {
 
     private var connectionList: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsGroup(title: String(localized: "Other machines", bundle: VisualizerLocalization.bundle)) {
+            SettingsGroup {
                 SettingsSwitchRow(
                     title: String(localized: "Other machines", bundle: VisualizerLocalization.bundle),
                     icon: "laptopcomputer.and.arrow.down",
@@ -278,7 +278,7 @@ struct ConnectionsSettingsView: View {
                 (String(localized: "Guided setup", bundle: VisualizerLocalization.bundle),
                  String(localized: "1. On the machine to view, enable Other machines (or run the Linux collector) and allow LAN or Tailscale. 2. Here, enter that machine's matching IP. 3. Check Receiving. If approved device/key protection is on there, create a peer key there and save it here. No Web dashboard is needed for this link.", bundle: VisualizerLocalization.bundle)),
                 (String(localized: "Connection details", bundle: VisualizerLocalization.bundle),
-                 VisualizerLocalization.format("Connected means a fresh snapshot from that machine reached this display. Usage refreshes separately. LAN and Tailscale are two routes to the same machine; LAN is tried first. Local Blob World on/off does not stop Other machines sharing. Other machines port: %@", VisualizerLocalization.argument(PeerRules.appStatePort))),
+                 VisualizerLocalization.format("Connected means a fresh snapshot from that machine reached this display. Usage refreshes separately. LAN and Tailscale are two routes to the same machine; LAN is tried first. Local Blob World on/off does not stop Other machines sharing. Other machines port: %@", String(PeerRules.appStatePort))),
                 (String(localized: "Older-version compatibility", bundle: VisualizerLocalization.bundle), ConnectionKeyNotes.pairing),
             ])
         }

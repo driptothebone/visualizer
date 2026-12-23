@@ -113,6 +113,12 @@ final class SettingsPagesRenderTests: XCTestCase {
                            canChoose: canChoose, isCustom: custom)
     }
 
+    /// The list's limit reading, in the same words as `ProviderReadings.limits`.
+    private func limits(_ fiveHour: Int, _ weekly: Int) -> String {
+        VisualizerLocalization.format("5-hour %@", VisualizerLocalization.argument("\(fiveHour)%")) + " · "
+            + VisualizerLocalization.format("weekly %@", VisualizerLocalization.argument("\(weekly)%"))
+    }
+
     private func providerRows() -> [ProviderListRow] {
         let observations: [ProviderDirectory.Observation] =
             Array(repeating: .init(tool: SessionProvider(rawValue: "claude")!, recordedBackend: nil), count: 14)
@@ -124,8 +130,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         let accounts = directory.accounts.map { ProviderAccountPresentation(account: $0) }
         return ProviderListRow.rows(directory: directory, accounts: accounts,
                                     folders: [kind("hermes"): .found, .codex: .found, kind("claude"): .found],
-                                    readings: [page("claude"): "5-hour 42% · weekly 18%", .codex: "5-hour 7% · weekly 61%",
-                                               .openRouter: "$14.20"])
+                                    readings: [page("claude"): limits(42, 18), .codex: limits(7, 61), .openRouter: "$14.20"])
     }
 
     private func providerPages(_ defaults: UserDefaults) -> [(String, ProviderPageModel)] {
@@ -143,7 +148,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         var hermes = ProviderPageModel(page: page("hermes"), status: SettingsStatus(text: "In use", tone: .good))
         hermes.folders = [folder("hermes", label: "Hermes", path: "/Volumes/Fixture/data/hermes-data", health: "Found", custom: true)]
         hermes.profiles = ["fixture-builder", "fixture-research-assistant-with-a-long-name", "fixture-reviewer", "fixture-writer"]
-            .enumerated().map { ProviderProfileLine(name: $1, health: $0 == 3 ? "Not found" : "Found") }
+            .enumerated().map { ProviderProfileLine(name: $1, health: ProviderFolderLine.healthText($0 == 3 ? .missing : .found)) }
         hermes.activity = [ProviderActivityLine(backend: "OpenAI Codex", sessions: 9),
                            ProviderActivityLine(backend: "OpenRouter", sessions: 4),
                            ProviderActivityLine(backend: "Unknown", sessions: 1)]
@@ -157,7 +162,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         deepSeek.key = ProviderKeyState(placeholder: "DeepSeek API key", saved: true, blocked: true, canRetry: true,
                                         keychainItem: DeepSeekCredentialStore.service, refreshing: false,
                                         message: nil, messageIsSuccess: false)
-        deepSeek.spending = ProviderSpendingLimit(route: "deepseek", monthlyLimit: "$50.00", spend: "$12.40 this month", error: nil)
+        deepSeek.spending = ProviderSpendingLimit(route: "deepseek", monthlyLimit: "$50.00", spend: VisualizerLocalization.format("%@ this month", "$12.40"), error: nil)
         deepSeek.guide = [ProviderGuide.keychainApproval]
 
         var openRouter = ProviderPageModel(page: .openRouter, status: SettingsStatus(text: "Key saved", tone: .off))
@@ -213,6 +218,14 @@ final class SettingsPagesRenderTests: XCTestCase {
     // MARK: The pages
 
     func testEveryPageInBothThemes() throws {
+        let dashboardKeys = language == "fr"
+            ? ["Aucune clé du tableau web · Gérer…", "1 clé du tableau web · Gérer…", "2 clés du tableau web · Gérer…"]
+            : ["No dashboard keys · Manage…", "1 dashboard key · Manage…", "2 dashboard keys · Manage…"]
+        let peerKeys = language == "fr"
+            ? ["Aucune clé · Gérer…", "1 clé · Gérer…", "2 clés · Gérer…"]
+            : ["No keys · Manage…", "1 key · Manage…", "2 keys · Manage…"]
+        XCTAssertEqual((0...2).map { ConnectionKeyNotes.manageText(count: $0, scope: .dashboard) }, dashboardKeys)
+        XCTAssertEqual((0...2).map { ConnectionKeyNotes.manageText(count: $0, scope: .peer) }, peerKeys)
         for theme in [VisualTheme.standard, .retro] {
             let defaults = isolatedDefaults("settings-pages")
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
@@ -290,8 +303,8 @@ final class SettingsPagesRenderTests: XCTestCase {
                                           profileNames: { _ in ["fixture-builder", "fixture-reviewer"] },
                                           fileExists: { _ in true }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
             try render("diagnostics", theme: theme, defaults: defaults,
-                       DiagnosticsSettingsView(quotaSources: [("Claude", "Claude sessions on this Mac"),
-                                                              ("Codex", "Codex sessions on this Mac")],
+                       DiagnosticsSettingsView(quotaSources: [("Claude", VisualizerLocalization.text("Claude sessions on this Mac")),
+                                                              ("Codex", VisualizerLocalization.text("Codex sessions on this Mac"))],
                                                pricing: PricingHealthMonitor(defaults: defaults), sources: registry.sources))
         }
     }
