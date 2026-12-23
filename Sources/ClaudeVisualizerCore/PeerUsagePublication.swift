@@ -38,6 +38,7 @@ public final class PeerUsagePublication: @unchecked Sendable {
     private var settled: Key?
     private var settledFile: FileIdentity?
     private let verifiedBytes: PeerUsageVerifiedBytes
+    private let refusedNames: [String]
     private let settings: () throws -> Data
     private let write: (Data, URL) throws -> Void
     /// #205: each finished day's part is built once and reused while its
@@ -47,10 +48,12 @@ public final class PeerUsagePublication: @unchecked Sendable {
     public init(verifiedBytes: PeerUsageVerifiedBytes = .shared,
                 settings: @escaping () throws -> Data = { try UsageReportLedgerSource.publicationSettings() },
                 frozenDays: PeerUsageFrozenDays = PeerUsageFrozenDays(),
+                refusedNames: [String] = PeerUsageNameGate.refusedNames(),
                 write: @escaping (Data, URL) throws -> Void = {
                     try SecureAtomicFileWriter.write($0, to: $1, createPrivateParent: true)
                 }) {
         self.verifiedBytes = verifiedBytes; self.settings = settings; self.frozenDays = frozenDays; self.write = write
+        self.refusedNames = refusedNames
     }
 
     /// The output as a regular file (never through a symlink), with the
@@ -100,13 +103,18 @@ public final class PeerUsagePublication: @unchecked Sendable {
             }
             settled = nil; settledFile = nil
             encodeCount += 1
+            // Use the same snapshot of repository evidence for the incremental
+            // encode and its full check. A stale full check must never put a
+            // rejected name back into the published file.
+            let gate = shareNames ? try PeerUsageNameGate.confirmed(in: store, refused: refusedNames) : nil
             let cycle = try frozenDays.publishedWire(store: store, machineName: machineName, shareNames: shareNames,
-                                                     defaults: .standard, now: now)
+                                                     defaults: .standard, now: now, nameGate: gate)
             // #205: the full check (first splice after a full build, every
             // re-check) runs here, before the equal-file return below.
             let (published, registered) = try frozenDays.registerFullCheck(cycle, in: verifiedBytes) {
                 try PeerUsageExchange.publishedWire(
-                    PeerUsageExchange.document(store: store, machineName: machineName, shareNames: shareNames, defaults: .standard))
+                    PeerUsageExchange.document(store: store, machineName: machineName, shareNames: shareNames,
+                                               defaults: .standard, nameGate: gate))
             }
             let body = published.bytes
             if let existing = Self.read(fileURL), existing.data == body { settled = key; settledFile = existing.identity; return nil }

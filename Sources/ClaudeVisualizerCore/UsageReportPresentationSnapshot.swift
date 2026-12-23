@@ -120,7 +120,7 @@ public struct UsageReportPresentationSnapshot: Sendable {
         return labels
     }
 
-    private static func providerName(_ key: String) -> String {
+    static func providerName(_ key: String) -> String {
         let normalized = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let known = [
             "openai": "OpenAI", "openrouter": "OpenRouter", "kimi-code-plan-global": "Kimi",

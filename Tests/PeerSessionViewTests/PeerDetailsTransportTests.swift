@@ -46,6 +46,35 @@ final class PeerDetailsTransportTests: XCTestCase {
         }
     }
 
+    /// #179: a Codex spawned agent nobody read usage for has no token total
+    /// and no cost on the wire; a measured 0 stays a 0.
+    @MainActor
+    func testACodexAgentWithoutAReadingIsUnknownAndAMeasuredZeroIsZero() throws {
+        let directory = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!)
+            .appendingPathComponent("codex-agent-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let output = directory.appendingPathComponent("state.json")
+        var session = goldenNativeSession(.init(id: "codex-root", provider: "codex", displayName: "fixture",
+            status: "working", operationalState: "working"))
+        session.provider = .codex
+        session.subagents = [("unread", false), ("zero", true)].map { name, read in
+            SubagentInfo(id: name, displayName: name, description: "", subagentType: "explorer", model: "gpt-5.5",
+                         tokenCount: 0, estimatedCostUSD: 0, isActive: true, startDate: nil, lastActiveDate: nil,
+                         didComplete: false, usageWasRead: read)
+        }
+        ExternalStateExporter(outputURL: output, blobWorldOutputURL: directory.appendingPathComponent("blob.json")).export(
+            claudeSessions: [], codexSessions: [session], claudeRateLimits: nil, codexRateLimits: nil,
+            claudeWeekly: .init(tokens: 0, costUSD: 0, activeSeconds: 0), codexWeekly: .init(tokens: 0, costUSD: 0, activeSeconds: 0))
+        let wire = try NetworkStateProjection.encode(Data(contentsOf: output))
+        let children = try XCTUnwrap(PeerState.decode(wire).sessions.first?.children)
+        XCTAssertEqual(children.count, 2)
+        XCTAssertEqual(children.map { $0.tokens?.total }, [nil, 0])
+        let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: wire) as? [String: Any])
+        let rows = try XCTUnwrap((raw["sessions"] as? [[String: Any]])?.first?["children"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { ($0["costs"] as? [String: Any])?["totalUSD"] == nil }, [true, false])
+    }
+
     @MainActor
     func testNativeSectionsAreIndependentlyCollapsedInBothThemes() throws {
         _ = NSApplication.shared

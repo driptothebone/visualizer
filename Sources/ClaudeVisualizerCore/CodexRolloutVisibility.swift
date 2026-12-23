@@ -56,12 +56,15 @@ public struct CodexRolloutLineageNode: Equatable, Sendable {
     public let parentThreadId: String?
     public let cwd: String
     public let startedAt: Date
+    /// The T3 conversation it belongs to (#206), nil when T3 has none.
+    public let conversation: String?
 
-    public init(sessionId: String, parentThreadId: String?, cwd: String, startedAt: Date) {
+    public init(sessionId: String, parentThreadId: String?, cwd: String, startedAt: Date, conversation: String? = nil) {
         self.sessionId = sessionId
         self.parentThreadId = parentThreadId
         self.cwd = cwd
         self.startedAt = startedAt
+        self.conversation = conversation
     }
 }
 
@@ -114,12 +117,14 @@ public enum CodexRolloutVisibility {
             $0.parentThreadId == nil && !accepted.contains($0.sessionId)
         }
         for sameCwd in Dictionary(grouping: fallback, by: \.cwd).values {
-            let ordered = sameCwd.sorted {
-                if $0.startedAt != $1.startedAt { return $0.startedAt < $1.startedAt }
-                return $0.sessionId < $1.sessionId
+            // Rollouts of different T3 threads stay separate rows (#206).
+            let groups = SameCwdGrouping.conversationGroups(sameCwd.map {
+                .init(id: $0.sessionId, startedAt: $0.startedAt, conversation: $0.conversation)
+            })
+            for group in groups {
+                guard let root = group.first else { continue }
+                membersByRoot[root] = Set(group)
             }
-            guard let root = ordered.first else { continue }
-            membersByRoot[root.sessionId] = Set(ordered.map(\.sessionId))
         }
 
         return membersByRoot.compactMap { rootId, memberIds in

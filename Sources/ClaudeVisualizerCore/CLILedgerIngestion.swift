@@ -658,7 +658,9 @@ public enum CLILedgerReader {
             let type = json["type"] as? String
             guard let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
-            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String)
+            // #200: dated by the line, so an old transcript read late is not
+            // filed under a repository its folder joined later.
+            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String, at: atMs)
 
             if type == "system", json["subtype"] as? String == "turn_duration" {
                 guard let duration = CLILedgerText.int64(json["durationMs"]), duration > 0 else { return }
@@ -821,6 +823,12 @@ public enum CLILedgerReader {
         ]
         static let toolCallMarkers: [Data] = toolCallTypes.map { Data("\"type\":\"\($0)\"".utf8) }
 
+        /// #200: a `session_meta` or `turn_context` line's time: its own, else
+        /// its payload's.
+        static func lineTime(_ json: [String: Any], _ payload: [String: Any]) -> Int64? {
+            CLILedgerText.timestampMs(json["timestamp"]) ?? CLILedgerText.timestampMs(payload["timestamp"])
+        }
+
         mutating func process(line: Data, sink: inout Sink, pricing: UsageLedgerPricingSnapshot) {
             let isTokenCount = line.range(of: Self.tokenCountMarker) != nil
             let isContext = !isTokenCount && line.range(of: Self.turnContextMarker) != nil
@@ -841,7 +849,8 @@ public enum CLILedgerReader {
             case "session_meta":
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd)
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd)
+                    // #200: dated by the line (see the Claude Code reader).
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, at: Self.lineTime(json, payload))
                 }
                 let parent = (payload["parent_thread_id"] as? String)
                     ?? (((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"]
@@ -856,7 +865,7 @@ public enum CLILedgerReader {
                 if let value = payload["model"] as? String { model = CLILedgerText.boundedIdentifier(value) ?? model }
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd) ?? label
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd) ?? project
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, at: Self.lineTime(json, payload)) ?? project
                 }
                 return
             default:
@@ -985,10 +994,13 @@ public enum CLILedgerPlanner {
         // `date` is the bucket's day: a dated change (#6) prices each day at
         // its own rate.
         guard model != CLILedgerDimensions.unspecifiedModel,
-              let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date) else { return nil }
+              let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date),
+              PricingProvenance.hasNamedRate(row, for: model) else { return nil }
         var components: [UsageLedgerMoneyMath.Component] = []
+        var complete = true
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
-            guard tokens > 0, let rate else { return }
+            guard tokens > 0 else { return }
+            guard let rate else { complete = false; return }
             components.append((tokens: tokens, rate: rate))
         }
         switch lane {
@@ -1009,7 +1021,7 @@ public enum CLILedgerPlanner {
             add(delta.longCacheRead, row.cacheReadRate.flatMap { scaled($0, inputMultiplier) })
             add(delta.longOutput, scaled(row.outputRate, outputMultiplier))
         }
-        guard !components.isEmpty, let amount = try? UsageLedgerMoneyMath.amount(components: components),
+        guard complete, !components.isEmpty, let amount = try? UsageLedgerMoneyMath.amount(components: components),
               amount.value > 0 else { return nil }
         return amount
     }
@@ -1095,7 +1107,13 @@ public enum CLILedgerPlanner {
             let oldAmount = stored?.money.first { $0.kind == .subscriptionAPIEquivalent }?.amount.value ?? 0
             let newAmount = apiEquivalent(lane: lane, model: key.model, delta: delta, pricing: pricing,
                                           on: .day(key.dayKey))?.value ?? 0
-            if oldAmount + newAmount > 0 {
+            // The fact replaces the entire day. If the rate became available
+            // (or disappeared) between reads, a price for only one part would
+            // suppress the report's estimate from the full token counts.
+            // Tool-only reads have no token price to contribute.
+            let oldCovered = (old.totalTokens ?? 0) == 0 || oldAmount > 0
+            let newCovered = delta.totalTokens == 0 || newAmount > 0
+            if oldCovered && newCovered && oldAmount + newAmount > 0 {
                 money = [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(oldAmount + newAmount))]
             }
             let fact = UsageLedgerFact(
@@ -1182,11 +1200,13 @@ public final class CLILedgerImporter {
         /// Transcript bytes the one-off project repair reads per round
         /// (`CLILedgerProjectRepair`); 0 switches it off.
         public var projectRepairByteBudget: Int64 = CLILedgerProjectRepair.defaultByteBudget
+        var refreshRecordedCheckouts = false
 
         public init(registry: SourceRegistry, installationID: String, roundByteBudget: Int64 = CLILedgerTiming.roundByteBudget) {
             self.init(claudeProjectsRoot: registry.primary(.claude).root.appendingPathComponent("projects"),
                 codexSessionsRoot: registry.primary(.codex).root.appendingPathComponent("sessions"),
                 installationID: installationID, roundByteBudget: roundByteBudget)
+            refreshRecordedCheckouts = true
             profileRoots = Dictionary((registry.all(.claude) + registry.all(.codex)).compactMap { source in
                 source.profileName.map { (source.root.path, $0) }
             }, uniquingKeysWith: { first, _ in first })
@@ -1268,6 +1288,10 @@ public final class CLILedgerImporter {
         isCancelled: () -> Bool = { false }
     ) -> CLILedgerRoundOutcome {
         var outcome = CLILedgerRoundOutcome()
+        if configuration.refreshRecordedCheckouts, !isCancelled(), UsageProjectResolver.shared.refreshRecordedCheckouts() {
+            do { try store.inTransaction { try store.reconcileProjectNames() } }
+            catch { outcome.failedFiles += 1 }
+        }
         let files = discover()
         outcome.filesSeen = files.count
         let coverage = coverage(for: files)

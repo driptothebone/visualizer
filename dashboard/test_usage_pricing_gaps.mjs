@@ -104,6 +104,6 @@ vm.runInNewContext(html.slice(start,end), {
 });
 await new Promise(setImmediate);
 assert.match(section.innerHTML,/your price.*not a bill/i,'user rates visibly distinct from published price');
-assert.match(section.innerHTML,/no price · 500,000 tokens/i,'no-price local usage is tokens-only, not unavailable');
+assert.match(section.innerHTML,/500,000 tokens unpriced/i,'no-price local usage is tokens-only, not unavailable');
 assert.equal(h.historyStacks(localDoc,h.historyBuckets(localDoc,'7d','day','2026-10-25').buckets,'provider','tokens',new Set()).at(-1).userPricedCount||0,0,'token view uses normal model presentation');
 console.log('usage pricing-gap contract and actual page renderer passed');

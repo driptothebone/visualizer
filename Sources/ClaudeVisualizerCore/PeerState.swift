@@ -583,12 +583,11 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         return count
     }
 
-    /// Name to show. Falls back to the id so a schema-drifted row is still
-    /// identifiable rather than blank.
+    /// An unnamed session gets a tool label. Its id stays internal.
     public var name: String {
         if let hermesConversation { return hermesConversation.rowName }
         if let displayName, !displayName.isEmpty { return displayName }
-        return id
+        return SessionFolderName.generic(provider: provider ?? "")
     }
 
     public var isDead: Bool { status == "dead" }
@@ -814,6 +813,8 @@ public struct PeerRateLimits: Decodable, Equatable, Sendable {
     public let weeklyFetchedAt: Date?
     public let weeklyAccountFingerprint: String?
     public let failureCode: String?
+    private let weeklyAccountCorrelator: String?
+    public var isDashboardObservation: Bool { weeklyAccountCorrelator != nil }
     public init(
         fiveHour: PeerRateWindow? = nil,
         weekly: PeerRateWindow? = nil,
@@ -829,6 +830,7 @@ public struct PeerRateLimits: Decodable, Equatable, Sendable {
         self.weeklySource = weeklySource
         self.weeklyFetchedAt = weeklyFetchedAt
         self.weeklyAccountFingerprint = weeklyAccountFingerprint
+        self.weeklyAccountCorrelator = nil
         self.failureCode = failureCode.flatMap { HermesCodexQuotaFailure(rawValue: $0)?.rawValue }
     }
 }
@@ -842,19 +844,22 @@ public struct PeerRateWindow: Decodable, Equatable, Sendable {
     public let resetsAt: Date?
     public let observedAt: Date?
     public let isStale: Bool?
+    public let validUntil: Date?
 
     public init(
         usagePercent: Int? = nil,
         reportedPercent: Int? = nil,
         resetsAt: Date? = nil,
         observedAt: Date? = nil,
-        isStale: Bool? = nil
+        isStale: Bool? = nil,
+        validUntil: Date? = nil
     ) {
         self.usagePercent = usagePercent
         self.reportedPercent = reportedPercent
         self.resetsAt = resetsAt
         self.observedAt = observedAt
         self.isStale = isStale
+        self.validUntil = validUntil
     }
 }
 

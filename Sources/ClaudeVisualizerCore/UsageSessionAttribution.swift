@@ -240,7 +240,8 @@ extension UsageLedgerStore {
             learned.names[key] = name
         }
         for (key, identity) in UsageProjectResolver.shared.recordedRepositories {
-            if known.resolutions[key] == identity { continue }
+            // #200: a later walk's time alone is saved at most once a day.
+            if let saved = known.resolutions[key], !identity.needsSaving(over: saved) { continue }
             SettledWork.shared.add(.attributionChecks)
             if let update = try gitResolutionUpdate(key: key, identity: identity) { metadata.append(update) }
             learned.resolutions[key] = identity

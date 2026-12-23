@@ -103,7 +103,9 @@ public enum CodexParser {
             weeklyToolCounts: state.weeklyToolCounts,
             weeklyCompactionCount: 0,
             weeklySubagentsSpawned: state.weeklySubagentsSpawned,
-            codexCostParts: state.totalCostParts
+            codexCostParts: state.totalCostParts,
+            unpricedTokens: state.unpricedTokens,
+            weeklyUnpricedTokens: state.weeklyUnpricedTokens
         )
     }
 
@@ -186,6 +188,7 @@ public enum CodexParser {
         guard state.sessionId == nil else { return }
         state.sessionId = payload["id"] as? String
         state.parentThreadId = payload["parent_thread_id"] as? String
+        state.gitBranch = ((payload["git"] as? [String: Any])?["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let source = payload["source"] as? String {
             state.sourceKind = source
         } else if let source = payload["source"] as? [String: Any], source["subagent"] != nil {
@@ -368,11 +371,14 @@ public enum CodexParser {
         state.updateContextWindowLimit(reduction.contextWindowLimit)
         state.latestUsage = reduction.latestUsage ?? state.latestUsage
 
+        state.recordedTokenTotal = state.recordedTokenTotal || reduction.recordedTokenTotal
+        state.unpricedTokens += reduction.deltaUnpricedTokens
         state.totalCost += reduction.deltaCostUSD
         state.totalCostParts += reduction.deltaCostParts
         if isInWeek(lineDate, weekStart: weekStart, weekEnd: weekEnd) {
             state.weeklyTokens += reduction.deltaTotalTokens
             state.weeklyCost += reduction.deltaCostUSD
+            state.weeklyUnpricedTokens += reduction.deltaUnpricedTokens
             state.weeklyInputTokens += reduction.deltaInputTokens
             state.weeklyCacheRead += reduction.deltaCachedInputTokens
         }

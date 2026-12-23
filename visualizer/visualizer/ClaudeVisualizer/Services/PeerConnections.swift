@@ -225,16 +225,6 @@ final class PeerConnections {
         }
     }
 
-    /// #11: the additional machines' listed rows for one tool (live rows plus
-    /// rows their tool reported ended, `PeerStateClient.listedSessions`),
-    /// marked like `liveSessions(provider:)`.
-    func additionalListedSessions(provider: SessionProvider) -> [PeerSession] {
-        additional.flatMap { connection in
-            PeerConnectionList.tagged(PeerRules.sessions(connection.client.listedSessions, provider: provider),
-                                      connectionID: connection.id)
-        }
-    }
-
     /// Every additional machine's live rows, marked.
     var additionalVisibleSessions: [PeerSession] {
         additional.flatMap { PeerConnectionList.tagged($0.client.visibleSessions, connectionID: $0.id) }
@@ -290,7 +280,7 @@ final class AdditionalPeerConnection: Identifiable {
     }
 
     /// Imports this machine's usage document under this machine's name.
-    func importUsage(_ body: Data, into scanner: SessionScanner?) async -> PeerUsageExchange.ImportResult {
+    func importUsage(_ body: Data, into scanner: SessionScanner?) async -> PeerUsageExchange.ImportReceipt {
         guard let scanner else { return .refused("app_closing") }
         // #138 (PR #219 round 2): recorded as THIS added connection, so its
         // rows never take the first machine's name, even with no name here.

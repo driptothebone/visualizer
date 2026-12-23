@@ -79,7 +79,7 @@ struct QuotaHistoryRowsView: View {
         switch QuotaHistoryWindowIdentity(provider: row.provider, windowID: row.windowID, durationMinutes: row.durationMinutes).windowID {
         case "fiveHour": return "5-hour"
         case "weekly": return VisualizerLocalization.text("Weekly")
-        case "fableWeekly": return "Fable 5"
+        case "fableWeekly": return "Fable · weekly"
         default: return "\(row.provider.uppercased()) · \(row.windowID)"
         }
     }
@@ -134,6 +134,7 @@ struct RateLimitsView: View {
     /// Only the windows actually selected from the other Mac.
     var peerRateLimits: RateLimits? = nil
     var peerLabel: String = VisualizerLocalization.text("Other machine")
+    var history: [QuotaHistoryPresentation] = []
     var visibilityOverride: RateLimitRowVisibility.Decision? = nil
 
     @Environment(\.controlActiveState) private var controlActiveState
@@ -146,7 +147,8 @@ struct RateLimitsView: View {
         // pre-reset carryover. One wake per instant; none while nothing is
         // pending, and no modifier is added to the content itself.
         SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: rateLimits)
-                                + QuotaDisplayDeadlines.edges(of: peerRateLimits)) { now in
+                                + QuotaDisplayDeadlines.edges(of: peerRateLimits)
+                                + history.flatMap { QuotaDisplayDeadlines.edges(of: $0) }) { now in
             content(now: now)
         }
     }
@@ -157,8 +159,7 @@ struct RateLimitsView: View {
         // never suppress an at-limit warning (decision lives in Core so it is
         // regression-tested without SwiftUI). Reading the shared @Observable
         // preference here makes the surface update live when a toggle changes.
-        let prefs = DisplayPreferences.shared
-        let requested = visibilityOverride ?? prefs.rateLimitSelection(for: provider)
+        let requested = visibilityOverride ?? DisplayPreferences.shared.rateLimitSelection(for: provider)
         let fiveValue = RateLimitDisplayValue(window: rateLimits?.fiveHour, now: now)
         let weeklyValue = RateLimitDisplayValue(window: rateLimits?.sevenDay, now: now)
         let fableValue = RateLimitDisplayValue(window: rateLimits?.fableWeekly, now: now)
@@ -184,22 +185,23 @@ struct RateLimitsView: View {
             // One vocabulary on every surface: "5-hour" and "Weekly", matching
             // the alert rows ("Claude 5-hour limit at 85%").
             let shownRows = [
-                visibility.showFiveHour ? ("5-hour", fiveValue) : nil,
-                visibility.showWeekly ? (String(localized: "Weekly", bundle: VisualizerLocalization.bundle), weeklyValue) : nil,
-                visibility.showFable ? ("Fable 5", fableValue) : nil,
-            ].compactMap { $0 }.map { (label: $0.0, value: $0.1) }
-            if let waitingLabel = ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: shownRows) {
-                // Every shown row waits for the sign-in: say it once.
+                visibility.showFiveHour ? ("fiveHour", "5-hour", rateLimits?.fiveHour, fiveValue, peerRateLimits?.fiveHour) : nil,
+                visibility.showWeekly ? ("weekly", VisualizerLocalization.text("Weekly"), rateLimits?.sevenDay, weeklyValue, peerRateLimits?.sevenDay) : nil,
+                visibility.showFable ? ("fableWeekly", VisualizerLocalization.text("Fable · weekly"), rateLimits?.fableWeekly, fableValue, peerRateLimits?.fableWeekly) : nil,
+            ].compactMap { $0 }
+            let waitingRows = shownRows.map { (label: $0.1, value: $0.3) }
+            if history.isEmpty, let waitingLabel = ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: waitingRows) {
                 rateLimitBar(label: waitingLabel, value: RateLimitDisplayValue(window: nil, now: now))
             } else {
-                if visibility.showFiveHour {
-                    rateLimitBar(label: "5-hour", value: fiveValue, peerWindow: peerRateLimits?.fiveHour)
-                }
-                if visibility.showWeekly {
-                    rateLimitBar(label: String(localized: "Weekly", bundle: VisualizerLocalization.bundle), value: weeklyValue, peerWindow: peerRateLimits?.sevenDay)
-                }
-                if visibility.showFable {
-                    rateLimitBar(label: "Fable 5", value: fableValue, peerWindow: peerRateLimits?.fableWeekly)
+                ForEach(Array(shownRows.enumerated()), id: \.offset) { _, row in
+                    if row.3.percentage == nil, let saved = Self.savedWindow(history, id: row.0, now: now) {
+                        SharedQuotaLimitRow(label: row.1, percentage: saved.weeklyPercentage(now: now) ?? saved.percentage,
+                                            resetsAt: saved.resetsAt, observedAt: saved.observedAt, barHeight: barHeight,
+                                            historical: saved.weeklyPercentage(now: now) == nil,
+                                            ownershipUnverified: !saved.ownershipVerified)
+                    } else {
+                        rateLimitBar(label: row.1, value: row.3, window: row.2, peerWindow: row.4)
+                    }
                 }
             }
             // Primary UI shows usable limits, never connector diagnostics. A
@@ -207,7 +209,7 @@ struct RateLimitsView: View {
             // surfacing it here turns an implementation failure into a fake
             // provider limit row (the old "app-server unsupported" problem).
             if let connector,
-               prefs.connectorRowVisible(for: connector.providerID),
+               DisplayPreferences.shared.connectorRowVisible(for: connector.providerID),
                connector.rendersAnyPercentage(now: now) {
                 connectorRows(connector, now: now)
             }
@@ -311,9 +313,15 @@ struct RateLimitsView: View {
         return label.isEmpty ? String(localized: "Usage limit", bundle: VisualizerLocalization.bundle) : label
     }
 
-    private func rateLimitBar(label: String, value: RateLimitDisplayValue, peerWindow: RateLimits.RateWindow? = nil) -> some View {
-        SharedQuotaLimitRow(label: label, percentage: value.percentage, resetsAt: value.resetsAt,
-                            barHeight: barHeight, unavailable: value.isStale,
+    static func savedWindow(_ history: [QuotaHistoryPresentation], id: String, now: Date) -> QuotaHistoryPresentation? {
+        history.filter { $0.windowID == id && $0.observedAt <= now }
+            .max { $0.observedAt < $1.observedAt }
+    }
+
+    private func rateLimitBar(label: String, value: RateLimitDisplayValue, window: RateLimits.RateWindow? = nil,
+                              peerWindow: RateLimits.RateWindow? = nil) -> some View {
+        SharedQuotaLimitRow(label: label, percentage: value.percentage, resetsAt: window?.resetsAt,
+                            observedAt: window?.observedAt, barHeight: barHeight, unavailable: value.isStale,
                             waiting: ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: value))
         .help(QuotaPeerTag.readingHelp(label: peerLabel, window: value.percentage == nil ? nil : peerWindow) ?? "")
     }

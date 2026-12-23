@@ -102,7 +102,7 @@ private func testIdle134AppIsWiredThroughTheRules() {
     let codex = code(source(services + "CodexProviderScanService.swift"))
     let codexPids = body(of: "private func allCodexPids(processTable:", in: codex)
     idle134Expect(codexPids.contains("guard let table = processTable")
-                  && codexPids.contains("ProcessTableRules.pids(named: \"codex\", in: table)")
+                  && codexPids.contains("ProcessTableRules.pids(named: \"codex\", in: table.filter { $0.effectiveUID == uid })")
                   && !codexPids.isEmpty && !codexPids.contains("pgrep") && !codexPids.contains("Process(")
                   && !codexPids.contains("runBoundedProcess") && !codex.contains("pgrep"),
                   "the three-second Codex PID read starts no process")

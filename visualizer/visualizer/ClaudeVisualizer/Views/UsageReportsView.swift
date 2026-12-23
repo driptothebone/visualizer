@@ -8,11 +8,11 @@ import ClaudeVisualizerCore
 ///
 /// Modelled on the per-tool weekly browser (`WeeklyDetailView`) and built from
 /// its components (`ReportComponents.swift`): a headline stat grid with a
-/// "vs last week" row, a billing split, then one table per breakdown whose rows
-/// expand in place — opening one row closes the previously open one — with
-/// "Show all" for long lists. Accuracy, counting methods and sources live in
-/// a quiet "About these numbers" disclosure at the bottom: nothing that used to
-/// be here is gone, it just no longer sits on the main surface.
+/// "vs last week" row, a billing split, then who used what (#211,
+/// `UsageExplorerView`): searchable lists whose rows open into everything
+/// behind them. Accuracy, counting methods and sources live in a quiet "About
+/// these numbers" disclosure at the bottom. Dates of the person's own choice
+/// and all time show the same headline, split and breakdown.
 ///
 /// This is a DASHBOARD section, never a menu-bar popover row. The view owns no
 /// query of its own: it renders the typed read model and details it is handed
@@ -36,9 +36,6 @@ struct UsageReportsView: View {
     var details: UsageReportDetails? = nil
     /// s127 — the previous period's headline, for the comparison row.
     var previousSummary: UsageReportDashboard.Summary? = nil
-    /// s127 — human names for session pseudonyms and machine keys.
-    var sessionLabels: [String: UsageReportDashboard.SessionLabel] = [:]
-    var machineLabels: [String: String] = [:]
     /// s127 — machines imported from another Mac's dropped folder, by key.
     var importedMachineNames: [String: String] = [:]
     let period: UsageReportPeriod
@@ -51,19 +48,16 @@ struct UsageReportsView: View {
     /// Stated reason the surface has no data source at all yet.
     let unavailableReason: String?
 
+    /// #211: who used what, for the same dates. The report renders without it.
+    var explorer: UsageExplorerModel? = nil
+    /// Dates of the person's own choice, or all time, instead of `period`.
+    var span: UsageReportSpan? = nil
+    var onSelectSpan: (UsageReportSpan) -> Void = { _ in }
+
     let onSelectGrain: (UsageReportGrain) -> Void
     let onNavigate: (UsageReportPeriod) -> Void
     let onSelectBilling: (UsageBillingSelection) -> Void
 
-    /// Single-open: the ONE expanded row across every table. Opening a row
-    /// closes whichever was open, so the section never piles up open rows.
-    @State private var expandedRowID: String?
-    /// Which tables are open. Profiles and Models open by default, the rest
-    /// collapse to a one-line header with their largest row as the summary.
-    @State private var openTables: Set<String> = [
-        UsageReportDimension.profile.rawValue, UsageReportDimension.model.rawValue,
-    ]
-    @State private var showAllRows: Set<String> = []
     @State private var showUnclassified = false
     @State private var includeArchived = false
     @AppStorage(UsageProfileArchive.defaultsKey) private var archivedProfilesText = ""
@@ -71,22 +65,23 @@ struct UsageReportsView: View {
     @State private var sealedEntries: [UsageReportPeriod: UsageReportArchiveEntry] = [:]
     @State private var checkedSealPeriods: Set<UsageReportPeriod> = []
 
-    /// Rows a table shows before "Show all".
-    static let collapsedRowLimit = 5
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             periodControls
             Toggle("Include archived", isOn: $includeArchived).toggleStyle(.themedSwitch).font(.caption)
-            content
+            Group {
+                if span == nil { content } else { spanContent }
+            }
                 // Navigation must not collapse the outer dashboard ScrollView to
                 // a one-line spinner, so the viewport holds its height while the
                 // off-main read changes periods. A settled empty or error state
                 // is one line and takes only the room it needs.
-                .frame(maxWidth: .infinity, minHeight: isLoading ? 260 : nil, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: isLoading || explorer?.isLoading == true ? 260 : nil, alignment: .topLeading)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .onChange(of: hiddenProfiles, initial: true) { _, hidden in explorer?.hiddenProfiles = hidden }
+        .onChange(of: billing.scope, initial: true) { _, scope in explorer?.scope = scope }
         .task(id: showAccountingDetails ? period : nil) {
             guard showAccountingDetails, !checkedSealPeriods.contains(period) else { return }
             let selectedPeriod = period
@@ -102,7 +97,83 @@ struct UsageReportsView: View {
         }
     }
 
+    private var hiddenProfiles: Set<String> {
+        includeArchived ? [] : Set(archivedProfilesText.split(separator: ",").map { $0.lowercased() })
+    }
+
     // MARK: - Period navigation
+
+    /// The five choices of the range control.
+    private enum RangeChoice: Hashable {
+        case grain(UsageReportGrain), dates, allTime
+
+        static let all: [(value: RangeChoice, label: String)] = UsageReportGrain.allCases.map { (.grain($0), $0.displayName) }
+            + [(.dates, String(localized: "Dates", bundle: VisualizerLocalization.bundle)),
+               (.allTime, String(localized: "All time", bundle: VisualizerLocalization.bundle))]
+    }
+
+    private var rangeChoice: Binding<RangeChoice> {
+        Binding(
+            get: {
+                switch span {
+                case nil: return .grain(period.grain)
+                case .dates: return .dates
+                case .allTime: return .allTime
+                }
+            },
+            set: { choice in
+                switch choice {
+                case .grain(let grain): onSelectGrain(grain)
+                case .dates:
+                    // Start from the dates on screen.
+                    let days = period.dayKeys
+                    onSelectSpan(.dates(from: days.first ?? period.key, to: min(days.last ?? period.key, AccountingCalendar.dayKey(for: Date()))))
+                case .allTime: onSelectSpan(.allTime)
+                }
+            }
+        )
+    }
+
+    /// The row under the range control: the calendar arrows, the two dates, or
+    /// the days that all time covers.
+    @ViewBuilder
+    private func spanRow(_ span: UsageReportSpan) -> some View {
+        HStack(spacing: 8) {
+            switch span {
+            case .dates(let from, let to):
+                Spacer(minLength: 0)
+                dayPicker(String(localized: "From", bundle: VisualizerLocalization.bundle), day: from) { onSelectSpan(.dates(from: $0, to: max($0, to))) }
+                dayPicker(String(localized: "To", bundle: VisualizerLocalization.bundle), day: to) { onSelectSpan(.dates(from: min(from, $0), to: $0)) }
+                Spacer(minLength: 0)
+            case .allTime:
+                Text(explorer?.range == .allTime ? explorer?.days.map { Self.daysTitle(from: $0.from, to: $0.to) } ?? "" : "")
+                    .font(.caption).fontWeight(.medium).lineLimit(1).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func dayPicker(_ label: String, day: String, choose: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 5) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            DatePicker(label, selection: Binding(get: { AccountingCalendar.date(fromDayKey: day) ?? Date() },
+                                                 set: { choose(AccountingCalendar.dayKey(for: $0)) }),
+                       in: ...Date(), displayedComponents: .date)
+                .labelsHidden()
+                .environment(\.timeZone, AccountingCalendar.timeZone)
+                .controlSize(.small)
+        }
+        .fixedSize()
+    }
+
+    /// "3 Mar 2025 – 23 Dec 2026"
+    static func daysTitle(from: String, to: String) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.timeZone = AccountingCalendar.timeZone
+        formatter.dateFormat = "d MMM yyyy"
+        let names = [from, to].map { key in AccountingCalendar.date(fromDayKey: key).map(formatter.string) ?? key }
+        return names[0] == names[1] ? names[0] : names.joined(separator: " – ")
+    }
 
     private var navigation: UsageReportsPresentation.PeriodNavigation {
         UsageReportsPresentation.navigation(for: period, now: Date())
@@ -113,8 +184,8 @@ struct UsageReportsView: View {
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 // Pixel segments in Retro, the native segmented control in Standard.
-                ThemedSegmentedPicker(String(localized: "Grain", bundle: VisualizerLocalization.bundle), selection: grainBinding,
-                                      options: UsageReportGrain.allCases.map { ($0, $0.displayName) })
+                ThemedSegmentedPicker(String(localized: "Grain", bundle: VisualizerLocalization.bundle), selection: rangeChoice,
+                                      options: RangeChoice.all)
                 // Natural width, never a fixed one: a fixed width narrower than
                 // the control's own (180 vs 188 pt) let AppKit flip it between
                 // the two sizes on re-render, so the bar visibly grew and shrank.
@@ -123,28 +194,35 @@ struct UsageReportsView: View {
                 Spacer()
             }
 
-            HStack(spacing: 8) {
-                navigationButton(
-                    systemImage: "chevron.left",
-                    help: VisualizerLocalization.format("Previous %@", VisualizerLocalization.argument(nav.grainLabel.lowercased())),
-                    enabled: nav.previous != nil,
-                    destination: nav.previous
-                )
-                Text(Self.periodTitle(period))
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(nav.grainLabel) \(nav.key), \(nav.boundaryLabel), \(nav.statusLabel)")
-                statusBadge(nav)
-                navigationButton(
-                    systemImage: "chevron.right",
-                    help: VisualizerLocalization.format("Next %@", VisualizerLocalization.argument(nav.grainLabel.lowercased())),
-                    enabled: nav.next != nil,
-                    destination: nav.next
-                )
+            Group {
+                if let span {
+                    spanRow(span)
+                } else {
+                    HStack(spacing: 8) {
+                        navigationButton(
+                            systemImage: "chevron.left",
+                            help: VisualizerLocalization.format("Previous %@", VisualizerLocalization.argument(nav.grainLabel.lowercased())),
+                            enabled: nav.previous != nil,
+                            destination: nav.previous
+                        )
+                        Text(Self.periodTitle(period))
+                            .font(.caption)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(nav.grainLabel) \(nav.key), \(nav.boundaryLabel), \(nav.statusLabel)")
+                        statusBadge(nav)
+                        navigationButton(
+                            systemImage: "chevron.right",
+                            help: VisualizerLocalization.format("Next %@", VisualizerLocalization.argument(nav.grainLabel.lowercased())),
+                            enabled: nav.next != nil,
+                            destination: nav.next
+                        )
+                    }
+                }
             }
+            .frame(minHeight: 24)
         }
     }
 
@@ -180,13 +258,6 @@ struct UsageReportsView: View {
             formatter.dateFormat = "d MMM"
             return VisualizerLocalization.format("Week %@ · %@ – %@", VisualizerLocalization.argument(week), VisualizerLocalization.argument(formatter.string(from: start)), VisualizerLocalization.argument(formatter.string(from: end)))
         }
-    }
-
-    private var grainBinding: Binding<UsageReportGrain> {
-        Binding(
-            get: { period.grain },
-            set: { onSelectGrain($0) }
-        )
     }
 
     @ViewBuilder
@@ -385,9 +456,9 @@ struct UsageReportsView: View {
         }
         summaryBlock(presentation.summary, delta: presentation.delta, priceReady: !isEnriching || details != nil)
         Divider()
-        splitBlock(model)
+        splitBlock(details: details, unknown: model.unknownBucket) { coverageNotesBlock(model) }
         Divider()
-        tablesBlock(presentation, grain: model.period.grain)
+        explorerBlock(details: model.period == explorer?.period ? details : nil, grain: model.period.grain)
         // Budgets are monthly limits: comparing them against a week's or a
         // day's spend would read as progress it is not, so they appear only on
         // the month view.
@@ -395,6 +466,29 @@ struct UsageReportsView: View {
             budgetsBlock(model)
         }
         aboutBlock(model)
+    }
+
+    /// Dates of the person's own choice, or all time: the same headline, split
+    /// and breakdown. Comparisons, budgets and saved reports belong to a
+    /// calendar period and stay with it.
+    @ViewBuilder
+    private var spanContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let explorer, explorer.range == span?.range, let details = explorer.details, !details.classTotals.isEmpty {
+                summaryBlock(UsageReportDashboard.summary(details: details, scope: billing.scope), delta: nil, priceReady: true)
+                Divider()
+                splitBlock(details: details, unknown: details.classTotals[.unknown] ?? .zero) { EmptyView() }
+                Divider()
+            }
+            explorerBlock(details: nil, grain: .month)
+        }
+    }
+
+    @ViewBuilder
+    private func explorerBlock(details: UsageReportDetails?, grain: UsageReportGrain) -> some View {
+        if let explorer {
+            UsageExplorerView(model: explorer, reportDetails: details, grain: grain)
+        }
     }
 
     // MARK: - Summary
@@ -421,6 +515,12 @@ struct UsageReportsView: View {
                         label: summary.apiPrice.includesEstimate ? String(localized: "at API prices (est.)", bundle: VisualizerLocalization.bundle) : String(localized: "at API prices", bundle: VisualizerLocalization.bundle),
                         help: Self.apiPriceHelp(summary.apiPrice)
                     )
+                }
+                if priceReady, let coverage = UsagePricingResolution.unpricedLabel(summary.apiPrice.unpricedTokens) {
+                    Text(coverage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -571,12 +671,11 @@ struct UsageReportsView: View {
     /// (pay-per-use), Local models and Not classified. It always shows every
     /// class — a class the filter leaves out is dimmed and marked, so the
     /// filter reads as a choice about the totals, not as missing data.
-    @ViewBuilder
-    private func splitBlock(_ model: UsageReportReadModel) -> some View {
+    private func splitBlock<Notes: View>(details: UsageReportDetails?, unknown: UsageReportTotals, @ViewBuilder notes: () -> Notes) -> some View {
         let segments = details.map {
             UsageReportDashboard.billingSplit(classTotals: $0.classTotals, scope: billing.scope)
         } ?? []
-        VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Text(String(localized: "Where it went", bundle: VisualizerLocalization.bundle))
                     .themedText(.heading, standard: .panelTitle)
@@ -587,7 +686,7 @@ struct UsageReportsView: View {
             if !segments.isEmpty {
                 splitBar(segments)
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 200), spacing: 12, alignment: .leading)],
+                    columns: [GridItem(.adaptive(minimum: 235), spacing: 12, alignment: .leading)],
                     alignment: .leading,
                     spacing: 4
                 ) {
@@ -596,10 +695,10 @@ struct UsageReportsView: View {
                     }
                 }
             }
-            if model.unknownBucket.factCount > 0 || model.unknownBucket.totalTokens > 0 {
-                unclassifiedRow(model.unknownBucket)
+            if unknown.factCount > 0 || unknown.totalTokens > 0 {
+                unclassifiedRow(unknown, shares: details?.unknownShares ?? [:])
             }
-            coverageNotesBlock(model)
+            notes()
         }
     }
 
@@ -674,11 +773,17 @@ struct UsageReportsView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             if segment.apiPrice.isPresent {
-                Text("· " + Self.cellUSD(segment.apiPrice.microUSD))
+                Text("· " + (segment.apiPrice.includesEstimate ? "est. " : "") + Self.cellUSD(segment.apiPrice.microUSD))
                     .help(CostEstimateCopy.help)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+            if let coverage = UsagePricingResolution.unpricedLabel(segment.apiPrice.unpricedTokens) {
+                Text("· " + coverage)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
             }
             if !segment.isCounted {
                 Text(segment.billingClass == .unknown ? "kept apart" : "not included")
@@ -700,8 +805,7 @@ struct UsageReportsView: View {
 
     /// The unknown billing bucket in plain words, with what it contains one
     /// click away. It never enters a total; saying so is the whole point.
-    private func unclassifiedRow(_ bucket: UsageReportTotals) -> some View {
-        let shares = details?.unknownShares ?? [:]
+    private func unclassifiedRow(_ bucket: UsageReportTotals, shares: [UsageReportDimension: [UsageReportDetails.Share]]) -> some View {
         let hasBreakdown = shares.values.contains { !$0.isEmpty }
         return VStack(alignment: .leading, spacing: 4) {
             Button {
@@ -744,7 +848,7 @@ struct UsageReportsView: View {
             if showUnclassified && hasBreakdown {
                 VStack(alignment: .leading, spacing: 6) {
                     ForEach([UsageReportDimension.harness, .profile, .model], id: \.rawValue) { dimension in
-                        let list = Array((shares[dimension] ?? []).filter { dimension != .profile || includeArchived || !UsageProfileArchive.load().contains(($0.key ?? "").lowercased()) }.prefix(4))
+                        let list = (shares[dimension] ?? []).filter { dimension != .profile || !hiddenProfiles.contains(($0.key ?? "").lowercased()) }
                         if !list.isEmpty {
                             innerShareList(
                                 title: UsageReportDashboard.tableTitle(dimension),
@@ -760,328 +864,13 @@ struct UsageReportsView: View {
         }
     }
 
-    // MARK: - Breakdown tables
-
-    /// One table per breakdown, in Core's drill-down order
-    /// (`UsageReportDimension.drillDownPath`, then tool and machine).
-    @ViewBuilder
-    private func tablesBlock(_ presentation: UsageReportPresentationSnapshot, grain: UsageReportGrain) -> some View {
-        LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(presentation.visibleTables(includeArchived: includeArchived, archivedProfiles: Set(archivedProfilesText.split(separator: ",").map(String.init))), id: \.dimension.rawValue) { table in
-                tableSection(table, grain: grain)
-            }
-        }
-        .help(UsageReportDimension.drillDownPath.map(\.displayName).joined(separator: " → "))
-    }
-
-    @State private var sessionPage = 0
-    @State private var expandedSessions: Set<String> = []
-
-    private func tableSection(_ table: UsageReportPresentationSnapshot.Table, grain: UsageReportGrain) -> some View {
-        let dimension = table.dimension
-        let rows = table.rows
-        let showsAll = showAllRows.contains(dimension.rawValue)
-        let tree = UsageReportsPresentation.SessionTree(keys: rows.compactMap(\.key), parents: details?.parentBySession ?? [:])
-        let sessionEntries = tree.visible(page: sessionPage, expanded: expandedSessions)
-        let byKey = Dictionary(rows.compactMap { row in row.key.map { ($0, row) } }, uniquingKeysWith: { first, _ in first })
-        let visible = showsAll ? rows : Array(rows.prefix(Self.collapsedRowLimit))
-        let byCost = table.byCost
-        let title = table.title
-        return ReportCollapsibleSection(
-            title: "\(title) (\(rows.count)\(table.truncated ? "+" : ""))",
-            icon: Self.tableIcon(dimension),
-            isOpen: tableBinding(dimension),
-            summary: table.summary
-        ) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                tableHeader(firstColumn: Self.firstColumnTitle(dimension), byCost: byCost)
-                if dimension == .childSession {
-                    ForEach(sessionEntries, id: \.key) { entry in
-                        if let row = byKey[entry.key] {
-                            tableRow(row, label: table.labels[row.id], dimension: dimension, grain: grain, showsPrice: byCost)
-                                .padding(.leading, CGFloat(entry.depth) * 16)
-                        } else {
-                            Button((expandedSessions.contains(entry.key) ? "▾ " : "▸ ") + UsageReportDashboard.earlierPartLabel(
-                                label: sessionLabels[entry.key] ?? model?.sessionLabels[entry.key], sourceAtMs: details?.sessionDates[entry.key])) {
-                                if !expandedSessions.insert(entry.key).inserted { expandedSessions.remove(entry.key) }
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.leading, CGFloat(entry.depth) * 16)
-                        }
-                    }
-                    ForEach(rows.filter { $0.key == nil }, id: \.id) { row in
-                        tableRow(row, label: table.labels[row.id], dimension: dimension, grain: grain, showsPrice: byCost)
-                    }
-                    HStack {
-                        Button("Previous") { sessionPage = max(0, sessionPage - 1) }.disabled(sessionPage <= 0)
-                        Text("Page \(min(sessionPage + 1, tree.pageCount)) of \(tree.pageCount)").font(.caption)
-                        Button("Next") { sessionPage += 1 }.disabled(sessionPage + 1 >= tree.pageCount)
-                    }
-                } else {
-                    ForEach(visible, id: \.id) { row in
-                        tableRow(row, label: table.labels[row.id], dimension: dimension, grain: grain, showsPrice: byCost)
-                    }
-                }
-                if dimension != .childSession && rows.count > Self.collapsedRowLimit {
-                    Button {
-                        withAnimation(.snappy(duration: 0.15)) {
-                            if showsAll {
-                                showAllRows.remove(dimension.rawValue)
-                            } else {
-                                showAllRows.insert(dimension.rawValue)
-                            }
-                        }
-                    } label: {
-                        Text(showsAll ? String(localized: "Show less", bundle: VisualizerLocalization.bundle) : VisualizerLocalization.format("Show all %@ %@", VisualizerLocalization.argument(rows.count), VisualizerLocalization.argument(title.lowercased())))
-                            .font(.caption2)
-                            .foregroundStyle(.blue)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 2)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                if table.truncated {
-                    Text(String(localized: "Only the largest groups are listed.", bundle: VisualizerLocalization.bundle))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .padding(.bottom, 4)
-        }
-        .onChange(of: rows.map(\.id)) { _, _ in
-            if dimension == .childSession {
-                sessionPage = 0
-                expandedSessions.removeAll()
-            }
-        }
-    }
-
-    private func tableBinding(_ dimension: UsageReportDimension) -> Binding<Bool> {
-        Binding(
-            get: { openTables.contains(dimension.rawValue) },
-            set: { isOpen in
-                if isOpen {
-                    openTables.insert(dimension.rawValue)
-                } else {
-                    openTables.remove(dimension.rawValue)
-                }
-            }
-        )
-    }
-
-    /// Fixed value columns so header and rows line up (the weekly browser's
-    /// `Column` idea).
-    private enum Column {
-        static let bar: CGFloat = 64
-        static let tokens: CGFloat = 52
-        static let price: CGFloat = 60
-    }
-
-    private func tableHeader(firstColumn: String, byCost: Bool) -> some View {
-        HStack(spacing: 4) {
-            Text(firstColumn)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text(byCost ? String(localized: "By cost", bundle: VisualizerLocalization.bundle) : String(localized: "Share", bundle: VisualizerLocalization.bundle))
-                .frame(width: Column.bar, alignment: .leading)
-            Text(String(localized: "Tokens", bundle: VisualizerLocalization.bundle))
-                .frame(width: Column.tokens, alignment: .trailing)
-            // A table with no money anywhere drops the column rather than
-            // printing a stack of dashes.
-            if byCost {
-                Text(String(localized: "API price", bundle: VisualizerLocalization.bundle))
-                    .frame(width: Column.price, alignment: .trailing)
-            }
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .padding(.vertical, 2)
-    }
-
-    private func tableRow(
-        _ row: UsageReportDashboard.TableRow,
-        label: UsageReportDashboard.SessionLabel?,
-        dimension: UsageReportDimension,
-        grain: UsageReportGrain,
-        showsPrice: Bool
-    ) -> some View {
-        let isExpanded = expandedRowID == row.id
-        let title = label?.title ?? row.coreLabel
-        return VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(.snappy(duration: 0.15)) {
-                    // Single-open: opening this row closes whichever was open.
-                    expandedRowID = isExpanded ? nil : row.id
-                    if dimension == .childSession, let key = row.key {
-                        if !expandedSessions.insert(key).inserted { expandedSessions.remove(key) }
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 10)
-                        if dimension.isIdentifierDimension {
-                            ReportSessionLabelView(label: label ?? .init(title: title, subtitle: nil), sourceAtMs: row.key.flatMap { details?.sessionDates[$0] })
-                        } else {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title).lineLimit(1).truncationMode(.tail).layoutPriority(1)
-                                if showsPrice, let pricing = row.totals.selfHostedPriceLabel {
-                                    Text(pricing).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            if let subtitle = label?.subtitle {
-                                Text(subtitle).font(.caption2).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.secondary.opacity(0.12))
-                        Capsule()
-                            .fill(Color.purple.opacity(0.55))
-                            .frame(width: max(2, Column.bar * row.barFraction))
-                            .retroMeterFill(glow: .purple)
-                    }
-                    .frame(width: Column.bar, height: 5)
-
-                    Text(usageReportShortCount(row.totals.totalTokens))
-                        .frame(width: Column.tokens, alignment: .trailing)
-                    if showsPrice {
-                        Text(row.totals.noPriceTokens > 0 && row.apiPrice.microUSD == 0 ? "no price" : (row.apiPrice.isPresent ? Self.cellUSD(row.apiPrice.microUSD) : "—"))
-                            .help(CostEstimateCopy.help)
-                            .frame(width: Column.price, alignment: .trailing)
-                            .foregroundStyle(
-                                row.apiPrice.isPresent
-                                    ? Self.costColor(UsageReportDashboard.costSeverity(row.apiPrice, grain: grain))
-                                    : Color.secondary
-                            )
-                    }
-                }
-                .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
-                .padding(.vertical, 3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help(Self.rowHelp(row, title: title))
-            .accessibilityLabel(
-                "\(isExpanded ? "Collapse" : "Expand") \(title): \(usageReportInteger(row.totals.totalTokens)) tokens"
-                    + (row.apiPrice.isPresent ? VisualizerLocalization.format(", %@ at API prices", VisualizerLocalization.argument(Self.cellUSD(row.apiPrice.microUSD))) : "")
-            )
-
-            if let note = row.modelPricingNote() {
-                Text(note)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 20)
-                    .padding(.bottom, 4)
-            }
-
-            if isExpanded {
-                rowDetail(row, dimension: dimension)
-                    .padding(.leading, 20)
-                    .padding(.top, 4)
-                    .padding(.bottom, 8)
-            }
-        }
-    }
-
-    /// The expanded row: a session's owner, the token and money composition,
-    /// and the models (or, for a model, the providers) inside it.
-    private func rowDetail(_ row: UsageReportDashboard.TableRow, dimension: UsageReportDimension) -> some View {
-        let totals = row.totals
-        let money = UsageReportsPresentation.moneyRows(for: totals).filter { $0.isPresent && $0.kind != nil }
-        let inner = UsageReportDetails.innerDimension(for: dimension)
-        let shares = Array((details?.innerShares[dimension]?[row.key ?? ""] ?? []).prefix(4))
-        return VStack(alignment: .leading, spacing: 4) {
-            if dimension == .profile, let key = row.key {
-                Text(UsageReportDashboard.profileDisplayName(key) + " own work · " + usageReportShortCount(details?.ownWorkByProfile[key]?.totalTokens ?? 0) + " tokens")
-                    .font(.caption2).foregroundStyle(.secondary)
-            }
-            if dimension == .profile, let key = row.key {
-                ProfileSubagentHistoryView(entries: details?.subagentsByProfile[key] ?? [],
-                                           isIncomplete: details?.subagentHistoryIncompleteProfiles.contains(key) == true)
-            }
-            if dimension == .project, let key = row.key, let members = details?.projectMembers[key], !members.isEmpty {
-                Text("mixed sessions: " + Self.percent(details?.projectMixedTokenShare[key] ?? 0) + " of tokens")
-                    .font(.caption2).foregroundStyle(.secondary)
-                innerShareList(title: "Repositories · estimated split", dimension: .project, shares: members, fill: Color.purple.opacity(0.25), retroFill: .purple)
-            }
-            if dimension.isIdentifierDimension, let owner = sessionOwnerLine(row.key) {
-                Text(owner)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            ReportMetricGrid {
-                ReportDetailStat(label: String(localized: "of all tokens", bundle: VisualizerLocalization.bundle), value: Self.percent(row.share))
-                if totals.inputTokens > 0 {
-                    ReportDetailStat(label: "input", value: usageReportShortCount(totals.inputTokens))
-                }
-                if totals.outputTokens > 0 {
-                    ReportDetailStat(label: "output", value: usageReportShortCount(totals.outputTokens))
-                }
-                if totals.cacheReadTokens > 0 {
-                    ReportDetailStat(label: String(localized: "cache read", bundle: VisualizerLocalization.bundle), value: usageReportShortCount(totals.cacheReadTokens))
-                }
-                if totals.cacheWriteTokens > 0 {
-                    ReportDetailStat(label: String(localized: "cache write", bundle: VisualizerLocalization.bundle), value: usageReportShortCount(totals.cacheWriteTokens))
-                }
-                if totals.apiCalls > 0 {
-                    ReportDetailStat(label: "calls", value: usageReportInteger(totals.apiCalls))
-                }
-                if totals.toolCalls > 0 {
-                    ReportDetailStat(label: String(localized: "tool calls", bundle: VisualizerLocalization.bundle), value: usageReportInteger(totals.toolCalls))
-                }
-                if totals.activeMilliseconds > 0 {
-                    ReportDetailStat(
-                        label: "active",
-                        value: ClaudeSession.formatDuration(Double(totals.activeMilliseconds) / 1000)
-                    )
-                }
-                ForEach(money.filter { $0.parts.isEmpty }, id: \.kind) { item in
-                    ReportDetailStat(label: Self.shortMoneyLabel(item), value: Self.cellUSD(item.microUSD))
-                }
-            }
-            // Long source labels need the full width, especially in French.
-            ForEach(money.flatMap(\.parts), id: \.basis) { part in
-                priceSourceLine(part, subtotal: false)
-            }
-            if !shares.isEmpty {
-                innerShareList(
-                    title: UsageReportDashboard.tableTitle(inner),
-                    dimension: inner,
-                    shares: shares,
-                    fill: Color.purple.opacity(0.25),
-                    retroFill: .purple
-                )
-            }
-        }
-    }
-
-    /// "P01 · Hermes" for a session row, from the ledger's own dimensions.
-    private func sessionOwnerLine(_ key: String?) -> String? {
-        guard let key, let details else { return nil }
-        let parts = [
-            details.profileBySession[key].map(UsageReportDashboard.profileDisplayName),
-            details.harnessBySession[key].map(UsageReportDashboard.harnessTitle),
-        ].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
+    // MARK: - Unclassified usage
 
     private func innerShareList(
         title: String,
         dimension: UsageReportDimension,
         shares: [UsageReportDetails.Share],
-        fill: Color,
-        retroFill: Color? = nil
+        fill: Color
     ) -> some View {
         let largest = max(1, shares.map(\.tokens).max() ?? 1)
         return VStack(alignment: .leading, spacing: 1) {
@@ -1093,11 +882,10 @@ struct UsageReportsView: View {
                 ReportShareBarRow(
                     label: share.key.map { innerLabel($0, dimension: dimension) }
                         ?? UsageReportDashboard.unattributedRowLabel(dimension),
-                    help: share.key ?? UsageReportRow.unattributedLabel,
+                    help: VisualizerLocalization.format("%@ tokens", VisualizerLocalization.argument(share.tokens)),
                     fraction: Double(max(0, share.tokens)) / Double(largest),
                     value: usageReportShortCount(share.tokens),
                     fill: fill,
-                    retroFill: retroFill,
                     labelWidth: 130
                 )
             }
@@ -1109,108 +897,10 @@ struct UsageReportsView: View {
         case .model:
             let short = ModelDisplayName.shortName(for: key)
             return short.isEmpty ? key : short
-        case .provider: return Self.providerDisplayName(key)
         case .profile: return UsageReportDashboard.profileDisplayName(key)
-        case .project: return UsageProjectAssignments.projectLabel(key)
         case .harness: return UsageReportDashboard.harnessTitle(key)
-        case .machine: return machineLabels[key] ?? String(localized: "Other machine", bundle: VisualizerLocalization.bundle)
         default: return key
         }
-    }
-
-    // MARK: - Row labels
-
-    /// Plain-language names for one table's rows. Where two different model
-    /// ids share one short name, those rows keep their raw id so they stay
-    /// distinguishable. Sessions read from the app's session directory, then
-    /// fall back to "<Profile> session #code" — never the bare pseudonym.
-    private func rowLabels(
-        _ rows: [UsageReportDashboard.TableRow],
-        dimension: UsageReportDimension
-    ) -> [String: UsageReportDashboard.SessionLabel] {
-        var labels: [String: UsageReportDashboard.SessionLabel] = [:]
-        let profileNames = UsageReportDashboard.profileDisplayNames(rows.compactMap(\.key))
-        for row in rows {
-            guard let key = row.key else {
-                labels[row.id] = .init(title: UsageReportDashboard.unattributedRowLabel(dimension), subtitle: nil)
-                continue
-            }
-            switch dimension {
-            case .childSession, .parentSession:
-                labels[row.id] = sessionLabels[key] ?? UsageReportDashboard.fallbackSessionLabel(
-                    pseudonym: key,
-                    profile: details?.profileBySession[key],
-                    harness: details?.harnessBySession[key]
-                )
-            case .machine:
-                labels[row.id] = .init(
-                    title: machineLabels[key] ?? String(localized: "Other machine", bundle: VisualizerLocalization.bundle),
-                    subtitle: key == UsageReportCoordinator.localLedgerMachineID ? "this Mac" : nil
-                )
-            case .profile:
-                labels[row.id] = .init(title: profileNames[key] ?? UsageReportDashboard.profileDisplayName(key), subtitle: nil)
-            case .model:
-                labels[row.id] = .init(title: innerLabel(key, dimension: .model), subtitle: nil)
-            default:
-                labels[row.id] = .init(title: innerLabel(key, dimension: dimension), subtitle: nil)
-            }
-        }
-        // Two model ids with one short name keep their raw ids.
-        if dimension == .model {
-            var counts: [String: Int] = [:]
-            for label in labels.values { counts[label.title, default: 0] += 1 }
-            for row in rows where (counts[labels[row.id]?.title ?? ""] ?? 0) > 1 {
-                if let key = row.key { labels[row.id] = .init(title: key, subtitle: nil) }
-            }
-        }
-        return labels
-    }
-
-    private static func firstColumnTitle(_ dimension: UsageReportDimension) -> String {
-        switch dimension {
-        case .profile: return String(localized: "Profile", bundle: VisualizerLocalization.bundle)
-        case .project: return "Project"
-        case .parentSession: return String(localized: "Parent session", bundle: VisualizerLocalization.bundle)
-        case .childSession: return String(localized: "Session", bundle: VisualizerLocalization.bundle)
-        case .provider: return String(localized: "Provider", bundle: VisualizerLocalization.bundle)
-        case .model: return String(localized: "Model", bundle: VisualizerLocalization.bundle)
-        case .harness: return String(localized: "Tool", bundle: VisualizerLocalization.bundle)
-        case .machine: return "Mac"
-        default: return dimension.displayName
-        }
-    }
-
-    private static func tableIcon(_ dimension: UsageReportDimension) -> String {
-        switch dimension {
-        case .profile: return "person.crop.circle"
-        case .project: return "folder"
-        case .parentSession: return "arrow.triangle.branch"
-        case .childSession: return "text.bubble"
-        case .provider: return "building.2"
-        case .model: return "cpu"
-        case .harness: return "hammer"
-        case .machine: return "desktopcomputer"
-        default: return "list.number"
-        }
-    }
-
-    private static func rowHelp(_ row: UsageReportDashboard.TableRow, title: String) -> String {
-        var lines = [
-            title,
-            VisualizerLocalization.format("%@ tokens · %@ of this table", VisualizerLocalization.argument(usageReportInteger(row.totals.totalTokens)), VisualizerLocalization.argument(percent(row.share))),
-        ]
-        if row.apiPrice.isPresent {
-            lines.append(CostEstimateCopy.help)
-            lines.append(
-                VisualizerLocalization.format("%@ at API prices", VisualizerLocalization.argument(UsageReportsPresentation.displayUSD(microUSD(row.apiPrice.microUSD))))
-                    + (row.apiPrice.includesEstimate ? " (estimated)" : "")
-            )
-        }
-        // Accuracy lives here and in "About these numbers", not on the row.
-        lines.append(VisualizerLocalization.format("Measured: %@", VisualizerLocalization.argument(row.totals.qualityLabel)))
-        if let label = row.totals.selfHostedPriceLabel { lines.append(label) }
-        if row.coreLabel != title { lines.append(row.coreLabel) }
-        return lines.joined(separator: "\n")
     }
 
     // MARK: - Names
@@ -1255,7 +945,7 @@ struct UsageReportsView: View {
 
     /// The weekly browser's cost coloring: primary, then orange, then red
     /// (Channel 2 — severity), with bands scaled to the period.
-    private static func costColor(_ severity: UsageReportDashboard.CostSeverity) -> Color {
+    static func costColor(_ severity: UsageReportDashboard.CostSeverity) -> Color {
         switch severity {
         case .normal: return .primary
         case .elevated: return .orange
@@ -1263,13 +953,13 @@ struct UsageReportsView: View {
         }
     }
 
-    private static func percent(_ fraction: Double) -> String {
+    static func percent(_ fraction: Double) -> String {
         let value = fraction * 100
         if value > 0 && value < 1 { return "<1%" }
         return "\(Int(value.rounded()))%"
     }
 
-    private static func shortMoneyLabel(_ row: UsageReportsPresentation.MoneyRow) -> String {
+    static func shortMoneyLabel(_ row: UsageReportsPresentation.MoneyRow) -> String {
         switch row.kind {
         case .actualAPI: return String(localized: "API spend", bundle: VisualizerLocalization.bundle)
         case .estimatedAPI: return String(localized: "est. API cost", bundle: VisualizerLocalization.bundle)
@@ -1481,29 +1171,10 @@ struct UsageReportsView: View {
                         + (row.isCharge ? String(localized: "a charge", bundle: VisualizerLocalization.bundle) : (row.isEquivalent ? String(localized: "an equivalent, not a charge", bundle: VisualizerLocalization.bundle) : String(localized: "not a charge", bundle: VisualizerLocalization.bundle)))
                 )
                 ForEach(row.parts, id: \.basis) { part in
-                    priceSourceLine(part, subtotal: true)
+                    UsagePriceSourceLine(part: part, subtotal: true)
                 }
             }
         }
-    }
-
-    private func priceSourceLine(_ part: UsageMoneyBasis.Part, subtotal: Bool) -> some View {
-        let label = VisualizerLocalization.text(part.basis.label)
-        let value = part.microUSD < 10_000 ? Self.cellUSD(part.microUSD)
-            : UsageReportsPresentation.displayUSD(Self.microUSD(part.microUSD))
-        return HStack(spacing: 6) {
-            Text(value)
-                .monospacedDigit()
-                .fixedSize()
-                .frame(minWidth: 74, alignment: .trailing)
-            Text(subtotal ? VisualizerLocalization.format("of which %@", VisualizerLocalization.argument(label)) : label)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(String(localized: "not a charge", bundle: VisualizerLocalization.bundle))
     }
 
     /// Plain-language money labels. Core's exact label is the tooltip.
@@ -1672,6 +1343,20 @@ struct UsageReportsView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(value) \(label)")
+    }
+}
+
+/// A range that is no calendar period, so no saved report belongs to it.
+enum UsageReportSpan: Equatable {
+    /// Accounting days, both included.
+    case dates(from: String, to: String)
+    case allTime
+
+    var range: UsageDrilldownRange {
+        switch self {
+        case .dates(let from, let to): return .days(from: from, to: to)
+        case .allTime: return .allTime
+        }
     }
 }
 

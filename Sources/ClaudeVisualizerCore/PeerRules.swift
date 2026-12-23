@@ -243,57 +243,6 @@ public enum PeerRules {
             .map { $0 }
     }
 
-    /// Issue #11: the rows a provider section LISTS. `visibleSessions` first,
-    /// then root rows their own tool reported ended (a stopped T3 Antigravity
-    /// thread: status `dead`, lifecycle `ended`, see
-    /// `SessionLifecycle.reportsEnded`), newest first, in the room the cap
-    /// leaves. They read as Ended, and their `dead` status keeps them out of
-    /// every live count. Every other consumer (Overview, counts, Blob World,
-    /// notifications, the CLI) keeps reading `visibleSessions`, which still
-    /// drops every dead row.
-    ///
-    /// Issue #24: the cap is a section's, so it applies per tool lane
-    /// (`lane(of:)`, the rule `sessions(_:provider:)` filters every section
-    /// by): each lane lists at most `cap` rows, and another tool's live rows
-    /// never use up a section's room. Lanes come in the order their first
-    /// row arrives; a row of a tool this build does not know is left out,
-    /// since no section could show it anyway.
-    public static func listedSessions(
-        _ sessions: [PeerSession],
-        cap: Int = DomainTiming.Peer.displayCap
-    ) -> [PeerSession] {
-        var lanes: [SessionProvider] = []
-        var rows: [SessionProvider: [PeerSession]] = [:]
-        for session in sessions {
-            guard let lane = lane(of: session) else { continue }
-            if rows[lane] == nil { lanes.append(lane) }
-            rows[lane, default: []].append(session)
-        }
-        var seen = Set<String>()
-        return lanes
-            .flatMap { listedSessions(rows[$0] ?? [], laneCap: cap) }
-            .filter { seen.insert($0.id).inserted }
-    }
-
-    /// One lane's listed rows: live rows first, then ended ones in the room
-    /// the cap leaves.
-    private static func listedSessions(_ sessions: [PeerSession], laneCap cap: Int) -> [PeerSession] {
-        let live = visibleSessions(sessions, cap: cap)
-        var seen = Set(live.map(\.id))
-        let ended = sessions
-            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle?.rawValue) }
-            // Never ready or working in a header count, whatever else it says.
-            .filter { operationalAvailability($0) == .unavailable }
-            .filter { seen.insert($0.id).inserted }
-            .sorted { lhs, rhs in
-                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
-                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
-                if l != r { return l > r }
-                return lhs.id < rhs.id
-            }
-        return live + ended.prefix(max(0, cap - live.count))
-    }
-
     /// Keeps peer rows in the provider lane declared by the exporting machine.
     /// Provider-less rows predate the provider field and remain Claude-compatible;
     /// unknown named providers fail closed instead of being folded into Claude.
@@ -382,10 +331,9 @@ public enum PeerRules {
         // Weekly ignores age/withheld flags; `effectivePercentage` zeroes a window
         // whose `resetsAt` has passed, which is pure clock arithmetic and safe.
         guard peer.isStale != nil, type == .sevenDay || peer.isStale == false else { return nil }
-        let observationAge = now.timeIntervalSince(observedAt)
-        guard observationAge >= -DomainTiming.Peer.maximumClockSkew,
-              (type == .sevenDay || observationAge <= DomainTiming.Peer.quotaObservationStaleAfter),
-              (type == .sevenDay || resetsAt > now) else { return nil }
+        let shortValidity = min(resetsAt, peer.validUntil ?? observedAt.addingTimeInterval(DomainTiming.Peer.quotaObservationStaleAfter))
+        guard observedAt <= now,
+              type == .sevenDay || shortValidity > now else { return nil }
         // Sanity-bound the window against its own type. The two machines run
         // drifting hand-installed builds and CLI versions, and a mislabelled or
         // corrupted window (a 7-day reset arriving under the `fiveHour` key) would
@@ -400,7 +348,7 @@ public enum PeerRules {
             windowType: type,
             canBeStaleImmediatelyAfterReset: false,
             observedAt: observedAt,
-            maximumObservationAge: DomainTiming.Peer.quotaObservationStaleAfter
+            maximumObservationAge: shortValidity.timeIntervalSince(observedAt)
         )
     }
 
@@ -426,11 +374,7 @@ public enum PeerRules {
         return NetworkStateProjection.accountPseudonym(local) == NetworkStateProjection.accountPseudonym(remote)
     }
 
-    /// True only when BOTH Macs prove their account and the proofs differ: two
-    /// subscriptions of one provider (issue #4). The peer's windows then belong
-    /// to another account; they are never merged or adopted, and the app says
-    /// so instead of dropping them silently. A missing proof on either side is
-    /// "unknown", not "different".
+    /// Two subscriptions require two different identities for the same provider.
     public static func accountsDiffer(
         localFingerprint: String?,
         peer: PeerRateLimits?
@@ -463,6 +407,57 @@ public enum PeerRules {
         let identity = localFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard identity.isEmpty else { return false }
         return local?.fiveHour == nil && local?.sevenDay == nil && local?.fableWeekly == nil
+    }
+
+    /// Normalize the identity evidence before assigning anonymous readings.
+    /// An anonymous reading can follow a single known account, or a provider
+    /// with no known identities. It cannot choose between proven accounts.
+    public static func quotaAccount(_ fingerprint: String?) -> String? {
+        guard let value = fingerprint?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return nil }
+        return NetworkStateProjection.accountPseudonym(value)
+    }
+
+    public static func quotaAccount(_ fingerprint: String?, among known: Set<String>) -> String? {
+        quotaAccount(fingerprint) ?? (known.count == 1 ? known.first : nil)
+    }
+
+    /// Merge the primary and linked-machine readings for each distinct
+    /// account. Keep only proven groups when the provider has several accounts.
+    public static func quotaGroups(local: RateLimits?, fingerprint: String?,
+                                   linked: [(label: String, limits: PeerRateLimits)], now: Date = Date())
+        -> (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+        let linked = linked.filter { !$0.limits.isDashboardObservation }
+        let localProof = quotaAccount(fingerprint)
+        let proofs = Set(linked.compactMap { quotaAccount($0.limits.weeklyAccountFingerprint) }
+            + [localProof].compactMap { $0 })
+        let anonymous = ""
+        let home = quotaAccount(fingerprint, among: proofs) ?? anonymous
+        var groups: [String: RateLimits] = [:]
+        if let local, localProof != nil || proofs.count < 2 { groups[home] = local }
+        var labels: [String: String] = [:]
+        var order: [String] = []
+        for reader in linked {
+            let proof = quotaAccount(reader.limits.weeklyAccountFingerprint, among: proofs)
+            guard proof != nil || proofs.count < 2,
+                  let limits = rateLimits(from: reader.limits, now: now) else { continue }
+            let account = proof ?? anonymous
+            if labels[account] == nil {
+                labels[account] = reader.label
+                order.append(account)
+            }
+            groups[account] = RateLimits.merged(groups[account], limits, now: now)
+        }
+        // With no local account evidence, use the first proven account as the
+        // primary block and show the remaining proven accounts separately.
+        let primary = groups[home] == nil && localProof == nil ? order.first ?? home : home
+        let limits = groups[primary]
+        let peerOnly = localProof == nil && (local == nil || proofs.count > 1) ? limits : nil
+        let others = order.filter { $0 != primary }.compactMap { account -> (String, RateLimits)? in
+            guard let label = labels[account], let limits = groups[account] else { return nil }
+            return (label, limits)
+        }
+        return (limits, peerOnly, peerOnly == nil ? nil : labels[primary], others)
     }
 
     /// Display-only provenance follows the same selection as the percentages.
@@ -500,14 +495,19 @@ public enum PeerRules {
         peerFreshness: Freshness,
         now: Date = Date()
     ) -> SharedQuotaSelection {
-        guard var remote = rateLimits(from: peer, now: now) else {
+        guard peer?.isDashboardObservation != true, var remote = rateLimits(from: peer, now: now) else {
             return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
         }
-        if peerFreshness != .live { remote.fiveHour = nil }
+        if peerFreshness != .live {
+            guard !mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) else {
+                return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
+            }
+            remote.fiveHour = nil
+        }
         guard remote.fiveHour != nil || remote.sevenDay != nil || remote.fableWeekly != nil else {
             return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
         }
-        if accountMatches(localFingerprint: localAccountFingerprint, peer: peer) {
+        if !accountsDiffer(localFingerprint: localAccountFingerprint, peer: peer) {
             let fiveHour = RateLimits.preferredWindow(local?.fiveHour, remote.fiveHour, now: now)
             let weekly = RateLimits.preferredWindow(local?.sevenDay, remote.sevenDay, now: now)
             let fable = RateLimits.preferredWindow(local?.fableWeekly, remote.fableWeekly, now: now)
@@ -521,10 +521,7 @@ public enum PeerRules {
             return SharedQuotaSelection(
                 rateLimits: RateLimits(fiveHour: fiveHour.window, sevenDay: weekly.window, fableWeekly: fable.window),
                 peerRateLimits: hasPeer ? fromPeer : nil,
-                peerAccountRateLimits: nil)
-        }
-        if peerFreshness == .live, mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) {
-            return SharedQuotaSelection(rateLimits: remote, peerRateLimits: remote, peerAccountRateLimits: remote)
+                peerAccountRateLimits: hasPeer && mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) ? fromPeer : nil)
         }
         return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
     }

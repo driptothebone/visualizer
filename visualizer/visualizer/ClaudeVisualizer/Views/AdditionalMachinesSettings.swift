@@ -67,6 +67,7 @@ struct AdditionalMachineDetail: View {
                 }
                 .padding(.vertical, 7)
             }
+            PeerUsageSyncGroup(client: client)
             notes(client)
         }
         .alert(String(localized: "Machine addresses", bundle: VisualizerLocalization.bundle), isPresented: $showAddressPrompt) {
@@ -100,18 +101,13 @@ struct AdditionalMachineDetail: View {
         }
         if client.enabled && client.freshness == .unreachable && client.hasFinishedRound && client.credentialProblem == nil
             && !client.authenticationRefused && (!client.address.isEmpty || !client.lanAddress.isEmpty) {
-            SettingsNote(String(localized: "No response from this machine. Make sure Visualizer or its collector is running there with sharing turned on.", bundle: VisualizerLocalization.bundle), tint: .orange)
+            SettingsNote(PeerPathRules.noResponseText(paths: client.paths), tint: .orange)
                 .help(client.lastError ?? "")
         }
         if client.authenticationRefused && client.credentialProblem == nil, let error = client.lastError {
             SettingsNote(error, tint: .orange)
         }
-        if let usage = client.usageSync, let text = usage.statusText {
-            switch usage.status {
-            case .failed, .peerNeedsUpdate: SettingsNote(text, tint: .orange)
-            default: EmptyView()
-            }
-        }
+        if let problem = client.usageSync?.problemText { SettingsNote(problem, tint: .orange) }
     }
 
     /// #222: through `PeerConnections.saveAddresses`, which refuses a machine
@@ -147,7 +143,7 @@ struct AdditionalMachineDetail: View {
         case .stale: return SettingsStatus(text: String(localized: "Out of date", bundle: VisualizerLocalization.bundle), tone: .warning, help: String(localized: "That machine answers, but its data stopped updating.", bundle: VisualizerLocalization.bundle))
         case .unreachable:
             guard client.hasFinishedRound else { return SettingsStatus(text: String(localized: "Checking…", bundle: VisualizerLocalization.bundle), tone: .warning) }
-            return SettingsStatus(text: String(localized: "Can't reach", bundle: VisualizerLocalization.bundle), tone: .warning, help: client.lastError ?? client.activeAddress)
+            return SettingsStatus(text: String(localized: "Can't reach", bundle: VisualizerLocalization.bundle), tone: .warning, help: client.lastError)
         }
     }
 }
@@ -164,6 +160,58 @@ struct PeerReadWarning: View {
 
     var body: some View {
         if let message { SettingsNote(message, tint: .orange).padding(.bottom, 7) }
+    }
+}
+
+/// What the last successful usage sync from one machine brought (#205): when,
+/// whether project and profile names came with it, and records this Mac could
+/// not read. The same group on the first machine's page and every added one.
+struct PeerUsageSyncGroup: View {
+    let client: PeerStateClient
+
+    var body: some View {
+        if client.enabled, let usage = client.usageSync {
+            SettingsGroup(title: String(localized: "Usage from this machine", bundle: VisualizerLocalization.bundle)) {
+                PeerUsageSyncRows(last: usage.lastSync)
+            }
+        }
+    }
+}
+
+struct PeerUsageSyncRows: View {
+    let last: PeerUsageSync.LastSync?
+
+    var body: some View {
+        SettingsValueRow(title: String(localized: "Last sync", bundle: VisualizerLocalization.bundle),
+                         value: last?.at.formatted(date: .abbreviated, time: .shortened)
+                            ?? String(localized: "Not yet", bundle: VisualizerLocalization.bundle))
+        if let names = last?.projectNames {
+            nameRow(String(localized: "Project names", bundle: VisualizerLocalization.bundle), names)
+        }
+        if let names = last?.profileNames {
+            nameRow(String(localized: "Profile names", bundle: VisualizerLocalization.bundle), names)
+        }
+        if let last, last.skippedFacts > 0 {
+            SettingsRowDivider()
+            SettingsValueRow(title: String(localized: "Unreadable records", bundle: VisualizerLocalization.bundle),
+                             value: last.skippedFacts.formatted(), tint: .orange)
+                .help(String(localized: "This Mac could not read these records, so reports leave them out.", bundle: VisualizerLocalization.bundle))
+        }
+    }
+
+    @ViewBuilder
+    private func nameRow(_ title: String, _ names: PeerUsageExchange.NameArrival) -> some View {
+        SettingsRowDivider()
+        SettingsValueRow(title: title, value: Self.text(names))
+            .help(names == .received ? "" : String(localized: "A machine sends these names only while Share profile and project names (peer.share-names on Linux) is on there, and only for confirmed Git repositories and Hermes profiles. Usage without a name still counts.", bundle: VisualizerLocalization.bundle))
+    }
+
+    static func text(_ names: PeerUsageExchange.NameArrival) -> String {
+        switch names {
+        case .received: return String(localized: "Received", bundle: VisualizerLocalization.bundle)
+        case .partlyReceived: return String(localized: "Partly received", bundle: VisualizerLocalization.bundle)
+        case .noneReceived: return String(localized: "None received", bundle: VisualizerLocalization.bundle)
+        }
     }
 }
 

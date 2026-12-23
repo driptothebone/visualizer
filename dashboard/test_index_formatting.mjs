@@ -1374,7 +1374,7 @@ console.log("dashboard usage surface purity tests passed");
   const unproven = { name: "Laptop", status: "live", state: {
     rateLimits: { claude: { weekly: win(17, "2026-09-25T12:05:00Z") } },
   } };
-  assert.ok(limitCards([mini, unproven]).every(card => !card.shared), "no fingerprint, no merge");
+  assert.ok(limitCards([mini, unproven]).some(card => card.shared), "missing proof follows one known account");
   assert.equal(limitCards([mini]).length, 1, "one Mac keeps one card");
   console.log("dashboard shared-account limit tests passed");
 }

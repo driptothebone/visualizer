@@ -349,16 +349,16 @@ visualizer access-log --listener dashboard --limit 20
 
 Use `--source antigravity-t3-v1` for T3 Code calls or `--source antigravity-cli-v1` for standalone calls. Both use `--harness antigravity` and `--billing unknown`. Any Gemini list-price amount is an API-price equivalent only.
 
-**Limits on a Linux collector.** On a Linux machine running the [collector](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine), `visualizer limits` and the limits in `visualizer status` show the Codex 5-hour and weekly windows the collector last read from Codex's own session logs on that machine, in the same rows as on a Mac. Nothing new is read: no sign-in, login file, extra scan or network request. Freshness is checked when you run the command:
+**Limits on a Linux collector.** On a Linux machine running the [collector](OTHER-MACHINES.md#a-linux-machine-as-the-other-machine), `visualizer limits` and the limits in `visualizer status` show the collector’s latest Codex rollout readings and any Claude readings from existing status-line captures, in the same format as on a Mac. Nothing new is read: no sign-in, login file, extra scan or network request. Freshness is checked when you run the command:
 
 - Once a weekly window's reset time has passed, it reads `fresh` at 0%, with the reset time that passed, as on a Mac. A 5-hour window whose reset time has passed, a 5-hour reading older than 10 minutes and a reading dated in the future read `stale` with no percentage (`usedPercent` is `null`). A real 0% reading stays 0%.
-- A window Codex did not report is not listed, and with no Codex reading from the last day `limits` lists nothing.
+- A window appears when the tool has reported a reading on disk. Codex rollouts are checked for readings from the last day.
 - If the collector's last pass could not read Codex, Codex shows one `account` row with freshness `unavailable`. If the last pass could not save its state, the older snapshot's windows read `stale`, except a weekly window past its reset, which still reads 0%. Both answers exit 5 (partial).
 - Before the collector's first pass, `limits` exits 3 with `state_unavailable`.
 
-**Settings on a Linux collector.** The collector holds the Other machines network switches, `network.require-key-on-this-mac`, `network.other-mac.share-session-names` and `peer.share-names`; `settings list --json` lists them with their values. `visualizer settings set peer.share-names on` on the Linux machine adds names to the usage it publishes, from its next publication, without a restart: the names of Git repositories whose `.git` it found on disk only (never another folder's name, a merely recorded root, the home folder's or account's name, or a key-shaped or hash-like name), and Hermes profile names. Usage in any other folder stays **Other machine project** on the Mac. Until project lookup under the home folder is fixed on Linux, Claude Code and Codex usage there gets no project name, so turning the setting on shares little. Off (the default) publishes exactly what it did before. It opens no network and changes no key requirement. Every other setting exits 3 with `unavailable_on_linux_collector`.
+**Settings on a Linux collector.** The collector holds the Other machines network switches, `network.require-key-on-this-mac`, `network.other-mac.share-session-names` and `peer.share-names`; `settings list --json` lists them with their values. `visualizer settings set peer.share-names on` on the Linux machine adds names to the usage it publishes, from its next publication, without a restart: the names of Git repositories whose `.git` it found on disk only (never another folder's name, a merely recorded root, the home folder's or account's name, or a key-shaped or hash-like name), and Hermes profile names. Usage in any other folder stays **Other machine project** on the Mac. Off (the default) publishes exactly what it did before. It opens no network and changes no key requirement. Every other setting exits 3 with `unavailable_on_linux_collector`.
 
-The collector has no Claude limits, balances or usage totals: `status` lists no balances and its usage stays unavailable (exit 5), and `balances` exits 3 with `unavailable_on_linux_collector`. `limits` takes no options.
+The collector has no balances or local CLI usage totals: `status` lists no balances and its usage stays unavailable (exit 5), and `balances` exits 3 with `unavailable_on_linux_collector`. `limits` takes no options.
 
 ### Settings
 
@@ -437,7 +437,7 @@ The `settings` group reads and writes these ids. `settings list --json` prints t
 | `display.section-usageReports` | auto / show / hide | auto | Usage reports section. |
 | `display.limit-bar-claude-five-hour` | on / off | on | Claude's 5-hour limit bar (always shown from 80%). |
 | `display.limit-bar-claude-weekly` | on / off | on | Claude's weekly limit bar (always shown from 80%). |
-| `display.limit-bar-claude-fable` | on / off | on | The Fable 5 weekly limit bar (always shown from 80%). |
+| `display.limit-bar-claude-fable` | on / off | on | The Fable weekly limit bar (always shown from 80%). |
 | `display.limit-bar-codex-five-hour` | on / off | off | Codex's 5-hour limit bar (always shown from 80%). |
 | `display.limit-bar-codex-weekly` | on / off | on | Codex's weekly limit bar (always shown from 80%). |
 | `display.limit-bar-nous` | on / off | on | Nous Portal's usage-window limit bars (**Providers → Nous Portal → Limit bars**). |
@@ -464,7 +464,7 @@ Each is a macOS notification, on or off, default on.
 | `notifications.cache-velocity` | Cache growing fast |
 | `notifications.limit-five-hour` | 5-hour limit |
 | `notifications.limit-weekly` | Weekly limit |
-| `notifications.limit-fable` | Fable 5 weekly limit |
+| `notifications.limit-fable` | Fable · weekly |
 | `notifications.done-claude` | Claude task done |
 | `notifications.done-codex` | Codex task done |
 | `notifications.done-hermes` | Hermes task done |
@@ -493,7 +493,7 @@ Each is a macOS notification, on or off, default on.
 | `network.other-mac.tailscale-address` | IP address or empty | empty | The first machine's Tailscale IP. |
 | `network.other-mac.share-lan` | on / off | off | Let other machines read this Mac over the local network. Optional peer-scoped key; unencrypted HTTP. |
 | `network.other-mac.share-tailscale` | on / off | off | Let other machines read this Mac over Tailscale, with optional peer-scoped key protection. |
-| `peer.share-names` | on / off | off | Share validated profile and project labels in usage facts with the paired Mac. Session/event/machine identities stay pseudonymized. Does not enable sharing or alter network/key policy. A Linux collector holds it too, and shares Git repository names only (see [Settings on a Linux collector](#read)). |
+| `peer.share-names` | on / off | off | On Mac and Linux, include validated Hermes profile names and confirmed Git repository names in paired usage. Session, event and machine identities stay pseudonymized. No network or key settings change. |
 | `network.other-mac.share-session-names` | on / off | off | Share privacy-filtered session labels with other machines. Off keeps generic provider labels. Does not enable sharing or change key requirements. |
 | `network.blob-world` | on / off | off | Run Blob World on this Mac (`127.0.0.1:7777`, never on a network). |
 | `network.blob-world.other-mac-blobs` | on / off | on | Also show other machines' sessions as blobs. |
@@ -868,7 +868,7 @@ Answers describe local read scopes as `queryRollup`, `sessionDetail` and `report
 
 Series money fields include `apiPriceTotalMicros`/`apiPriceTotalUSD` for the chosen API-price total, `payPerUseMicros` for metered API spend (reported amount where available, otherwise estimated), and `payPerUseEstimatedMicros` for its estimated share. Subscription equivalents are not cash charges. Day queries do not invent daily detail from weekly-only history.
 
-Costs are estimates from local session logs; your provider bill is authoritative. A stored source amount always wins, including a recorded zero; when none exists, the current price list fills the estimate, identified by `pricing.digest`, and `pricingBasis` says so. Usage rows and series points add `pricingGapCounts` and plain-English `pricingGapReasons`; a missing price makes coverage `partial`. Model filters use canonical, dated model names. See [Pricing maintenance](PRICING-MAINTENANCE.md#how-missing-prices-are-filled).
+Costs are estimates from local session logs; your provider bill is authoritative. A stored source amount always wins, including a recorded zero; when none exists, the current price list fills the estimate, identified by `pricing.digest`, and `pricingBasis` says so. Usage rows and series points include `pricingGapCounts`, plain-English `pricingGapReasons` and `apiUnpricedTokens`. A priced usage row includes `apiPriceMicroUSD` and `apiPriceIsEstimate`; this comparison can include Standard base rates when the request tier is unknown. Model filters use canonical, dated model names. See [Pricing maintenance](PRICING-MAINTENANCE.md#how-missing-prices-are-filled).
 
 Safe session identities are pseudonyms, including 20-hex digests where the contract uses them. Do not join them to private storage identifiers or decode opaque tokens.
 

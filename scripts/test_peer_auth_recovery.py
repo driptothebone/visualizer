@@ -26,7 +26,7 @@ isolated_defaults = root / 'Tests/TestSupport/IsolatedDefaults.swift'
 common = ['swiftc', '-module-cache-path', str(out / 'module-cache')]
 subprocess.run(common + ['-emit-library', '-emit-module', '-module-name', 'ClaudeVisualizerCore',
     '-emit-module-path', str(out / 'ClaudeVisualizerCore.swiftmodule'),
-    *map(str, [core / name for name in ['PeerState.swift', 'PeerRules.swift', 'RateLimits.swift', 'HermesConversationMetadata.swift', 'ExternalStateRules.swift', 'ClaudeQuotaLoginRules.swift',
+    *map(str, [core / name for name in ['PeerState.swift', 'SessionFolderName.swift', 'PeerRules.swift', 'RateLimits.swift', 'HermesConversationMetadata.swift', 'ExternalStateRules.swift', 'ClaudeQuotaLoginRules.swift',
         'DomainTiming.swift', 'CachedSecretStore.swift', 'PeerCredentialRecovery.swift', 'DashboardNetworkScope.swift',
         'NetworkStateProjection.swift', 'DashboardStateDTO.swift', 'DashboardReportDTO.swift',
         'T3DashboardTitles.swift', 'T3ThreadTitles.swift', 'ReadOnlySQLiteQuery.swift',

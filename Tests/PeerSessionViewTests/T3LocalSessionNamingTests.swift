@@ -61,11 +61,37 @@ final class T3LocalSessionNamingTests: XCTestCase {
             ]))
         session.provider = provider
         session.usage = .init(inputTokens: 125, cacheCreationInputTokens: 0, cacheReadInputTokens: 0,
-            outputTokens: 0, model: "gpt-5.2", contextWindowUsedOverride: 125, contextWindowLimitOverride: 1000)
+            outputTokens: 0, model: provider == .claude ? "claude-sonnet-4-5" : "gpt-5.2",
+            contextWindowUsedOverride: 125, contextWindowLimitOverride: 1000)
         session.labelOrdinal = 2
         session.totalTokensConsumed = 427
         session.estimatedCostUSD = 0.125
         return session
+    }
+
+    @MainActor
+    func testMixedPricesDoNotExposeAPartialAmountAsTheWholeSession() throws {
+        let fixture = try Fixture()
+        let output = fixture.home.appendingPathComponent("fixture.json")
+        let exporter = ExternalStateExporter(outputURL: output, blobWorldOutputURL: fixture.home.appendingPathComponent("blob.json"))
+        let weekly = ExternalStateExporter.WeeklyAggregate(tokens: 0, costUSD: 0, activeSeconds: 0)
+        for provider in [SessionProvider.claude, .codex] {
+            var row = session(exact, provider: provider)
+            row.unpricedTokens = 100
+            row.weeklyTokensConsumed = 50
+            row.weeklyCostUSD = 0.0625
+            XCTAssertFalse(row.hasCompleteCost)
+            XCTAssertTrue(row.hasCompleteWeeklyCost)
+            XCTAssertFalse(row.rowFacts(shownName: row.displayName, rowShowsUsage: false).contains("$0."))
+            exporter.export(claudeSessions: provider == .claude ? [row] : [],
+                            codexSessions: provider == .codex ? [row] : [], claudeRateLimits: nil, codexRateLimits: nil,
+                            claudeWeekly: weekly, codexWeekly: weekly)
+            let dashboard = try DashboardStateDTO(legacyExport: Data(contentsOf: output))
+            let published = try XCTUnwrap(dashboard.sessions.first)
+            XCTAssertNil(published.costs.totalUSD)
+            XCTAssertNotNil(published.costs.weeklyUSD)
+            XCTAssertEqual(published.tokens.total, 427)
+        }
     }
 
     @MainActor
@@ -226,6 +252,99 @@ final class T3LocalSessionNamingTests: XCTestCase {
         XCTAssertEqual(resolver.queryCount, 1, "rollout IDs go into the same batched lookup")
         _ = await T3LocalSessionNaming.applying(to: input, titles: resolver)
         XCTAssertEqual(resolver.queryCount, 1, "unchanged scans do not query")
+    }
+
+    /// #206: two T3 threads in one folder are two rows; a session T3 does not
+    /// know stays under the oldest, and one thread's rollouts stay one row.
+    @MainActor
+    func testTwoT3ThreadsInOneFolderAreTwoRows() async throws {
+        let fixture = try Fixture()
+        let writer = try fixture.open(wal: false)
+        defer { sqlite3_close(writer) }
+        let second = "12345678-abcd-4234-8234-123456789141"
+        let unknown = "12345678-abcd-4234-8234-123456789143"
+        try fixture.execute("""
+            INSERT INTO orchestration_v2_projection_threads VALUES ('second','Second Claude thread',NULL);
+            INSERT INTO orchestration_v2_projection_provider_threads VALUES ('second',NULL,'claudeAgent',
+            '{"nativeThreadRef":{"driver":"claudeAgent","nativeId":"\(second)","strength":"strong"}}');
+            """, on: writer)
+        func row(_ id: String) -> ClaudeSession {
+            var row = session(id)
+            row.subagents = []
+            return row
+        }
+        let sessions = [exact, second, unknown].map(row)
+        let old = await T3LocalSessionNaming.conversations(of: sessions, titles: T3ThreadTitles(home: fixture.home))
+        XCTAssertTrue(old.isEmpty, "an older T3 layout has names only")
+        try fixture.execute("""
+            ALTER TABLE orchestration_v2_projection_threads ADD COLUMN archived_at TEXT;
+            ALTER TABLE orchestration_v2_projection_threads ADD COLUMN payload_json TEXT NOT NULL DEFAULT '{}';
+            ALTER TABLE orchestration_v2_projection_provider_threads ADD COLUMN provider_thread_id TEXT;
+            CREATE TABLE orchestration_v2_projection_run_attempts (thread_id TEXT, provider_thread_id TEXT, payload_json TEXT);
+            UPDATE orchestration_v2_projection_threads SET title = 'First Claude thread' WHERE thread_id = 'claude';
+            """, on: writer)
+        let titles = T3ThreadTitles(home: fixture.home)
+        let conversations = await T3LocalSessionNaming.conversations(of: sessions, titles: titles)
+        XCTAssertEqual(conversations.count, 2)
+        XCTAssertNotEqual(conversations[exact], conversations[second])
+        let grouped = SessionScanner.groupSameCwdSessions(sessions, conversations: conversations)
+        let named = await T3LocalSessionNaming.applying(to: grouped, titles: titles)
+        XCTAssertEqual(Set(named.map(\.displayName)), ["First Claude thread", "Second Claude thread"])
+        XCTAssertEqual(named.flatMap(\.subagents).map(\.id), [unknown])
+        XCTAssertEqual(SessionScanner.groupSameCwdSessions(sessions).count, 1, "without T3 the folder is one row")
+        let alone = await T3LocalSessionNaming.conversations(of: [row(exact)], titles: T3ThreadTitles(home: fixture.home))
+        XCTAssertTrue(alone.isEmpty, "nothing is asked while no folder is shared")
+    }
+
+    /// #206: a settled thread leaves the live list once it is idle.
+    @MainActor
+    func testASettledThreadLeavesTheLiveListOnlyOnceIdle() {
+        var row = session(exact)
+        row.subagents = []
+        XCTAssertFalse(row.leavesLiveList)
+        row.isSettledInT3 = true
+        XCTAssertFalse(row.leavesLiveList, "it still works")
+        row.currentTaskIsActive = false
+        row.currentTaskStart = nil
+        XCTAssertTrue(row.leavesLiveList)
+        row.isSettledInT3 = false
+        XCTAssertFalse(row.leavesLiveList)
+    }
+
+    /// #206: T3's title, then the tool's own title, then the folder a person
+    /// named, then the tool, as the Linux collector names a row.
+    @MainActor
+    func testARowIsNamedByT3ThenTheToolThenItsFolder() {
+        var row = session(exact)
+        row.displayNameOverride = nil
+        row.labelOrdinal = nil
+        XCTAssertEqual(row.displayName, "fixture", "the folder a person named")
+        row.toolTitle = SessionFolderName.toolTitle("Chosen title")
+        XCTAssertEqual(row.displayName, "Chosen title", "the tool's own title comes before the folder")
+        row.t3Title = "Thread title"
+        XCTAssertEqual(row.displayName, "Thread title")
+        row.t3Title = nil
+        for generated in ["DEADBEEFCAFE", "2026.12.21-fix", "9f2a6c1", "   "] {
+            row.toolTitle = SessionFolderName.toolTitle(generated)
+            XCTAssertEqual(row.displayName, "fixture", "\(generated.debugDescription) is no title")
+        }
+    }
+
+    /// #206: the popover has the facts the row does not show, or nothing.
+    @MainActor
+    func testTheRowPopoverHasOnlyNewFacts() {
+        var row = session(exact)
+        row.t3Title = "Short title"
+        row.project = "fixture-repository"
+        row.gitBranch = "fixture-branch"
+        let facts = row.rowFacts(shownName: "Short title", rowShowsUsage: false)
+        XCTAssertFalse(facts.contains("Short title"), "the row has the name")
+        for fact in ["fixture-repository", "fixture-branch", "427"] { XCTAssertTrue(facts.contains(fact), fact) }
+        XCTAssertFalse(facts.contains(exact), "no internal identifier")
+        XCTAssertFalse(facts.contains(row.cwd + "\n"), "no path")
+        let peer = PeerSession(id: "opaque-row-id", provider: "codex", status: "working")
+        XCTAssertEqual(peer.rowFacts(machine: nil, rowShowsUsage: true), "")
+        XCTAssertTrue(peer.rowFacts(machine: "Fixture machine", rowShowsUsage: false).contains("Fixture machine"))
     }
 
     @MainActor

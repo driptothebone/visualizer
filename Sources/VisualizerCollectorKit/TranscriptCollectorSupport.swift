@@ -76,39 +76,6 @@ enum TranscriptFiles {
     }
 }
 
-/// Re-reads, line by line, exactly the bytes a Core parser consumed (up to
-/// its own `byteOffset`, with the same chunking and line splitting), for the
-/// facts the Core states do not keep: a pass feeds `body` each complete line
-/// once. Read-only.
-final class ConsumedLineScan {
-    private(set) var offset = 0
-    private var fragment = ""
-    private var pending = Data()
-
-    func rewind() {
-        offset = 0
-        fragment = ""
-        pending = Data()
-    }
-
-    func advance(path: String, to target: Int, _ body: (String) -> Void) throws {
-        guard target > offset else { return }
-        guard let handle = FileHandle(forReadingAtPath: path) else { throw ToolFilesUnreadable() }
-        defer { try? handle.close() }
-        handle.seek(toFileOffset: UInt64(offset))
-        while offset < target {
-            let data = handle.readData(ofLength: min(JSONLChunkReader.defaultChunkBytes, target - offset))
-            guard !data.isEmpty,
-                  let chunk = IncrementalJSONLBuffer.split(newData: data, trailingFragment: fragment,
-                                                           trailingBytes: pending) else { throw ToolFilesUnreadable() }
-            offset += data.count
-            fragment = chunk.trailingFragment
-            pending = chunk.trailingBytes
-            for line in chunk.lines { body(line) }
-        }
-    }
-}
-
 /// Which file a cached parser state belongs to: a replaced file (new inode)
 /// starts a new state even when it is larger than the old read offset.
 struct FileIdentity: Equatable {
@@ -187,15 +154,8 @@ enum TranscriptRowRules {
         return model
     }
 
-    /// A Claude model that one of the registry's Claude rows actually names.
-    /// `claudeEntry(forModel:)` also returns its fallback row for a model it
-    /// does not know, which would price an unknown model as if it were known.
-    /// (Claude matchers are substring matches, as in the registry.)
     static func claudeModelIsPriced(_ model: String?) -> Bool {
-        guard let model = readModel(model)?.lowercased() else { return false }
-        return ModelPricingRegistry.claudeEntries.contains { entry in
-            entry.modelMatchers.contains { $0 != "default" && model.contains($0) }
-        }
+        ModelPricingRegistry.isPriced(provider: "claude", model: readModel(model))
     }
 
     static func codexModelIsPriced(_ model: String?) -> Bool {

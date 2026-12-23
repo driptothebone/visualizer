@@ -63,10 +63,10 @@ test('genuine current zero remains current, not unavailable or historical', () =
     observedAt: new Date().toISOString(), resetsAt: new Date(Date.now() + 100000).toISOString()}}}, 'live');
   assert.match(output, /0%/); assert.match(output, /class="fill/); assert.doesNotMatch(output, /Last known|No recent/);
 });
-test('history has no account proof and stays on its own Mac card', () => {
-  const cards = context.limitCards([{name: 'A', state: {quotaHistory: [entry]}}, {name: 'B', state: {quotaHistory: [{...entry, percentage: 44}]}}]);
-  assert.equal(cards.length, 2); assert.equal(cards[0].shared, false);
-  assert.equal(cards[0].quotaHistory[0].percentage, 30); assert.equal(cards[1].quotaHistory[0].percentage, 44);
+test('history falls back to the newest saved provider window', () => {
+  const cards = context.limitCards([{name: 'A', state: {quotaHistory: [entry]}}, {name: 'B', state: {quotaHistory: [{...entry, observedAt: new Date(Date.now() - 2000).toISOString(), percentage: 44}]}}]);
+  assert.equal(cards.length, 1); assert.equal(cards[0].shared, false);
+  assert.equal(cards[0].quotaHistory[0].percentage, 44);
 });
 test('history never hides current Claude source health', () => {
   vm.runInContext(html.slice(html.indexOf('function renderLimitsOverview('), html.indexOf('function renderTabs(')), context);
@@ -96,7 +96,7 @@ test('stale raw windows stay visible as last-known in offline peer snapshots', (
 test('reset-past history is explicit, never a current zero or live colored bar', () => {
   const output = context.renderQuotaHistory([entry], 'live');
   assert.match(output, /Last known 30%/); assert.match(output, /observed/); assert.match(output, /Current unknown/);
-  assert.doesNotMatch(output, /class="fill|0% · reset/);
+  assert.doesNotMatch(output, /class="fill|>0% · reset/);
 });
 test('all providers and model windows retain independent historical values', () => {
   const rows = ['claude','codex','glm','kimi'].map(provider => ({...entry, provider}));
@@ -113,9 +113,9 @@ test('Codex account windows retain distinct durations without renaming model buc
   // Compact layout: provider in the one source header, window on its own row.
   assert.equal(five, '', 'stale Codex 5-hour is never shown');
   assert.match(model, /quota-history-head">codex · /);
-  assert.match(weekly, /0%/); assert.doesNotMatch(weekly, /last known|Current unknown/);
-  assert.match(weekly, /<strong>Weekly<\/strong>/);
-  assert.match(model, /<strong>modelA<\/strong>/);
+  assert.match(weekly, /30%/); assert.match(weekly, /last known|Current unknown/);
+  assert.match(weekly, /<strong>codex · Weekly<\/strong>/);
+  assert.match(model, /<strong>codex · modelA<\/strong>/);
 });
 test('unverified account is not silently labelled current, malformed/future data withheld', () => {
   assert.match(context.renderQuotaHistory([{...entry, ownershipVerified: false}], 'live'), /Account unverified/);
@@ -129,9 +129,9 @@ test('compact history: one source header per provider and Mac, grey meter, no li
     {...claude, limitID: 'weekly'}, {...claude, limitID: 'fableWeekly', percentage: 0}];
   const output = context.renderQuotaHistory(rows);
   // A week-old peer 5-hour reading must not add a grey bar.
-  assert.equal((output.match(/quota-history-head/g) || []).length, 0, 'no stale 5-hour header');
-  assert.equal((output.match(/history-meter/g) || []).length, 0, 'no grey 5-hour bar');
-  assert.equal((output.match(/class="fill/g) || []).length, 2, 'verified weekly windows are coloured');
+  assert.equal((output.match(/quota-history-head/g) || []).length, 1, 'one history header for both weekly windows');
+  assert.equal((output.match(/history-meter/g) || []).length, 2, 'one grey bar per weekly window');
+  assert.equal((output.match(/class="fill/g) || []).length, 0, 'retained windows stay historical');
   const glm = context.renderQuotaHistory([{...entry, source: 'peer'}]);
   assert.equal((glm.match(/quota-history-head/g) || []).length, 1, 'one header, not one sentence per row');
   assert.match(glm, /glm · Other machine · last known 1 day ago/);

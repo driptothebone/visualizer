@@ -33,6 +33,16 @@ func runSessionLabelDisambiguatorTests() {
     labelExpect(undated == ["k2": 2, "k3": 3], "undated collisions order by key")
     labelExpect(SessionLabelDisambiguator.ordinals([]).isEmpty, "empty input yields nothing")
 
+    // #178: one machine's rows across tools, as the scanner and the Linux
+    // collector number them. Exact T3 titles neither get nor cause a number.
+    let live = SessionLabelDisambiguator.liveRowOrdinals([
+        .init(provider: "claude", id: "same", name: "visualizer", keepsExactName: false, startedAt: t0.addingTimeInterval(9)),
+        .init(provider: "codex", id: "same", name: "visualizer", keepsExactName: false, startedAt: t0.addingTimeInterval(5)),
+        .init(provider: "opencode", id: "t3", name: "visualizer", keepsExactName: true, startedAt: t0),
+    ])
+    labelExpect(live == [SessionLabelDisambiguator.liveRowKey(provider: "claude", id: "same"): 2],
+                "the later row of any tool is numbered, ids are per tool, a T3 title takes no part: \(live)")
+
     // Peer Blob World feed numbers same-name rows from the other Mac.
     let state = try! JSONDecoder().decode(PeerState.self, from: Data("""
     {"schemaVersion":1,"machineName":"Desk","sessions":[

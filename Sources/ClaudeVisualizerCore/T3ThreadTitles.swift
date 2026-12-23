@@ -33,6 +33,27 @@ public final class T3ThreadTitles: @unchecked Sendable {
         fileprivate let matched: Set<SessionKey>
         fileprivate let openCodeBindings: Set<SessionKey>
         fileprivate let openCodeOrigins: Set<String>
+        fileprivate let conversations: [SessionKey: String]
+        fileprivate let settled: Set<SessionKey>
+
+        /// #206: which T3 conversation a native ID belongs to: its thread, or
+        /// for a thread T3 started as another thread's subagent, that
+        /// thread's root. An opaque key for grouping only, never shown,
+        /// stored or sent. nil when T3 does not know the ID or cannot say.
+        public func conversation(provider: String, sessionID: String) -> String? {
+            SessionKey(provider: provider, sessionID: sessionID).flatMap { conversations[$0] }
+        }
+
+        /// #206: whether T3 settled (or archived) everything a row shows.
+        /// `runs` holds, per run folded into the row, the native IDs it is
+        /// known by. A run T3 does not know, or one it has not settled, keeps
+        /// the row.
+        public func isSettled(provider: String, runs: [[String]]) -> Bool {
+            !runs.isEmpty && runs.allSatisfy { ids in
+                let known = ids.compactMap { SessionKey(provider: provider, sessionID: $0) }.filter(matched.contains)
+                return !known.isEmpty && known.allSatisfy(settled.contains)
+            }
+        }
 
         public func title(provider: String, sessionID: String) -> String? {
             guard let key = SessionKey(provider: provider, sessionID: sessionID) else { return nil }
@@ -67,6 +88,11 @@ public final class T3ThreadTitles: @unchecked Sendable {
         let provider: String
         let sessionID: String
         let titleHex: String?
+        /// Only from `detailQuery` (nil on an older T3 layout). `earlier` is 1
+        /// for a binding found through a run T3 has since replaced.
+        let earlier: Int?
+        let conversation: String?
+        let settled: Int?
 
         var title: String? {
             guard let titleHex else { return nil }
@@ -76,9 +102,12 @@ public final class T3ThreadTitles: @unchecked Sendable {
             // SQLite hex() emits only ASCII 0–9 and A–F. Decode strictly so a
             // malformed UTF-8 title cannot become a different visible label.
             let bytes = stride(from: 0, to: hex.count, by: 2).map { digit(hex[$0]) * 16 + digit(hex[$0 + 1]) }
+            // #206: a title that is nothing but a hash, an ID or a dated or
+            // worktree folder name is no name; the row takes its next one.
+            // The text itself is never changed.
             guard let raw = String(bytes: bytes, encoding: .utf8),
                   !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                  SessionFolderName.title(raw) != nil else { return nil }
             return raw
         }
     }
@@ -202,6 +231,8 @@ public final class T3ThreadTitles: @unchecked Sendable {
         var titles: [SessionKey: String] = [:]
         var matched: Set<SessionKey> = []
         var openCodeBindings: Set<SessionKey> = []
+        var conversations: [SessionKey: String] = [:]
+        var settled: Set<SessionKey> = []
     }
 
     private var lastGood: [String: ProviderRead] = [:]
@@ -238,7 +269,9 @@ public final class T3ThreadTitles: @unchecked Sendable {
 
         let requested = Dictionary(grouping: sessions, by: \.provider).mapValues { Set($0) }
         let pending = requested.filter { provider, keys in
-            lastGood[provider]?.generation != generation || lastGood[provider]?.requested != keys
+            // A reader asks for every run before grouping (#206) and for the
+            // rows afterwards: the second set is part of the first.
+            lastGood[provider]?.generation != generation || lastGood[provider]?.requested.isSuperset(of: keys) != true
         }
         if !pending.isEmpty {
             for provider in pending.keys { lastGood[provider]?.generation = nil }
@@ -253,14 +286,39 @@ public final class T3ThreadTitles: @unchecked Sendable {
         var titles: [SessionKey: String] = [:]
         var matched: Set<SessionKey> = []
         var bindings: Set<SessionKey> = []
+        var conversations: [SessionKey: String] = [:]
+        var settled: Set<SessionKey> = []
         for (provider, keys) in requested {
             guard let cached = lastGood[provider] else { continue }
-            for key in keys { titles[key] = cached.titles[key] }
+            for key in keys {
+                titles[key] = cached.titles[key]
+                conversations[key] = cached.conversations[key]
+            }
+            settled.formUnion(cached.settled.intersection(keys))
             matched.formUnion(cached.matched.intersection(keys))
             bindings.formUnion(cached.openCodeBindings.intersection(keys))
         }
         return Snapshot(titles: titles, matched: matched, openCodeBindings: bindings,
-                        openCodeOrigins: origins?.markers ?? [])
+                        openCodeOrigins: origins?.markers ?? [], conversations: conversations, settled: settled)
+    }
+
+    /// #206: the T3 conversation of each session, by its ID. `sessions` maps
+    /// an ID to every native ID that session is known by, itself included.
+    public func conversations(provider: String, sessions: [String: [String]]) -> [String: String] {
+        let keys = Set(sessions.values.joined().compactMap { SessionKey(provider: provider, sessionID: $0) })
+        guard !keys.isEmpty else { return [:] }
+        let snapshot = self.snapshot(for: keys)
+        return sessions.compactMapValues { ids in
+            ids.lazy.compactMap { snapshot.conversation(provider: provider, sessionID: $0) }.first
+        }
+    }
+
+    /// #206: T3's title for each of a tool's sessions that has one.
+    public func titles(provider: String, sessionIDs: [String]) -> [String: String] {
+        let keys = Set(sessionIDs.compactMap { SessionKey(provider: provider, sessionID: $0) })
+        guard !keys.isEmpty else { return [:] }
+        let snapshot = self.snapshot(for: keys)
+        return Dictionary(uniqueKeysWithValues: snapshot.titles.map { ($0.key.sessionID, $0.value) })
     }
 
     private func replaceReads(_ requested: [String: Set<SessionKey>], with rows: [Row], generation: Generation?) {
@@ -270,10 +328,14 @@ public final class T3ThreadTitles: @unchecked Sendable {
             // still in the roster after T3 prunes their reference.
             replacement["opencode"]?.openCodeBindings = known.intersection(keys)
         }
-        for row in rows {
+        // The ID T3 holds now decides; an earlier run's only fills the gap.
+        for row in rows.sorted(by: { ($0.earlier ?? 0) < ($1.earlier ?? 0) }) {
             guard let key = SessionKey(provider: row.provider, sessionID: row.sessionID),
-                  requested[row.provider]?.contains(key) == true else { continue }
+                  requested[row.provider]?.contains(key) == true,
+                  replacement[row.provider]?.matched.contains(key) == false else { continue }
             replacement[row.provider]?.titles[key] = row.title
+            replacement[row.provider]?.conversations[key] = row.conversation
+            if row.settled == 1 { replacement[row.provider]?.settled.insert(key) }
             replacement[row.provider]?.matched.insert(key)
             if row.provider == "opencode" { replacement[row.provider]?.openCodeBindings.insert(key) }
         }
@@ -306,8 +368,14 @@ public final class T3ThreadTitles: @unchecked Sendable {
         let encoder = JSONEncoder()
         guard let parameters = try? batches.map({ [String(decoding: try encoder.encode($0), as: UTF8.self)] }) else { return nil }
         func read(immutable: Bool) -> [Row]? {
-            guard let json = ReadOnlySQLiteQuery.queryWithoutCreatingSidecars(databaseURL: databaseURL,
-                sql: Self.query, parameterBatches: parameters, immutable: immutable) else { return nil }
+            // An older T3 layout has no runs, lineage or settled state to
+            // read: `detailQuery` does not prepare there, and the names alone
+            // are read as before.
+            func rows(_ sql: String) -> [String]? {
+                ReadOnlySQLiteQuery.queryWithoutCreatingSidecars(databaseURL: databaseURL, sql: sql,
+                                                                 parameterBatches: parameters, immutable: immutable)
+            }
+            guard let json = rows(Self.detailQuery) ?? rows(Self.query) else { return nil }
             let decoder = JSONDecoder()
             return try? json.flatMap { try decoder.decode([Row].self, from: Data($0.utf8)) }
         }
@@ -363,5 +431,88 @@ public final class T3ThreadTitles: @unchecked Sendable {
               )
           ELSE 0 END
         GROUP BY p.driver COLLATE BINARY, json_extract(p.payload_json, '$.nativeThreadRef.nativeId') COLLATE BINARY
+        """
+
+    /// #206: `query`, plus what T3 V2 records beside the current binding.
+    ///
+    /// - `earlier` 1: `provider_threads` holds only a thread's current native
+    ///   ID. After a resume, a rollback or a handoff back, the session still
+    ///   on screen (or in a report) can be an earlier one, which T3 keeps on
+    ///   the run attempt it served (`$.nativeThreadId`). The provider thread
+    ///   that attempt names gives the driver.
+    /// - `conversation`: the thread, or the root of a T3 subagent thread
+    ///   (`$.lineage`). None when the ID is in more than one thread.
+    /// - `settled`: 1 when every live thread with this ID is settled
+    ///   (`$.settledOverride`, which T3 clears on new activity) or archived
+    ///   (`settledSQL`).
+    private static let detailQuery = """
+        WITH wanted(driver, nativeID) AS (
+            SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?1)
+        ), bound(driver, nativeID, earlier, thread_id, title, conversation, settled) AS (
+            SELECT p.driver, json_extract(p.payload_json, '$.nativeThreadRef.nativeId'), 0, t.thread_id, t.title,
+                   \(conversationSQL), \(settledSQL)
+            FROM orchestration_v2_projection_provider_threads p
+            LEFT JOIN orchestration_v2_projection_threads t
+              ON t.thread_id = p.thread_id COLLATE BINARY AND t.deleted_at IS NULL
+            WHERE p.driver IN ('claudeAgent', 'codex', 'opencode') AND p.owner_node_id IS NULL
+              AND (p.driver = 'opencode' OR t.thread_id IS NOT NULL)
+              AND CASE WHEN json_valid(p.payload_json) THEN
+                  json_extract(p.payload_json, '$.nativeThreadRef.driver') = p.driver COLLATE BINARY
+                  AND json_extract(p.payload_json, '$.nativeThreadRef.strength') = 'strong'
+                  AND json_type(p.payload_json, '$.nativeThreadRef.nativeId') = 'text'
+                  AND (p.driver COLLATE BINARY, json_extract(p.payload_json, '$.nativeThreadRef.nativeId') COLLATE BINARY)
+                      IN (SELECT driver, nativeID FROM wanted)
+              ELSE 0 END
+            UNION ALL
+            SELECT p.driver, json_extract(a.payload_json, '$.nativeThreadId'), 1, t.thread_id, t.title,
+                   \(conversationSQL), \(settledSQL)
+            FROM orchestration_v2_projection_run_attempts a
+            JOIN orchestration_v2_projection_provider_threads p
+              ON p.provider_thread_id = a.provider_thread_id AND p.owner_node_id IS NULL
+            JOIN orchestration_v2_projection_threads t
+              ON t.thread_id = a.thread_id COLLATE BINARY AND t.deleted_at IS NULL
+            WHERE CASE WHEN json_valid(a.payload_json) THEN
+                  json_type(a.payload_json, '$.nativeThreadId') = 'text'
+                  AND (p.driver COLLATE BINARY, json_extract(a.payload_json, '$.nativeThreadId') COLLATE BINARY)
+                      IN (SELECT driver, nativeID FROM wanted)
+              ELSE 0 END
+        )
+        SELECT CASE driver WHEN 'claudeAgent' THEN 'claude' ELSE driver END AS provider,
+               nativeID AS sessionID, earlier,
+               CASE WHEN MIN(CAST(thread_id AS BLOB)) = MAX(CAST(thread_id AS BLOB))
+                     AND MAX(CASE WHEN thread_id IS NOT NULL AND typeof(thread_id) <> 'text' THEN 1 ELSE 0 END) = 0
+                     AND length(MIN(CAST(thread_id AS BLOB))) BETWEEN 1 AND 256
+                    THEN MIN(CASE WHEN typeof(title) = 'text' AND length(CAST(title AS BLOB)) <= 256
+                                  THEN hex(CAST(title AS BLOB)) END)
+               END AS titleHex,
+               CASE WHEN MIN(CAST(conversation AS BLOB)) = MAX(CAST(conversation AS BLOB))
+                     AND length(MIN(CAST(conversation AS BLOB))) BETWEEN 1 AND 256
+                    THEN hex(MIN(CAST(conversation AS BLOB))) END AS conversation,
+               MIN(settled) AS settled
+        FROM bound
+        GROUP BY earlier, driver COLLATE BINARY, nativeID COLLATE BINARY
+        """
+
+    private static let conversationSQL = """
+        CASE WHEN json_valid(t.payload_json)
+                  AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                  AND json_type(t.payload_json, '$.lineage.rootThreadId') = 'text'
+             THEN json_extract(t.payload_json, '$.lineage.rootThreadId') ELSE t.thread_id END
+        """
+
+    /// 1 when thread `t` is settled or archived; a T3 subagent thread also
+    /// when the thread it works for is.
+    static let settledSQL = """
+        CASE WHEN t.archived_at IS NOT NULL THEN 1
+             WHEN NOT json_valid(t.payload_json) THEN 0
+             WHEN json_extract(t.payload_json, '$.settledOverride') = 'settled' THEN 1
+             WHEN json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent' THEN
+                  EXISTS (SELECT 1 FROM orchestration_v2_projection_threads root
+                           WHERE root.thread_id = json_extract(t.payload_json, '$.lineage.rootThreadId')
+                             AND (root.archived_at IS NOT NULL
+                                  OR CASE WHEN json_valid(root.payload_json) THEN
+                                       coalesce(json_extract(root.payload_json, '$.settledOverride') = 'settled', 0)
+                                     ELSE 0 END))
+             ELSE 0 END
         """
 }

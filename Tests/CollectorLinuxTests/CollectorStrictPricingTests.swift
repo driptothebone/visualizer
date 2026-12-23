@@ -21,12 +21,22 @@ final class CollectorStrictPricingTests: XCTestCase {
                      "the strict list has no catch-all row")
         XCTAssertNil(UsageRouteMoney.estimate(route: route, model: unlisted, counts: counts, snapshot: strict),
                      "an unknown collector model never gains fallback money")
-        // Controls: the build's own table still prices it at the catch-all, and a
-        // model the list names is priced identically by both snapshots.
-        XCTAssertNotNil(UsageRouteMoney.estimate(route: route, model: unlisted, counts: counts, snapshot: PricingProvenance.current))
+        XCTAssertNil(UsageRouteMoney.estimate(route: route, model: unlisted, counts: counts, snapshot: PricingProvenance.current),
+                     "the build also leaves unlisted usage unpriced")
+        for snapshot in [strict, PricingProvenance.current] {
+            for unknown in ["claude-sonnet-9-9", "claude-sonnet-4-5-unknown", "test-sonnet"] {
+                XCTAssertNil(UsageRouteMoney.estimate(route: route, model: unknown, counts: counts, snapshot: snapshot),
+                             "a family substring alone cannot supply money")
+            }
+        }
+        // Both snapshots can still price a model that matches the Sonnet family.
         let named = "claude-sonnet-4-5"
         let strictNamed = UsageRouteMoney.estimate(route: route, model: named, counts: counts, snapshot: strict)
         XCTAssertNotNil(strictNamed)
         XCTAssertEqual(strictNamed, UsageRouteMoney.estimate(route: route, model: named, counts: counts, snapshot: PricingProvenance.current))
+        let modified = UsageLedgerPricingSnapshot(snapshotID: strict.snapshotID, registryVersion: strict.registryVersion,
+            rows: strict.rows.map { $0.modelMatcher == "sonnet" ? $0.replacing(inputRateMicro: 1_000_000) : $0 })
+        XCTAssertNotEqual(strictNamed, UsageRouteMoney.estimate(route: route, model: named, counts: counts, snapshot: modified),
+                          "a supplied price table with the build ID still uses its own rates")
     }
 }

@@ -189,22 +189,25 @@ struct SessionListView: View {
             )
             .padding(.horizontal, 16)
 
-            // The same customizable 5h / weekly / Fable 5 rows as the dashboard.
+            // The same customizable 5h / weekly / Fable · weekly rows as the dashboard.
             if provider == .codex && !scanner.displayedCodexQuotaAccounts.isEmpty {
                 CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.peerQuotaLabel,
                                        localAccounts: scanner.codexLocalQuotaAccounts)
-            } else if history.isEmpty || [rateLimits?.fiveHour, rateLimits?.sevenDay, rateLimits?.fableWeekly].contains(where: {
-                RateLimitDisplayValue(window: $0).percentage != nil
-            }) {
+            } else {
                 RateLimitsView(
                     rateLimits: rateLimits,
                     provider: provider,
                     signedOut: provider == .claude && scanner.claudeQuotaSignedOut && history.isEmpty,
                     peerRateLimits: provider == .claude ? scanner.sharedClaudePeerRateLimits : nil,
-                    peerLabel: scanner.peerQuotaLabel
+                    peerLabel: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.peerQuotaLabel,
+                    history: history
                 )
             }
-            QuotaHistoryRowsView(rows: history)
+            if provider == .claude {
+                ForEach(Array(scanner.otherClaudeQuotaAccounts.enumerated()), id: \.offset) { _, account in
+                    RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: account.label)
+                }
+            }
 
             if isShowingSessions.wrappedValue, !sessions.isEmpty {
                 sessionRows(visible)

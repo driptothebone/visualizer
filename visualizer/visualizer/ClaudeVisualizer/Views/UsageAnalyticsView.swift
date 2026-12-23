@@ -57,6 +57,13 @@ final class UsageAnalyticsModel {
     /// is shown as its last copy and read again, never as current.
     @ObservationIgnored private var historyGeneration = 0
     private(set) var isLoading = false
+    /// #203: the Tool, Profile and Project menus (choices with usage in the
+    /// chosen range, most usage first, the current choice always), computed
+    /// with the presentation, never in a body the scanner re-renders.
+    private(set) var filterMenus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
+    /// #203: each menu's longest label over the whole history, so a menu
+    /// keeps its width when the range shortens its list.
+    private(set) var filterWidthLabels: [String: String] = [:]
     var selection = DesktopUsageAnalytics.Selection() {
         didSet { if selection != oldValue { recompute() } }
     }
@@ -120,6 +127,11 @@ final class UsageAnalyticsModel {
         if let project = selection.project, analytics?.filterOptions("project").contains(where: { $0.key == project }) == false {
             selection.project = nil; return
         }
+        // #210: so does a Model.
+        if let chosenModel = selection.model, analytics?.series(for: .model).contains(where: { $0.key == chosenModel }) == false {
+            selection.model = nil; return
+        }
+        updateFilterMenus()
         // #170: the chosen Tool/Profile/Project is read when chosen. Until it
         // arrives the chart shows that choice's last answer, if one was read,
         // and otherwise nothing: never another choice's numbers.
@@ -134,6 +146,27 @@ final class UsageAnalyticsModel {
         }
         filterNotice = nil
         presentation = analytics?.present(selection, now: clock())
+    }
+
+    private func updateFilterMenus() {
+        var menus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
+        var widths: [String: String] = [:]
+        if let analytics {
+            let archived = UsageProfileArchive.load(), now = clock()
+            for (kind, current) in [("tool", selection.tool), ("profile", selection.profile), ("project", selection.project)] {
+                menus[kind] = analytics.filterOptions(kind, includeArchived: selection.includeArchived, archivedProfiles: archived,
+                                                      range: selection.range, now: now, keeping: current)
+                widths[kind] = analytics.filterOptions(kind, includeArchived: true, archivedProfiles: archived)
+                    .map(\.label).max { $0.count < $1.count }
+            }
+            // #210: the Model menu: models with usage in the range under the
+            // other choices, most tokens first, the current one always.
+            menus["model"] = analytics.modelOptions(selection, now: now)
+            widths["model"] = ([String(localized: "All models", bundle: VisualizerLocalization.bundle)]
+                + analytics.series(for: .model).map(\.label)).max { $0.count < $1.count }
+        }
+        if menus != filterMenus { filterMenus = menus }
+        if widths != filterWidthLabels { filterWidthLabels = widths }
     }
 
     /// #170: reads one choice's history off the main actor, then attaches it
@@ -183,6 +216,7 @@ final class UsageAnalyticsModel {
                     self.failedFilter = nil
                     if showsLast { self.lastChosen = nil }
                     self.selection.tool = nil; self.selection.profile = nil; self.selection.project = nil
+                    self.selection.model = nil
                 case .busy:
                     self.filterNotice = showsLast
                         ? "Another Analytics choice is still being read, so this chart is the choice's last copy. Use the reload button in a moment."
@@ -193,6 +227,14 @@ final class UsageAnalyticsModel {
             }
             self.recompute()
         }
+    }
+
+    /// #210: the request to open the sessions behind one row of the chosen
+    /// grouping (`key`), or behind the whole view (`nil`), for the period on
+    /// screen. Nil while nothing is shown, and for the "Other" fold.
+    func drilldown(key: String?) -> DesktopUsageAnalytics.DrilldownRequest? {
+        guard let analytics, let presentation else { return nil }
+        return analytics.drilldown(selection, presentation: presentation, key: key)
     }
 
     /// A read that starts after this call (the button, the five-minute poll,
@@ -267,33 +309,55 @@ final class UsageAnalyticsModel {
 }
 
 /// The expanded Analytics row: the web dashboard's Usage history chart, native.
-/// Range, grain, metric, grouping and machine controls; a stacked bar chart
-/// with a per-column hover tooltip carrying the web's numbers; a legend that
-/// hides and shows series; the notes; and a table view. Today and Yesterday
-/// draw the same chart hour by hour (round 3).
+/// Range, grain, metric, grouping, machine and filter controls; a stacked bar
+/// chart with a per-column hover tooltip carrying the web's numbers; a legend
+/// of the series with usage in the period, largest first; and a table with one
+/// row per series. Today and Yesterday draw the same chart hour by hour
+/// (round 3).
+///
+/// #210: the grouping control offers only what suits the range and keeps its
+/// place; one click on a legend key shows that series alone, another shows
+/// every series again; the Model menu filters every grouping to one model;
+/// `onOpenSessions`, when given, adds a button to every row (and the total)
+/// that hands over the period, machine, filters and row.
 struct UsageAnalyticsView: View {
     @Bindable var model: UsageAnalyticsModel
+    /// #210: opens the sessions behind a row; nil shows no such buttons.
+    var onOpenSessions: ((DesktopUsageAnalytics.DrilldownRequest) -> Void)?
     @Environment(\.visualTheme) private var theme
     @State private var hoverIndex: Int?
     @State private var showTable: Bool
     /// The open Retro menu's title (round 3): one at a time, raised above its
     /// neighbours and the chart.
     @State private var openMenu: String?
+    /// #210: every legend key, not only the largest.
+    @State private var showsAllLegend = false
+    /// #210: every table row, not only the largest.
+    @State private var showsAllRows = false
     /// #194: the history-publication refresh, deferred while the display is paused.
     @State private var historySubscription: PausableRefreshSubscription?
     /// Provider and Tool series stack, list and tooltip in the saved provider
     /// order (Settings › Appearance); the default order leaves the chart as it was.
     @AppStorage(ProviderOrder.defaultsKey) private var providerOrder: ProviderOrder = .standard
 
+    /// #210: the legend's and the table's first keys and rows; the rest are
+    /// one "N more" entry until asked for.
+    static let legendLimit = 12
+    static let tableLimit = 12
+
     private var ordersSeries: Bool {
         model.selection.dimension == .provider || model.selection.dimension == .tool
     }
-    private func ordered(_ series: [DesktopUsageAnalytics.SeriesItem]) -> [DesktopUsageAnalytics.SeriesItem] {
-        ordersSeries ? providerOrder.orderedUsageSeries(series, key: \.label) : series
+    /// #210: the legend lists the largest first; providers and tools follow a
+    /// saved provider order instead, like the stacks.
+    private func ordered(_ series: [DesktopUsageAnalytics.SeriesTotal]) -> [DesktopUsageAnalytics.SeriesTotal] {
+        ordersSeries && !providerOrder.isDefault ? providerOrder.orderedUsageSeries(series, key: \.label) : series
     }
 
-    init(model: UsageAnalyticsModel, hoverIndex: Int? = nil, showTable: Bool = false, openMenu: String? = nil) {
+    init(model: UsageAnalyticsModel, hoverIndex: Int? = nil, showTable: Bool = false, openMenu: String? = nil,
+         onOpenSessions: ((DesktopUsageAnalytics.DrilldownRequest) -> Void)? = nil) {
         self.model = model
+        self.onOpenSessions = onOpenSessions
         _hoverIndex = State(initialValue: hoverIndex)
         _showTable = State(initialValue: showTable)
         _openMenu = State(initialValue: openMenu)
@@ -313,6 +377,7 @@ struct UsageAnalyticsView: View {
 
     private var isRetro: Bool { theme.isRetro }
     private var line: Color { isRetro ? CRTPalette.line : Color.secondary.opacity(0.22) }
+    private var accent: Color { isRetro ? TicToolsBrand.visualizer.accentColor : Color.accentColor }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -352,14 +417,18 @@ struct UsageAnalyticsView: View {
             historySubscription?.stop()
             historySubscription = nil
         }
+        // #210: a new grouping or period starts with its largest keys again.
+        .onChange(of: model.selection.dimension) { _, _ in showsAllLegend = false; showsAllRows = false }
+        .onChange(of: model.selection.range) { _, _ in showsAllLegend = false; showsAllRows = false }
     }
 
     // MARK: Controls
 
     /// The web's controls, laid out for the 520pt window: range + grain (+ the
-    /// machine when it fits) on the first line, metric + grouping on the second.
-    /// Round 3: in Retro every menu is the skin's pixel button and panel
-    /// (`ThemedMenuPicker`); Standard keeps the native menus.
+    /// machine when it fits) on the first line, then the filters, then metric
+    /// + grouping. Round 3: in Retro every menu is the skin's pixel button and
+    /// panel (`ThemedMenuPicker`); Standard keeps the native menus.
+    /// #210: every control keeps its place whatever another one is set to.
     private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
             ViewThatFits(in: .horizontal) {
@@ -378,22 +447,28 @@ struct UsageAnalyticsView: View {
                         Spacer(minLength: 0)
                         refreshButton
                     }
-                    .zIndex(openMenu == "Range" ? 1 : 0)
+                    .zIndex(openMenu == rangeTitle ? 1 : 0)
                     machinePicker
                 }
             }
-            .zIndex(openMenu == "Range" || openMenu == "Machine" ? 1 : 0)
+            .zIndex(openMenu == rangeTitle || openMenu == machineTitle ? 1 : 0)
             HStack(spacing: 10) {
-                filterPicker("tool", title: "Tool", selection: $model.selection.tool)
-                filterPicker("profile", title: "Profile", selection: $model.selection.profile)
+                filterPicker("tool", title: toolTitle, selection: $model.selection.tool)
+                filterPicker("model", title: modelTitle, selection: $model.selection.model)
                 Spacer(minLength: 0)
             }
-            .zIndex(openMenu == "Tool" || openMenu == "Profile" ? 1 : 0)
+            .zIndex(openMenu == toolTitle || openMenu == modelTitle ? 1 : 0)
             HStack(spacing: 10) {
-                filterPicker("project", title: "Project", selection: $model.selection.project)
+                filterPicker("profile", title: profileTitle, selection: $model.selection.profile)
                 Toggle("Include archived", isOn: $model.selection.includeArchived).toggleStyle(.themedSwitch).font(.caption2)
                 Spacer(minLength: 0)
-            }.zIndex(openMenu == "Project" ? 1 : 0)
+            }
+            .zIndex(openMenu == profileTitle ? 1 : 0)
+            HStack(spacing: 10) {
+                filterPicker("project", title: projectTitle, selection: $model.selection.project)
+                Spacer(minLength: 0)
+            }
+            .zIndex(openMenu == projectTitle ? 1 : 0)
             HStack(spacing: 10) {
                 labeled(String(localized: "Show", bundle: VisualizerLocalization.bundle)) {
                     ThemedMenuPicker(String(localized: "Show", bundle: VisualizerLocalization.bundle), selection: $model.selection.metric,
@@ -417,6 +492,13 @@ struct UsageAnalyticsView: View {
         .padding(.bottom, 2)
     }
 
+    private var rangeTitle: String { String(localized: "Range", bundle: VisualizerLocalization.bundle) }
+    private var machineTitle: String { String(localized: "Machine", bundle: VisualizerLocalization.bundle) }
+    private var toolTitle: String { String(localized: "Tool", bundle: VisualizerLocalization.bundle) }
+    private var modelTitle: String { String(localized: "Model", bundle: VisualizerLocalization.bundle) }
+    private var profileTitle: String { String(localized: "Profile", bundle: VisualizerLocalization.bundle) }
+    private var projectTitle: String { String(localized: "Project", bundle: VisualizerLocalization.bundle) }
+
     private var rangePicker: some View {
         labeled(String(localized: "Range", bundle: VisualizerLocalization.bundle)) {
             ThemedMenuPicker(String(localized: "Range", bundle: VisualizerLocalization.bundle),
@@ -429,19 +511,29 @@ struct UsageAnalyticsView: View {
         }
     }
 
-    /// Day / Week / Month — only where there is more than one day to bucket
-    /// (the web hides it for Today and Yesterday too).
-    @ViewBuilder
+    /// #210: only the groupings that suit the range (Hour alone for Today
+    /// and Yesterday, Day for 7 days, …). The control always keeps the
+    /// footprint of Day / Week / Month, so nothing beside it moves.
     private var grainPicker: some View {
-        if !(model.presentation?.isSingleDay ?? false) {
+        let options = DesktopUsageAnalytics.grainOptions(for: model.selection.range)
+        let hourly = options.first?.grain == nil
+        let chosen: DesktopUsageAnalytics.Grain? = hourly ? nil
+            : (model.presentation?.grain ?? model.selection.grain ?? options.first?.grain)
+        return ZStack(alignment: .leading) {
+            ThemedSegmentedPicker(String(localized: "Grain", bundle: VisualizerLocalization.bundle),
+                                  selection: .constant(DesktopUsageAnalytics.Grain?.some(.day)),
+                                  options: DesktopUsageAnalytics.widestGrainOptions.map { ($0.grain, $0.label) })
+                .controlSize(.small)
+                .hidden()
+                .accessibilityHidden(true)
             // Round 4: pixel segments in Retro, the native control in Standard.
             ThemedSegmentedPicker(String(localized: "Grain", bundle: VisualizerLocalization.bundle),
-                                  selection: Binding(get: { model.presentation?.grain ?? .day },
-                                                     set: { model.selection.grain = $0 }),
-                                  options: DesktopUsageAnalytics.Grain.allCases.map { ($0, $0.label) })
+                                  selection: Binding(get: { chosen },
+                                                     set: { model.selection.choose(grain: $0) }),
+                                  options: options.map { ($0.grain, $0.label) })
                 .controlSize(.small)
-                .analyticsPickerFrame("Grain")
         }
+        .analyticsPickerFrame("Grain")
     }
 
     /// The web's machine tab: all machines, or one Mac's own history. Its
@@ -460,8 +552,9 @@ struct UsageAnalyticsView: View {
     private func filterPicker(_ kind: String, title: String, selection: Binding<String?>) -> some View {
         labeled(title) {
             ThemedMenuPicker(title, selection: selection,
-                options: (model.analytics?.filterOptions(kind, includeArchived: model.selection.includeArchived) ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
-                openMenu: $openMenu, allowsCompression: true)
+                options: (model.filterMenus[kind] ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
+                openMenu: $openMenu, allowsCompression: true, widthLabel: model.filterWidthLabels[kind],
+                alwaysSearchable: kind == "project" || kind == "model")
                 .controlSize(.small)
                 .analyticsPickerFrame(title)
         }
@@ -495,7 +588,7 @@ struct UsageAnalyticsView: View {
         .zIndex(openMenu == title ? 1 : 0)
     }
 
-    // MARK: Chart, legend, notes
+    // MARK: Chart, legend, table
 
     @ViewBuilder
     private func content(_ analytics: DesktopUsageAnalytics, _ p: DesktopUsageAnalytics.Presentation) -> some View {
@@ -508,8 +601,7 @@ struct UsageAnalyticsView: View {
                 Text(p.headlineDetail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text([p.activity, p.historySpan].compactMap { $0 }.joined(separator: "  ·  "))
                 .font(.caption2)
@@ -546,105 +638,304 @@ struct UsageAnalyticsView: View {
         legend(p)
             .padding(.top, 8)
 
-        tableView(p, metric: metric)
+        tableView(p)
             .padding(.top, 6)
     }
 
+    /// #210: the series with usage in the period, largest first (the first
+    /// `legendLimit`, then what the rest add up to). A click shows a series
+    /// alone; a click on the series shown alone shows every series again.
     private func legend(_ p: DesktopUsageAnalytics.Presentation) -> some View {
-        Group {
-            if p.series.isEmpty {
-                Text(String(localized: "No series in this dimension yet.", bundle: VisualizerLocalization.bundle))
+        let legend = p.legend(limit: showsAllLegend ? nil : Self.legendLimit)
+        let keys = p.series.map(\.key)
+        return Group {
+            if p.ranked.isEmpty {
+                Text(String(localized: "No usage in this period.", bundle: VisualizerLocalization.bundle))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             } else {
                 FlowLayout(spacing: 6) {
-                    ForEach(ordered(p.series)) { item in
-                        let off = model.selection.hidden.contains(item.key)
-                        Button {
-                            model.selection.toggle(series: item.key)
-                        } label: {
-                            HStack(spacing: 6) {
-                                Rectangle()
-                                    .fill(Self.color(slot: item.slot))
-                                    .frame(width: 9, height: 9)
-                                    .opacity(off ? 0.25 : 1)
-                                Text(item.label)
-                                    .strikethrough(off)
-                                    .foregroundStyle(off ? .tertiary : .primary)
-                                    .lineLimit(1)
-                            }
-                            .font(.caption)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(isRetro ? CRTPalette.panel : Color.secondary.opacity(0.07),
-                                        in: RoundedRectangle(cornerRadius: isRetro ? 0 : 5))
-                            .overlay(RoundedRectangle(cornerRadius: isRetro ? 0 : 5).strokeBorder(line))
-                            .contentShape(Rectangle())
+                    ForEach(ordered(legend.items)) { item in
+                        legendKey(item, metric: p.metric, keys: keys)
+                    }
+                    if let rest = legend.rest {
+                        chipButton(VisualizerLocalization.format("+%@ more · %@", VisualizerLocalization.argument(rest.count),
+                                                                 VisualizerLocalization.argument(DesktopUsageAnalytics.format(p.metric, rest.value)))) {
+                            showsAllLegend = true
                         }
-                        .buttonStyle(.plain)
-                        .help(off ? VisualizerLocalization.format("Show %@", VisualizerLocalization.argument(item.label)) : VisualizerLocalization.format("Hide %@", VisualizerLocalization.argument(item.label)))
-                        .accessibilityLabel(item.label)
-                        .accessibilityValue(off ? "hidden" : "shown")
+                    } else if showsAllLegend && p.ranked.count > Self.legendLimit + 1 {
+                        chipButton(String(localized: "Show fewer", bundle: VisualizerLocalization.bundle)) { showsAllLegend = false }
+                    }
+                    if !model.selection.showsEverySeries {
+                        chipButton(String(localized: "Show all", bundle: VisualizerLocalization.bundle)) { model.selection.showAll() }
                     }
                 }
             }
         }
     }
 
-    private func tableView(_ p: DesktopUsageAnalytics.Presentation, metric: DesktopUsageAnalytics.Metric) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                withAnimation(.snappy(duration: 0.15)) { showTable.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: showTable ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8))
-                        .frame(width: 8)
-                    Text(String(localized: "Table view", bundle: VisualizerLocalization.bundle)).font(.caption)
-                    Spacer()
-                }
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+    private func legendKey(_ item: DesktopUsageAnalytics.SeriesTotal, metric: DesktopUsageAnalytics.Metric,
+                           keys: [String]) -> some View {
+        let off = !item.isShown
+        let alone = model.selection.isolated == item.key
+        let showOnly = VisualizerLocalization.format("Show only %@", VisualizerLocalization.argument(item.label))
+        let showAll = String(localized: "Show all", bundle: VisualizerLocalization.bundle)
+        let numbers = DesktopUsageAnalytics.format(metric, item.value) + " · " + DesktopUsageAnalytics.shareText(item.share)
+        return Button {
+            model.selection.isolate(item.key)
+        } label: {
+            HStack(spacing: 6) {
+                Rectangle()
+                    .fill(Self.color(slot: item.slot))
+                    .frame(width: 9, height: 9)
+                    .opacity(off ? 0.25 : 1)
+                Text(item.label)
+                    .strikethrough(off)
+                    .foregroundStyle(off ? .tertiary : .primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: 220, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showTable ? String(localized: "Hide table view", bundle: VisualizerLocalization.bundle) : String(localized: "Show table view", bundle: VisualizerLocalization.bundle))
+            .font(.caption)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(alone ? accent.opacity(0.18) : (isRetro ? CRTPalette.panel : Color.secondary.opacity(0.07)),
+                        in: RoundedRectangle(cornerRadius: isRetro ? 0 : 5))
+            .overlay(RoundedRectangle(cornerRadius: isRetro ? 0 : 5).strokeBorder(alone ? accent : line))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button(alone ? showAll : showOnly) { model.selection.isolate(item.key) }
+            Button(off ? VisualizerLocalization.format("Show %@", VisualizerLocalization.argument(item.label))
+                       : VisualizerLocalization.format("Hide %@", VisualizerLocalization.argument(item.label))) {
+                model.selection.toggle(series: item.key, among: keys)
+            }
+            if onOpenSessions != nil, !item.isFold {
+                Button(String(localized: "Open sessions", bundle: VisualizerLocalization.bundle)) { openSessions(key: item.key) }
+            }
+        }
+        // The key's own numbers: not on the key itself.
+        .help(numbers)
+        .accessibilityLabel(item.label)
+        .accessibilityValue(alone ? String(localized: "shown alone", bundle: VisualizerLocalization.bundle)
+                                  : (off ? String(localized: "hidden", bundle: VisualizerLocalization.bundle)
+                                         : String(localized: "shown", bundle: VisualizerLocalization.bundle)))
+        .accessibilityHint(alone ? showAll : showOnly)
+    }
+
+    private func chipButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .overlay(RoundedRectangle(cornerRadius: isRetro ? 0 : 5).strokeBorder(line, style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func openSessions(key: String?) {
+        guard let onOpenSessions, let request = model.drilldown(key: key) else { return }
+        onOpenSessions(request)
+    }
+
+    private func tableView(_ p: DesktopUsageAnalytics.Presentation) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.snappy(duration: 0.15)) { showTable.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: showTable ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8))
+                            .frame(width: 8)
+                        Text(String(localized: "Table view", bundle: VisualizerLocalization.bundle)).font(.caption)
+                        Spacer()
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showTable ? String(localized: "Hide table view", bundle: VisualizerLocalization.bundle) : String(localized: "Show table view", bundle: VisualizerLocalization.bundle))
+                if onOpenSessions != nil, !p.ranked.isEmpty {
+                    let key = model.selection.isolated
+                    if model.drilldown(key: key) != nil {
+                        Button { openSessions(key: key) } label: {
+                            Label(String(localized: "Open sessions", bundle: VisualizerLocalization.bundle), systemImage: "list.bullet")
+                                .font(.caption).lineLimit(1)
+                        }
+                        .buttonStyle(.themed)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
+            }
 
             if showTable {
-                let shown = ordered(p.series).filter { !model.selection.hidden.contains($0.key) }
-                // Today / Yesterday: the hours, then the day's usage that has
-                // no hour, so the rows add up to the headline.
-                let rows = p.stacks.filter { $0.total > 0 } + [p.hourly?.unplaced].compactMap { $0 }.filter { $0.total > 0 }
-                if rows.isEmpty {
+                // #210: one row per series with usage in the period (Today
+                // and Yesterday: the whole day, its usage without an hour
+                // included), so the rows add up to the period's total.
+                if p.ranked.isEmpty {
                     Text(String(localized: "Nothing in this view.", bundle: VisualizerLocalization.bundle)).font(.caption).foregroundStyle(.tertiary)
                 } else {
-                    ScrollView(.horizontal) {
-                        Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 4) {
-                            GridRow {
-                                Text(String(localized: "Period", bundle: VisualizerLocalization.bundle)).gridColumnAlignment(.leading)
-                                ForEach(shown) { Text($0.label).lineLimit(1) }
-                                Text(String(localized: "Total", bundle: VisualizerLocalization.bundle))
-                            }
-                            .foregroundStyle(.secondary)
-                            Divider()
-                            ForEach(rows) { stack in
-                                GridRow {
-                                    Text(DesktopUsageAnalytics.tableLabel(stack)).foregroundStyle(.secondary)
-                                    ForEach(shown) { item in
-                                        let value = DesktopUsageAnalytics.value(of: item.key, in: stack)
-                                        Text(value > 0 ? DesktopUsageAnalytics.format(metric, value) : "·")
-                                    }
-                                    Text(DesktopUsageAnalytics.format(metric, stack.total)).fontWeight(.medium)
-                                }
-                            }
-                        }
-                        .font(.caption2.monospacedDigit())
-                        .padding(.bottom, 4)
-                    }
-                    .scrollIndicators(.automatic)
+                    seriesTable(p)
                 }
             }
         }
+    }
+
+    /// #210: name, tokens, cost and share, one row per series, fitted to the
+    /// window: the numbers keep fixed columns and a long name is shortened
+    /// in the middle (its tooltip has it whole).
+    private func seriesTable(_ p: DesktopUsageAnalytics.Presentation) -> some View {
+        let table = p.table(limit: showsAllRows ? nil : Self.tableLimit)
+        let showsCalls = p.metric == .calls
+        let money = DesktopUsageAnalytics.costMetric(for: p.metric)
+        let drills = onOpenSessions != nil
+        let shownCount = p.ranked.filter(\.isShown).count
+        return VStack(alignment: .leading, spacing: 4) {
+            tableRow(showsCalls: showsCalls, drills: drills,
+                     name: Text(p.dimension.label),
+                     calls: Text(DesktopUsageAnalytics.Metric.calls.label),
+                     tokens: Text(String(localized: "Tokens", bundle: VisualizerLocalization.bundle)),
+                     cost: Text(costHeader(money)),
+                     share: Text(String(localized: "Share", bundle: VisualizerLocalization.bundle)),
+                     drill: EmptyView())
+                .foregroundStyle(.secondary)
+            Divider()
+            ForEach(table.rows) { row in
+                tableRow(showsCalls: showsCalls, drills: drills,
+                         name: HStack(spacing: 6) {
+                             Rectangle().fill(Self.color(slot: row.slot)).frame(width: 7, height: 7)
+                             Text(row.label).lineLimit(1).truncationMode(.middle)
+                         }.help(row.label),
+                         calls: Text(DesktopUsageAnalytics.format(.calls, row.value)),
+                         tokens: Text(DesktopUsageAnalytics.format(.tokens, row.tokens)),
+                         cost: costCell(row.cost, metric: p.metric, partlyUnpriced: row.isPartlyUnpriced,
+                                        unpricedRecords: row.unpricedRecords, noPriceTokens: row.noPriceTokens,
+                                        available: p.costAvailable),
+                         share: Text(DesktopUsageAnalytics.shareText(row.share)),
+                         drill: drillButton(key: row.key, label: row.label, enabled: !row.isFold))
+            }
+            if let more = table.more {
+                remainderRow(more, label: VisualizerLocalization.format("%@ more", VisualizerLocalization.argument(more.count)),
+                             p: p, showsCalls: showsCalls, drills: drills) { showsAllRows = true }
+            } else if showsAllRows && shownCount > Self.tableLimit + 1 {
+                Button(String(localized: "Show fewer", bundle: VisualizerLocalization.bundle)) { showsAllRows = false }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+            if let hidden = table.hidden {
+                remainderRow(hidden, label: VisualizerLocalization.format("Hidden (%@)", VisualizerLocalization.argument(hidden.count)),
+                             p: p, showsCalls: showsCalls, drills: drills, action: nil)
+            }
+            Divider()
+            tableRow(showsCalls: showsCalls, drills: drills,
+                     name: Text(String(localized: "Total", bundle: VisualizerLocalization.bundle)),
+                     calls: Text(DesktopUsageAnalytics.format(.calls, table.total.value)),
+                     tokens: Text(DesktopUsageAnalytics.format(.tokens, table.total.tokens)),
+                     cost: costCell(table.total.cost, metric: p.metric, partlyUnpriced: table.total.isPartlyUnpriced,
+                                    unpricedRecords: p.ranked.reduce(0) { $0 + $1.unpricedRecords },
+                                    noPriceTokens: p.ranked.reduce(0) { $0 + $1.noPriceTokens }, available: p.costAvailable),
+                     share: Text(verbatim: table.total.value > 0 ? "100%" : "—"),
+                     drill: drillButton(key: nil, label: String(localized: "All usage", bundle: VisualizerLocalization.bundle),
+                                        enabled: true))
+                .fontWeight(.medium)
+        }
+        .font(.caption2.monospacedDigit())
+        .padding(.bottom, 4)
+    }
+
+    /// The table's fixed number columns (caption2, monospaced digits): wide
+    /// enough for "999.9M", "≥ $999.99" / "no price" and ">99%".
+    private static let callsWidth: CGFloat = 52
+    private static let tokensWidth: CGFloat = 56
+    private static let costWidth: CGFloat = 72
+    private static let shareWidth: CGFloat = 40
+    private static let drillWidth: CGFloat = 14
+
+    private func tableRow<Name: View, Calls: View, Tokens: View, Cost: View, Share: View, Drill: View>(
+        showsCalls: Bool, drills: Bool, name: Name, calls: Calls, tokens: Tokens, cost: Cost, share: Share, drill: Drill
+    ) -> some View {
+        HStack(spacing: 10) {
+            name
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(-1)
+            if showsCalls { calls.lineLimit(1).frame(width: Self.callsWidth, alignment: .trailing) }
+            tokens.lineLimit(1).frame(width: Self.tokensWidth, alignment: .trailing)
+            cost.lineLimit(1).minimumScaleFactor(0.8).frame(width: Self.costWidth, alignment: .trailing)
+            share.lineLimit(1).frame(width: Self.shareWidth, alignment: .trailing)
+            if drills { drill.frame(width: Self.drillWidth) }
+        }
+    }
+
+    private func remainderRow(_ rest: DesktopUsageAnalytics.Remainder, label: String, p: DesktopUsageAnalytics.Presentation,
+                              showsCalls: Bool, drills: Bool, action: (() -> Void)?) -> some View {
+        tableRow(showsCalls: showsCalls, drills: drills,
+                 name: Button {
+                     action?()
+                 } label: {
+                     Text(label)
+                         .lineLimit(1)
+                         .frame(maxWidth: .infinity, alignment: .leading)
+                         .contentShape(Rectangle())
+                 }
+                 .buttonStyle(.plain)
+                 .disabled(action == nil),
+                 calls: Text(DesktopUsageAnalytics.format(.calls, rest.value)),
+                 tokens: Text(DesktopUsageAnalytics.format(.tokens, rest.tokens)),
+                 cost: costCell(rest.cost, metric: p.metric, partlyUnpriced: rest.isPartlyUnpriced, unpricedRecords: 0,
+                                noPriceTokens: 0, available: p.costAvailable),
+                 share: Text(DesktopUsageAnalytics.shareText(rest.share)),
+                 drill: EmptyView())
+            .foregroundStyle(.secondary)
+    }
+
+    private func costHeader(_ money: DesktopUsageAnalytics.Metric) -> String {
+        switch money {
+        case .spend: return String(localized: "Spend", bundle: VisualizerLocalization.bundle)
+        case .reported: return String(localized: "Reported", bundle: VisualizerLocalization.bundle)
+        default: return String(localized: "Cost", bundle: VisualizerLocalization.bundle)
+        }
+    }
+
+    /// A cost that is a floor ("≥ $12.30") or has no price says why in its
+    /// tooltip: how much of the usage has none.
+    private func costCell(_ cost: Double, metric: DesktopUsageAnalytics.Metric, partlyUnpriced: Bool,
+                          unpricedRecords: Double, noPriceTokens: Double, available: Bool) -> some View {
+        let reason: String
+        if unpricedRecords > 0 {
+            reason = VisualizerLocalization.format("%@ records have no price", VisualizerLocalization.argument(Int(unpricedRecords)))
+        } else if noPriceTokens > 0 {
+            reason = VisualizerLocalization.format("%@ tokens have no price", VisualizerLocalization.argument(Int64(noPriceTokens)))
+        } else {
+            reason = CostEstimateCopy.help
+        }
+        return Text(DesktopUsageAnalytics.costText(cost, metric: metric, partlyUnpriced: partlyUnpriced, available: available))
+            .help(reason)
+    }
+
+    private func drillButton(key: String?, label: String, enabled: Bool) -> some View {
+        let title = VisualizerLocalization.format("Open the sessions behind %@", VisualizerLocalization.argument(label))
+        return Button {
+            openSessions(key: key)
+        } label: {
+            Image(systemName: "list.bullet.rectangle")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .frame(width: 12)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0)
+        .accessibilityHidden(!enabled)
+        .help(title)
+        .accessibilityLabel(title)
     }
 }
 
@@ -788,7 +1079,7 @@ struct UsageHistoryChartCanvas: View {
                 .fontWeight(.bold)
                 .foregroundStyle(.primary)
                 .padding(.bottom, 2)
-            if tip.rows.isEmpty {
+            if tip.rows.isEmpty && tip.unpricedLabel == nil {
                 Text(tip.emptyText).foregroundStyle(.tertiary)
             }
             ForEach(rows) { row in
@@ -807,6 +1098,9 @@ struct UsageHistoryChartCanvas: View {
                 Text(tip.totalLabel)
                 Spacer(minLength: 4)
                 Text(tip.total).fontWeight(.semibold).foregroundStyle(.primary)
+            }
+            if let coverage = tip.unpricedLabel {
+                Text(coverage)
             }
         }
         .font(.caption)

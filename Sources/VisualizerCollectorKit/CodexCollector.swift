@@ -33,11 +33,6 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     private let lock = NSLock()
     private var weekStart: Date?
     private let rollouts = IncrementalStateCache<CodexParserState>()
-    /// Per rollout, whether it recorded token totals at all (the Core state
-    /// starts at 0 and cannot tell "none yet" from "0").
-    private let observations = IncrementalStateCache<TokenTotalsObservation>()
-    /// Per rollout, whether any of its usage was in a model without a price.
-    private let coverages = IncrementalStateCache<CodexPricingCoverage>()
     /// The root whose active member was shown last pass, so the row does not
     /// flip between equally active lineage members.
     private var representativeByRoot: [String: String] = [:]
@@ -51,27 +46,36 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     private let discoverAdditionalRoots: () -> [URL]
     private var sessionRoots: CodexSessionRoots
     private var additionalRootsFoundAt: Date?
+    /// #206: the T3 conversation of each rollout (`T3ThreadTitles.conversations`).
+    private let conversations: ([String: [String]]) -> [String: String]
+    private let threadNames = CodexThreadNames()
 
     /// - Parameter additionalRoots: T3 Code's own Codex folders, asked again
     ///   every `additionalRootsRefreshInterval` (#194). Their rollouts are
     ///   rows too; a folder whose `sessions` is the primary one is read once.
+    /// - Parameter conversations: the T3 conversation of each rollout, asked
+    ///   only when rollouts share a folder (#206).
     public init(homeDirectory: URL, codexRoot: URL, timeZone: TimeZone = .current,
-                additionalRoots: @escaping () -> [URL] = { [] }) {
+                additionalRoots: @escaping () -> [URL] = { [] },
+                conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         self.homeDirectory = homeDirectory.standardizedFileURL
         self.codexRoot = codexRoot.standardizedFileURL
         self.timeZone = timeZone
         self.discoverAdditionalRoots = additionalRoots
+        self.conversations = conversations
         self.sessionRoots = CodexSessionRoots(primaryRoot: codexRoot.standardizedFileURL, additionalRoots: [])
     }
 
     /// The primary Codex root of `sources` (`SourceRegistry.current` honours
     /// `$CODEX_HOME`), then T3 Code's own Codex folders: the one an inherited
     /// `CODEX_HOME` names and those T3 Code's settings name (#194).
-    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
+    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current,
+                            conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         let named = sources.t3Sources(.codex).map(\.root)
         let home = sources.homeURL
         self.init(homeDirectory: sources.homeURL, codexRoot: sources.primary(.codex).root, timeZone: timeZone,
-                  additionalRoots: { named + T3ProviderFolders.codexFolders(home: home).map(\.root) })
+                  additionalRoots: { named + T3ProviderFolders.codexFolders(home: home).map(\.root) },
+                  conversations: conversations)
     }
 
     private var sessionsDir: String { sessionRoots.primary }
@@ -94,14 +98,10 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         let week = WeeklyCalendar.mondayWeekStart(containing: now, timeZone: timeZone)
         if weekStart != week {
             rollouts.removeAll()
-            observations.removeAll()
-            coverages.removeAll()
             weekStart = week
         }
         defer {
             rollouts.endPass()
-            observations.endPass()
-            coverages.endPass()
         }
 
         let roots = self.roots(now: now)
@@ -138,11 +138,11 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         for path in selection.visiblePaths {
             let sessionId = CodexRolloutVisibility.sessionId(fromRolloutPath: path)
             guard seen.insert(sessionId).inserted else { continue }
-            let (state, observation, coverage) = try parse(path, weekStart: week)
+            let state = try parse(path, weekStart: week)
             let row = CodexRow(path: path, sessionId: sessionId, state: state, ownerPid: owners[path],
-                               weekStart: week, now: now, tokensObserved: observation.observed,
-                               totalCostCovered: !coverage.unpricedTotal,
-                               weeklyCostCovered: !coverage.unpricedWeekly)
+                               weekStart: week, now: now, tokensObserved: state.recordedTokenTotal,
+                               totalCostCovered: state.unpricedTokens == 0,
+                               weeklyCostCovered: state.weeklyUnpricedTokens == 0)
             // #194: only the primary folder's rollouts are this account's.
             if roots.feedsAccount(path) {
                 quota.append(.init(isDisplayable: row.isDisplayable, rateLimits: state.latestRateLimits))
@@ -159,36 +159,28 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
             files: harvestFiles, now: now,
             window: DomainTiming.Codex.quotaHarvestWindow, limit: DomainTiming.Codex.quotaHarvestFileLimit)
         for file in harvest where !selection.visiblePaths.contains(file.path) {
-            quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).0.latestRateLimits))
+            quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).latestRateLimits))
         }
         let limits = ScannerDecisionRules.harvestCodexRateLimits(base: nil, observations: quota)
 
         // No rollout open by a trusted Codex process: every row would be
         // dead (the Mac returns early with no rows); the quota still stands.
         let lineageRoots = owners.isEmpty ? [] : groupByLineage(rows, now: now)
-        return CollectorReading(sessions: lineageRoots.map { $0.collectorSession(now: now) },
+        return CollectorReading(sessions: lineageRoots.map { row in
+                                    row.collectorSession(now: now, name: displayName(of: row, roots: roots))
+                                },
                                 rateLimits: limits.flatMap { Self.rateLimits($0, now: now) })
     }
 
     /// A rollout through the cache. A rollout that is there but cannot be
     /// read in full makes the tool unread this pass (throws), also when an
     /// earlier pass read it; a rollout that vanished reads as empty.
-    private func parse(_ path: String, weekStart: Date) throws
-        -> (CodexParserState, TokenTotalsObservation, CodexPricingCoverage) {
+    private func parse(_ path: String, weekStart: Date) throws -> CodexParserState {
         let state = rollouts.state(for: path) { CodexParserState() }
-        let observation = observations.state(for: path) { TokenTotalsObservation() }
-        let coverage = coverages.state(for: path) { CodexPricingCoverage() }
-        guard let size = try TranscriptFiles.readableSize(path) else { return (state, observation, coverage) }
-        // Core keeps its cumulative totals across a truncation; so does this.
-        if size < state.byteOffset {
-            observation.rewind()
-            coverage.rewind()
-        }
+        guard let size = try TranscriptFiles.readableSize(path) else { return state }
         CodexParser.parseIncremental(from: path, into: state, weekStart: weekStart)
         try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
-        try observation.advance(path: path, to: state.byteOffset)
-        try coverage.advance(path: path, to: state.byteOffset, weekStart: weekStart)
-        return (state, observation, coverage)
+        return state
     }
 
     // MARK: - Processes
@@ -270,16 +262,32 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         return files
     }
 
+    /// Codex's own name for the session, else the folder a person named,
+    /// else none (#206), as the Mac words it. T3's title replaces it
+    /// (`T3NamedCollector`).
+    private func displayName(of row: CodexRow, roots: CodexSessionRoots) -> String? {
+        if let sessions = roots.root(of: row.path),
+           let title = SessionFolderName.toolTitle(threadNames.name(
+               sessionID: row.sessionId, codexFolder: (sessions as NSString).deletingLastPathComponent)) {
+            return title
+        }
+        return row.cwd.flatMap(SessionFolderName.label(forWorkingDirectory:))
+    }
+
     // MARK: - Lineage
 
     /// The Mac's `groupCodexSessionsByLineage`: explicit `parent_thread_id`
-    /// chains first, then the same-cwd fallback; members become
-    /// `codex-session` agents of their root.
+    /// chains first, then the same-cwd fallback, where each T3 conversation
+    /// stays its own row (#206); members become `codex-session` agents of
+    /// their root.
     private func groupByLineage(_ rows: [CodexRow], now: Date) -> [CodexRow] {
         let byId = Dictionary(rows.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        let conversationOf = Set(rows.map(\.cwd)).count < rows.count
+            ? conversations(byId.mapValues { [$0.sessionId] }) : [:]
         let groups = CodexRolloutVisibility.lineageGroups(nodes: rows.map {
             CodexRolloutLineageNode(sessionId: $0.sessionId, parentThreadId: $0.parentThreadId,
-                                    cwd: $0.cwd ?? "Unknown", startedAt: $0.startedAt ?? now)
+                                    cwd: $0.cwd ?? "Unknown", startedAt: $0.startedAt ?? now,
+                                    conversation: conversationOf[$0.sessionId])
         })
         var result: [CodexRow] = []
         for lineage in groups {
@@ -318,8 +326,9 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
                     didComplete: !child.isAlive,
                     contextWindowUsed: child.usage?.contextWindowUsed,
                     contextWindowLimit: child.contextLimit,
-                    contextCapacitySource: child.contextCapacitySource),
-                    usageWasRead: child.tokensObserved, pricedModel: child.usage?.model,
+                    contextCapacitySource: child.contextCapacitySource,
+                    usageWasRead: child.tokensObserved),
+                    pricedModel: child.usage?.model,
                     costIsCovered: child.totalCostCovered))
             }
             result.append(root)
@@ -340,21 +349,8 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// `Codex CLI rollout`): a window's display value only while it is
     /// current, so an expired reading never reads as a real 0%.
     static func rateLimits(_ limits: RateLimits, now: Date) -> CollectorRateLimits? {
-        func window(_ window: RateLimits.RateWindow?) -> CollectorRateWindow? {
-            guard let window else { return nil }
-            let validity = QuotaWindowValidity(window: window, source: rolloutSource, currentReadSucceeded: true, now: now)
-            return CollectorRateWindow(
-                usagePercent: validity.isCurrent ? window.effectivePercentage(now: now) : nil,
-                reportedPercent: window.usedPercentage,
-                resetsAt: window.resetsAt,
-                observedAt: window.observedAt,
-                isStale: !validity.isCurrent,
-                validUntil: validity.validUntil,
-                source: validity.source,
-                reasonCode: validity.reason)
-        }
-        let fiveHour = window(limits.fiveHour)
-        let weekly = window(limits.sevenDay)
+        let fiveHour = limits.fiveHour.map { CollectorRateWindow($0, source: rolloutSource, now: now) }
+        let weekly = limits.sevenDay.map { CollectorRateWindow($0, source: rolloutSource, now: now) }
         guard fiveHour != nil || weekly != nil else { return nil }
         return CollectorRateLimits(fiveHour: fiveHour, weekly: weekly, weeklySource: rolloutSource,
                                    weeklyFetchedAt: limits.sevenDay?.observedAt, weeklyAccountFingerprint: nil)
@@ -408,99 +404,11 @@ enum CodexNpmNativeExecutable {
     }
 }
 
-/// Whether a rollout recorded Codex token totals (a `token_count` event with
-/// `total_token_usage.total_tokens`). A rollout that never did — a fresh
-/// session, one that has only metadata — has no token total yet, which is
-/// not the same as a total of 0. Re-reads the Core parser's own lines.
-final class TokenTotalsObservation {
-    private let scan = ConsumedLineScan()
-    private(set) var observed = false
-
-    /// The file was truncated. Core keeps the totals it had counted, so
-    /// `observed` stays; only the re-read starts over.
-    func rewind() { scan.rewind() }
-
-    func advance(path: String, to target: Int) throws {
-        if target < scan.offset { scan.rewind() }
-        guard !observed else { return }
-        try scan.advance(path: path, to: target) { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.contains("token_count"),
-                  let data = trimmed.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["type"] as? String == "event_msg",
-                  let payload = json["payload"] as? [String: Any],
-                  payload["type"] as? String == "token_count",
-                  let info = payload["info"] as? [String: Any],
-                  let totals = info["total_token_usage"] as? [String: Any],
-                  totals["total_tokens"] is NSNumber else { return }
-            observed = true
-        }
-    }
-}
-
-/// Which of a rollout's Codex usage has no price. Core prices each
-/// `token_count` delta at the model current at that line (an unlisted model
-/// adds 0) and keeps only the sum, so a rollout that switched from an
-/// unlisted model to a listed one would show the listed part as the whole
-/// cost. This re-reads the Core parser's own lines with the same model rule
-/// (the first identified `session_meta`, then each `turn_context`), the same
-/// reducer and the same week rule, and notes deltas whose model has no price.
-final class CodexPricingCoverage {
-    private let scan = ConsumedLineScan()
-    private var model: String?
-    private var identified = false
-    private var totals = CodexTokenCountTotals()
-    private(set) var unpricedTotal = false
-    private(set) var unpricedWeekly = false
-
-    /// The file was truncated. Core forgets the model and identity but keeps
-    /// its cumulative totals and the costs summed from them; so does this.
-    func rewind() {
-        scan.rewind()
-        model = nil
-        identified = false
-    }
-
-    func advance(path: String, to target: Int, weekStart: Date) throws {
-        if target < scan.offset { rewind() }
-        try scan.advance(path: path, to: target) { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let payload = json["payload"] as? [String: Any] else { return }
-            switch json["type"] as? String {
-            case "session_meta":
-                guard !identified else { return }
-                identified = payload["id"] is String
-                if let next = payload["model"] as? String { model = next }
-            case "turn_context":
-                if let next = payload["model"] as? String { model = next }
-            case "event_msg":
-                guard payload["type"] as? String == "token_count" else { return }
-                let previous = totals
-                let priced = model ?? "unknown"
-                let reduction = CodexTokenCountReducer.reduce(payload: payload, previousTotals: previous, model: priced)
-                totals = reduction.totals
-                let added = reduction.deltaTotalTokens > 0 || reduction.deltaInputTokens > 0
-                    || reduction.deltaCachedInputTokens > 0 || reduction.totals.outputTokens > previous.outputTokens
-                guard added, ModelPricingRegistry.knownCodexPricing(forModel: priced) == nil else { return }
-                unpricedTotal = true
-                if let stamp = json["timestamp"] as? String, let date = try? Date(stamp, strategy: .iso8601),
-                   date >= weekStart { unpricedWeekly = true }
-            default:
-                return
-            }
-        }
-    }
-}
-
 /// A child agent with what its usage fields mean.
 struct CodexAgent {
+    /// `usageWasRead` is false for spawned collab agents: the parent rollout
+    /// records no usage for them, so their tokens and cost are unknown.
     let info: SubagentInfo
-    /// False for spawned collab agents: the parent rollout records no usage
-    /// for them (the Mac shows 0), so their tokens and cost are unknown.
-    let usageWasRead: Bool
     /// The model the agent's price is looked up by (the Mac uses usage's).
     let pricedModel: String?
     /// None of the agent's own usage was in a model without a price.
@@ -584,7 +492,7 @@ struct CodexRow {
                 model: agent.model, tokenCount: 0, estimatedCostUSD: 0, isActive: active,
                 startDate: agent.spawnedAt,
                 lastActiveDate: active ? now : (modified ?? agent.spawnedAt),
-                didComplete: !active), usageWasRead: false, pricedModel: agent.model)
+                didComplete: !active, usageWasRead: false), pricedModel: agent.model)
         }
         isDisplayable = CodexRolloutVisibility.shouldDisplayParsedRollout(isOpen: ownerPid != nil,
                                                                           currentTaskIsActive: working)
@@ -640,15 +548,11 @@ struct CodexRow {
         return CollectorCosts(totalUSD: total, weeklyUSD: weekly)
     }
 
-    func collectorSession(now: Date) -> CollectorSession {
+    func collectorSession(now: Date, name displayName: String?) -> CollectorSession {
         let infos = agents.map(\.info)
         let activeAgents = ScannerDecisionRules.activeChildAgentCount(in: infos)
         let status = ExternalStateRules.rosterStatus(isAlive: isAlive, isAuthoritative: true,
                                                      isWorking: isWorking)
-        let displayName = cwd.flatMap { cwd -> String? in
-            let name = (cwd as NSString).lastPathComponent
-            return name.isEmpty || name == "/" ? nil : name
-        }
         let snapshot = LiveSessionSnapshot.Row(
             id: sessionId, provider: "codex", displayName: displayName ?? "", status: status,
             contextFraction: usage?.contextUsageFraction,
@@ -659,7 +563,7 @@ struct CodexRow {
             activeAgentCount: activeAgents,
             runTimerStart: currentTaskStart)
         let rows = agents.map { agent in
-            TranscriptRowRules.childRow(agent.info, provider: "codex", usageWasRead: agent.usageWasRead,
+            TranscriptRowRules.childRow(agent.info, provider: "codex", usageWasRead: agent.info.usageWasRead,
                                         costIsCovered: agent.costIsCovered,
                                         modelIsPriced: { _ in TranscriptRowRules.codexModelIsPriced(agent.pricedModel) })
         }

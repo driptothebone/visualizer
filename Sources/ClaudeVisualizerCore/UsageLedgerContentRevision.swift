@@ -167,7 +167,9 @@ extension UsageReportLedgerSource {
             try encoder.encode(defaults.data(forKey: SelfHostedModels.defaultsKey)),
             try encoder.encode(defaults.string(forKey: SelfHostedModels.defaultsKey)),
             try encoder.encode(UsageProjectResolver.shared.gitProjectNames),
-            try encoder.encode(UsageProjectResolver.shared.recordedRepositories)
+            // #200: only what can change a report; a walk's times would
+            // recompute every report, filter and peer payload for nothing.
+            try encoder.encode(UsageProjectResolver.shared.recordedRepositories.mapValues(\.reportFields))
         ]
         return try encoder.encode(values)
     }

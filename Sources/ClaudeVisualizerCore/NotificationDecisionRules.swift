@@ -92,7 +92,7 @@ public enum NotificationDecisionRules {
         /// untimestamped meta-line rewrites). Used for the completion dedup
         /// stamp so a phantom file-mtime bump can't mint a fresh notification id.
         public let lastEntryDate: Date?
-        public let estimatedCostUSD: Double
+        public let estimatedCostUSD: Double?
         public let turnCount: Int
         public let accomplishedAt: Date?
         public let hasAuthoritativeOperationalStatus: Bool
@@ -109,7 +109,7 @@ public enum NotificationDecisionRules {
             currentTaskStart: Date? = nil,
             jsonlLastModifiedAt: Date? = nil,
             lastEntryDate: Date? = nil,
-            estimatedCostUSD: Double = 0,
+            estimatedCostUSD: Double? = 0,
             turnCount: Int = 0,
             accomplishedAt: Date? = nil,
             hasAuthoritativeOperationalStatus: Bool = true
@@ -418,7 +418,11 @@ public enum NotificationDecisionRules {
         Candidate(
             id: "\(provider.rawValue)-death-\(id)",
             title: VisualizerLocalization.format("%@ session ended — %@", VisualizerLocalization.argument(providerName(provider)), VisualizerLocalization.argument(previous.displayName)),
-            body: VisualizerLocalization.format("%@ turn%@ · about %@", VisualizerLocalization.argument(previous.turnCount), VisualizerLocalization.argument(previous.turnCount == 1 ? "" : "s"), VisualizerLocalization.argument(formatCost(previous.estimatedCostUSD))),
+            body: previous.estimatedCostUSD.map {
+                VisualizerLocalization.format("%@ turn%@ · about %@", VisualizerLocalization.argument(previous.turnCount),
+                                              VisualizerLocalization.argument(previous.turnCount == 1 ? "" : "s"),
+                                              VisualizerLocalization.argument(formatCost($0)))
+            } ?? VisualizerLocalization.text("No price"),
             sound: nil,
             reason: .sessionDeath
         )
@@ -524,7 +528,7 @@ public enum NotificationDecisionRules {
             if crossedRateLimitBucket(current: percentage, previous: previousPercentage) {
                 candidates.append(Candidate(
                     id: "claude-rate-fable-\(percentage / 10)-\(ratePeriodStamp(fable.resetsAt))",
-                    title: "\(name): \(percentage)% of Fable 5 weekly limit used",
+                    title: "\(name): \(percentage)% of Fable · weekly used",
                     body: resetBody(fable.resetsAt, includesWeekday: true, now: now, resetTimeText: resetTimeText),
                     sound: percentage > 90 ? .morse : nil,
                     reason: .rateLimit

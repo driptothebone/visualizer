@@ -317,6 +317,22 @@ test("floating bodies bounce gently from screen edges", () => {
   assert.ok(body.vy > 0, "unaffected velocity component is preserved");
 });
 
+test("grid neighbours still collide across negative and outlying cell boundaries", () => {
+  const bodies = [];
+  for (const edge of [-1_000_000, -32768, -1, 0, 32768, 1_000_000]) {
+    const x = edge * 20;
+    bodies.push({ x, y: x - 1, radius: 10 }, { x, y: x + 1, radius: 10 });
+  }
+  const expected = [];
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = bodies[i], b = bodies[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < a.radius + b.radius) expected.push([b, a]);
+    }
+  }
+  assert.deepEqual(collisionCandidatePairs(bodies), expected);
+});
+
 test("floating bodies separate and exchange their approaching velocity on collision", () => {
   const left = { id: "left", x: 45, y: 50, vx: 18, vy: 0, radius: 10 };
   const right = { id: "right", x: 55, y: 50, vx: -18, vy: 0, radius: 10 };
@@ -496,10 +512,14 @@ test("BlobScene backdrop is the CRT ops-room, not the cave", async () => {
   // overlay is what makes it a CRT rather than wallpaper), a slow additive
   // raster sweep, and a Bayer-dithered pixel vignette in the corners.
   assert.doesNotMatch(source, /cave-tile/, "the cave backdrop is retired");
-  assert.match(source, /ensureBackdropTile\("backdrop", "crt-grid-tile", -10\)/,
-    "the phosphor grid sits behind the blobs");
-  assert.match(source, /ensureBackdropTile\("crt-scanlines", "crt-scanline-tile", 40\)/,
-    "scanlines overlay the whole scene above every blob depth");
+  assert.match(source, /this\.textures\.get\("crt-grid-tile"\)\.getSourceImage\(\)/);
+  assert.match(source, /createPattern\(tile, "repeat"\)/, "the static grid is tiled once as part of the vignette");
+  assert.doesNotMatch(source, /this\.add\.tileSprite/, "no full-viewport tile sprites re-render on every frame");
+  const page = await readFile(new URL("../index.html", sceneURL), "utf8");
+  const overlay = page.match(/#game::after\s*\{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.match(overlay, /pointer-events: none/, "the scanline layer lets drags through");
+  assert.match(overlay, /repeating-linear-gradient\(to bottom, transparent 0 2px, rgba\(0,0,0,0\.088\) 2px 3px\)/,
+    "the same scanlines overlay all the sprites and labels");
   assert.match(source, /BAYER_4X4/, "the vignette is ordered-dithered, keeping the pixel vibe");
   assert.match(source, /crt-vignette-\$\{w\}x\$\{h\}/,
     "the vignette texture is keyed per screen size");

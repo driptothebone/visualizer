@@ -205,12 +205,15 @@ class SessionScanner {
     /// on the peer being live. Injected by the app so the scanner never learns
     /// about the networking layer. Nil until a peer is configured.
     ///
-    /// Account-level quota is eligible for peer reconciliation only when both
-    /// snapshots carry the same non-secret account fingerprint. Provider windows
-    /// without that proof remain local. Session data always stays structurally
-    /// separate, and `state.json` exports LOCAL values only so peers cannot form
-    /// an A-to-B amplification loop.
+    /// Native quota combines all linked readers. The state exporter still
+    /// publishes this machine's own observations.
     var peerRateLimitsResolver: ((String) -> PeerRateLimits?)?
+    var linkedQuotaResolver: ((String) -> [(label: String, limits: PeerRateLimits)])?
+
+    private func linkedQuota(_ provider: String) -> [(label: String, limits: PeerRateLimits)] {
+        if let linkedQuotaResolver { return linkedQuotaResolver(provider) }
+        return peerRateLimitsResolver?(provider).map { [(peerQuotaLabel, $0)] } ?? []
+    }
     var peerDisplayLabelResolver: (() -> String)?
     /// The live peer's GLM/Kimi capacity export, or nil when the peer is not
     /// live. Injected alongside `peerRateLimitsResolver` (s126).
@@ -234,28 +237,15 @@ class SessionScanner {
     private var claudeReadingsCountFrom: Date?
     private var codexRolloutReadingsCountFrom: Date?
 
-    /// A peer may refine quota only after both observations prove the same
-    /// account. Both Macs sign in to one Anthropic account, so a Claude window
-    /// is ONE resource observed twice — reconciled, never summed, exactly like
-    /// Codex. `state.json` still exports LOCAL values only, so reconciliation
-    /// cannot form an A-to-B amplification loop.
-    private var claudeQuotaSelection: PeerRules.SharedQuotaSelection {
-        PeerRules.sharedQuotaSelection(
-            local: rateLimits,
-            localAccountFingerprint: claudeAccountFingerprint,
-            peer: peerRateLimitsResolver?("claude"),
-            peerFreshness: .live
-        )
+    private var claudeQuotaSelection: (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+        PeerRules.quotaGroups(local: rateLimits, fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude"))
     }
 
-    var sharedRateLimits: RateLimits? { claudeQuotaSelection.rateLimits }
+    var sharedRateLimits: RateLimits? { claudeQuotaSelection.limits }
+    var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }
+    var claudeQuotaAccountLabel: String { claudeQuotaSelection.peerLabel ?? peerQuotaLabel }
+    var otherClaudeQuotaAccounts: [(label: String, limits: RateLimits)] { claudeQuotaSelection.others }
 
-    /// Only windows the peer supplied for an account this Mac does not have,
-    /// with their original dates: the ones that carry the machine badge. A
-    /// same-account reading the peer polled last is one account value and is
-    /// not here (#115). Used by native presentation, never the local-only
-    /// state exporter.
-    var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerAccountRateLimits }
     /// Limits wording for the other machine: its ACCOUNT, not the machine (#115).
     var peerQuotaLabel: String {
         PeerRules.peerAccountLabel(peerDisplayLabelResolver?() ?? VisualizerLocalization.text("Other machine"))
@@ -265,78 +255,33 @@ class SessionScanner {
     /// not have (1.5.15 added the Codex heading's icon; #115 keeps it off a
     /// same-account reading).
     var sharedCodexPeerRateLimits: RateLimits? {
-        PeerRules.sharedQuotaSelection(
-            local: codexRateLimits,
-            localAccountFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peerRateLimitsResolver?("codex"),
-            peerFreshness: .live
-        ).peerAccountRateLimits
+        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).peerOnly
     }
 
     var sharedCodexRateLimits: RateLimits? {
-        PeerRules.sharedRateLimits(
-            local: codexRateLimits,
-            localAccountFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peerRateLimitsResolver?("codex"),
-            peerFreshness: .live
-        )
+        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).limits
     }
 
-    /// Whether the diagnostics mirrors below should describe the PEER's window.
-    /// True on proof of the same account, or (s113) when this Mac has nothing
-    /// of its own — no Codex identity, no Codex windows — and therefore adopted
-    /// the live peer's quota for display (`PeerRules.mayAdoptPeerQuota`).
-    private func codexPeerQuotaIsEligible(_ peer: PeerRateLimits?) -> Bool {
-        PeerRules.accountMatches(
-            localFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peer
-        ) || PeerRules.mayAdoptPeerQuota(
-            localFingerprint: codexWeeklyQuotaAccountFingerprint,
-            local: codexRateLimits
-        )
+    private var bestCodexWeeklyPeer: PeerRateLimits? {
+        let now = Date()
+        guard let shown = sharedCodexRateLimits?.sevenDay, shown != codexRateLimits?.sevenDay else { return nil }
+        return linkedQuota("codex").first { PeerRules.rateLimits(from: $0.limits, now: now)?.sevenDay == shown }?.limits
     }
 
     var sharedCodexWeeklyQuotaSource: String? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaSource }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaSource
-        case .second: return peer?.weeklySource ?? "Peer Visualizer account observation"
-        case .none: return nil
-        }
+        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaSource }
+        return peer.weeklySource ?? "Peer Visualizer account observation"
     }
 
-    /// True when the Codex weekly reading currently shown came from the OTHER
-    /// Mac rather than anything local — for the diagnostics page, which
-    /// answers "where do these numbers come from" in plain language (s113).
-    var sharedCodexWeeklyQuotaIsFromPeer: Bool {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return false }
-        let remote = PeerRules.rateLimits(from: peer)
-        return RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner == .second
-    }
+    var sharedCodexWeeklyQuotaIsFromPeer: Bool { bestCodexWeeklyPeer != nil }
 
     var sharedCodexWeeklyQuotaFetchedAt: Date? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaFetchedAt }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaFetchedAt
-        case .second: return peer?.weeklyFetchedAt ?? remote?.sevenDay?.observedAt
-        case .none: return nil
-        }
+        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaFetchedAt }
+        return peer.weeklyFetchedAt ?? peer.weekly?.observedAt
     }
 
     var sharedCodexWeeklyQuotaAccountFingerprint: String? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaAccountFingerprint }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaAccountFingerprint
-        case .second: return peer?.weeklyAccountFingerprint
-        case .none: return nil
-        }
+        bestCodexWeeklyPeer?.weeklyAccountFingerprint ?? codexWeeklyQuotaAccountFingerprint
     }
     var weeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .claude)
     var codexWeeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .codex)
@@ -660,6 +605,9 @@ class SessionScanner {
     @ObservationIgnored private var lastHermesMaterializationNames: [String: String]?
     private let hermesProviderScanner = HermesProviderScanService()
     @ObservationIgnored private var lastOpenCodeScanRevision: Int?
+    /// Every OpenCode row of the last scan, settled ones included (#206).
+    @ObservationIgnored private var scannedOpenCodeSessions: [ClaudeSession] = []
+    @ObservationIgnored private let codexThreadNames = CodexThreadNames()
     private let opencodeProviderScanner = OpenCodeProviderScanService()
     @ObservationIgnored private var previousHermesSessions: [String: ClaudeSession] = [:]
     @ObservationIgnored private var previousCodexSessions: [String: ClaudeSession] = [:]
@@ -678,21 +626,26 @@ class SessionScanner {
     }
 
     /// Same visible name on two live sessions (any provider) → the later one
-    /// reads "name 2". Written only when an ordinal changes, so an unchanged
-    /// refresh publishes nothing new.
+    /// reads "name 2", by the rule the Linux collector shares (#178). Written
+    /// only when an ordinal changes, so an unchanged refresh publishes nothing
+    /// new.
     private func applyLabelOrdinals() {
         let all = allSessions
-        let ordinals = SessionLabelDisambiguator.ordinals(all.map {
-            .init(key: $0.provider.rawValue + "\u{1F}" + $0.id, label: $0.baseDisplayName, startedAt: $0.startedAt)
+        let ordinals = SessionLabelDisambiguator.liveRowOrdinals(all.map {
+            .init(provider: $0.provider.rawValue, id: $0.id, name: $0.baseDisplayName,
+                  keepsExactName: $0.t3Title != nil || $0.hidesProviderTitle, startedAt: $0.startedAt)
         })
+        func ordinal(_ session: ClaudeSession) -> Int? {
+            ordinals[SessionLabelDisambiguator.liveRowKey(provider: session.provider.rawValue, id: session.id)]
+        }
         func update(_ list: inout [ClaudeSession]) {
             for index in list.indices {
-                let ordinal = ordinals[list[index].provider.rawValue + "\u{1F}" + list[index].id]
-                if list[index].labelOrdinal != ordinal { list[index].labelOrdinal = ordinal }
+                let assigned = ordinal(list[index])
+                if list[index].labelOrdinal != assigned { list[index].labelOrdinal = assigned }
             }
         }
         func changed(_ list: [ClaudeSession]) -> Bool {
-            list.contains { ordinals[$0.provider.rawValue + "\u{1F}" + $0.id] != $0.labelOrdinal }
+            list.contains { ordinal($0) != $0.labelOrdinal }
         }
         if changed(sessions) { update(&sessions) }
         if changed(codexSessions) { update(&codexSessions) }
@@ -806,16 +759,16 @@ class SessionScanner {
     /// first machine's rows are named by their connection, never by a label.
     /// No default: every caller says which connection it is.
     func importPeerUsage(_ body: Data, machineLabel: String? = nil,
-                         source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportResult {
-        let result = await cliLedger.importPeerUsage(
+                         source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportReceipt {
+        let receipt = await cliLedger.importPeerUsage(
             body,
             ledgerPath: Self.hermesLedgerPath,
             machineID: Self.hermesLedgerMachineID,
             machineLabel: machineLabel,
             source: source
         )
-        if case .imported = result { ledgerIngestionObserver?() }
-        return result
+        if case .imported = receipt.result { ledgerIngestionObserver?() }
+        return receipt
     }
 
     func stopPolling() {
@@ -1540,6 +1493,9 @@ class SessionScanner {
                 activeTools: stats.activeTools,
                 totalTokensConsumed: stats.totalTokensConsumed,
                 estimatedCostUSD: stats.estimatedCostUSD,
+                claudeCacheCosts: stats.claudeCacheCosts,
+                unpricedTokens: stats.unpricedTokens,
+                weeklyUnpricedTokens: stats.weeklyUnpricedTokens + subagentWeekly.unpricedTokens,
                 weeklyTokensConsumed: stats.weeklyTokensConsumed + subagentWeekly.tokens,
                 weeklyActiveTime: stats.weeklyActiveTime,
                 weeklyCostUSD: stats.weeklyCostUSD + subagentWeekly.cost,
@@ -1566,6 +1522,8 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
+            session.toolTitle = SessionFolderName.toolTitle(parserState.toolTitle)
+            session.gitBranch = parserState.gitBranch
             session.goalActive = parserState.goalActive
             session.goalObjective = parserState.goalObjective
             // F-046: resolve a Claude goal's END. There is no transcript
@@ -1782,8 +1740,16 @@ class SessionScanner {
             updateWeekly(\.weeklyAccumulator) { $0.rollOverIfNeeded(runningSessionSummaries: entries) }
         }
 
-        // Group same-cwd sessions: oldest = parent, newer = child subagents
-        activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
+        // Group same-cwd sessions: oldest = parent, newer = child subagents,
+        // each T3 conversation on its own (#206).
+        for index in activeSessions.indices {
+            let id = activeSessions[index].id
+            activeSessions[index].alsoKnownAs = Set(subprocessKnownAs[id] ?? []).subtracting([id]).sorted()
+        }
+        let conversations = await T3LocalSessionNaming.conversations(of: activeSessions, titles: t3ThreadTitles)
+        guard permitsPublication(generation) else { return }
+        activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil },
+                                                   conversations: conversations)
         activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)
 
         // Same-CWD grouping folds real headless children into their root,
@@ -1890,14 +1856,18 @@ class SessionScanner {
         previousSessions = Dictionary(activeSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         claudePublicationRevision.didPublish()
         rememberObservedStamps(activeSessions, provider: .claude)
-        if claudeScanGate.admit(activeSessions) { sessions = activeSessions }
+        // #206: settled threads leave the live list; everything above (the
+        // week, events, the next scan's comparison) still covers them.
+        let settledSessions = activeSessions.filter(\.leavesLiveList)
+        let listedSessions = activeSessions.filter { !$0.leavesLiveList }
+        if claudeScanGate.admit(listedSessions) { sessions = listedSessions }
 
         // Load rate limits (only if files changed)
         guard permitsPublication(generation) else { return }
 
         // Notifications
         NotificationManager.shared.checkAndNotify(
-            sessions: sessions, previousSessions: prevSessionsSnapshot,
+            sessions: sessions + settledSessions, previousSessions: prevSessionsSnapshot,
             rateLimits: sharedRateLimits, recentHookBlocks: recentHookBlocks
         )
 
@@ -2120,19 +2090,23 @@ class SessionScanner {
 
     /// Sessions sharing the same cwd: oldest = parent, newer = child subagent processes.
     /// Children are converted to SubagentInfo and merged into parent.
-    static func groupSameCwdSessions(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+    /// `conversations`: each session's T3 conversation, one row each
+    /// (`SameCwdGrouping.conversationGroups`, #206).
+    static func groupSameCwdSessions(_ sessions: [ClaudeSession],
+                                     conversations: [String: String] = [:]) -> [ClaudeSession] {
+        let byId = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var byCwd: [String: [ClaudeSession]] = [:]
         for s in sessions { byCwd[s.cwd, default: []].append(s) }
 
         var result: [ClaudeSession] = []
-        for (_, group) in byCwd {
-            if group.count <= 1 {
-                result.append(contentsOf: group)
-                continue
-            }
-
-            let sorted = group.sorted { $0.startedAt < $1.startedAt }
-            var parent = sorted[0]
+        let groups = byCwd.values.flatMap { group in
+            SameCwdGrouping.conversationGroups(group.map {
+                .init(id: $0.id, startedAt: $0.startedAt, conversation: conversations[$0.id])
+            })
+        }
+        for group in groups {
+            let sorted = group.compactMap { byId[$0] }
+            guard var parent = sorted.first else { continue }
             let children = Array(sorted.dropFirst())
 
             let nameMap: [String: String] = Dictionary(
@@ -2181,7 +2155,7 @@ class SessionScanner {
         if child.turns.count > 0 { desc.append("\(child.turns.count) turns") }
         let toolTotal = child.toolCounts.values.reduce(0, +)
         if toolTotal > 0 { desc.append("\(toolTotal) tools") }
-        if child.estimatedCostUSD > 0.01 {
+        if child.hasCompleteCost && child.estimatedCostUSD > 0.01 {
             desc.append(String(format: "$%.2f", child.estimatedCostUSD))
         }
         desc.append(activity.turnIsWorking ? "working" : "idle")
@@ -2198,6 +2172,7 @@ class SessionScanner {
             model: child.usage?.model ?? "unknown",
             tokenCount: child.totalTokensConsumed,
             estimatedCostUSD: child.estimatedCostUSD,
+            unpricedTokens: child.unpricedTokens,
             isActive: isWorking,
             activeTools: child.activeTools,
             startDate: child.currentTaskStart ?? child.startedAt,
@@ -2363,7 +2338,7 @@ class SessionScanner {
         let isWorking = session.isAlive
         var desc: [String] = ["sdk-cli", "pid \(session.pid)"]
         if session.totalTokensConsumed > 0 { desc.append("\(session.totalTokensConsumed) tokens") }
-        if session.estimatedCostUSD > 0.01 {
+        if session.hasCompleteCost && session.estimatedCostUSD > 0.01 {
             desc.append(String(format: "$%.2f", session.estimatedCostUSD))
         }
         desc.append(isWorking ? "running" : "idle")
@@ -2376,6 +2351,7 @@ class SessionScanner {
             model: session.usage?.model ?? "unknown",
             tokenCount: session.totalTokensConsumed,
             estimatedCostUSD: session.estimatedCostUSD,
+            unpricedTokens: session.unpricedTokens,
             isActive: isWorking,
             activeTools: session.activeTools,
             startDate: session.currentTaskStart ?? session.startedAt,
@@ -2435,6 +2411,9 @@ class SessionScanner {
         parent.totalTokensConsumed += child.totalTokensConsumed
         parent.estimatedCostUSD += child.estimatedCostUSD
         parent.codexCostParts += child.codexCostParts
+        parent.claudeCacheCosts += child.claudeCacheCosts
+        parent.unpricedTokens += child.unpricedTokens
+        parent.weeklyUnpricedTokens += child.weeklyUnpricedTokens
         parent.weeklyTokensConsumed += child.weeklyTokensConsumed
         parent.weeklyActiveTime += child.weeklyActiveTime
         parent.weeklyCostUSD += child.weeklyCostUSD
@@ -2598,11 +2577,24 @@ class SessionScanner {
             append(account.observation?.rateLimits, account: account.accountFingerprint, label: account.label,
                 source: "account-api", success: account.failure == nil)
         }
-        append(codexRateLimits, account: codexWeeklyQuotaAccountFingerprint,
+        let readers = includePeer ? linkedQuota("codex") : []
+        let known = Set(ownAccounts.compactMap { PeerRules.quotaAccount($0) }
+            + readers.compactMap { PeerRules.quotaAccount($0.limits.weeklyAccountFingerprint) })
+        // The anonymous key is used for display only. It is never exported.
+        let anonymous = includePeer && known.isEmpty ? "unidentified-codex-account" : nil
+        let localAccount = includePeer
+            ? PeerRules.quotaAccount(codexWeeklyQuotaAccountFingerprint, among: known) ?? anonymous
+            : codexWeeklyQuotaAccountFingerprint
+        append(codexRateLimits, account: localAccount,
             label: "Codex", source: codexWeeklyQuotaSource ?? "rollout", success: codexQuotaFailure == nil || codexRolloutRateLimits != nil)
-        if includePeer, let peer = peerRateLimitsResolver?("codex") {
-            append(PeerRules.rateLimits(from: peer, now: now), account: peer.weeklyAccountFingerprint,
-                label: peer.weeklyAccountFingerprint.map(peerLabel) ?? peerAccountLabel, source: "peer", success: true)
+        for (label, peer) in readers {
+            let account = PeerRules.quotaAccount(peer.weeklyAccountFingerprint, among: known) ?? anonymous
+            let name = account.map { key in
+                if known.count <= 1, codexRateLimits != nil { return labels[key] ?? "Codex" }
+                return ownAccounts.contains(where: { PeerRules.quotaAccount($0) == key }) ? peerLabel(key) : label
+            } ?? label
+            append(PeerRules.rateLimits(from: peer, now: now), account: account,
+                label: name, source: "peer", success: true)
         }
         return QuotaAccountProjection.select(candidates, now: now)
     }
@@ -2683,9 +2675,11 @@ class SessionScanner {
             legacyFileRateLimits = legacyResult.rateLimits
             rememberQuota(legacyResult.rateLimits, provider: "claude", source: "statusline", account: claudeAccountFingerprint)
         }
-        claudeFileRateLimits = currentFileRateLimits ?? legacyFileRateLimits
+        claudeFileRateLimits = RateLimits.merged(currentFileRateLimits, legacyFileRateLimits, now: Date())
 
+        let previous = rateLimits
         rateLimits = RateLimits.merged(claudeFileRateLimits, claudeAPIRateLimits?.observed(since: readingsCountFrom), now: Date())
+        if rateLimits != previous { exportExternalState(onlyIfInputsChanged: true) }
     }
 
     // MARK: - Subagent Scanning (cached by file size)
@@ -3023,6 +3017,7 @@ class SessionScanner {
                         model: base.model,
                         tokenCount: base.tokenCount,
                         estimatedCostUSD: base.estimatedCostUSD,
+                        unpricedTokens: base.unpricedTokens,
                         isActive: isActive,
                         activeTools: base.activeTools,
                         startDate: base.startDate,
@@ -3700,11 +3695,13 @@ class SessionScanner {
             model: agent.model,
             tokenCount: agent.tokenCount,
             estimatedCostUSD: agent.estimatedCostUSD,
+            unpricedTokens: agent.unpricedTokens,
             isActive: isActive,
             activeTools: activeTools,
             startDate: agent.startDate,
             lastActiveDate: lastActiveDate,
-            didComplete: didComplete
+            didComplete: didComplete,
+            usageWasRead: agent.usageWasRead
         )
     }
 
@@ -3997,7 +3994,9 @@ class SessionScanner {
                     isActive: agentIsActive,
                     startDate: agent.spawnedAt,
                     lastActiveDate: agentIsActive ? Date() : (jsonlModDate ?? agent.spawnedAt),
-                    didComplete: !agentIsActive
+                    didComplete: !agentIsActive,
+                    // The parent's rollout records no usage for its agents.
+                    usageWasRead: false
                 )
             }
 
@@ -4016,6 +4015,9 @@ class SessionScanner {
                 activeTools: activeTools,
                 totalTokensConsumed: stats.totalTokensConsumed,
                 estimatedCostUSD: stats.estimatedCostUSD,
+                codexCostParts: stats.codexCostParts,
+                unpricedTokens: stats.unpricedTokens,
+                weeklyUnpricedTokens: stats.weeklyUnpricedTokens,
                 weeklyTokensConsumed: stats.weeklyTokensConsumed,
                 weeklyActiveTime: stats.weeklyActiveTime,
                 weeklyCostUSD: stats.weeklyCostUSD,
@@ -4042,7 +4044,8 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
-            session.codexCostParts = stats.codexCostParts
+            session.gitBranch = state.gitBranch
+            session.recordedTokenTotal = state.recordedTokenTotal
             // Robots: background commands the live Codex process still owns.
             session.backgroundTasks = CodexBackgroundCommandRules.tasks(
                 open: state.openBackgroundCommands, ownerAlive: rolloutOwnerPid != nil)
@@ -4110,7 +4113,30 @@ class SessionScanner {
             codexJsonlPaths.removeValue(forKey: id)
         }
 
-        var visibleSessions = groupCodexSessionsByLineage(newSessions).sorted { s1, s2 in
+        // #206: Codex's own names come before a row's folder. One look at
+        // each Codex folder's index per scan; it is read again only when it
+        // changed (`CodexThreadNames`).
+        var idsByCodexFolder: [String: [String]] = [:]
+        for session in newSessions {
+            guard let path = codexJsonlPaths[session.id], let folder = codexRoots.root(of: path) else { continue }
+            idsByCodexFolder[(folder as NSString).deletingLastPathComponent, default: []].append(session.id)
+        }
+        if !idsByCodexFolder.isEmpty {
+            let names = codexThreadNames
+            let folders = idsByCodexFolder
+            let found = await Task.detached(priority: .utility) {
+                folders.reduce(into: [String: String]()) { result, entry in
+                    result.merge(names.names(sessionIDs: entry.value, codexFolder: entry.key)) { first, _ in first }
+                }
+            }.value
+            guard permitsPublication(generation) else { return }
+            for index in newSessions.indices {
+                newSessions[index].toolTitle = SessionFolderName.toolTitle(found[newSessions[index].id])
+            }
+        }
+        let conversations = await T3LocalSessionNaming.conversations(of: newSessions, titles: t3ThreadTitles)
+        guard permitsPublication(generation) else { return }
+        var visibleSessions = groupCodexSessionsByLineage(newSessions, conversations: conversations).sorted { s1, s2 in
             if s1.currentTaskIsActive != s2.currentTaskIsActive { return s1.currentTaskIsActive }
             let lhsDate = s1.lastEntryDate ?? s1.startedAt
             let rhsDate = s2.lastEntryDate ?? s2.startedAt
@@ -4197,7 +4223,8 @@ class SessionScanner {
         previousRawCodexSessions = Dictionary(newSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         codexPublicationRevision.didPublish()
         rememberObservedStamps(visibleSessions, provider: .codex)
-        if codexScanGate.admit(visibleSessions) { codexSessions = visibleSessions }
+        let listedSessions = visibleSessions.filter { !$0.leavesLiveList }
+        if codexScanGate.admit(listedSessions) { codexSessions = listedSessions }
         previousCodexSessions = Dictionary(visibleSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         exportExternalState(onlyIfInputsChanged: true)
     }
@@ -4316,9 +4343,11 @@ class SessionScanner {
         let now = snapshot.observedAt
         if lastOpenCodeScanRevision == snapshot.revision {
             // The OpenCode database need not change when its T3 title changes.
-            let namedSessions = await T3LocalSessionNaming.applying(to: opencodeSessions, titles: t3ThreadTitles)
+            let namedSessions = await T3LocalSessionNaming.applying(to: scannedOpenCodeSessions, titles: t3ThreadTitles)
             guard permitsPublication(generation) else { return }
-            if opencodeScanGate.admit(namedSessions) { opencodeSessions = namedSessions }
+            scannedOpenCodeSessions = namedSessions
+            let listedSessions = namedSessions.filter { !$0.leavesLiveList }
+            if opencodeScanGate.admit(listedSessions) { opencodeSessions = listedSessions }
             // A failed weekly-file write stays retryable on unchanged rounds.
             saveWeekly(opencodeWeeklyAccumulator)
             observedStamps[.opencode] = Dictionary(uniqueKeysWithValues: opencodeSessions.map { ($0.id, now) })
@@ -4331,12 +4360,19 @@ class SessionScanner {
             now: now
         )
         guard permitsPublication(generation) else { return }
-        rememberUsageSessions((snapshot.roots + snapshot.childrenByParent.values.flatMap { $0 }).map { row in
+        // #206: Usage names a session as the live list does.
+        let usageRows = snapshot.roots + snapshot.childrenByParent.values.flatMap { $0 }
+        let usageIDs = usageRows.map(\.id)
+        let usageTitles = await Task.detached(priority: .utility) { [t3ThreadTitles] in
+            t3ThreadTitles.titles(provider: "opencode", sessionIDs: usageIDs)
+        }.value
+        guard permitsPublication(generation) else { return }
+        rememberUsageSessions(usageRows.map { row in
             UsageReportDashboard.SessionDirectoryEntry(
                 rawID: row.id,
                 tool: "OpenCode",
                 group: nil,
-                title: row.title,
+                title: usageTitles[row.id] ?? row.title,
                 startedAt: row.createdAt,
                 isDelegated: row.parentID != nil
             )
@@ -4433,7 +4469,9 @@ class SessionScanner {
         visibleSessions = await T3LocalSessionNaming.applying(to: visibleSessions, titles: t3ThreadTitles)
         guard permitsPublication(generation) else { return }
         rememberObservedStamps(visibleSessions, provider: .opencode)
-        if opencodeScanGate.admit(visibleSessions) { opencodeSessions = visibleSessions }
+        scannedOpenCodeSessions = visibleSessions
+        let listedSessions = visibleSessions.filter { !$0.leavesLiveList }
+        if opencodeScanGate.admit(listedSessions) { opencodeSessions = listedSessions }
         exportExternalState(onlyIfInputsChanged: true)
 
     }
@@ -4715,7 +4753,8 @@ class SessionScanner {
         return entries
     }
 
-    private func groupCodexSessionsByLineage(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+    private func groupCodexSessionsByLineage(_ sessions: [ClaudeSession],
+                                             conversations: [String: String]) -> [ClaudeSession] {
         let sessionsById = Dictionary(
             sessions.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -4725,7 +4764,8 @@ class SessionScanner {
                 sessionId: session.id,
                 parentThreadId: codexParserStates[session.id]?.parentThreadId,
                 cwd: session.cwd,
-                startedAt: session.startedAt
+                startedAt: session.startedAt,
+                conversation: conversations[session.id]
             )
         })
         var result: [ClaudeSession] = []
@@ -4778,6 +4818,9 @@ class SessionScanner {
                 parent.totalTokensConsumed += child.totalTokensConsumed
                 parent.estimatedCostUSD += child.estimatedCostUSD
                 parent.codexCostParts += child.codexCostParts
+                parent.claudeCacheCosts += child.claudeCacheCosts
+                parent.unpricedTokens += child.unpricedTokens
+                parent.weeklyUnpricedTokens += child.weeklyUnpricedTokens
                 parent.weeklyTokensConsumed += child.weeklyTokensConsumed
                 parent.weeklyActiveTime += child.weeklyActiveTime
                 parent.weeklyCostUSD += child.weeklyCostUSD
@@ -4800,7 +4843,7 @@ class SessionScanner {
                 var desc: [String] = []
                 if !child.turns.isEmpty { desc.append("\(child.turns.count) turns") }
                 if toolTotal > 0 { desc.append("\(toolTotal) tools") }
-                if child.weeklyCostUSD > 0.01 {
+                if child.hasCompleteWeeklyCost && child.weeklyCostUSD > 0.01 {
                     desc.append(String(format: "$%.2f est.", child.weeklyCostUSD))
                 }
                 if desc.isEmpty { desc.append(child.currentTaskIsActive ? "working" : "idle") }
@@ -4813,6 +4856,7 @@ class SessionScanner {
                     model: child.usage?.model ?? "gpt-5.4",
                     tokenCount: child.totalTokensConsumed,
                     estimatedCostUSD: child.estimatedCostUSD,
+                    unpricedTokens: child.unpricedTokens,
                     isActive: child.currentTaskIsActive,
                     activeTools: child.activeTools,
                     startDate: child.startedAt,
@@ -4824,7 +4868,8 @@ class SessionScanner {
                     didComplete: !child.isAlive,
                     contextWindowUsed: child.usage?.contextWindowUsed,
                     contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
-                    contextCapacitySource: child.contextCapacitySource
+                    contextCapacitySource: child.contextCapacitySource,
+                    usageWasRead: child.recordedTokenTotal
                 )
                 parent.subagents.removeAll { $0.id == child.id }
                 parent.subagents.append(childAgent)
@@ -4931,7 +4976,7 @@ class SessionScanner {
                 // flags, plus the whole-week read's own (s127). Any inexact
                 // contributor makes `weekly.opencode` go out as `null` rather
                 // than a confident number.
-                contributorWeeksAreExact: opencodeSessions.map(\.hasAuthoritativeWeeklyTelemetry)
+                contributorWeeksAreExact: scannedOpenCodeSessions.map(\.hasAuthoritativeWeeklyTelemetry)
                     + (opencodeWeek.map { [$0.isExact] } ?? [])
             ),
             // Plan 6 — capacity observations travel as CAPACITY, alongside
@@ -4965,26 +5010,53 @@ class SessionScanner {
 /// and local state export consume the same rows; fast scans do no T3 I/O.
 @MainActor
 enum T3LocalSessionNaming {
-    /// Rollouts grouped under a Codex root (`codex-session` children). T3
-    /// may know the thread only by one of them (#140).
-    static func groupedRunIDs(_ root: ClaudeSession) -> [String] {
-        root.subagents.filter { $0.subagentType == "codex-session" }.map(\.id)
+    /// Everything else T3 may know a row's thread by: the session's other
+    /// native ids (#206), then the rollouts grouped under a Codex root
+    /// (`codex-session` children, #140).
+    static func otherIDs(_ root: ClaudeSession) -> [String] {
+        root.alsoKnownAs + root.subagents.filter { $0.subagentType == "codex-session" }.map(\.id)
+    }
+
+    /// The ids of each run the row stands for: its own, and every live
+    /// session folded into it.
+    static func runs(_ root: ClaudeSession) -> [[String]] {
+        [[root.id] + root.alsoKnownAs] + root.subagents
+            .filter { ($0.subagentType == "codex-session" || $0.subagentType == "process") && !$0.didComplete }
+            .map { [$0.id] }
+    }
+
+    /// #206: each session's T3 conversation, before sessions that share a
+    /// folder are grouped. Nothing is read while none do.
+    static func conversations(of sessions: [ClaudeSession], titles: T3ThreadTitles) async -> [String: String] {
+        guard let provider = sessions.first?.provider.rawValue,
+              Set(sessions.map(\.cwd)).count < sessions.count else { return [:] }
+        let ids = Dictionary(sessions.map { ($0.id, [$0.id] + $0.alsoKnownAs) }, uniquingKeysWith: { first, _ in first })
+        return await Task.detached(priority: .utility) {
+            titles.conversations(provider: provider, sessions: ids)
+        }.value
     }
 
     static func applying(to roots: [ClaudeSession], titles: T3ThreadTitles) async -> [ClaudeSession] {
         let keys = Set(roots.flatMap { root in
-            ([root.id] + groupedRunIDs(root)).compactMap {
+            (otherIDs(root) + runs(root).joined()).compactMap {
                 T3ThreadTitles.SessionKey(provider: root.provider.rawValue, sessionID: $0)
             }
         })
         guard !keys.isEmpty else { return roots }
-        let snapshot = await Task.detached(priority: .utility) {
-            titles.snapshot(for: keys)
+        let folders = Set(roots.map(\.cwd))
+        // The repository is the one Usage names (`UsageProjectResolver`, which
+        // keeps its answers), read off the main thread with the titles.
+        let (snapshot, projects) = await Task.detached(priority: .utility) {
+            (titles.snapshot(for: keys), folders.reduce(into: [String: String]()) {
+                $0[$1] = UsageProjectResolver.shared.projectID(forWorkingDirectory: $1)
+            })
         }.value
         return roots.map { root in
             var named = root
             named.t3Title = snapshot.title(provider: root.provider.rawValue, sessionID: root.id,
-                                           groupedSessionIDs: groupedRunIDs(root))
+                                           groupedSessionIDs: otherIDs(root))
+            named.project = projects[root.cwd]
+            named.isSettledInT3 = snapshot.isSettled(provider: root.provider.rawValue, runs: runs(root))
             named.hidesProviderTitle = root.provider == .opencode && (root.hidesProviderTitle
                 || snapshot.hidesProviderTitle(provider: root.provider.rawValue, sessionID: root.id))
             return named

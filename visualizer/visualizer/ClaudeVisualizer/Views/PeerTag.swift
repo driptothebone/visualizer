@@ -73,7 +73,7 @@ struct QuotaPeerTag: View {
         let slots: [(String, Bool, RateLimits.RateWindow?, RateLimits.RateWindow?)] = [
             (VisualizerLocalization.text("5-hour"), visibility.showFiveHour, rateLimits?.fiveHour, peerRateLimits?.fiveHour),
             (VisualizerLocalization.text("Weekly"), visibility.showWeekly, rateLimits?.sevenDay, peerRateLimits?.sevenDay),
-            ("Fable 5", visibility.showFable, rateLimits?.fableWeekly, peerRateLimits?.fableWeekly)
+            ("Fable · weekly", visibility.showFable, rateLimits?.fableWeekly, peerRateLimits?.fableWeekly)
         ]
         return slots.compactMap { name, visible, selected, peer in
             guard visible, let selected, let peer,

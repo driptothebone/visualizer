@@ -42,7 +42,12 @@ enum UsageLedgerRollups {
     // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
     // v7 splits metered estimates and equivalents by price source (#63).
     // v8 keeps recorded zero authoritative in the report price columns (#79).
-    static let liftVersion = 8
+    // v9 includes nominal API-price estimates and token coverage.
+    // v10 excludes CLI folder hints and combines unassigned usage across tools (#205).
+    // v11 applies verified checkout aliases to local and shared usage (#205).
+    // v12 replaces partial early Codex prices with whole-day estimates (#207).
+    // v13 corrects misidentified flat-rate models across CLI peers (#207).
+    static let liftVersion = 13
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -78,7 +83,7 @@ enum UsageLedgerRollups {
         let counterColumns: [String] = counters.flatMap { ["s_\($0)", "c_\($0)"] }
         let moneyColumns: [String] = UsageLedgerLift.moneyKinds.flatMap { ["mo_\($0.rawValue)", "mf_\($0.rawValue)"] }
         let gapColumns: [String] = UsagePricingResolution.Gap.allCases.map { "g_\($0.rawValue)" }
-        let pricingColumns: [String] = ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu"]
+        let pricingColumns: [String] = ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu", "ape", "apu", "rpt"]
         let priceSourceColumns: [String] = ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent"]
         var columns: [String] = ["n"]
         columns.append(contentsOf: counterColumns)
@@ -191,6 +196,8 @@ enum UsageLedgerRollups {
             "\(V.contextTier.column) ctx", "\(V.unknownPrice.column) unk",
             "\(allocated(V.reportRecorded.column)) rpr", "\(allocated(V.reportEstimated.column)) rpe",
             "\(allocated(V.reportReported.column)) rpu",
+            "\(allocated(V.apiEstimated.column)) ape", "\(allocated(V.apiUnpriced.column)) apu",
+            "\(allocated(V.reportUnpriced.column)) rpt",
             "\(allocated(V.toolEstimate.column)) tool_estimate",
             "\(allocated(V.visualizerEstimate.column)) visualizer_estimate",
             "\(allocated(V.visualizerEquivalent.column)) visualizer_equivalent",
@@ -274,7 +281,7 @@ enum UsageLedgerRollups {
 
     /// The facts whose resolved repository a `git_project.*` value names.
     static func gitProjectFacts(_ value: String) -> String {
-        "lower(f.project_id) = lower(\(value)) AND f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) AND f.source_event_id NOT LIKE 'peer-%'"
+        "lower(f.project_id) = lower(\(value)) AND \(UsageLedgerLift.requiresKnownProjectSQL)"
     }
 
     static let triggerNames: [String] = ["insert", "update", "delete"].flatMap { ["rollup_fact_\($0)", "rollup_money_\($0)"] }
@@ -304,10 +311,11 @@ enum UsageLedgerRollups {
         func dependent(_ key: String, _ value: String) -> String {
             bumpFactsIf("\(key) LIKE 'session_attribution.%'", attributionFacts(value))
                 + bumpFactsIf("\(key) LIKE 'git_project.%'", gitProjectFacts(value))
+                + bumpFactsIf("\(key) LIKE 'git_alias.%'", "lower(f.project_id) = substr(\(key), 11) OR (f.harness = 'hermes' AND f.project_id IS NULL)")
                 + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1")
                 + "UPDATE rollup_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'sh_rev' AND \(key) LIKE 'self_hosted_%'; "
         }
-        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
+        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
         let existing = "(SELECT m.value FROM ledger_metadata m WHERE m.key = NEW.key)"
         out.append("CREATE TEMP TRIGGER IF NOT EXISTS rollup_metadata_before_insert BEFORE INSERT ON main.ledger_metadata WHEN \(relevant.replacingOccurrences(of: "KEY", with: "NEW.key")) AND \(existing) IS NOT NEW.value BEGIN "
             + dependent("NEW.key", existing) + dependent("NEW.key", "NEW.value") + "\(contentSQL) END")

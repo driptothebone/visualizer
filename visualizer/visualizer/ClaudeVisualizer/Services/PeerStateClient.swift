@@ -297,18 +297,12 @@ final class PeerStateClient: NSObject {
         return PeerRules.visibleSessions(state.sessions, provider: provider)
     }
 
-    /// Antigravity also lists threads T3 reported ended (#11).
-    var listedSessions: [PeerSession] {
-        guard freshness == .live, let state else { return [] }
-        return PeerRules.listedSessions(state.sessions)
-    }
-
     /// Weekly account readings survive a temporarily offline peer. Short
     /// windows still require a live snapshot; changing/removing a peer clears state.
     func rateLimits(provider: String) -> PeerRateLimits? {
-        guard enabled, !authenticationRefused, let limits = state?.rateLimits?[provider] else { return nil }
+        guard enabled, !authenticationRefused, answeredPath?.port != PeerRules.legacyDashboardPort,
+              let limits = state?.rateLimits?[provider], !limits.isDashboardObservation else { return nil }
         if freshness == .live { return limits }
-        guard limits.weeklyAccountFingerprint != nil else { return nil }
         return PeerRateLimits(weekly: limits.weekly, fableWeekly: limits.fableWeekly,
             weeklySource: limits.weeklySource, weeklyFetchedAt: limits.weeklyFetchedAt,
             weeklyAccountFingerprint: limits.weeklyAccountFingerprint, failureCode: limits.failureCode)
@@ -399,6 +393,7 @@ final class PeerStateClient: NSObject {
         lastAdvanceAt = nil
         lastSeenGeneratedAt = nil
         dashboardRawState = nil
+        usageSync?.contextDidChange()
         onSnapshot?(nil)
         publishDashboardSnapshot()
     }

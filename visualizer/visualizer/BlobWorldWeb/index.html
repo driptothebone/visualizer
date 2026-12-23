@@ -29,6 +29,15 @@
         align-items: center;
         justify-content: center;
       }
+      /* A fixed layer above the sprites and the raster sweep. The
+         original one-in-three black line was painted at 0.55 × 0.16. */
+      #game::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        background: repeating-linear-gradient(to bottom, transparent 0 2px, rgba(0,0,0,0.088) 2px 3px);
+      }
       #blob-loading {
         position: fixed;
         inset: 0;
@@ -49,6 +58,6 @@
     <div id="game"></div>
     <div id="blob-loading" role="status">Loading Blob World…</div>
     <script src="./vendor/phaser-3.80.1.min.js"></script>
-    <script type="module" src="./main.js?v=16bit-blob-77"></script>
+    <script type="module" src="./main.js?v=16bit-blob-85"></script>
   </body>
 </html>

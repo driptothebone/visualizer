@@ -41,7 +41,7 @@ public enum UsageProjectAssignments {
         // it in today's wording.
         if key.hasPrefix("pu2-") || key.lowercased() == "other mac project" { return "Other machine project" }
         if let group = UsageProjectPreferences().groups.keys.first(where: { $0.lowercased() == key.lowercased() }) { return group }
-        return UsageProjectResolver.shared.fold(key)
+        return UsageProjectResolver.shared.displayName(key)
     }
 }
 
@@ -105,15 +105,26 @@ public final class UsageProjectPreferences {
         }
         var values = groups; values[group] = Array(Set((values[group] ?? []) + [repository.lowercased()])).sorted(); try save(values)
     }
-    public func removeRepository(_ repository: String, from group: String) throws {
+    public func removeRepository(_ repository: String, from group: String, aliases: [String: String] = [:]) throws {
         guard groups[group] != nil else { throw UsageLedgerError.invalidArgument("Unknown group.") }
-        var values = groups; values[group]?.removeAll { $0.lowercased() == repository.lowercased() }; try save(values)
+        var values = groups
+        values[group]?.removeAll { (aliases[$0.lowercased()] ?? $0).lowercased() == repository.lowercased() }
+        try save(values)
     }
     public func assign(_ profile: String, to target: String?, knownRepositories: [String]) throws {
-        guard Self.valid(profile), target == nil || (knownRepositories + Array(groups.keys)).contains(where: { $0.lowercased() == target?.lowercased() }) else {
+        try assign([profile], to: target, knownRepositories: knownRepositories)
+    }
+
+    public func assign(_ profiles: [String], to target: String?, knownRepositories: [String]) throws {
+        let groups = self.groups
+        guard profiles.allSatisfy(Self.valid), target == nil || (knownRepositories + Array(groups.keys)).contains(where: { $0.lowercased() == target?.lowercased() }) else {
             throw UsageLedgerError.invalidArgument("Choose a known Git repository or group.")
         }
-        var assignments = UsageProjectAssignments.load(defaults: defaults); assignments[profile.lowercased()] = target
+        var assignments = UsageProjectAssignments.load(defaults: defaults)
+        for profile in profiles { assignments[profile.lowercased()] = target }
+        guard UsageProjectAssignments.parse(UsageProjectAssignments.text(assignments)) == assignments else {
+            throw UsageLedgerError.invalidArgument("Use at most 256 profile assignments with simple names.")
+        }
         try save(groups, assignments: assignments)
     }
 }
@@ -125,9 +136,15 @@ public enum UsageProfileArchive {
         Set((defaults.string(forKey: defaultsKey) ?? "").split(separator: ",").map { String($0).lowercased() })
     }
     public static func setArchived(_ profile: String, archived: Bool, defaults: UserDefaults = .standard) throws {
-        guard UsageProjectAssignments.parse(profile + "=project") != nil else { throw UsageLedgerError.invalidArgument("Use a safe profile name.") }
+        try setArchived([profile], archived: archived, defaults: defaults)
+    }
+    public static func setArchived(_ profiles: [String], archived: Bool, defaults: UserDefaults = .standard) throws {
+        guard profiles.allSatisfy({ UsageProjectAssignments.parse($0 + "=project") != nil }) else {
+            throw UsageLedgerError.invalidArgument("Use a safe profile name.")
+        }
         var values = load(defaults: defaults)
-        if archived { values.insert(profile.lowercased()) } else { values.remove(profile.lowercased()) }
+        let names = profiles.map { $0.lowercased() }
+        if archived { values.formUnion(names) } else { values.subtract(names) }
         defaults.set(values.sorted().joined(separator: ","), forKey: defaultsKey)
         NotificationCenter.default.post(name: UsageProjectAssignments.didChange, object: nil)
     }
@@ -143,7 +160,7 @@ public enum UsageProfileArchive {
 
 extension UsageLedgerStore {
     public func projectSettingsInventory(includeArchived: Bool = false) throws -> (profiles: [String], projects: [String]) {
-        let profiles = try withStatement("SELECT DISTINCT profile_id FROM usage_fact WHERE harness = 'hermes' AND profile_id IS NOT NULL ORDER BY profile_id LIMIT 256;") { statement in
+        let profiles = try withStatement("SELECT DISTINCT profile_id FROM usage_fact WHERE harness = 'hermes' AND profile_id IS NOT NULL AND profile_id NOT LIKE 'pu2-%' AND profile_id != 'Other Mac profile' ORDER BY profile_id LIMIT 256;") { statement in
             var values: [String] = []
             while try stepRow(statement) {
                 if let value = columnText(statement, 0), PeerUsageExchange.safeName(value) != nil,
@@ -153,7 +170,9 @@ extension UsageLedgerStore {
         }
         // Only names verified from Git discovery, never arbitrary historic cwd labels.
         let recorded = try metadataValues(withPrefix: "git_project.").map { $0.1 }
+        let aliases = try projectAliases()
         let projects = Array(Dictionary((recorded + UsageProjectResolver.shared.gitProjectNames)
+            .map { aliases[$0.lowercased()] ?? $0 }
             .filter { PeerUsageExchange.safeName($0) != nil }
             .map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first }).values)
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }

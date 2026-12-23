@@ -34,6 +34,28 @@ final class T3ClaudeCaptures194Tests: XCTestCase {
         super.tearDown()
     }
 
+    func testNewestLinkedQuotaUsesOneKnownAccountAndSeparatesTwoProvenAccounts() {
+        let reset = now.addingTimeInterval(3600)
+        func remote(_ percent: Int, age: TimeInterval, account: String?) -> PeerRateLimits {
+            PeerRateLimits(weekly: PeerRateWindow(usagePercent: percent, reportedPercent: percent, resetsAt: reset,
+                observedAt: now.addingTimeInterval(-age), isStale: false), weeklyAccountFingerprint: account)
+        }
+        let local = RateLimits(sevenDay: .init(usedPercentage: 47, resetsAt: reset, windowType: .sevenDay,
+                                               observedAt: now.addingTimeInterval(-120)))
+        let first = ("Fixture Mac", remote(48, age: 90, account: "account-a"))
+        let second = ("Fixture Linux", remote(49, age: 40, account: nil))
+        let third = ("Another fixture Linux", remote(52, age: 15, account: nil))
+        let sharedAccount = PeerRules.quotaGroups(local: local, fingerprint: nil, linked: [first, second, third], now: now)
+        XCTAssertEqual(sharedAccount.limits?.sevenDay?.usedPercentage, 52)
+        XCTAssertTrue(sharedAccount.others.isEmpty)
+        let different = ("Different account", remote(61, age: 20, account: "account-b"))
+        let provenAccounts = PeerRules.quotaGroups(local: local, fingerprint: "account-a",
+                                                   linked: [first, second, third, different], now: now)
+        XCTAssertEqual(provenAccounts.limits?.sevenDay?.usedPercentage, 48)
+        XCTAssertEqual(provenAccounts.others.count, 1)
+        XCTAssertEqual(provenAccounts.others.first?.limits.sevenDay?.usedPercentage, 61)
+    }
+
     // MARK: Helpers
 
     private func makeFolder(_ url: URL) throws {

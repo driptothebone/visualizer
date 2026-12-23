@@ -13,6 +13,10 @@ struct ClaudeSession: Identifiable, Equatable {
         && lhs.labelOrdinal == rhs.labelOrdinal
         && lhs.t3Title == rhs.t3Title
         && lhs.hidesProviderTitle == rhs.hidesProviderTitle
+        && lhs.toolTitle == rhs.toolTitle
+        && lhs.isSettledInT3 == rhs.isSettledInT3
+        && lhs.gitBranch == rhs.gitBranch
+        && lhs.project == rhs.project
         && lhs.currentTaskIsActive == rhs.currentTaskIsActive
         && lhs.currentTaskStart == rhs.currentTaskStart
         && lhs.usage?.contextWindowUsed == rhs.usage?.contextWindowUsed
@@ -56,7 +60,20 @@ struct ClaudeSession: Identifiable, Equatable {
     var displayNameOverride: String? = nil
     var t3Title: String? = nil
     var hidesProviderTitle = false
-    /// Trailing ordinal ("2", "3") when another live session shares this
+    /// #206: the title the tool itself gave the session (Claude Code's
+    /// custom or generated title, Codex's thread name), as a row may show it
+    /// (`SessionFolderName.toolTitle`). It comes before the folder's name.
+    var toolTitle: String? = nil
+    /// The repository the session works in, as Usage names it. Shown here,
+    /// never sent.
+    var project: String? = nil
+    /// The branch the tool recorded for the session. Shown here, never sent.
+    var gitBranch: String? = nil
+    /// Other native ids of the same session, for finding its T3 thread (#206).
+    var alsoKnownAs: [String] = []
+    /// T3 settled or archived every thread this row shows (#206).
+    var isSettledInT3 = false
+    /// Trailing ordinal ("2", "3") when another live session shows this
     /// name, assigned by SessionScanner across every provider.
     var labelOrdinal: Int? = nil
     var usage: TokenUsage?
@@ -70,6 +87,26 @@ struct ClaudeSession: Identifiable, Equatable {
     /// Codex: `estimatedCostUSD` by line at each event's own dated rate, for
     /// the cache breakdown (#22). Zero for other providers.
     var codexCostParts = CodexCostParts()
+    var claudeCacheCosts = ClaudeCacheCosts()
+    var unpricedTokens = 0
+    var weeklyUnpricedTokens = 0
+    /// Codex: the rollout recorded a token total. Without one the totals are
+    /// not a measured 0; the row says so once it is listed as a child (#179).
+    var recordedTokenTotal = true
+
+    private var hasModelRate: Bool {
+        switch provider {
+        case .claude, .codex:
+            return ModelPricingRegistry.isPriced(provider: provider.rawValue, model: usage?.model ?? runtimeModel)
+        default:
+            return true
+        }
+    }
+
+    var hasCompleteCost: Bool { unpricedTokens == 0 && hasModelRate }
+    var hasCompleteWeeklyCost: Bool { weeklyUnpricedTokens == 0 && hasModelRate }
+
+
     var weeklyTokensConsumed: Int     // tokens since week start
     var weeklyActiveTime: TimeInterval // active time since week start
     var weeklyCostUSD: Double         // API cost since week start
@@ -275,7 +312,14 @@ struct ClaudeSession: Identifiable, Equatable {
         return totalTokensConsumed / totalTurnCount
     }
 
-    /// Display name: last path component of the working directory
+    /// #206: a settled thread leaves the live list once idle, as on Linux.
+    var leavesLiveList: Bool {
+        guard isSettledInT3 else { return false }
+        let snapshot = liveSnapshot
+        return ExternalStateRules.settledRowLeavesLiveList(status: snapshot.status, operationalState: snapshot.operationalState)
+    }
+
+    /// Display name: T3's thread title, else `baseDisplayName`.
     var displayName: String {
         t3Title ?? (hidesProviderTitle ? "Session" : providerDisplayName)
     }
@@ -284,10 +328,14 @@ struct ClaudeSession: Identifiable, Equatable {
         labelOrdinal.map { "\(baseDisplayName) \($0)" } ?? baseDisplayName
     }
 
-    /// The name before cross-session disambiguation.
+    /// The name before cross-session disambiguation (#206): the tool's own
+    /// title, else the folder a person named, else the tool.
     var baseDisplayName: String {
         if let displayNameOverride, !displayNameOverride.isEmpty { return displayNameOverride }
-        return (cwd as NSString).lastPathComponent
+        if let toolTitle, !toolTitle.isEmpty { return toolTitle }
+        // Codex rows without a recorded folder say "Unknown".
+        return (cwd == "Unknown" ? nil : SessionFolderName.label(forWorkingDirectory: cwd))
+            ?? SessionFolderName.generic(provider: provider.rawValue)
     }
 
     /// How long the session has been running (wall clock)

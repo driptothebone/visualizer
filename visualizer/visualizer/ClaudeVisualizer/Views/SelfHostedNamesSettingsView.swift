@@ -85,19 +85,34 @@ private struct SelfHostedMachineEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(host).font(.headline).textSelection(.enabled)
-            TextField("Machine display name", text: $draft).textFieldStyle(.themed)
+            TextField(VisualizerLocalization.text("Machine display name"), text: $draft).textFieldStyle(.themed)
                 .accessibilityLabel("Machine display name for \(host)")
-            HStack {
-                Text(name).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button("Save name") { save(SelfHostedNameRules.name(draft)) }
-                    .settingsActionButton().disabled(SelfHostedNameRules.name(draft) == nil)
-                Button("Remove name") { save(nil); draft = "Self-hosted" }.settingsActionButton()
+            // The buttons go under the name when it does not fit beside them.
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    savedName.fixedSize()
+                    Spacer()
+                    buttons
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    savedName.fixedSize(horizontal: false, vertical: true)
+                    HStack { buttons }
+                }
             }
         }
         .padding(.vertical, 8)
         .onAppear { draft = name }
         .onChange(of: name) { _, value in draft = value }
+    }
+
+    private var savedName: some View {
+        Text(name).font(.caption).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        Button(VisualizerLocalization.text("Save name")) { save(SelfHostedNameRules.name(draft)) }
+            .settingsActionButton().disabled(SelfHostedNameRules.name(draft) == nil)
+        Button(VisualizerLocalization.text("Remove name")) { save(nil); draft = "Self-hosted" }.settingsActionButton()
     }
 }
 
@@ -121,7 +136,7 @@ struct SelfHostedModelEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(detected.model) · \(detected.tokens.formatted()) tokens").font(.subheadline)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            TextField("Search tracked models or type a name", text: $name, onEditingChanged: { if $0 { searching = true } })
+            TextField(VisualizerLocalization.text("Search tracked models or type a name"), text: $name, onEditingChanged: { if $0 { searching = true } })
                 .textFieldStyle(.themed).accessibilityLabel("Model name for \(detected.model)")
             if searching && !SelfHostedModels.suggestions(name).isEmpty {
                 ScrollView {
@@ -135,24 +150,24 @@ struct SelfHostedModelEditor: View {
                 }.frame(maxHeight: 140)
             }
             if SelfHostedModels.catalogueRow(name) != nil {
-                Text("Published catalogue price · API equivalent / not a bill").font(.caption).foregroundStyle(.secondary)
+                Text(VisualizerLocalization.text("Published catalogue price · API equivalent / not a bill")).font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Optional USD per million tokens. Empty = no price; tokens still count.").font(.caption).foregroundStyle(.secondary)
+                Text(VisualizerLocalization.text("Optional USD per million tokens. Empty = no price; tokens still count.")).font(.caption).foregroundStyle(.secondary)
                 let labels = ["Input", "Output", "Cache read", "Cache write"]
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 8) {
                     ForEach(0..<4, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(labels[index]).font(.caption)
-                            TextField("No price", text: $prices[index]).textFieldStyle(.themed)
+                            Text(VisualizerLocalization.text(labels[index])).font(.caption)
+                            TextField(VisualizerLocalization.text("No price"), text: $prices[index]).textFieldStyle(.themed)
                                 .accessibilityLabel("\(labels[index]) USD per million tokens for \(detected.model)")
                         }
                     }
                 }
             }
             HStack {
-                if let message { Text(message).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let message { Text(VisualizerLocalization.text(message)).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                 Spacer()
-                Button("Save model") {
+                Button(VisualizerLocalization.text("Save model")) {
                     do {
                         let config = try SelfHostedModels.Configuration(name: name, prices: SelfHostedModels.catalogueRow(name) == nil ? prices : ["", "", "", ""])
                         try SelfHostedModels.save(config, host: detected.host, detectedModel: detected.model, defaults: defaults)

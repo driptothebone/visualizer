@@ -71,9 +71,13 @@ struct DetailWindowView: View {
     /// model outlives a collapse, so the choices and the summary stay.
     @State private var showAnalyticsSection = false
     @State private var usageAnalytics = UsageAnalyticsModel()
+    @State private var chartSessions: UsageChartSessions?
     @State private var usageReportGrain: UsageReportGrain = .week
     @State private var usageReportPeriodKey = ""
     @State private var usageBillingScope: UsageBillingScope = .both
+    /// #211: chosen dates or all time instead of a calendar period.
+    @State private var usageReportSpan: UsageReportSpan?
+    @State private var usageExplorer = UsageExplorerModel()
     /// The one live root resolver. Constructing it only builds URLs; it reads and
     /// writes nothing until a report is explicitly built or sealed.
     @State private var usageReportService = UsageReportExportService()
@@ -262,9 +266,7 @@ struct DetailWindowView: View {
         let layout = DashboardOverviewRules.layout(style: overviewStyle, isCompactMode: isCompactMode)
         return VStack(alignment: .leading, spacing: 0) {
             SessionDisplayClock(deadlines: dashboardAlertDeadlines(for: scanner)) { now in
-                let summary = DashboardOverviewActivity.format(activity.activeAgentCount == 1 ? "%@ tasks · %@ agent · %@ local alerts" : "%@ tasks · %@ agents · %@ local alerts",
-                    VisualizerLocalization.argument(activity.tasks.count), activity.agentCountText,
-                    VisualizerLocalization.argument(dashboardAlerts(for: scanner, now: now).count))
+                let summary = activity.summary(alertCount: dashboardAlerts(for: scanner, now: now).count)
                 providerHeaderRow(
                     title: String(localized: "Overview", bundle: VisualizerLocalization.bundle),
                     isExpanded: $showOverviewSection,
@@ -739,9 +741,14 @@ struct DetailWindowView: View {
             .padding(.horizontal, 16)
 
             if showAnalyticsSection {
-                UsageAnalyticsView(model: usageAnalytics)
-                    .padding(.bottom, 12)
+                UsageAnalyticsView(model: usageAnalytics) { request in
+                    chartSessions = UsageChartSessions(request: request)
+                }
+                .padding(.bottom, 12)
             }
+        }
+        .sheet(item: $chartSessions) { selection in
+            UsageChartSessionSheet(request: selection.request, sessionDirectory: Array(scanner.usageSessionDirectory.values))
         }
         // #194: the 5-minute chart refresh stops while the energy saver
         // pauses display work; the next look reads the history at once.
@@ -775,8 +782,6 @@ struct DetailWindowView: View {
                         presentation: usageReports.presentation,
                         details: usageReports.details,
                         previousSummary: usageReports.previousSummary,
-                        sessionLabels: usageReports.sessionLabels,
-                        machineLabels: usageReports.machineLabels,
                         importedMachineNames: usageReports.importedMachineNames,
                         period: period,
                         billing: UsageBillingSelection(
@@ -788,7 +793,11 @@ struct DetailWindowView: View {
                         failureText: usageReports.failure.flatMap { $0.isNotYetAvailable ? nil : $0.displayText },
                         failureDetail: usageReports.failure?.detailText,
                         unavailableReason: usageReports.failure.flatMap { $0.isNotYetAvailable ? $0.displayText : nil },
+                        explorer: usageExplorer,
+                        span: usageReportSpan,
+                        onSelectSpan: { usageReportSpan = $0 },
                         onSelectGrain: { grain in
+                            usageReportSpan = nil
                             usageReportGrain = grain
                             usageReportPeriodKey = UsageReportPeriod
                                 .containing(Date(), grain: grain)?.key ?? ""
@@ -807,6 +816,14 @@ struct DetailWindowView: View {
                         // render loop: `.task(id:)` fires on identity change only.
                         reloadUsageReport()
                     }
+                    // Who used what, for the dates on screen: one read per
+                    // range. Billing scope, search and opened rows add up what
+                    // was read.
+                    .task(id: UsageExplorerRequest(range: usageReportSpan?.range ?? .period(period), projects: reportProjectAssignments)) {
+                        await usageExplorer.load(usageReportSpan?.range ?? .period(period),
+                                                 sessionDirectory: Array(scanner.usageSessionDirectory.values))
+                    }
+                    .onDisappear { usageExplorer.release() }
                     .padding(.bottom, 12)
                 } else {
                     Text(String(localized: "Couldn't determine the current period.", bundle: VisualizerLocalization.bundle))
@@ -832,6 +849,11 @@ struct DetailWindowView: View {
     }
 
     private var usageReportsSummaryText: String {
+        switch usageReportSpan {
+        case .dates(let from, let to): return UsageReportsView.daysTitle(from: from, to: to)
+        case .allTime: return String(localized: "All time", bundle: VisualizerLocalization.bundle)
+        case nil: break
+        }
         guard let period = usageReportPeriod else { return VisualizerLocalization.text("unavailable") }
         return UsageReportsView.periodTitle(period)
     }
@@ -841,6 +863,11 @@ struct DetailWindowView: View {
     /// per identity of (grain, period key, scope), and the coordinator's
     /// generation guard collapses a rapid storm into one published read.
     @AppStorage(UsageProjectAssignments.defaultsKey) private var reportProjectAssignments = ""
+
+    private struct UsageExplorerRequest: Equatable {
+        let range: UsageDrilldownRange
+        let projects: String
+    }
 
     private func reloadUsageReport() {
         guard let period = usageReportPeriod else { return }
@@ -899,22 +926,20 @@ struct DetailWindowView: View {
     @ViewBuilder
     private var claudeLimitContent: some View {
         let limits = scanner.sharedRateLimits
-        let hasCurrent = [limits?.fiveHour, limits?.sevenDay, limits?.fableWeekly].contains {
-            RateLimitDisplayValue(window: $0).percentage != nil
+        let history = quotaHistoryRows(provider: "claude")
+        if isCompactMode {
+            compactProviderRateLimitBlock(rateLimits: limits, provider: .claude,
+                                          signedOut: claudeShowsLoginWaiting,
+                                          peerRateLimits: scanner.sharedClaudePeerRateLimits, history: history)
+        } else {
+            RateLimitsView(rateLimits: limits, provider: .claude,
+                           signedOut: claudeShowsLoginWaiting,
+                           peerRateLimits: scanner.sharedClaudePeerRateLimits,
+                           peerLabel: scanner.claudeQuotaAccountLabel, history: history)
         }
-        if hasCurrent || quotaHistoryRows(provider: "claude").isEmpty {
-            if isCompactMode {
-                compactProviderRateLimitBlock(rateLimits: scanner.sharedRateLimits, provider: .claude,
-                                              signedOut: claudeShowsLoginWaiting,
-                                              peerRateLimits: scanner.sharedClaudePeerRateLimits)
-            } else {
-                RateLimitsView(rateLimits: scanner.sharedRateLimits, provider: .claude,
-                               signedOut: claudeShowsLoginWaiting,
-                               peerRateLimits: scanner.sharedClaudePeerRateLimits,
-                               peerLabel: scanner.peerQuotaLabel)
-            }
+        ForEach(Array(scanner.otherClaudeQuotaAccounts.enumerated()), id: \.offset) { _, account in
+            RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: "Claude · " + account.label)
         }
-        historicalLimitRows(quotaHistoryRows(provider: "claude"))
     }
 
     /// Claude's week of usage (tokens, time, cost) behind one disclosure.
@@ -1326,9 +1351,23 @@ struct DetailWindowView: View {
         return text
     }
 
-    private var hasNousUsageWindows: Bool {
-        nous.usageWindow?.hasContent == true || (peer.enabled && peer.state?.nousUsageWindow?.hasContent == true)
+    private var sharedNousUsageWindow: NousUsageWindowObservation? {
+        let clients = [peer] + peers.additional.map(\.client)
+        let remote = clients.compactMap { client -> NousUsageWindowObservation? in
+            guard client.enabled, var window = client.state?.nousUsageWindow, window.hasContent else { return nil }
+            if client.freshness != .live { window.currentUnknown = true }
+            return window
+        }
+        let now = Date()
+        return ([nous.usageWindow].compactMap { $0 } + remote)
+            .filter { $0.hasContent && $0.observedAt <= now }
+            .max {
+                if $0.isCurrent(now: now) != $1.isCurrent(now: now) { return $1.isCurrent(now: now) }
+                return $0.observedAt < $1.observedAt
+            }
     }
+
+    private var hasNousUsageWindows: Bool { sharedNousUsageWindow != nil }
 
     // MARK: Nous Portal (s131, F-126)
 
@@ -1543,13 +1582,8 @@ struct DetailWindowView: View {
                 .padding(.vertical, 8)
             }
         }
-        if let window = nous.usageWindow, window.hasContent {
+        if let window = sharedNousUsageWindow {
             NousUsageWindowRows(observation: window, enabled: prefs.showNousGauges, now: now)
-                .padding(.horizontal, 16).padding(.vertical, 8)
-        }
-        if peer.enabled, let window = peer.state?.nousUsageWindow, window.hasContent {
-            NousUsageWindowRows(observation: window, enabled: prefs.showNousGauges, now: now,
-                                source: peer.displayLabel, sourceCurrent: peer.freshness == .live)
                 .padding(.horizontal, 16).padding(.vertical, 8)
         }
         historicalLimitRows(otherPlanHistory)
@@ -1656,7 +1690,7 @@ struct DetailWindowView: View {
 
     /// #11: Antigravity by provider: a header and the rows, nothing else (no
     /// limits, no week). Each row reads its T3 lifecycle (working, waiting
-    /// for you, completed, failed, ended) and its machine tag.
+    /// for you, completed, failed) and its machine tag.
     private var antigravitySection: some View {
         let remoteSessions = peerAntigravitySessions
         let total = remoteSessions.count
@@ -1789,7 +1823,6 @@ struct DetailWindowView: View {
         // overview's Active Tasks panel uses. Counting only the live main turn made
         // compact read "0 tasks" while the overview listed two, because a branch
         // orchestrating background agents has an idle main turn by definition.
-        let taskSessions = activity.tasks
         let agentSessions = activity.agentBranches
         let activeAgents = activity.activeAgentCount
 
@@ -1800,16 +1833,16 @@ struct DetailWindowView: View {
             // can never describe one number differently.
             compactDetailChip(
                 icon: "bolt.fill",
-                value: "\(taskSessions.count)",
+                value: "\(activity.tasks.count)",
                 label: VisualizerLocalization.text("Active tasks"),
-                tint: taskSessions.isEmpty ? .secondary : .blue,
-                isEmpty: taskSessions.isEmpty,
+                tint: activity.tasks.isEmpty ? .secondary : .blue,
+                isEmpty: activity.tasks.isEmpty,
                 emptyHelp: "No active tasks",
                 help: "Show what is running",
                 isPresented: $showCompactTasks
             ) {
                 ForEach(activity.taskRows) { OverviewActivityRow(entry: $0, agents: false, compactTag: true) }
-                overviewOverflow(total: taskSessions.count)
+                overviewOverflow(total: activity.tasks.count)
             }
 
             compactDetailChip(
@@ -1834,7 +1867,7 @@ struct DetailWindowView: View {
                     compactDetailChip(
                         icon: "exclamationmark.triangle.fill",
                         value: "\(alerts.count)",
-                        label: DashboardOverviewActivity.text("Alerts · this Mac"),
+                        label: DashboardOverviewActivity.alertLabel(count: alerts.count),
                         tint: alerts.contains { $0.color == .red } ? .red : (alerts.isEmpty ? .secondary : .orange),
                         isEmpty: alerts.isEmpty,
                         emptyHelp: DashboardOverviewActivity.text("No alerts on this Mac"),
@@ -1996,7 +2029,8 @@ struct DetailWindowView: View {
         rateLimits: RateLimits?,
         provider: SessionProvider,
         signedOut: Bool = false,
-        peerRateLimits: RateLimits? = nil
+        peerRateLimits: RateLimits? = nil,
+        history: [QuotaHistoryPresentation] = []
     ) -> some View {
         // Honor the same Display preferences as the full rows so a hidden row does
         // not silently reappear when the user switches to compact mode — and so the
@@ -2014,24 +2048,24 @@ struct DetailWindowView: View {
         let shownRows = [
             visibility.showFiveHour ? (VisualizerLocalization.text("5-hour"), rateLimits?.fiveHour) : nil,
             visibility.showWeekly ? (String(localized: "Weekly", bundle: VisualizerLocalization.bundle), rateLimits?.sevenDay) : nil,
-            visibility.showFable ? ("Fable 5", rateLimits?.fableWeekly) : nil,
+            visibility.showFable ? ("Fable · weekly", rateLimits?.fableWeekly) : nil,
         ].compactMap { $0 }.map { (label: $0.0, value: RateLimitDisplayValue(window: $0.1)) }
         let waitingLabel = ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: shownRows)
         return VStack(spacing: 4) {
             // Same vocabulary as the detailed bars: "5-hour" above String(localized: "Weekly", bundle: VisualizerLocalization.bundle).
-            if waitingLabel != nil {
+            if waitingLabel != nil && history.isEmpty {
                 // Every shown line waits for the Claude sign-in: say it once
                 // (the 52pt label column cannot hold "5-hour · Weekly").
                 compactLimitLine(label: VisualizerLocalization.text("Limits"), percentage: nil, trailing: "", waiting: true)
             } else {
                 if visibility.showFiveHour {
-                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour)
+                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour, history: history, windowID: "fiveHour")
                 }
                 if visibility.showWeekly {
-                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay)
+                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay, history: history, windowID: "weekly")
                 }
                 if visibility.showFable {
-                    compactRateLimitLine(label: "Fable 5", window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly)
+                    compactRateLimitLine(label: VisualizerLocalization.text("Fable · weekly"), window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly, history: history, windowID: "fableWeekly")
                 }
             }
         }
@@ -2081,18 +2115,35 @@ struct DetailWindowView: View {
         .padding(.bottom, 6)
     }
 
-    private func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false, peerWindow: RateLimits.RateWindow? = nil) -> some View {
-        SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: window)) { now in
+    private func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false,
+                                      peerWindow: RateLimits.RateWindow? = nil, history: [QuotaHistoryPresentation] = [],
+                                      windowID: String = "") -> some View {
+        SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: window)
+                            + history.flatMap { QuotaDisplayDeadlines.edges(of: $0) }) { now in
             let display = RateLimitDisplayValue(window: window, now: now)
+            let saved = display.percentage == nil ? RateLimitsView.savedWindow(history, id: windowID, now: now) : nil
+            let reset = saved?.resetsAt ?? window?.resetsAt
+            let observed = saved?.observedAt ?? window?.observedAt
+            let historical = saved.map { $0.weeklyPercentage(now: now) == nil } ?? false
+            let ageStarts = observed.map { historical ? $0 : $0.addingTimeInterval(15 * 60) }
             SessionDisplayClock(quotaLabels: QuotaLabelClockPlan(
-                resets: display.isStale ? [] : (window.map { [$0.resetsAt] } ?? []))) { labelNow in
-                compactLimitLine(
-                    label: label,
-                    percentage: display.percentage,
-                    trailing: display.isStale ? VisualizerLocalization.text("No recent reading") : (window.map { compactResetText($0.resetsAt, isStale: false, now: labelNow) } ?? ""),
-                    waiting: ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: display),
-                    peerWindow: display.percentage == nil ? nil : peerWindow
-                )
+                resets: reset.map { [$0] } ?? [], relativeAgeStarts: ageStarts.map { [$0] } ?? [])) { labelNow in
+                VStack(spacing: 3) {
+                    compactLimitLine(
+                        label: label,
+                        percentage: saved.map { $0.weeklyPercentage(now: now) ?? $0.percentage } ?? display.percentage,
+                        trailing: reset.map { compactResetText($0, isStale: false, now: labelNow) }
+                            ?? (display.isStale ? VisualizerLocalization.text("No recent reading") : ""),
+                        waiting: saved == nil && ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: display),
+                        historical: historical,
+                        peerWindow: display.percentage == nil ? nil : peerWindow
+                    )
+                    if let observed, let ageStarts, labelNow >= ageStarts {
+                        Text(SharedQuotaLimitRow.observationAge(observed, historical: historical, now: labelNow))
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
     }
@@ -2143,7 +2194,8 @@ struct DetailWindowView: View {
                 .fontWeight(.medium)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 52, alignment: .leading)
+                .frame(minWidth: 52, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     ThemedBarShape(retro: visualTheme.isRetro)
@@ -2483,12 +2535,8 @@ struct DetailWindowView: View {
         peers.liveSessions(provider: .opencode)
     }
 
-    /// #11: the LISTED rows (`PeerRules.listedSessions`): the live ones plus
-    /// threads T3 reported ended, which read as Ended. Their `dead` status
-    /// keeps them out of the header's ready/working counts and out of every
-    /// other total, which read `visibleSessions`.
     private var peerAntigravitySessions: [PeerSession] {
-        PeerRules.sessions(peer.listedSessions, provider: .antigravity) + peers.additionalListedSessions(provider: .antigravity)
+        peers.liveSessions(provider: .antigravity)
     }
 
     private var blobWorldSummaryText: String {
@@ -2498,7 +2546,8 @@ struct DetailWindowView: View {
 
     private func compactResetText(_ date: Date, isStale: Bool, now: Date) -> String {
         if isStale { return VisualizerLocalization.text("No recent reading") }
-        let remaining = max(0, date.timeIntervalSince(now))
+        let remaining = date.timeIntervalSince(now)
+        if remaining <= 0 { return VisualizerLocalization.text("reset passed") }
         if remaining < 24 * 60 * 60 {
             let hours = Int(remaining) / 3600
             let minutes = (Int(remaining) % 3600) / 60

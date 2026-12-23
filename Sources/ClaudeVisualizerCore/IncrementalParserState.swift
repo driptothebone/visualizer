@@ -31,6 +31,8 @@ public final class IncrementalParserState {
     public var turnCompleted: Bool = true
     public var latestUsage: TokenUsage?
     public var totalCost: Double = 0
+    public var unpricedTokens = 0
+    public var cacheCosts = ClaudeCacheCosts()
     public var cumulativeTokens: Int = 0
     public var cumulativeCacheCreation: Int = 0
     public var cumulativeCacheRead: Int = 0
@@ -70,6 +72,15 @@ public final class IncrementalParserState {
     /// `/clear` (it is about how the process started), re-derived on a full
     /// re-parse (`reset()`).
     public var subprocessParentSessionId: String?
+
+    /// #206: the titles Claude Code records for the session, the latest of
+    /// each kind (the user's own, then the generated one).
+    public var customTitle: String?
+    public var generatedTitle: String?
+    public var toolTitle: String? { customTitle ?? generatedTitle }
+    /// The Git branch of the latest entry that names one. Shown on this
+    /// machine only.
+    public var gitBranch: String?
 
     // MARK: - Background processes (Claude run_in_background shells + Monitors)
     /// Background-task id → kind ("shell"|"monitor"), open until a completion
@@ -151,6 +162,7 @@ public final class IncrementalParserState {
     public var weeklyActiveTime: TimeInterval = 0
     public var weeklyTokens: Int = 0
     public var weeklyCost: Double = 0
+    public var weeklyUnpricedTokens = 0
     public var weeklyCacheCreation: Int = 0
     public var weeklyCacheRead: Int = 0
     public var weeklyInputTokens: Int = 0
@@ -259,6 +271,8 @@ public final class IncrementalParserState {
         turnCompleted = true
         latestUsage = nil
         totalCost = 0
+        unpricedTokens = 0
+        cacheCosts = ClaudeCacheCosts()
         cumulativeTokens = 0
         cumulativeCacheCreation = 0
         cumulativeCacheRead = 0
@@ -277,6 +291,7 @@ public final class IncrementalParserState {
         weeklyActiveTime = 0
         weeklyTokens = 0
         weeklyCost = 0
+        weeklyUnpricedTokens = 0
         weeklyCacheCreation = 0
         weeklyCacheRead = 0
         weeklyInputTokens = 0
@@ -293,6 +308,9 @@ public final class IncrementalParserState {
         goalActive = false
         goalObjective = nil
         subprocessParentSessionId = nil
+        customTitle = nil
+        generatedTitle = nil
+        gitBranch = nil
         openBackgroundTasks = [:]
         openBackgroundTaskDetails = [:]
         pendingBackgroundToolUses = [:]

@@ -15,7 +15,7 @@ public struct RateLimits: Sendable, Equatable {
 
     public var fiveHour: RateWindow?
     public var sevenDay: RateWindow?
-    /// Claude's model-scoped weekly allowance for Fable 5. This is independent
+    /// Claude's model-scoped weekly allowance for Fable · weekly. This is independent
     /// from the account-wide seven-day window and must never borrow its value.
     public var fableWeekly: RateWindow?
 

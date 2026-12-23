@@ -40,15 +40,4 @@ public enum SessionLifecycle: String, CaseIterable, Equatable, Sendable {
         case .working, .ended: return nil
         }
     }
-
-    /// True for a row its own tool reported as ended (T3 writes `stopped`
-    /// when a session is released normally): roster status exactly `dead`
-    /// AND lifecycle exactly `ended`. Such a row is LISTED as Ended, but it is
-    /// never live: its status stays `dead`, so every count, total and live
-    /// consumer that reads the status (or `ExternalStateRules.liveRows`)
-    /// leaves it out, on this build and on older ones. A dead row without that
-    /// claim (any other tool's tombstone) is still dropped as before.
-    public static func reportsEnded(status: String?, lifecycle: String?) -> Bool {
-        status == "dead" && lifecycle == SessionLifecycle.ended.rawValue
-    }
 }

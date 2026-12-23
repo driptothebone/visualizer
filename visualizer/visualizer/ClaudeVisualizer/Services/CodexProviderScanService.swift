@@ -253,7 +253,7 @@ actor CodexProviderScanService {
         guard let pidList = allCodexPids(processTable: processTable) else { return nil }
         guard !pidList.isEmpty else { return [:] }
 
-        guard let identitiesBefore = codexProcessIdentities(for: pidList) else { return nil }
+        let identitiesBefore = codexProcessIdentities(for: pidList)
 
         // libproc is lsof's own data source. Reading the live descriptors each
         // round also notices an existing process opening/closing a rollout;
@@ -267,17 +267,23 @@ actor CodexProviderScanService {
             defer { free(resolved) }
             return String(cString: resolved)
         }) else { return nil }
+        // #206, as the Linux collector reads them: a process that ended (or
+        // became another program) while it was read holds nothing and is
+        // left out; one that is still the same Codex process but whose
+        // descriptors cannot be listed makes the pass unread.
         var owners: [String: Int] = [:]
         for pid in pidList {
-            guard let paths = Self.openVnodePaths(pid: pid) else { return nil }
+            guard let before = identitiesBefore[pid] else { continue }
+            guard let paths = Self.openVnodePaths(pid: pid) else {
+                if codexProcessIdentity(for: pid) != before { continue }
+                return nil
+            }
+            guard codexProcessIdentity(for: pid) == before else { continue }
             for path in paths {
                 guard let configured = matcher.configuredPath(forOpenPath: path) else { continue }
                 owners[configured] = pid
             }
         }
-        guard let identitiesAfter = codexProcessIdentities(for: pidList),
-              identitiesBefore == identitiesAfter else { return nil }
-
         return owners
     }
 
@@ -301,8 +307,11 @@ actor CodexProviderScanService {
                 proc_pidfdinfo(Int32(pid), fd.proc_fd, PROC_PIDFDVNODEPATHINFO, $0.baseAddress, Int32($0.count))
             }
             if read != size {
-                // A descriptor closed during enumeration: retry on next poll.
-                return nil
+                // #206: a descriptor closed during enumeration holds nothing
+                // now (the Linux collector skips an unreadable link too).
+                // Failing the whole pass here left a busy Codex process, such
+                // as one T3 Code runs, blinding every scan.
+                continue
             }
             let path = withUnsafeBytes(of: info.pvip.vip_path) {
                 String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
@@ -318,9 +327,12 @@ actor CodexProviderScanService {
     /// An unreadable table or more candidates than the bound is unavailable
     /// (nil), as a failed or over-long pgrep listing was.
     private func allCodexPids(processTable: [ProcessTableEntry]?) -> [Int]? {
+        // #206: only this user's processes can hold this user's rollouts;
+        // another account's Codex processes never count toward the bound.
+        let uid = UInt32(getuid())
         guard let table = processTable,
               let candidates = ProcessTableRules.bounded(
-                  ProcessTableRules.pids(named: "codex", in: table),
+                  ProcessTableRules.pids(named: "codex", in: table.filter { $0.effectiveUID == uid }),
                   maximumCount: DomainTiming.Codex.processPIDLimit
               ) else { return nil }
         var trusted: [Int] = []
@@ -335,7 +347,11 @@ actor CodexProviderScanService {
         guard pid > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: 4 * 1024)
         let length = proc_pidpath(Int32(pid), &buffer, UInt32(buffer.count))
-        guard length > 0 else { return nil }
+        // #206: a process whose program cannot be read (it ended, is a
+        // zombie, or is another user's) is no Codex session of this user's,
+        // as on Linux, where such a process has no executable path. It used
+        // to make every pass unread while it existed.
+        guard length > 0 else { return false }
         let executablePath = String(cString: buffer)
         return CodexProcessIdentityRules.isTrustedExecutablePath(
             executablePath,
@@ -350,11 +366,12 @@ actor CodexProviderScanService {
         let startedMicroseconds: UInt64
     }
 
-    private func codexProcessIdentities(for pids: [Int]) -> [Int: CodexProcessIncarnation]? {
+    /// Each process that is still a trusted Codex process; one that ended in
+    /// between is left out.
+    private func codexProcessIdentities(for pids: [Int]) -> [Int: CodexProcessIncarnation] {
         var result: [Int: CodexProcessIncarnation] = [:]
         for pid in pids {
-            guard let identity = codexProcessIdentity(for: pid) else { return nil }
-            result[pid] = identity
+            if let identity = codexProcessIdentity(for: pid) { result[pid] = identity }
         }
         return result
     }

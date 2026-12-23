@@ -54,6 +54,18 @@ public enum PeerUsageExchange {
         case unchanged(label: String)
         case refused(String)
     }
+    public enum NameArrival: Equatable, Sendable { case received, partlyReceived, noneReceived }
+    public struct ImportReceipt: Equatable, Sendable {
+        public let result: ImportResult
+        public let projectNames: NameArrival?, profileNames: NameArrival?
+        public let skippedFacts: Int
+        public init(result: ImportResult, projectNames: NameArrival? = nil, profileNames: NameArrival? = nil, skippedFacts: Int = 0) {
+            self.result = result
+            self.projectNames = projectNames
+            self.profileNames = profileNames
+            self.skippedFacts = skippedFacts
+        }
+    }
     // #222: the fixture's usage bodies are opaque; no identity is read from them.
     public static func installationIdentity(_ body: Data) -> String? { nil }
 }

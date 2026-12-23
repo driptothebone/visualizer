@@ -31,7 +31,8 @@ import Foundation
 // peer view of it, `/home` paths (#168), and Codex spawned agents' own usage.
 
 /// One sample tool home: a Git repository in a plain checkout, a worktree of
-/// it, and a temporary folder, with Claude Code and Codex sessions in them.
+/// it, and a folder in the system's temporary folder, with Claude Code and
+/// Codex sessions in them.
 public final class CollectorParityHome {
     // Session ids (all synthetic).
     public static let claudeWorktree = "c1a0de00-0171-4000-8000-000000000001"
@@ -68,7 +69,14 @@ public final class CollectorParityHome {
     public var codexRoot: URL { home.appendingPathComponent(".codex", isDirectory: true) }
     public var repository: String { home.appendingPathComponent("work/parity-repo").path }
     public var worktree: String { home.appendingPathComponent("work/parity-repo-feature").path }
-    public var subprocessFolder: String { home.appendingPathComponent("work/tmp/tmp00000171").path }
+    /// A Claude Code subprocess runs in a throwaway folder of the system's
+    /// own temporary folder, whose usage counts under `tmp` on either
+    /// system. It is made there, not under `home`, so the reading does not
+    /// depend on where the test's own temporary folder is (`TMPDIR` on
+    /// `/dev/shm`, a short Mac folder): under `home` it read `tmp` only
+    /// while `home` itself happened to be in a temporary folder.
+    public let scratch: URL
+    public var subprocessFolder: String { scratch.appendingPathComponent("tmp00000171").path }
     /// The trusted Codex location the Mac and the collector both accept.
     public var codexExecutable: URL { codexRoot.appendingPathComponent("packages/standalone/current/bin/codex") }
 
@@ -92,6 +100,7 @@ public final class CollectorParityHome {
         root = parent.appendingPathComponent("collector-parity-\(UUID().uuidString)", isDirectory: true)
             .resolvingSymlinksInPath()
         home = root.appendingPathComponent("home", isDirectory: true)
+        scratch = Self.newScratch()
         self.now = now ?? Self.settledNow()
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -102,10 +111,24 @@ public final class CollectorParityHome {
     public init(home: URL, now: Date? = nil) {
         self.home = home.resolvingSymlinksInPath()
         root = self.home
+        scratch = Self.newScratch()
         self.now = now ?? Self.settledNow()
     }
 
-    public func remove() { try? FileManager.default.removeItem(at: root) }
+    /// `/tmp/collector-parity-<uuid>` (`/private/tmp` on the Mac), real path.
+    private static func newScratch() -> URL {
+        URL(fileURLWithPath: "/tmp", isDirectory: true).resolvingSymlinksInPath()
+            .appendingPathComponent("collector-parity-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    /// Removes everything the sample wrote, the temporary folder included.
+    public func remove() {
+        try? FileManager.default.removeItem(at: root)
+        removeScratch()
+    }
+
+    /// Removes only the folder made in the system's temporary folder.
+    public func removeScratch() { try? FileManager.default.removeItem(at: scratch) }
 
     /// The time zones whose day and week boundaries the two readers use: the
     /// test's own (New York in `check-all.sh`, UTC in the Linux job), UTC,
@@ -173,7 +196,9 @@ public final class CollectorParityHome {
     /// Writes everything but the live Claude records (they name pids).
     public func build() throws {
         try makeRepositories()
-        try FileManager.default.createDirectory(atPath: subprocessFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        try FileManager.default.createDirectory(atPath: subprocessFolder, withIntermediateDirectories: false)
         try writeClaudeTranscripts()
         try writeCodexRollouts()
     }
@@ -202,6 +227,17 @@ public final class CollectorParityHome {
         try git(["init", "-q", repository])
         try git(["-C", repository, "commit", "-q", "--allow-empty", "-m", "fixture"])
         try git(["-C", repository, "worktree", "add", "-q", "-b", "feature", worktree])
+        // #200: the worktree existed before its sessions, as a real one does:
+        // visualizer files a session under the repository only then.
+        let dotGit = URL(fileURLWithPath: worktree).appendingPathComponent(".git")
+        let marker = try String(contentsOf: dotGit, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard marker.hasPrefix("gitdir: /") else {
+            throw NSError(domain: "CollectorParityHome", code: 1, userInfo: [NSLocalizedDescriptionKey: "worktree has no gitdir"])
+        }
+        let admin = String(marker.dropFirst("gitdir: ".count))
+        for file in [dotGit.path, admin + "/commondir", admin + "/gitdir"] {
+            try FileManager.default.setAttributes([.modificationDate: ago(1_000)], ofItemAtPath: file)
+        }
     }
 
     private static func iso(_ date: Date) -> String {

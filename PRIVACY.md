@@ -44,12 +44,22 @@ UUID-named conversation databases in the standalone CLI and T3 Code profiles.
 It checks conversation identity and extracts call times, model names, token
 counts and response identifiers for deduplication. The usage reader leaves
 step payloads, sign-in settings, credentials and prompt history alone.
+For T3 Code conversations it matches the conversation ID to a single
+provider thread and reads the session's working directory to identify a
+Git repository. The directory stays local. Sharing its project name follows
+the same opt-in setting as other tools.
 Shared usage includes the origin, model, time, counts and any list-price
 equivalent. Session and event identifiers are pseudonymized on the wire.
 
 For T3 Code V2 session labels, visualizer reads only matching metadata and thread
-titles from the same user's local T3 database. It does not read T3 messages or
-prompts or write to the database or its sidecars. If T3 has cleanly closed its
+titles from the same user's local T3 database: which tool session each run of a
+thread used, which thread started which, and whether a thread is settled,
+archived or deleted. It does not read T3 messages or
+prompts or write to the database or its sidecars. A title that contains a
+private path is cut before the path wherever it leaves the app. For a session T3
+does not know in a folder with no usable name, visualizer uses the title Claude
+Code or Codex recorded itself; it never makes one from a prompt. The project and
+Git branch in a live row's popover stay on the machine that read them. If T3 has cleanly closed its
 WAL, visualizer reads in place without copying the database and discards the
 result if the source changes or a WAL appears. A failed refresh keeps the last
 successful result in memory. Visualizer stores only bounded private digests of
@@ -76,13 +86,47 @@ gives only a count.
 
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
-worktree folder and project, and that project's folder. It reads this at most
+id, worktree folder and project, and that project's folder. To check that the
+folder belonged to that project's repository, it also reads, for each of those
+threads, the id, ordinal and request time of each of its runs (through T3
+Code's index of runs by thread and ordinal), its checkpoint scopes (scope id,
+kind, run id, and the working folder `cwd` and repository path in their record)
+and, for a scope whose working folder is that folder, its finished checkpoints
+(run id, ordinal, run ordinal, status and capture time). From files in the
+repository's Git folder (never by running Git, and writing nothing) it reads
+the refs of those checkpoints (`refs/t3/orchestration-v2/checkpoints/…` as
+loose refs or in `packed-refs`), the commit each names and, of that commit,
+only its committer time (from loose objects or pack files, including object
+folders listed in `objects/info/alternates`), and, when the project's folder
+is a linked worktree, its `commondir`. Thread ids, scope ids, run ids, ref
+names, commit ids and times stay in memory. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
 is missing. The one-time catch-up of older usage also reads it, at most once
 every ten minutes while it runs, even when no session is being read. The
 repository name that project's folder resolves to through Git is kept, along
 with the same opaque Git identity kept for any folder visualizer resolves;
 folders, projects, thread ids and titles are not stored, logged or shared.
+
+When a Claude Code or Codex session's transcript is gone too, the one-time
+repair also reads, in the same read-only way, T3 Code's link from each session
+id to its thread (the provider thread's driver, owner node and native session
+reference), that thread's id and its worktree folder. For a sub-agent session, it uses
+the parent session id the usage ledger already holds to find the parent's link. It reads this at most once every
+ten minutes while the repair needs it. Only the resulting repository name is
+kept; session ids, thread ids, branches, folders and titles are not stored,
+logged or shared.
+
+A worktree folder can belong to one repository and later to another. So that
+usage moves to a repository only for what ran there after the folder became
+part of it, visualizer also reads the modification times of a linked
+worktree's `.git` file and of Git's `commondir` and `gitdir` files for it
+(never their contents beyond what it already reads), the time on the
+Claude Code or Codex transcript lines it already reads, and a Hermes session's
+start time. With each opaque Git identity it keeps, it stores only whether the
+folder is in the repository's own checkout, when a linked worktree became that
+repository's, when visualizer last found it there, and whether it ever found
+another repository at the same folder: times and flags, under the same opaque
+key, never a path.
 
 ## Local storage and the usage ledger
 
@@ -110,6 +154,13 @@ Local files include:
   not paths, tool arguments or message text. Source-home sub-agent provenance,
   project groups/assignments and archived-profile preferences remain local;
   no peer split is inferred without its attribution metadata.
+- To group clones, visualizer checks the origin entry in a verified repository’s
+  local Git config. It can revisit a previously verified checkout using T3 Code’s
+  project directory list. It never contacts a Git host, runs Git, follows config
+  includes or invokes a credential helper. URLs with credentials are ignored.
+  The ledger stores a repository basename and an opaque local identifier.
+  Origin URLs, hosts, owners and paths are never saved or sent. The basename
+  is subject to the same optional name-sharing rules as the checkout name.
 - Weekly accumulators and `*-weekly-reports`, `usage-history.json`,
   `usage-summary.json`, and sealed reports under `usage-reports`.
 - `peer-usage.bin`: the versioned, pseudonymized usage-sharing document described
@@ -215,7 +266,10 @@ Older peers ignore the zone field.
 By default profile and project names are absent. The owner may enable
 `peer.share-names` in Other machines / Connections to include optional `profileName`
 and `projectName` fields. These are labels only (at most 100 characters, no
-control characters, slashes, backslashes or home-path markers). Event, session,
+control characters, slashes, backslashes or home-path markers). Both Mac and
+Linux publishers share project names only for repositories verified on disk
+and profile names only for Hermes. They withhold account and home folder
+names, key-shaped labels and hashes. Event, session,
 installation and machine identities remain pseudonymized. The receiver uses
 validated names, otherwise `Other Mac profile` / `Other Mac project`; it never
 labels a non-Hermes tool as a profile. Older peers ignore the optional fields.

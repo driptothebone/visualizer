@@ -131,7 +131,7 @@ struct ProviderSettingsView: View {
                                isOn: binding(\.showClaudeFiveHourRow)),
                 ProviderToggle(title: String(localized: "Weekly limit", bundle: VisualizerLocalization.bundle),
                                isOn: binding(\.showClaudeWeeklyRow)),
-                ProviderToggle(title: String(localized: "Fable 5 weekly limit", bundle: VisualizerLocalization.bundle),
+                ProviderToggle(title: String(localized: "Fable · weekly", bundle: VisualizerLocalization.bundle),
                                isOn: binding(\.showClaudeFableRow)),
             ]
             model.guide = [ProviderGuide.hiddenBars]

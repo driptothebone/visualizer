@@ -109,7 +109,7 @@ try {
         await page.evaluate(() => { selectedMachine = 'all'; });
         await page.evaluate(() => fetchPayload());
         assert.match(await page.locator('#limitsOverview').innerText(), /78%/);
-        assert.doesNotMatch(await page.locator('#limitsOverview').innerText(), /Fable 5|credential expired|3%/);
+        assert.doesNotMatch(await page.locator('#limitsOverview').innerText(), /Fable · weekly|credential expired|3%/);
         local.rateLimits.claude.fiveHour = window(80);
         await page.evaluate(() => fetchPayload());
         assert.match(await page.locator('#limitsOverview').innerText(), /80%/);

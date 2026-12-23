@@ -737,7 +737,7 @@ final class LinuxSubprocessChildrenTests: XCTestCase {
                                  transcriptModifiedAt: now, transcriptAge: 0, usage: nil, isWorking: false,
                                  hasPendingToolCall: false, currentTaskStart: nil, totalTokens: 0, totalCost: 0,
                                  weeklyTokens: 0, weeklyCost: 0, turns: 0, toolCount: 0, subagents: agents,
-                                 unpricedAgentIds: [], totalCostCovered: true, weeklyCostCovered: true,
+                                 totalCostCovered: true, weeklyCostCovered: true,
                                  backgroundTasks: tasks, isSdkTemporary: false, entrypoint: nil)
             let exported = root.collectorSession(now: now)
             XCTAssertEqual(exported.children.count, limit)

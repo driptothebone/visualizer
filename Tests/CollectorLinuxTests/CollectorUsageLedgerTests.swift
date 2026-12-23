@@ -969,7 +969,7 @@ final class CollectorUsageLedgerTests: XCTestCase {
     /// Regenerate with `VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES=1 swift test --filter testCommittedCollectorUsageFixtures`.
     /// Today's publisher includes a zone, so omit it to retain the legacy wire format.
     private func writeLegacyUsageFixtures() throws {
-        // Explicit noon in Zurich avoids caching the test's zone in UsageFixtureHome.defaultNow.
+        // Explicit noon at UTC+01:00 avoids caching the test's zone in UsageFixtureHome.defaultNow.
         let midnight = try XCTUnwrap(AccountingCalendar.date(fromDayKey: "2026-11-14"))
         let fixture = try fullHome(now: midnight.addingTimeInterval(12 * 3600))
         let linux = ledger(fixture)
@@ -991,10 +991,10 @@ final class CollectorUsageLedgerTests: XCTestCase {
     }
 
     /// The legacy headers omit the accounting zone. Claude and Codex label
-    /// 23:00 UTC on November 13 as November 14 (midnight in Zurich).
+    /// 23:00 UTC on November 13 as November 14 (midnight at UTC+01:00).
     func testCommittedCollectorUsageFixturesDecodeAndReplace() throws {
-        let zurich = try XCTUnwrap(TimeZone(identifier: "Europe/Zurich"))
-        try AccountingCalendar.$isolatedConfiguration.withValue(.init(machineZone: zurich)) {
+        let fixtureZone = try XCTUnwrap(TimeZone(secondsFromGMT: 3600))
+        try AccountingCalendar.$isolatedConfiguration.withValue(.init(machineZone: fixtureZone)) {
             if ProcessInfo.processInfo.environment["VISUALIZER_WRITE_COLLECTOR_USAGE_FIXTURES"] == "1" {
                 try writeLegacyUsageFixtures()
             }

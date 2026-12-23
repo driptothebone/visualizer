@@ -65,8 +65,22 @@ final class CollectorParityMacTests: XCTestCase {
     @MainActor
     private func readSample(home: URL) async throws {
         let fixture = CollectorParityHome(home: home)
+        defer { fixture.removeScratch() }
         try fixture.build()
-        try fixture.installCodexExecutable(copying: URL(fileURLWithPath: "/bin/sleep"))
+        // Copying a signed Apple system executable to the fixture path can
+        // leave two short-lived zombies. Build an ordinary test program so
+        // proc_pidpath and the descriptor scan see real, live processes.
+        let source = home.appendingPathComponent("sleeper.c")
+        let binary = home.appendingPathComponent("sleeper")
+        try "#include <unistd.h>\nint main(void) { sleep(300); return 0; }\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/cc")
+        compiler.arguments = [source.path, "-o", binary.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        guard compiler.terminationStatus == 0 else { return XCTFail("Could not build the Codex test process") }
+        try fixture.installCodexExecutable(copying: binary)
 
         var processes: [Process] = []
         defer {
@@ -94,6 +108,8 @@ final class CollectorParityMacTests: XCTestCase {
         for rollout in fixture.codexRollouts {
             _ = try launch(fixture.codexExecutable, input: rollout)
         }
+        try await Task.sleep(for: .milliseconds(250))
+        guard processes.allSatisfy(\.isRunning) else { return XCTFail("A sample session process quit at startup") }
 
         let scanner = SessionScanner()
         defer { scanner.stopPolling() }
@@ -110,6 +126,10 @@ final class CollectorParityMacTests: XCTestCase {
             if wanted.isSubset(of: Set(reading.keys)), reading == rows { break }
             rows = reading
             try await Task.sleep(for: .seconds(4))
+        }
+
+        for tool in ["claude", "codex"] where rows["\(tool).roots"] == nil {
+            print("collector-parity mac: no \(tool) rows after 60 s. \(await Self.discoveryReport(fixture))")
         }
 
         // Usage: the scanner's ledger lane starts 20 s after launch; wait for
@@ -135,6 +155,35 @@ final class CollectorParityMacTests: XCTestCase {
         }
     }
 
+    /// What Codex discovery sees, in counts only, for a run whose Codex rows
+    /// never came: this user's processes named `codex` (the sample's and any
+    /// real ones), how many run a trusted Codex program, and whether the
+    /// scanner's own lookups answer or call the pass unread.
+    private static func discoveryReport(_ fixture: CollectorParityHome) async -> String {
+        let table = KernelProcessTable.snapshot()
+        let uid = UInt32(getuid())
+        let named = (table ?? []).filter { $0.name == "codex" && $0.effectiveUID == uid }
+        let trusted = named.filter { entry in
+            var buffer = [CChar](repeating: 0, count: 4 * 1024)
+            guard proc_pidpath(Int32(entry.pid), &buffer, UInt32(buffer.count)) > 0 else { return false }
+            return CodexProcessIdentityRules.isTrustedExecutablePath(
+                String(cString: buffer), homeDirectory: fixture.home.path, codexHome: fixture.codexRoot.path)
+        }
+        let service = CodexProviderScanService()
+        let lookup: String
+        switch await service.findCodexPid(processTable: table) {
+        case .observation(let pid): lookup = pid == nil ? "no process" : "a process"
+        case .unavailable: lookup = "unread"
+        }
+        let roots = CodexSessionRoots(registry: SourceRegistry.current)
+        let selection = await service.rolloutSelection(
+            roots: roots, listed: SessionScanner.codexListedSessionRoots(roots), previousSessionIds: [],
+            processTable: table)
+        let rollouts = selection.map { "\($0.openPaths.count) open, \($0.visiblePaths.count) visible" } ?? "unread"
+        return "Process table: \(table == nil ? "unread" : "read"); codex processes: \(named.count), "
+            + "trusted: \(trusted.count); pid lookup: \(lookup); rollouts: \(rollouts)."
+    }
+
     @MainActor
     private static func rows(_ scanner: SessionScanner) -> [ParityRow] {
         (scanner.sessions + scanner.codexSessions).map { session in
@@ -147,7 +196,7 @@ final class CollectorParityMacTests: XCTestCase {
                                       status: ExternalStateRules.childStatus(isActive: child.isActive,
                                                                              didComplete: child.didComplete,
                                                                              subagentType: child.subagentType),
-                                      model: child.model, tokens: child.tokenCount)
+                                      model: child.model, tokens: child.readTokenCount)
                       })
         }
     }

@@ -7,6 +7,7 @@ import TicToolsTheme
 struct ProjectsSettingsView: View {
     @State private var profiles: [String] = []
     @State private var repositories: [String] = []
+    @State private var aliases: [String: String] = [:]
     @State private var inventoryError: String?
     @State private var loaded = false
 
@@ -14,19 +15,21 @@ struct ProjectsSettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             if let inventoryError { SettingsNote(inventoryError, tint: .orange) }
             if loaded || inventoryError != nil {
-                ProjectSettingsEditor(profiles: profiles, repositories: repositories)
+                ProjectSettingsEditor(profiles: profiles, repositories: repositories, aliases: aliases)
             }
         }
         .task {
             let ledgerPath = UsageReportCoordinator.liveLedgerPath
-            let inventory = await Task.detached(priority: .utility) { () -> (profiles: [String], projects: [String])? in
+            let inventory = await Task.detached(priority: .utility) { () -> (profiles: [String], projects: [String], aliases: [String: String])? in
                 guard let store = try? UsageLedgerStore.openReadOnly(path: ledgerPath) else { return nil }
                 defer { store.close() }
-                return try? store.projectSettingsInventory(includeArchived: true)
+                guard let values = try? store.projectSettingsInventory(includeArchived: true) else { return nil }
+                return (values.profiles, values.projects, (try? store.projectAliases()) ?? [:])
             }.value
             if let inventory {
                 profiles = inventory.profiles
                 repositories = inventory.projects
+                aliases = inventory.aliases
                 inventoryError = nil
             } else {
                 inventoryError = String(localized: "The usage ledger is not available yet.", bundle: VisualizerLocalization.bundle)
@@ -43,6 +46,7 @@ struct ProjectsSettingsView: View {
 struct ProjectSettingsEditor: View {
     let profiles: [String]
     let repositories: [String]
+    var aliases: [String: String] = [:]
     var foundProfiles: Set<String>? = nil
     /// Where assignments, groups and archive marks are written.
     var defaults: UserDefaults = .standard
@@ -52,6 +56,7 @@ struct ProjectSettingsEditor: View {
     @State private var selected: Set<String> = []
     @State private var choosingTarget = false
     @State private var search = ""
+    @State private var profileSearch = ""
     @State private var newGroup = ""
     @State private var renaming: String?
     @State private var renameDraft = ""
@@ -61,26 +66,28 @@ struct ProjectSettingsEditor: View {
     private var groups: [String: [String]] {
         (try? JSONDecoder().decode([String: [String]].self, from: groupsData)) ?? [:]
     }
-    private var assignments: [String: String] { UsageProjectAssignments.parse(assignmentsText) ?? [:] }
+    private var assignments: [String: String] {
+        let groupNames = Set(groups.keys.map { $0.lowercased() })
+        return (UsageProjectAssignments.parse(assignmentsText) ?? [:]).mapValues { name in
+            groupNames.contains(name.lowercased()) ? name : (aliases[name.lowercased()] ?? name)
+        }
+    }
     private var archived: Set<String> { Set(archivedProfilesText.split(separator: ",").map(String.init)) }
     private var activeProfiles: [String] { UsageProfileArchive.visible(profiles, archived: archived) }
     private var targets: [String] {
-        (repositories + Array(groups.keys)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            .filter { search.isEmpty || $0.localizedCaseInsensitiveContains(search) }
+        let query = MenuSearchQuery(search)
+        return (repositories + Array(groups.keys)).filter(query.matches)
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
 
     /// Active profiles by project, projects in name order.
-    private var byProject: [(project: String, profiles: [String])] {
+    private func grouped(_ profiles: [String], assignments: [String: String]) -> [(project: String, profiles: [String])] {
         var result: [String: [String]] = [:]
-        for profile in activeProfiles {
+        for profile in profiles {
             if let project = assignments[profile.lowercased()] { result[project, default: []].append(profile) }
         }
         return result.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             .map { ($0, result[$0] ?? []) }
-    }
-
-    private var unassigned: [String] {
-        activeProfiles.filter { assignments[$0.lowercased()] == nil }
     }
 
     private func edit(_ operation: () throws -> Void) {
@@ -89,24 +96,49 @@ struct ProjectSettingsEditor: View {
 
     var body: some View {
         let registry = SourceRegistry.current
-        let found = foundProfiles ?? Set(activeProfiles.filter { UsageProfileArchive.isFound($0, registry: registry) })
+        let profiles = activeProfiles
+        let assignments = self.assignments
+        let byProject = grouped(profiles, assignments: assignments)
+        let unassigned = profiles.filter { assignments[$0.lowercased()] == nil }
+        let found = foundProfiles ?? Set(profiles.filter { UsageProfileArchive.isFound($0, registry: registry) })
         return VStack(alignment: .leading, spacing: 14) {
+            if !selected.isEmpty { selectionBar }
             SettingsGroup(title: String(localized: "Profiles", bundle: VisualizerLocalization.bundle)) {
-                if activeProfiles.isEmpty {
+                if profiles.count > 12 || !profileSearch.isEmpty {
+                    TextField(String(localized: "Search profiles and projects", bundle: VisualizerLocalization.bundle), text: $profileSearch)
+                        .textFieldStyle(.themed)
+                        .padding(.vertical, 6)
+                }
+                if profiles.isEmpty {
                     SettingsNote(String(localized: "No Hermes profiles recorded yet.", bundle: VisualizerLocalization.bundle))
                         .padding(.vertical, 8)
-                }
-                ForEach(Array(byProject.enumerated()), id: \.offset) { index, entry in
-                    if index > 0 { SettingsRowDivider() }
-                    projectRow(entry.project, profiles: entry.profiles, found: found,
-                               isGroup: groups[entry.project] != nil)
-                }
-                if !unassigned.isEmpty {
-                    if !byProject.isEmpty { SettingsRowDivider() }
-                    projectRow(nil, profiles: unassigned, found: found, isGroup: false)
+                } else if profileSearch.isEmpty {
+                    ForEach(byProject, id: \.project) { entry in
+                        if entry.project != byProject.first?.project { SettingsRowDivider() }
+                        projectRow(entry.project, profiles: entry.profiles, found: found,
+                                   isGroup: groups[entry.project] != nil)
+                    }
+                    if !unassigned.isEmpty {
+                        if !byProject.isEmpty { SettingsRowDivider() }
+                        projectRow(nil, profiles: unassigned, found: found, isGroup: false)
+                    }
+                } else {
+                    let query = MenuSearchQuery(profileSearch)
+                    let matches = profiles.filter { query.matches(UsageReportDashboard.profileDisplayName($0) + " " + (assignments[$0.lowercased()] ?? "")) }
+                    if matches.isEmpty {
+                        SettingsNote(String(localized: "No matches", bundle: VisualizerLocalization.bundle))
+                    } else {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(matches, id: \.self) { name in
+                                    profileLine(name, found: found.contains(name), project: assignments[name.lowercased()])
+                                }
+                            }
+                        }
+                        .frame(height: min(264, CGFloat(matches.count) * 44))
+                    }
                 }
             }
-            if !selected.isEmpty { selectionBar }
             if let error {
                 SettingsNote(error, tint: .red)
             }
@@ -151,14 +183,25 @@ struct ProjectSettingsEditor: View {
                     .buttonStyle(.borderless)
                     .font(.caption)
                 }
-                ForEach(profiles, id: \.self) { profile in
-                    profileLine(profile, found: found.contains(profile))
+                if profiles.count > 12 {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(profiles, id: \.self) { profile in
+                                profileLine(profile, found: found.contains(profile))
+                            }
+                        }
+                    }
+                    .frame(height: 264)
+                } else {
+                    ForEach(profiles, id: \.self) { profile in
+                        profileLine(profile, found: found.contains(profile))
+                    }
                 }
             }
         }
     }
 
-    private func profileLine(_ profile: String, found: Bool) -> some View {
+    private func profileLine(_ profile: String, found: Bool, project: String? = nil) -> some View {
         let isSelected = selected.contains(profile)
         return Button {
             if isSelected { selected.remove(profile) } else { selected.insert(profile) }
@@ -166,10 +209,13 @@ struct ProjectSettingsEditor: View {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "checkmark.square.fill" : "square")
                     .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                Text(UsageReportDashboard.profileDisplayName(profile))
-                    .font(.callout)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(UsageReportDashboard.profileDisplayName(profile))
+                        .font(.callout)
+                    if let project { Text(project).themedText(.caption) }
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
                 Spacer(minLength: 8)
                 if !found {
                     Text(String(localized: "Not on this Mac", bundle: VisualizerLocalization.bundle))
@@ -197,8 +243,10 @@ struct ProjectSettingsEditor: View {
                     .settingsActionButton()
                     .popover(isPresented: $choosingTarget) { targetPicker }
                     Button(String(localized: "Archive", bundle: VisualizerLocalization.bundle)) {
-                        edit { for profile in selected { try UsageProfileArchive.setArchived(profile, archived: true, defaults: defaults) } }
-                        selected = []
+                        edit {
+                            try UsageProfileArchive.setArchived(Array(selected), archived: true, defaults: defaults)
+                            selected = []
+                        }
                     }
                     .settingsActionButton()
                 }
@@ -243,11 +291,9 @@ struct ProjectSettingsEditor: View {
 
     private func move(to target: String?) {
         edit {
-            for profile in selected.sorted() {
-                try prefs.assign(profile, to: target, knownRepositories: repositories)
-            }
+            try prefs.assign(selected.sorted(), to: target, knownRepositories: repositories)
+            selected = []
         }
-        selected = []
         choosingTarget = false
     }
 
@@ -303,7 +349,8 @@ struct ProjectSettingsEditor: View {
     }
 
     private func groupRow(_ group: String) -> some View {
-        let members = groups[group] ?? []
+        let members = Array(Set((groups[group] ?? []).map { (aliases[$0.lowercased()] ?? $0).lowercased() })).sorted()
+        let choices = repositories.filter { !members.contains($0.lowercased()) }
         return SettingsDisclosureRow(
             title: group, icon: "folder.badge.gearshape",
             summary: VisualizerLocalization.format(members.count == 1 ? "%@ repository" : "%@ repositories",
@@ -312,49 +359,33 @@ struct ProjectSettingsEditor: View {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(members, id: \.self) { repository in
                     HStack {
-                        Text(repository).font(.callout).lineLimit(1).truncationMode(.middle)
+                        Text(UsageProjectAssignments.projectLabel(repository)).font(.callout).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 8)
                         Button(String(localized: "Remove", bundle: VisualizerLocalization.bundle)) {
-                            edit { try prefs.removeRepository(repository, from: group) }
+                            edit { try prefs.removeRepository(repository, from: group, aliases: aliases) }
                         }
                         .settingsActionButton()
                     }
                 }
-                // One line when it fits, otherwise the menu above the two buttons.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        addRepositoryMenu(group, members: members)
-                        Spacer(minLength: 8)
-                        groupButtons(group)
+                if !choices.isEmpty {
+                    let label = String(localized: "Add repository", bundle: VisualizerLocalization.bundle)
+                    ThemedMenuPicker(label, selection: Binding<String>(get: { "" }, set: { repository in
+                        guard !repository.isEmpty else { return }
+                        edit { try prefs.addRepository(repository, to: group, knownRepositories: repositories) }
+                    }), options: [("", label)] + choices.map { ($0, $0) },
+                                     allowsCompression: true, widthLabel: label, alwaysSearchable: true)
+                }
+                HStack(spacing: 6) {
+                    Spacer()
+                    Button(String(localized: "Rename…", bundle: VisualizerLocalization.bundle)) { renaming = group; renameDraft = group }
+                        .settingsActionButton()
+                    Button(String(localized: "Delete", bundle: VisualizerLocalization.bundle), role: .destructive) {
+                        edit { try prefs.deleteGroup(group) }
                     }
-                    VStack(alignment: .leading, spacing: 6) {
-                        addRepositoryMenu(group, members: members)
-                        HStack(spacing: 6) { groupButtons(group) }
-                    }
+                    .settingsActionButton()
                 }
             }
             .padding(.vertical, 6)
         }
-    }
-
-    private func addRepositoryMenu(_ group: String, members: [String]) -> some View {
-        Menu(String(localized: "Add repository", bundle: VisualizerLocalization.bundle)) {
-            ForEach(repositories.filter { !members.contains($0.lowercased()) }, id: \.self) { repository in
-                Button(repository) { edit { try prefs.addRepository(repository, to: group, knownRepositories: repositories) } }
-            }
-        }
-        .fixedSize()
-    }
-
-    @ViewBuilder
-    private func groupButtons(_ group: String) -> some View {
-        Button(String(localized: "Rename…", bundle: VisualizerLocalization.bundle)) { renaming = group; renameDraft = group }
-            .settingsActionButton()
-            .fixedSize()
-        Button(String(localized: "Delete", bundle: VisualizerLocalization.bundle), role: .destructive) {
-            edit { try prefs.deleteGroup(group) }
-        }
-        .settingsActionButton()
-        .fixedSize()
     }
 }

@@ -137,8 +137,8 @@ public enum ModelPricingRegistry {
     /// A provider namespace is harmless, but an unknown suffix is not evidence.
     static func matches(model: String, matcher: String) -> Bool {
         switch matcher {
-        case "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra",
-             "gpt-5.4", "gpt-5.5", "gpt-5.6-sol", "gpt-daybreak-blue-latest",
+        case "claude-opus-5-6", "claude-opus-5-6[1m]", "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra",
+             "gpt-5.4", "gpt-5.5", "gpt-5.6", "gpt-5.6-sol", "gpt-daybreak-blue-latest",
              "claude-fable-5-2", "claude-mythos-5-2", "kimi-k3.1-pro", "glm-5.3-flashx", "glm-5.4":
             return model.split(separator: "/").last.map(String.init) == matcher
         default:
@@ -171,6 +171,8 @@ public enum ModelPricingRegistry {
     public static let gpt62AstraSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
     public static let gpt63AstraSourceURL = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
     public static let gpt63AstraVerifiedDate = "2026-12-14"
+    public static let december23PricingVerifiedDate = "2026-12-23"
+    public static let claudeOpus56SourceURL = "https://platform.claude.com/docs/en/models/opus-5-6/overview"
     public static let claudeFable52SourceURL = "https://platform.claude.com/docs/en/models/fable-5-2/overview"
     public static let novemberPricingVerifiedDate = "2026-11-26"
     public static let claudeSonnet55ModelSourceURL = "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"
@@ -274,7 +276,7 @@ public enum ModelPricingRegistry {
                                         outputPerMTok: 40, cacheWriteOneHourPerMTok: 16),
             contextWindowLimit: 1_000_000,
             sourceURL: claudeFable52SourceURL,
-            lastVerifiedDate: novemberPricingVerifiedDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         // Fable 5 is a new tier above Opus: 1M context, $10/$50 per MTok with
         // the standard 1.25x cache-write / 0.1x cache-read multipliers. The
@@ -289,14 +291,23 @@ public enum ModelPricingRegistry {
             sourceURL: anthropicPricingSourceURL,
             lastVerifiedDate: "2026-06-10"
         ),
+        ModelPricingRegistryEntry(
+            provider: .claude,
+            modelMatchers: ["claude-opus-5-6", "claude-opus-5-6[1m]"],
+            claudePricing: ModelPricing(inputPerMTok: 4, cacheWritePerMTok: 5, cacheReadPerMTok: 0.20,
+                                        outputPerMTok: 20, cacheWriteOneHourPerMTok: 8),
+            contextWindowLimit: 1_000_000,
+            sourceURL: claudeOpus56SourceURL,
+            lastVerifiedDate: december23PricingVerifiedDate
+        ),
         // Opus 5.5: $4/$20, cache read 0.05x input ($0.20). Before s125 it fell to the generic "opus" entry at $15/$75; listed before "opus-5".
         ModelPricingRegistryEntry(
             provider: .claude,
             modelMatchers: ["opus-5-5"],
-            claudePricing: ModelPricing(inputPerMTok: 4.0, cacheWritePerMTok: 5.00, cacheReadPerMTok: 0.20, outputPerMTok: 20.0),
+            claudePricing: ModelPricing(inputPerMTok: 4.0, cacheWritePerMTok: 5.00, cacheReadPerMTok: 0.20, outputPerMTok: 20.0, cacheWriteOneHourPerMTok: 8),
             contextWindowLimit: 1_000_000,
             sourceURL: anthropicPricingSourceURL,
-            lastVerifiedDate: claudeS125VerifiedDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         // Opus 5: $5/$25, standard cache multipliers.
         ModelPricingRegistryEntry(
@@ -392,7 +403,7 @@ public enum ModelPricingRegistry {
                 longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
             ),
             sourceURL: openAIPricingSourceURL,
-            lastVerifiedDate: terra61PricingDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         ModelPricingRegistryEntry(
             provider: .openAI,
@@ -430,7 +441,7 @@ public enum ModelPricingRegistry {
             ),
             contextWindowLimit: 1_050_000,
             sourceURL: openAICorrectionsSourceURL,
-            lastVerifiedDate: pricingCorrectionsVerifiedDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         ModelPricingRegistryEntry(
             provider: .openAI,
@@ -481,7 +492,7 @@ public enum ModelPricingRegistry {
             ),
             contextWindowLimit: 1_050_000,
             sourceURL: gpt56SolPricingSourceURL,
-            lastVerifiedDate: decemberPricingVerifiedDate,
+            lastVerifiedDate: december23PricingVerifiedDate,
             effectiveFromDay: gpt56SolListPricingFromDay
         ),
         ModelPricingRegistryEntry(
@@ -500,7 +511,19 @@ public enum ModelPricingRegistry {
         ),
         ModelPricingRegistryEntry(
             provider: .openAI,
-            modelMatchers: ["gpt-5.6-codex", "gpt-5.6"],
+            modelMatchers: ["gpt-5.6"],
+            codexPricing: CodexModelPricing(
+                inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
+                cacheWritePerMTok: 6.25, cacheWriteTTLMinutes: 30,
+                longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
+            ),
+            contextWindowLimit: 1_050_000,
+            sourceURL: openAIGPT56ModelSourceURL,
+            lastVerifiedDate: december23PricingVerifiedDate
+        ),
+        ModelPricingRegistryEntry(
+            provider: .openAI,
+            modelMatchers: ["gpt-5.6-codex"],
             codexPricing: CodexModelPricing(
                 inputPerMTok: 5.00, cachedInputPerMTok: 0.50, outputPerMTok: 30.00,
                 longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
@@ -608,7 +631,7 @@ public enum ModelPricingRegistry {
                 longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
             ),
             sourceURL: gpt62SolSourceURL,
-            lastVerifiedDate: novemberPricingVerifiedDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         ModelPricingRegistryEntry(
             provider: .openAI,
@@ -630,7 +653,7 @@ public enum ModelPricingRegistry {
                 longContextThreshold: 272_000, longContextInputMultiplier: 2, longContextOutputMultiplier: 1.5
             ),
             sourceURL: gpt63AstraSourceURL,
-            lastVerifiedDate: gpt63AstraVerifiedDate
+            lastVerifiedDate: december23PricingVerifiedDate
         ),
         codexFallback
     ]
@@ -803,6 +826,19 @@ public enum ModelPricingRegistry {
         return nil
     }
 
+    /// Whether this app's price list knows the model, for the tools whose
+    /// cost it computes; the other tools report their own amount.
+    public static func isPriced(provider: String, model: String?) -> Bool {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return false }
+        switch provider {
+        case "claude":
+            guard let row = PricingProvenance.currentEntry(provider: "claude", model: model) else { return false }
+            return PricingProvenance.hasNamedRate(row, for: model)
+        case "codex": return knownCodexPricing(forModel: model) != nil
+        default: return true
+        }
+    }
+
     public static func claudeEntry(forModel model: String) -> ModelPricingRegistryEntry {
         let normalized = model.lowercased()
         return claudeEntries.first { $0.matches(normalized) } ?? claudeFallback
@@ -845,7 +881,7 @@ public enum ModelPricingRegistry {
             entry.modelMatchers.contains { matcher in
                 guard matcher != "default" else { return false }
                 // Exact model rows must not lend context metadata to lookalikes.
-                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "claude-mythos-5-2",
+                if ["gpt-daybreak-blue-latest", "claude-fable-5-2", "claude-mythos-5-2", "claude-opus-5-6", "claude-opus-5-6[1m]",
                     "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"].contains(matcher) {
                     return matches(model: normalized, matcher: matcher)
                 }

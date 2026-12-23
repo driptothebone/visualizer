@@ -3826,7 +3826,9 @@ private func testCurrentModelPricingAndLongContextPremiums() {
     for model in ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"] {
         expect(ModelPricingRegistry.contextWindowLimit(forModel: model) == 1_050_000,
                "\(model) carries the published 1.05M context window")
-        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == ModelPricingRegistry.pricingCorrectionsVerifiedDate,
+        let verifiedDate = model == "gpt-6-sol" ? ModelPricingRegistry.december23PricingVerifiedDate
+            : ModelPricingRegistry.pricingCorrectionsVerifiedDate
+        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == verifiedDate,
                "\(model) records its own verification date")
     }
     expect(abs(sol6.cost(inputTokens: 300_000, cachedInputTokens: 0, outputTokens: 10_000) - 1.35) < 0.000_001,
@@ -5163,12 +5165,12 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
            "unreadable Codex rollout discovery must abort publication rather than manufacture an empty authoritative scan")
     expect(scanner.contains("case .unavailable:\n            return"),
            "a failed Codex process lookup must retain prior live rows instead of marking every session dead")
-    expect(scanner.contains("localAccountFingerprint: codexWeeklyQuotaAccountFingerprint"),
+    expect(scanner.contains(#"quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex"))"#),
            "peer Codex quota reconciliation must be tied to the proved local account")
     // Both Macs sign in to one Anthropic account, so a Claude window is one
     // resource observed twice. Returning the bare local value made the two
     // machines report different percentages for the same quota.
-    expect(scanner.contains("localAccountFingerprint: claudeAccountFingerprint"),
+    expect(scanner.contains(#"quotaGroups(local: rateLimits, fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude"))"#),
            "peer Claude quota must be reconciled against the proved local account, not left local-only")
     expect(!scanner.contains("var sharedRateLimits: RateLimits? {\n        rateLimits\n    }"),
            "shared Claude quota must not collapse back to the unreconciled local value")
@@ -5277,7 +5279,7 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
            "Codex process discovery must represent lookup failure separately from verified absence")
     // #134: the candidates come from the kernel's process table in-process
     // (no pgrep child); an over-long candidate list still fails closed.
-    expect(codexProvider.contains("ProcessTableRules.pids(named: \"codex\", in: table)")
+    expect(codexProvider.contains("ProcessTableRules.pids(named: \"codex\", in: table.filter { $0.effectiveUID == uid })")
             && codexProvider.contains("ProcessTableRules.bounded(")
             && codexProvider.contains("maximumCount: DomainTiming.Codex.processPIDLimit"),
            "Codex process enumeration must reject an over-long PID list instead of accepting a partial one")
@@ -5296,7 +5298,8 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
     expect(lsofProbe.contains("Self.openVnodePaths(pid: pid)")
             && !lsofProbe.contains("openRolloutsCacheTTL"),
            "an existing Codex process opening a new rollout is observed on the next round")
-    expect(lsofProbe.contains("identitiesBefore == identitiesAfter")
+    expect(lsofProbe.contains("let before = identitiesBefore[pid]")
+            && lsofProbe.contains("guard codexProcessIdentity(for: pid) == before else { continue }")
             && codexProvider.contains("pbi_start_tvsec")
             && codexProvider.contains("pbi_start_tvusec"),
            "fresh lsof ownership must remain bound to the same Codex process incarnations")
@@ -7251,18 +7254,18 @@ private func testPeerSharedRateLimitsReconcileRatherThanSum() {
     )
     expect(PeerRules.rateLimits(from: legacyPeer) == nil,
            "a peer window without a raw percentage must not be merged")
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: legacyPeer, peerFreshness: .live)?
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: legacyPeer, peerFreshness: .live, now: newer)?
             .fiveHour?.usedPercentage == 40,
            "an unmergeable peer window leaves the local reading untouched")
 
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: nil, peer: peer, peerFreshness: .live)?
-            .fiveHour?.usedPercentage == 40,
-           "a peer cannot replace quota when the local account is unidentified")
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: nil, peer: peer, peerFreshness: .live, now: newer)?
+            .fiveHour?.usedPercentage == 71,
+           "the only known identity can refine the unidentified local reading")
     let mismatchedPeer = PeerRateLimits(
         fiveHour: peer.fiveHour,
         weeklyAccountFingerprint: "account-b"
     )
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: mismatchedPeer, peerFreshness: .live)?
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: mismatchedPeer, peerFreshness: .live, now: newer)?
             .fiveHour?.usedPercentage == 40,
            "a peer from a different proved account cannot replace local quota")
 }
@@ -7455,7 +7458,8 @@ private func testPeerStateDecodesTolerantlyAcrossSchemaDrift() {
         return
     }
     expect(state.sessions.count == 3, "all rows decode even when one carries only an id")
-    expect(state.sessions[1].name == "b", "a row with no displayName falls back to its id")
+    expect(state.sessions[1].name == "Session" && state.sessions[1].id == "b",
+           "an unnamed row with no tool keeps its identity private")
     expect(state.generatedAt != nil, "generatedAt decodes as an ISO-8601 date")
 
     let visible = PeerRules.visibleSessions(state.sessions)
@@ -7918,8 +7922,8 @@ private func testSettingsSurfaceSourceInvariants() {
     }
     expect(limits.contains("showFable: requested.showFable"), "Fable selection reaches rendered limits")
     expect(
-        detail.contains("compactRateLimitLine(label: \"Fable 5\", window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly)"),
-        "compact mode must render the authoritative Fable 5 quota window"
+        detail.contains("compactRateLimitLine(label: \"Fable · weekly\", window: rateLimits?.fableWeekly"),
+        "compact mode must render the Fable weekly quota window"
     )
     for tool in ["claude", "codex", "hermes", "opencode"] {
         expect(detail.contains("peers.liveSessions(provider: .\(tool))"),
@@ -7976,8 +7980,10 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
             && popover.contains("title: \"Claude\"")
             && compactPopover.contains("RateLimitsView(rateLimits:rateLimits,"),
            "the popover must render the customizable 5h/weekly/Fable rate-limit rows")
-    expect(!popover.contains("providerLabel:"),
-           "the popover names each provider once, in its header, not again over the limit bars")
+    let accountCaption = "providerLabel:account.label"
+    expect(compactPopover.contains(accountCaption)
+            && !compactPopover.replacingOccurrences(of: accountCaption, with: "").contains("providerLabel:"),
+           "the popover names each provider once and labels additional accounts by their own name")
     expect(popover.contains("\"Hide sessions\"") && popover.contains("format(\"Show %@ session%@\", VisualizerLocalization.argument(sessionCount)"),
            "the session disclosure says what it does in plain words")
     // The header is the theme kit's (name "Visualizer", wordmark VISUALIZER;
@@ -8036,7 +8042,7 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     let activityModel = (try? sourceText(contentsOf: repositoryRoot.appendingPathComponent(
         "visualizer/visualizer/ClaudeVisualizer/Models/DashboardOverviewActivity.swift"
     ), encoding: .utf8)) ?? ""
-    expect(dashboard.contains("let taskSessions = activity.tasks")
+    expect(dashboard.contains("activity.tasks.count")
             && dashboard.contains("visiblePeerSessions: peer.visibleSessions")
             && activityModel.contains("hasActiveWork: live.hasActiveWork"),
            "compact task count must use the same local-plus-visible-peer activity plan as the overview panel")
@@ -8044,7 +8050,7 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     // Sentence case since the s120 readability pass, same as the overview.
     expect(dashboard.contains("label: \"Active tasks\"")
             && dashboard.contains("label: \"Active agents\"")
-            && dashboard.contains("label: DashboardOverviewActivity.text(\"Alerts · this Mac\")"),
+            && dashboard.contains("label: DashboardOverviewActivity.alertLabel(count: alerts.count)"),
            "compact metrics must carry the same names the detailed overview uses")
     let overview = (try? sourceText(contentsOf: repositoryRoot.appendingPathComponent(
         "visualizer/visualizer/ClaudeVisualizer/Views/DashboardOverviewView.swift"
@@ -8930,6 +8936,10 @@ private func testHermesProviderProcessBridgeFinalReapIsBounded() {
 private func testClaudeUsageAPIDecodesFableFiveWeeklyLimit() {
     let observedAt = Date(timeIntervalSince1970: 1_786_300_000)
     let payload = #"{"five_hour":{"utilization":8,"resets_at":"2026-08-09T16:40:00.000Z"},"seven_day":{"utilization":66,"resets_at":"2026-08-12T02:00:00.000Z"},"limits":[{"kind":"session","group":"session","percent":8,"scope":null},{"kind":"weekly_all","group":"weekly","percent":66,"scope":null},{"kind":"weekly_scoped","group":"weekly","percent":21,"resets_at":"2026-08-12T02:00:00.000Z","is_active":true,"scope":{"model":{"id":"claude-fable-5","display_name":"Fable"}}}] }"#
+    let newerModel = payload.replacingOccurrences(of: "claude-fable-5", with: "claude-fable-5-2")
+        .replacingOccurrences(of: #"display_name":"Fable"#, with: #"display_name":"Fable 5.2"#)
+    expect(ClaudeUsageRules.decodeRateLimits(Data(newerModel.utf8), observedAt: observedAt)?.fableWeekly?.usedPercentage == 21,
+           "a versioned Fable identifier maps to the same weekly window")
     let decoded = ClaudeUsageRules.decodeRateLimits(Data(payload.utf8), observedAt: observedAt)
 
     expect(decoded?.fiveHour?.usedPercentage == 8,
@@ -9048,7 +9058,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         previousHookBlockKey: nil, provider: .claude, settings: notificationSettings,
         now: now, resetTimeText: { _ in "later" }
     )
-    expect(fableCandidates.contains { $0.title.contains("Fable 5") },
+    expect(fableCandidates.contains { $0.title.contains("Fable · weekly") },
            "Fable 5 must have its own rate-limit notification control")
     let noBaselineWindow = NotificationDecisionRules.candidates(
         sessions: [], previousSessions: [:], rateLimits: RateLimits(fableWeekly: fable),
@@ -9056,7 +9066,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         provider: .claude, settings: notificationSettings, now: now,
         resetTimeText: { _ in "later" }
     )
-    expect(!noBaselineWindow.contains { $0.title.contains("Fable 5") },
+    expect(!noBaselineWindow.contains { $0.title.contains("Fable · weekly") },
            "the first authoritative Fable observation must establish a baseline, not alert")
     notificationSettings.rateLimitFable = false
     let muted = NotificationDecisionRules.candidates(
@@ -9065,7 +9075,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         previousHookBlockKey: nil, provider: .claude, settings: notificationSettings,
         now: now, resetTimeText: { _ in "later" }
     )
-    expect(!muted.contains { $0.title.contains("Fable 5") },
+    expect(!muted.contains { $0.title.contains("Fable · weekly") },
            "disabling Fable alerts must not disable or borrow another quota control")
 }
 
@@ -9174,7 +9184,7 @@ private func testClaudeReadOnlyUsageProbeAndFablePresentationSourceInvariants() 
            "the native quota surface must render real Fable 5 telemetry, not a placeholder")
     expect(detail.contains("rateLimits?.fableWeekly") && !detail.contains("Fable 5\", status: \"not reported"),
            "the detail window must render the Fable 5 window")
-    expect(dashboard.contains("[\"fableWeekly\",\"Fable 5\"]"),
+    expect(dashboard.contains("[\"fableWeekly\",\"Fable · weekly\"]"),
            "the web dashboard must render the exported Fable 5 quota window")
 }
 
@@ -10285,11 +10295,8 @@ private func testWidgetSnapshotStoreReadHandlesMissingAndCorruptFiles() {
            "a corrupt snapshot reads as nil")
 }
 
-// s113: a Mac with NO provider identity and NO local quota observations may
-// display a live peer's account-level windows — that is the owner's "check the
-// Codex quota from the laptop" case. The moment any local evidence exists, the
-// strict fingerprint-proved merge is back in charge.
-private func testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows() {
+// A reader that supplies no identity can contribute to the sole known account.
+private func testPeerQuotaAdoptionWithMissingIdentity() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let reset = now.addingTimeInterval(3 * 24 * 60 * 60)
     let peer = PeerRateLimits(
@@ -10321,8 +10328,8 @@ private func testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows() {
     let kept = PeerRules.sharedRateLimits(
         local: localOnly, localAccountFingerprint: nil, peer: peer, peerFreshness: .live, now: now
     )
-    expect(kept?.sevenDay?.usedPercentage == 20,
-           "local observations must never be overridden by an unproven peer account")
+    expect(kept?.sevenDay?.usedPercentage == 63,
+           "an anonymous local reading and one known account share the latest reading")
 
     // Adoption still honors the liveness gate: a frozen peer shows nothing.
     expect(PeerRules.sharedRateLimits(
@@ -12315,8 +12322,8 @@ private func testOpenCodeLedgerAndWeeklyTruthSurviveTheNarrowerRoster() {
     let scanner = source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
     expect(scanner.contains("tokens: opencodeWeeklyAccumulator.closedTokens"),
            "the weekly total still folds the accumulator's closed contributions")
-    expect(scanner.contains("contributorWeeksAreExact: opencodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
-           "the weekly authority gate still rides the published rows")
+    expect(scanner.contains("contributorWeeksAreExact: scannedOpenCodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
+           "the weekly authority gate rides every scanned row, settled ones too")
 
     // A real end-to-end guard: the same closed session vanishes from the live
     // roster but its message rows are still swept for the ledger.
@@ -12774,7 +12781,7 @@ private func testOpenCodeProviderLaneIsWiredIntoPublication() {
     // lifted to the aggregate. The lane hands over its rows' own flags and the
     // exporter forwards them into the one Core call that decides what a
     // provider-level week may publish.
-    expect(scanner.contains("contributorWeeksAreExact: opencodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
+    expect(scanner.contains("contributorWeeksAreExact: scannedOpenCodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
            "the opencode weekly aggregate must carry its rows' own week authority")
     expect(exporter.contains("contributorWeeksAreExact: weekly.contributorWeeksAreExact"),
            "the exporter must forward the contributors' authority into the weekly gate")
@@ -14392,12 +14399,12 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
     )
 
     // A silent drop must fail here, not merely move both derived sides together.
-    // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
-    // and Daybreak Blue (Codex).
-    expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 23,
-           "codexEntries holds 23 published entries including GPT-6.3 Astra and both dated GPT-5.6 Sol changes")
-    expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
+    // Include each fallback, both Opus 5.6 matchers, and the dated Codex rates.
+    expect(ModelPricingRegistry.claudeEntries.count == 20,
+           "the Claude lane holds 19 published entries including Opus 5.6, plus its fallback")
+    expect(ModelPricingRegistry.codexEntries.count == 24,
+           "the Codex lane holds 23 published entries including GPT-6.3 Astra, plus its fallback")
+    expect(claudeRows.count == 27, "the Claude lane materializes 27 matcher rows (\(claudeRows.count))")
     expect(codexRows.count == 27, "the Codex lane materializes 27 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
@@ -14609,15 +14616,19 @@ private func testUsageLedgerPricingSnapshotIsContentAddressedAndOrderSensitive()
 private func testUsageLedgerPricingResolutionMatchesRegistryFirstMatchWins() {
     let snapshot = PricingProvenance.current
 
+    // Read the registry through its own public resolver. A substring scan
+    // here would incorrectly let gpt-5.6 claim gpt-5.6-codex, for example.
     func expectedClaudeOrdinal(for model: String) -> Int {
-        ModelPricingRegistry.claudeEntries.firstIndex { entry in
-            entry.modelMatchers.contains { model.lowercased().contains($0) }
-        } ?? (ModelPricingRegistry.claudeEntries.count - 1)
+        let matchers = ModelPricingRegistry.claudeEntry(forModel: model).modelMatchers
+        return ModelPricingRegistry.claudeEntries.firstIndex { $0.modelMatchers == matchers } ?? -1
     }
     func expectedCodexOrdinal(for model: String) -> Int {
-        ModelPricingRegistry.codexEntries.firstIndex { entry in
-            entry.modelMatchers.contains { model.lowercased().contains($0) }
-        } ?? (ModelPricingRegistry.codexEntries.count - 1)
+        let matchers = ModelPricingRegistry.codexEntry(forModel: model).modelMatchers
+        return ModelPricingRegistry.codexEntries.firstIndex { $0.modelMatchers == matchers } ?? -1
+    }
+    for exact in ["gpt-5.6-codex", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-6.3-astra"] {
+        expect(snapshot.entry(provider: "openAI", model: exact)?.modelMatcher == exact,
+               "\(exact) has its own matcher even when a shorter model name appears first")
     }
 
     for model in ["claude-fable-5", "claude-opus-4-8", "claude-opus-4-1", "claude-haiku-3-5", "claude-sonnet-5-5",
@@ -23329,7 +23340,7 @@ private func testOpenCodeLedgerWiringSeamsAreWiredWithoutBlockingMainActor() {
         "the OpenCode weekly accumulator write path is untouched by the ledger lane"
     )
     check(
-        scanner.contains("opencodeSessions = visibleSessions"),
+        scanner.contains("opencodeSessions = listedSessions"),
         "the display path still publishes its own rows"
     )
 
@@ -23431,8 +23442,10 @@ private func testOpenCodeLedgerMoneyLabelsAreHonestInEverySurface() {
 
     let agentRow = source("visualizer/visualizer/ClaudeVisualizer/Views/DetailSessionRowView.swift")
     check(
-        agentRow.contains(".help(moneyHelp(session.provider))"),
-        "the agent cost cell attaches what its amount IS"
+        agentRow.contains(".help(complete ? moneyHelp(session.provider) : missing)")
+            && agentRow.contains("let missing = agent.usageWasRead ? unpriced")
+            && agentRow.contains("UsagePricingResolution.unpricedLabel(Int64(agent.unpricedTokens))"),
+        "the agent cell explains the source of a complete amount and gaps in incomplete readings"
     )
     check(
         agentRow.contains("OpenCodeSessionRules.Money.costCellLabel(provider: provider)"),
@@ -29221,7 +29234,7 @@ private func testUsageReportAppUiDashboardAndDocsSeamsAreWired() {
     // Native UI: a full-window section, never the menu-bar popover.
     let view = source("visualizer/visualizer/ClaudeVisualizer/Views/UsageReportsView.swift")
     expect(!view.isEmpty, "the native usage reports view must exist")
-    for required in ["UsageReportPeriod", "UsageBillingScope", "UsageReportDimension.drillDownPath",
+    for required in ["UsageReportPeriod", "UsageBillingScope", "UsageExplorerView(",
                      "UsageCapacityRow", "UsageReportArchive", "accessibilityLabel"] {
         expect(view.contains(required), "the native view must be wired to \(required)")
     }
@@ -31980,7 +31993,7 @@ private struct RecentSessionEventStoreSelfTest {
             runClaudePeerKeyRulesTests()
             testClaudeReadOnlyUsageProbeAndFablePresentationSourceInvariants()
             testPeerSharedRateLimitsReconcileRatherThanSum()
-            testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows()
+            testPeerQuotaAdoptionWithMissingIdentity()
             testPeerFreshnessRejectsFrozenSnapshotDespiteSuccessfulFetch()
             testSettingsSurfaceSourceInvariants()
             print("PASS: Claude/native/web wiring and peer quota regression checks")
@@ -32154,7 +32167,9 @@ private struct RecentSessionEventStoreSelfTest {
         runLaneA143Tests()
         runProject144Tests()
         runWorktree168MacTests()
+        runT3SessionLink195MacTests()
         runHomeRepository185Tests()
+        runFolderRecordTime200Tests()
         runCPU156HistoryTests()
         runPricingResolutionTests()
         runUsageLedgerBackupTests()
@@ -32453,7 +32468,7 @@ private struct RecentSessionEventStoreSelfTest {
         testNotificationSettingsTogglesSuppressTheirCandidates()
         testScanCoalescingCancelReleasesTheInFlightSlot()
         testWidgetSnapshotStoreReadHandlesMissingAndCorruptFiles()
-        testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows()
+        testPeerQuotaAdoptionWithMissingIdentity()
         testPeerCapacityAndBalanceAreAdoptedOnlyWhenNothingLocal()
         testChunkedJSONLReadsMatchWholeFileReads()
         testDisclosureRowsAreWholeRowHitTargets()

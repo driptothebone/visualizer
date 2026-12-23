@@ -1,16 +1,23 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-77";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-77";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-85";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-85";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
 
 const config = {
-  type: Phaser.AUTO,
+  // The Mac's WebKit GPU process can composite this field more cheaply
+  // with WebGL. AUTO retains its Canvas fallback. A standalone browser
+  // may only have software WebGL, so keep the 2D renderer there.
+  type: globalThis.blobWorldNativeClock ? Phaser.AUTO : Phaser.CANVAS,
+  // The scene is silent. A pointer event would otherwise start Web Audio.
+  audio: { noAudio: true },
   parent: "game",
   backgroundColor: "#0a0612",
   pixelArt: true,
   antialias: false,
+  clearBeforeRender: false, // The opaque grid covers the entire canvas.
   roundPixels: true,
+  fps: { smoothStep: false },
   scale: {
     mode: Phaser.Scale.RESIZE,
     width: "100%",

@@ -34,6 +34,69 @@ final class PeerPresentationMatrixTests: XCTestCase {
     }
 
     @MainActor
+    func testNativeLimitsPanelMatrix() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let now = Date()
+        func window(_ percent: Int, ago: TimeInterval = 30, untilReset: TimeInterval = 86_400) -> RateLimits.RateWindow {
+            .init(usedPercentage: percent, resetsAt: now.addingTimeInterval(untilReset), windowType: .sevenDay,
+                  observedAt: now.addingTimeInterval(-ago))
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let historyStore = QuotaHistoryStore(url: folder.appendingPathComponent("quota.json"), now: now)
+        let scope = QuotaHistoryScope(provider: "claude", source: "statusline", profile: "local")
+        let record = QuotaHistoryRecord(
+            scope: scope, account: "a1234567890123456789", windowID: "fableWeekly", durationMinutes: 10080, percentage: 9,
+            observedAt: now.addingTimeInterval(-3600), resetsAt: now.addingTimeInterval(86400))
+        try historyStore.record([record], now: now)
+        let history = historyStore.read(scope: scope, account: nil, since: nil, now: now).map(QuotaHistoryPresentation.init)
+        XCTAssertEqual(history.count, 1)
+        let current = RateLimits(sevenDay: window(47), fableWeekly: window(15))
+        let stale = RateLimits(sevenDay: window(47, ago: 1800))
+        let reset = RateLimits(sevenDay: window(47, ago: 900, untilReset: -1), fableWeekly: window(15))
+        let second = RateLimits(sevenDay: window(64), fableWeekly: window(88))
+        let states: [(String, RateLimits?, [QuotaHistoryPresentation], RateLimits?)] = [
+            ("current", current, history, nil), ("stale", stale, history, nil),
+            ("just-reset", reset, [], nil), ("loading", nil, [], nil),
+            ("two-accounts", current, [], second)
+        ]
+        let width: CGFloat = 420
+        let visible = RateLimitRowVisibility.Decision(showFiveHour: true, showWeekly: true, showFable: true)
+        let output = ProcessInfo.processInfo.environment["VISUALIZER_RENDER_DIR"].map {
+            URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
+        }
+        if let output {
+            let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]
+                ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
+            XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
+            guard output.path.hasPrefix(scratch.path + "/") else { return }
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        }
+        for theme in VisualTheme.allCases {
+            for (name, limits, history, other) in states {
+                let view = VStack(spacing: 0) {
+                    RateLimitsView(rateLimits: limits, provider: .claude, providerLabel: "Claude",
+                                   history: history, visibilityOverride: visible)
+                    if let other {
+                        RateLimitsView(rateLimits: other, provider: .claude, providerLabel: "Claude · Fixture account",
+                                       visibilityOverride: visible)
+                    }
+                }
+                .frame(width: width).fixedSize(horizontal: false, vertical: true)
+                .background(theme == .standard ? Color.white : Color.black)
+                .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                .environment(\.colorScheme, theme == .standard ? .light : .dark)
+                let bitmap = try snapshot(view, width: width)
+                XCTAssertGreaterThan(bitmap.pixelsHigh, 45, name)
+                if let output {
+                    try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                        .write(to: output.appendingPathComponent("limits-\(name)-\(theme.rawValue).png"))
+                }
+            }
+        }
+    }
+
+    @MainActor
     func testConcurrentHermesNativeMatrix() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         let now = Date()
@@ -104,8 +167,9 @@ final class PeerPresentationMatrixTests: XCTestCase {
                 if let directory = ProcessInfo.processInfo.environment["VISUALIZER_PEER_RENDER_DIR"] {
                     let output = URL(fileURLWithPath: directory).standardizedFileURL
                     let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
-                    XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
-                    guard output.path.hasPrefix(scratch.path + "/") else { return }
+                    let allowed = output.path.hasPrefix(scratch.path + "/") || output.path == ciRenderDirectory
+                    XCTAssertTrue(allowed)
+                    guard allowed else { return }
                     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                     try XCTUnwrap(image.representation(using: .png, properties: [:]))
                         .write(to: output.appendingPathComponent("concurrent-\(theme.rawValue)-\(Int(width)).png"))
@@ -122,8 +186,9 @@ final class PeerPresentationMatrixTests: XCTestCase {
         }
         if let output {
             let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
-            XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"), "exports stay in the explicit task scratch")
-            guard output.path.hasPrefix(scratch.path + "/") else { return }
+            let allowed = output.path.hasPrefix(scratch.path + "/") || output.path == ciRenderDirectory
+            XCTAssertTrue(allowed, "exports stay in the explicit task scratch or CI's render folder")
+            guard allowed else { return }
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         }
         let children = [

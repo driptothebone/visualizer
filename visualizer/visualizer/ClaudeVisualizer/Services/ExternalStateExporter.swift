@@ -518,9 +518,9 @@ final class ExternalStateExporter {
         }
         let titles: [T3DashboardTitles.Entry] = publication.sessions.compactMap { row in
             guard let session = localSession(for: row) else { return nil }
-            let title = session.t3Title.flatMap { T3DashboardTitles.allowsTitle($0) ? $0 : nil }
+            let title = session.t3Title.flatMap(T3DashboardTitles.shareable)
             let ordinary = session.hidesProviderTitle ? "Session" : session.providerDisplayName
-            let fallback = title == nil && T3DashboardTitles.allowsTitle(ordinary) ? ordinary : nil
+            let fallback = title == nil ? T3DashboardTitles.shareable(ordinary) : nil
             // Match the published child roster exactly, after the shared live-work
             // budget and any provider history limits. Readers only overlay these rows.
             let childrenByID = Dictionary(session.subagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -683,9 +683,9 @@ final class ExternalStateExporter {
                 cacheRead: exportsUsageTelemetry ? session.totalCacheRead : nil
             ),
             costs: CostTotals(
-                unpricedReason: session.provider == .codex && ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") == nil ? "No verified price for this model" : nil,
-                totalUSD: exportsUsageTelemetry && (session.provider != .codex || ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") != nil) ? roundedCost(session.estimatedCostUSD) : nil,
-                weeklyUSD: exportsWeeklyTelemetry && (session.provider != .codex || ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") != nil) ? roundedCost(session.weeklyCostUSD) : nil
+                unpricedReason: exportsUsageTelemetry && !session.hasCompleteCost ? "Incomplete price coverage" : nil,
+                totalUSD: exportsUsageTelemetry && session.hasCompleteCost ? roundedCost(session.estimatedCostUSD) : nil,
+                weeklyUSD: exportsWeeklyTelemetry && session.hasCompleteWeeklyCost ? roundedCost(session.weeklyCostUSD) : nil
             ),
             toolCounts: exportsUsageTelemetry ? session.toolCounts : [:],
             toolCallCount: exportsUsageTelemetry ? HermesSessionRules.displayedToolCallCount(
@@ -757,15 +757,15 @@ final class ExternalStateExporter {
             activeTool: activeTools.first,
             activeTools: activeTools,
             tokens: TokenTotals(
-                total: child.tokenCount,
+                total: child.readTokenCount,
                 weekly: nil,
                 input: nil,
                 cacheCreation: nil,
                 cacheRead: nil
             ),
             costs: CostTotals(
-                unpricedReason: provider == "codex" && ModelPricingRegistry.knownCodexPricing(forModel: child.model ?? "") == nil ? "No verified price for this model" : nil,
-                totalUSD: provider != "codex" || ModelPricingRegistry.knownCodexPricing(forModel: child.model ?? "") != nil ? roundedCost(child.estimatedCostUSD) : nil,
+                unpricedReason: !child.usageWasRead || child.hasCompleteCost(provider: provider) ? nil : "Incomplete price coverage",
+                totalUSD: child.usageWasRead && child.hasCompleteCost(provider: provider) ? roundedCost(child.estimatedCostUSD) : nil,
                 weeklyUSD: nil
             ),
             toolCounts: PeerToolSummary.counts(child.toolCounts),

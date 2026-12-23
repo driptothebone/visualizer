@@ -26,7 +26,8 @@ final class LinuxT3Gemini11Tests: XCTestCase {
     // MARK: T3 lifecycle
 
     static let t3Schema = [
-        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, title TEXT, deleted_at TEXT)",
+        "CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, title TEXT, deleted_at TEXT, "
+            + "archived_at TEXT, payload_json TEXT NOT NULL DEFAULT '{}')",
         "CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT, body TEXT)",
         """
         CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
@@ -72,7 +73,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
             '\(driver)', 'ps\(n)', '\(status)', 1, 2, '2026-11-14T10:00:00Z',
             '{"nativeThreadRef":{"driver":"\(driver)","nativeId":"\(native(n).uppercased())","strength":"\(strength)"}}',
             '\(driver)', '\(instance)');
-        INSERT OR IGNORE INTO orchestration_v2_projection_threads VALUES ('t\(n)', NULL, NULL)
+        INSERT OR IGNORE INTO orchestration_v2_projection_threads (thread_id) VALUES ('t\(n)')
         """
     }
 
@@ -322,21 +323,19 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         let threads = try XCTUnwrap(T3AntigravityLifecycle.threads(databaseURL: file, instanceIDs: ["antigravity"]))
         XCTAssertEqual(Set(threads.keys), Set((1...6).map(Self.native)), "no deleted or orphaned thread is read")
 
-        // End to end: the stopped, not deleted thread 5 is still the one Ended
-        // row the Mac lists; the deleted one never reaches it.
+        // End to end: neither the stopped thread 5 nor a deleted one is a row.
         let (raw, reading) = try publishedState(fixture)
-        XCTAssertEqual(Set(reading.sessions.map(\.id)), Set((1...6).map(Self.native)))
+        XCTAssertEqual(Set(reading.sessions.map(\.id)), Set(Self.liveThreads.map(Self.native)))
         let sessions = try PeerState.decode(NetworkStateProjection.encode(raw, keepDisplayNames: false, platform: "linux")).sessions
-        let listed = PeerRules.listedSessions(sessions)
-        XCTAssertEqual(listed.count, 6)
-        XCTAssertEqual(listed.filter(\.isDead).count, 1, "only the stopped thread that still exists is Ended")
-        XCTAssertEqual(listed.last?.timestamps?.endedAt, Self.releasedAt)
+        XCTAssertEqual(sessions.count, 5)
+        XCTAssertFalse(sessions.contains(where: \.isDead))
     }
 
     // MARK: T3 lifecycle → rows
 
     private static let t3Now = ISO8601DateFormatter().date(from: "2026-11-14T10:30:00Z")!
-    private static let releasedAt = ISO8601DateFormatter().date(from: "2026-11-14T10:20:00Z")!
+    /// The threads of `lifecycleRows` that are rows (5 has ended).
+    private static let liveThreads = [1, 2, 3, 4, 6]
     private static let collectorProcess = CollectorProcess(pid: 100, executablePath: "/usr/local/bin/visualizer-collector")
     private static let agyProcess = CollectorProcess(pid: 200, executablePath: "/opt/fixture/bin/agy")
 
@@ -377,13 +376,14 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         XCTAssertEqual(collector.provider, "antigravity")
         let reading = try collector.collect(processes: bothProcesses, now: Self.t3Now)
         let rows = Dictionary(uniqueKeysWithValues: reading.sessions.map { ($0.id, $0) })
-        XCTAssertEqual(Set(rows.keys), Set((1...6).map(Self.native)), "only the Antigravity driver's threads, by agy conversation id")
-        XCTAssertEqual((1...6).map { rows[Self.native($0)]?.status },
-                       ["working", "available", "available", "available", "dead", "available"])
-        XCTAssertEqual((1...6).map { rows[Self.native($0)]?.operationalState },
-                       ["working", "free", "free", "free", "dead", "free"])
-        XCTAssertEqual((1...6).map { rows[Self.native($0)]?.lifecycle },
-                       ["working", "waiting", "finished", "failed", "ended", "idle"])
+        XCTAssertEqual(Set(rows.keys), Set(Self.liveThreads.map(Self.native)),
+                       "only the Antigravity driver's threads that have not ended, by agy conversation id")
+        XCTAssertEqual(Self.liveThreads.map { rows[Self.native($0)]?.status },
+                       ["working", "available", "available", "available", "available"])
+        XCTAssertEqual(Self.liveThreads.map { rows[Self.native($0)]?.operationalState },
+                       ["working", "free", "free", "free", "free"])
+        XCTAssertEqual(Self.liveThreads.map { rows[Self.native($0)]?.lifecycle },
+                       ["working", "waiting", "finished", "failed", "idle"])
         let first = try XCTUnwrap(rows[Self.native(1)])
         XCTAssertEqual(first.provider, "antigravity", "the tool, never Google and never T3")
         XCTAssertEqual(first.role, "session")
@@ -395,11 +395,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         XCTAssertEqual(rows[Self.native(6)]?.model, "gemini-4-carbon")
         XCTAssertNil(rows[Self.native(3)]?.displayName, "no title stored: none shown")
         XCTAssertNil(rows[Self.native(4)]?.displayName, "a title with a control character is not used")
-        // T3 releases a session without touching its thread row: the release
-        // is the session's own change.
-        XCTAssertEqual(rows[Self.native(5)]?.timestamps?.endedAt, Self.releasedAt)
-        XCTAssertEqual(rows[Self.native(5)]?.timestamps?.lastActiveAt, Self.releasedAt)
-        for row in reading.sessions where row.id != Self.native(5) { XCTAssertNil(row.timestamps?.endedAt) }
+        for row in reading.sessions { XCTAssertNil(row.timestamps?.endedAt) }
         for row in reading.sessions {
             XCTAssertNil(row.backendProvider, "no source reports the backend here")
             XCTAssertNil(row.contextUsed); XCTAssertNil(row.contextLimit); XCTAssertNil(row.contextFraction)
@@ -416,7 +412,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         let read = try collector.collect(processes: FixedProcessTable([Self.collectorProcess]), now: Self.t3Now)
         XCTAssertEqual(read.sessions.first { $0.id == Self.native(1) }?.status, "unknown")
         XCTAssertEqual(read.sessions.first { $0.id == Self.native(1) }?.operationalState, "unknown")
-        XCTAssertEqual(read.sessions.first { $0.id == Self.native(5) }?.status, "dead", "an ended thread stays ended")
+        XCTAssertFalse(read.sessions.contains { $0.id == Self.native(5) }, "an ended thread stays ended")
         // An unread process table proves nothing: T3's own state stands.
         let unread = try collector.collect(processes: FixedProcessTable([]), now: Self.t3Now)
         XCTAssertEqual(unread.sessions.first { $0.id == Self.native(1) }?.status, "working")
@@ -490,7 +486,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
 
         _ = try settings(fixture, #"{"providerInstances":{"work":{"driver":"antigravity"}}}"#)
         ids = Set(try collector.collect(processes: bothProcesses, now: Self.t3Now).sessions.map(\.id))
-        XCTAssertEqual(ids, Set([1, 2, 3, 4, 5, 6, 8].map(Self.native)))
+        XCTAssertEqual(ids, Set((Self.liveThreads + [8]).map(Self.native)))
 
         _ = try settings(fixture, "{")
         XCTAssertThrowsError(try collector.collect(processes: bothProcesses, now: Self.t3Now)) { error in
@@ -503,7 +499,7 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         XCTAssertTrue(state.sessions.isEmpty)
     }
 
-    // MARK: Ended, end to end: T3 → collector → state.json → wire → the Mac's list
+    // MARK: Ended and settled, end to end: T3 → collector → state.json → wire → the Mac's list
 
     /// The collector's own `state.json`, as the daemon writes it.
     private func publishedState(_ fixture: UsageFixtureHome, extra: [CollectorSession] = []) throws -> (raw: Data, reading: CollectorReading) {
@@ -512,114 +508,37 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         return (raw, reading)
     }
 
-    func testAStoppedSessionReachesTheMacListAsEndedAndIsNeverCounted() throws {
+    /// #206: one rule for every tool: an ended row is neither published nor
+    /// listed, also when an older collector still sends it.
+    func testAnEndedSessionIsNeitherPublishedNorListed() throws {
         let fixture = try lifecycleFixture()
-        let (raw, reading) = try publishedState(fixture)
-        XCTAssertEqual(reading.sessions.count, 6)
-
-        // 1. The collector's document keeps the ended row (after the live
-        //    ones) and counts only the five live rows.
-        let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
-        let rows = try XCTUnwrap(document["sessions"] as? [[String: Any]])
-        XCTAssertEqual(rows.count, 6)
-        XCTAssertEqual(rows.last?["id"] as? String, Self.native(5))
-        XCTAssertEqual(rows.last?["status"] as? String, "dead")
-        XCTAssertEqual(rows.last?["lifecycle"] as? String, "ended")
-        XCTAssertEqual(rows.filter { $0["status"] as? String == "dead" }.count, 1)
-        let counts = try XCTUnwrap(document["counts"] as? [String: Int])
-        XCTAssertEqual(counts["total"], 5, "the ended row is never in a total")
-        XCTAssertEqual(counts["dead"], 0)
-        XCTAssertEqual((document["providerCounts"] as? [String: [String: Int]])?["antigravity"]?["total"], 5)
-
-        // 2. The peer wire carries it with its lifecycle, counts unchanged.
-        let wire = try NetworkStateProjection.encode(raw, keepDisplayNames: false, platform: "linux")
-        let projected = try XCTUnwrap(try JSONSerialization.jsonObject(with: wire) as? [String: Any])
-        XCTAssertEqual((projected["counts"] as? [String: Int])?["total"], 5)
-        let projectedRows = try XCTUnwrap(projected["sessions"] as? [[String: Any]])
-        XCTAssertEqual(projectedRows.count, 6)
-        XCTAssertEqual(projectedRows.last?["lifecycle"] as? String, "ended")
-
-        // 3. The Mac decodes it; the section lists it as Ended, last, and no
-        //    live consumer or header count sees it.
-        let sessions = try PeerState.decode(wire).sessions
-        XCTAssertEqual(sessions.count, 6)
-        let visible = PeerRules.visibleSessions(sessions)
-        let listed = PeerRules.listedSessions(sessions)
-        XCTAssertEqual(visible.count, 5, "live consumers (Overview, counts, Blob World) never see it")
-        XCTAssertFalse(visible.contains(where: \.isDead))
-        XCTAssertEqual(listed.count, 6, "the section lists it")
-        XCTAssertEqual(Array(listed.prefix(5)), visible, "live rows first, as before")
-        let ended = try XCTUnwrap(listed.last)
-        XCTAssertTrue(ended.isDead, "rendered as Ended (PeerSessionsView: isDead → Ended)")
-        XCTAssertEqual(ended.lifecycle, .ended)
-        XCTAssertEqual(ended.provider, "antigravity")
-        XCTAssertEqual(ended.timestamps?.endedAt, Self.releasedAt)
-        XCTAssertEqual(PeerRules.operationalAvailability(ended), .unavailable, "never ready or working in a header count")
-        XCTAssertNil(PeerRules.lifecycleLabel(ended))
-        XCTAssertEqual(PeerRules.sessions(listed, provider: .antigravity).count, 6)
-        let ready = listed.filter { PeerRules.operationalAvailability($0) == .available }.count
-        let working = listed.filter { PeerRules.operationalAvailability($0) == .working }.count
-        XCTAssertEqual(ready + working, 5, "the section header counts only the live rows")
-    }
-
-    func testOnlyARowItsToolReportedEndedIsKept() throws {
-        let fixture = try lifecycleFixture()
-        // Another tool's tombstone and dead rows with any other lifecycle
-        // are still left out, as before.
-        let others = [
-            CollectorSession(id: "claude-dead", provider: "claude", role: "session", status: "dead", children: []),
-            { var row = CollectorSession(id: "odd-dead", provider: "antigravity", role: "session", status: "dead", children: [])
-              row.lifecycle = "waiting"; return row }(),
-            { var row = CollectorSession(id: "odd-ended", provider: "antigravity", role: "session", status: "available", children: [])
-              row.lifecycle = "ended"; return row }(),
-        ]
-        let (raw, _) = try publishedState(fixture, extra: others)
+        var ended = CollectorSession(id: "ended", provider: "antigravity", role: "session", status: "dead", children: [])
+        ended.lifecycle = "ended"
+        let (raw, reading) = try publishedState(fixture, extra: [ended])
+        XCTAssertEqual(reading.sessions.count, 5)
         let document = try XCTUnwrap(try JSONSerialization.jsonObject(with: raw) as? [String: Any])
         let ids = (document["sessions"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        XCTAssertFalse(ids.contains("claude-dead"))
-        XCTAssertFalse(ids.contains("odd-dead"))
-        XCTAssertTrue(ids.contains("odd-ended"), "a live status is live whatever the lifecycle says")
-        XCTAssertEqual(ids.filter { $0 == Self.native(5) }.count, 1)
-        XCTAssertEqual((document["counts"] as? [String: Int])?["total"], 6, "five live T3 rows plus the live odd one")
+        XCTAssertEqual(Set(ids), Set(Self.liveThreads.map(Self.native)))
+        XCTAssertEqual((document["counts"] as? [String: Int])?["total"], 5)
 
-        // The Mac side applies the same rule to whatever arrives.
-        func row(_ id: String, _ status: String, _ lifecycle: String?, operational: String? = nil) throws -> PeerSession {
-            var object: [String: Any] = ["id": id, "provider": "antigravity", "status": status]
-            if let lifecycle { object["lifecycle"] = lifecycle }
-            if let operational { object["operationalState"] = operational }
-            return try JSONDecoder().decode(PeerSession.self, from: JSONSerialization.data(withJSONObject: object))
-        }
-        let arriving = [try row("a", "dead", nil), try row("b", "dead", "finished"), try row("c", "dead", "ended"),
-                        try row("d", "dead", "ended", operational: "free"), try row("e", "available", "idle")]
-        XCTAssertEqual(PeerRules.listedSessions(arriving).map(\.id), ["e", "c"],
-                       "only dead+ended, and never one that claims to be free")
+        // What an older collector sends.
+        let older = Data(#"{"schemaVersion":1,"sessions":[{"id":"a","provider":"antigravity","status":"dead","lifecycle":"ended"},{"id":"b","provider":"antigravity","status":"available","operationalState":"free","model":"fixture-model","lifecycle":"idle"}]}"#.utf8)
+        let sessions = try PeerState.decode(NetworkStateProjection.encode(older, platform: "linux")).sessions
+        XCTAssertEqual(sessions.count, 2)
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: .antigravity).map(\.lifecycle), [.idle])
     }
 
-    func testEndedRowsOnlyTakeTheRoomTheLiveRowsLeave() {
-        let live = Array(0..<10), ended = Array(100..<140)
-        var publication = ExternalStateRules.rosterForPublication(live: live, reportedEnded: ended, budget: 12)
-        XCTAssertEqual(publication.sessions, live + [100, 101])
-        XCTAssertEqual(publication.counted, live, "ended rows are never counted")
-        publication = ExternalStateRules.rosterForPublication(live: Array(0..<20), reportedEnded: ended, budget: 12)
-        XCTAssertEqual(publication.sessions, Array(0..<12), "live rows first; no room, no ended rows")
-        XCTAssertEqual(publication.counted.count, 20)
-        publication = ExternalStateRules.rosterForPublication(live: [], reportedEnded: ended)
-        XCTAssertEqual(publication.sessions, Array(100..<(100 + DomainTiming.Peer.displayCap)),
-                       "at most what the Mac can show")
-        XCTAssertLessThanOrEqual(publication.sessions.count, DomainTiming.Peer.publishedSessionBudget)
-        XCTAssertEqual(ExternalStateRules.rosterForPublication(live: live, reportedEnded: [Int]()).sessions,
-                       ExternalStateRules.rosterForPublication(live: live).sessions, "nothing ended: as before")
-
-        // Newest first on both sides.
-        let base = Self.t3Now
-        let sessions = (0..<3).map { n -> CollectorSession in
-            var row = CollectorSession(id: "e\(n)", provider: "antigravity", role: "session", status: "dead",
-                                       timestamps: CollectorTimestamps(lastActiveAt: base, endedAt: base.addingTimeInterval(Double(n) * 60)),
-                                       children: [])
-            row.lifecycle = "ended"
-            return row
-        }
-        XCTAssertEqual(CollectorState.reportedEnded(sessions).map(\.id), ["e2", "e1", "e0"])
+    /// #206: a thread the user settled or archived in T3 leaves the list once
+    /// nothing is happening in it.
+    func testASettledThreadLeavesUnlessItWorksOrWaits() throws {
+        let threads = "orchestration_v2_projection_threads"
+        let settle = [1, 2, 3].map { "UPDATE \(threads) SET payload_json = '{\"settledOverride\":\"settled\"}' WHERE thread_id = 't\($0)'" }
+        let fixture = try lifecycleFixture(settle + [
+            "UPDATE \(threads) SET archived_at = '2026-11-14T10:00:00Z' WHERE thread_id = 't4'",
+            "UPDATE \(threads) SET payload_json = '{\"settledOverride\":null}' WHERE thread_id = 't6'",
+        ])
+        XCTAssertEqual(Set(try publishedState(fixture).reading.sessions.map(\.id)), Set([1, 2, 6].map(Self.native)),
+                       "1 works, 2 waits for the user, 6 is not settled")
     }
 
     // MARK: Lifecycle labels on the Mac
@@ -634,13 +553,13 @@ final class LinuxT3Gemini11Tests: XCTestCase {
         let order = (document["sessions"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
         XCTAssertEqual(Set(order), Set(reading.sessions.map(\.id)))
         let rows = Dictionary(uniqueKeysWithValues: zip(order, decoded).map { ($0, $1) })
-        let all = (1...6).map(Self.native)
-        XCTAssertEqual(all.map { rows[$0]?.lifecycle }, [.working, .waiting, .finished, .failed, .ended, .idle])
+        let all = Self.liveThreads.map(Self.native)
+        XCTAssertEqual(all.map { rows[$0]?.lifecycle }, [.working, .waiting, .finished, .failed, .idle])
         XCTAssertEqual(all.map { rows[$0].flatMap(PeerRules.lifecycleLabel) },
-                       [nil, "Waiting for you", "Completed", "Failed", nil, "Idle"])
+                       [nil, "Waiting for you", "Completed", "Failed", "Idle"])
         XCTAssertEqual(all.map { rows[$0]?.liveSnapshot.availabilityLabel },
-                       ["Working", "Waiting for you", "Completed", "Failed", "Ended", "Idle"])
-        XCTAssertEqual(all.map { rows[$0]?.status }, ["working", "available", "available", "available", "dead", "available"],
+                       ["Working", "Waiting for you", "Completed", "Failed", "Idle"])
+        XCTAssertEqual(all.map { rows[$0]?.status }, ["working", "available", "available", "available", "available"],
                        "the roster status older readers use is unchanged")
 
         // Only known values cross the wire; a wrong type decodes as absent.

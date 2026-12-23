@@ -8,6 +8,7 @@ swiftc -module-cache-path "$QUOTA_TEST_SCRATCH/module-cache" \
     Sources/ClaudeVisualizerCore/QuotaHistory.swift \
     Sources/ClaudeVisualizerCore/QuotaHistoryCapture.swift \
     Sources/ClaudeVisualizerCore/PeerState.swift \
+    Sources/ClaudeVisualizerCore/SessionFolderName.swift \
     Sources/ClaudeVisualizerCore/PeerRules.swift \
     Sources/ClaudeVisualizerCore/PeerToolSummary.swift \
     Sources/ClaudeVisualizerCore/HermesConversationMetadata.swift \

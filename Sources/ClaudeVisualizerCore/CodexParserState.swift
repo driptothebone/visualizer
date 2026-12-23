@@ -17,6 +17,8 @@ public final class CodexParserState {
 
     public var sessionId: String?
     public var parentThreadId: String?
+    /// The Git branch the rollout started on (#206). Shown on this machine only.
+    public var gitBranch: String?
     public var sourceKind: String?
     public var cwd: String?
     public var model: String?
@@ -30,7 +32,11 @@ public final class CodexParserState {
     public var cumulativeCachedInputTokens: Int = 0
     public var cumulativeOutputTokens: Int = 0
     public var cumulativeTokens: Int = 0
+    /// A fresh rollout has no count yet. A measured zero is a real reading.
+    /// Keep this across a truncation along with the cumulative counters.
+    public var recordedTokenTotal = false
     public var totalCost: Double = 0
+    public var unpricedTokens = 0
     /// `totalCost` by line, accrued with it (#22).
     public var totalCostParts = CodexCostParts()
 
@@ -94,6 +100,7 @@ public final class CodexParserState {
     public var weeklyTokens: Int = 0
     public var weeklyActiveTime: TimeInterval = 0
     public var weeklyCost: Double = 0
+    public var weeklyUnpricedTokens = 0
     public var weeklyCacheRead: Int = 0
     public var weeklyInputTokens: Int = 0
     public var weeklyToolCounts: [String: Int] = [:]
@@ -118,6 +125,7 @@ public final class CodexParserState {
         trailingBytes = Data()
         sessionId = nil
         parentThreadId = nil
+        gitBranch = nil
         sourceKind = nil
         cwd = nil
         model = nil

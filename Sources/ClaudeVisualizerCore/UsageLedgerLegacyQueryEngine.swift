@@ -11,7 +11,7 @@ import Foundation
 
 /// The ledger engine as it was before #177 C1: every statement scans the
 /// window's raw facts and prices each fact again, several times per
-/// statement. Kept verbatim (only the type name differs) as the oracle the
+/// statement. Kept as the independent pricing and grouping oracle the
 /// lift/fold engine must equal; reached only through `UsageLedgerFoldOracle`.
 struct UsageLedgerLegacyQueryEngine {
     let store: UsageLedgerStore
@@ -47,12 +47,12 @@ struct UsageLedgerLegacyQueryEngine {
             // equalities stay, so matching is unchanged.
             func json(_ value: Any) -> String { String(decoding: (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])) ?? Data("{}".utf8), as: UTF8.self) }
             ctes += [
-                "project_assignments(profile, project) AS (SELECT lower(key), value FROM json_each(?))",
-                "project_groups(name, members) AS (SELECT lower(key), value FROM json_each(?))",
+                "project_assignments(profile, project) AS (SELECT lower(x.key), CASE WHEN lower(x.value) IN (SELECT name FROM project_groups) THEN x.value ELSE \(GitProjectNames.lookupSQL("x.value")) END FROM json_each(?) x)",
+                "project_groups(name, members) AS MATERIALIZED (SELECT lower(g.key), (SELECT json_group_array(\(GitProjectNames.lookupSQL("m.value"))) FROM json_each(g.value) m) FROM json_each(?) g)",
                 "attributions AS MATERIALIZED (SELECT json_extract(value,'$.installationID') installation, json_extract(value,'$.profileID') profile, json_extract(value,'$.sessionID') session, json_extract(value,'$.repositories') repositories, json_extract(value,'$.installationID') || char(31) || json_extract(value,'$.profileID') || char(31) || json_extract(value,'$.sessionID') lookup FROM ledger_metadata WHERE key LIKE 'session_attribution.%')",
-                "project_base AS (SELECT f.*, CASE WHEN f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) AND f.source_event_id NOT LIKE 'peer-%' AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%') THEN NULL ELSE f.project_id END resolved_repo, pa.project assigned, pg.members members, coalesce(a.repositories,'[]') touched FROM usage_fact f LEFT JOIN project_assignments pa ON f.harness = 'hermes' AND pa.profile = lower(f.profile_id) LEFT JOIN project_groups pg ON pg.name = lower(pa.project) LEFT JOIN attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id)",
-                "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(j.value) value FROM json_each(touched) j WHERE lower(j.value) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
-                "project_resolved AS (SELECT *, CASE WHEN harness != 'hermes' THEN lower(resolved_repo) ELSE lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) END attributed_project FROM project_candidates)"
+                "project_base AS (SELECT f.*, CASE WHEN (f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) OR f.measurement_source IN ('\(CLILedgerMeasurementSource.claudeCode)','\(CLILedgerMeasurementSource.codexCLI)')) AND f.source_event_id NOT LIKE 'peer-%' AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%') THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END resolved_repo, pa.project assigned, pg.members members, coalesce(a.repositories,'[]') touched FROM usage_fact f LEFT JOIN project_assignments pa ON f.harness = 'hermes' AND pa.profile = lower(f.profile_id) LEFT JOIN project_groups pg ON pg.name = lower(pa.project) LEFT JOIN attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id)",
+                "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(\(GitProjectNames.lookupSQL("j.value"))) value FROM json_each(touched) j WHERE lower(\(GitProjectNames.lookupSQL("j.value"))) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
+                "project_resolved AS (SELECT *, CASE WHEN harness != 'hermes' THEN coalesce(lower(resolved_repo),'no-project:') ELSE lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) END attributed_project FROM project_candidates)"
             ]
             bindings += [.text(json(filter.projectAssignments ?? UsageLedgerSettings.assignments())), .text(json(projectGroups))]
             if allocatesProjects {
@@ -117,7 +117,12 @@ struct UsageLedgerLegacyQueryEngine {
         }
         if let projectID = filter.projectID {
             let column = allocatesProjects && projectGroups[projectID.lowercased()] == nil ? "lower(f.allocated_repository)" : "f.attributed_project"
-            clauses.append("\(column) = lower(?)")
+            if projectGroups[projectID.lowercased()] != nil || projectID.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
+                clauses.append("\(column) = lower(?)")
+            } else {
+                clauses.append("\(column) = lower(\(GitProjectNames.lookupSQL("?")))")
+                bindings.append(.text(projectID))
+            }
             bindings.append(.text(projectID))
         }
         if filter.projectMixedOnly { clauses.append("f.resolved_repo IS NULL AND json_array_length(f.eligible) > 1") }

@@ -16,6 +16,7 @@ final class CollectorParityLinuxTests: XCTestCase {
         let parent = try LinuxFixtures.temporaryFolder()
         defer { try? FileManager.default.removeItem(at: parent) }
         let fixture = try CollectorParityHome(in: parent)
+        defer { fixture.removeScratch() }
         try fixture.build()
         try fixture.installCodexExecutable()
 
@@ -38,10 +39,15 @@ final class CollectorParityLinuxTests: XCTestCase {
         }
         let table = FixedProcessTable(processes, openFiles: openFiles)
 
-        let claude = try ClaudeCodeCollector(claudeRoot: fixture.claudeRoot).collect(processes: table, now: fixture.now)
-        let codex = try CodexCollector(homeDirectory: fixture.home, codexRoot: fixture.codexRoot)
-            .collect(processes: table, now: fixture.now)
-        let rows = (claude.sessions + codex.sessions).map(Self.row)
+        // The rows as the collector's own document lists them (`state.json`).
+        let state = CollectorState.collect(
+            machineName: "fixture", now: fixture.now,
+            collectors: [ClaudeCodeCollector(claudeRoot: fixture.claudeRoot),
+                         CodexCollector(homeDirectory: fixture.home, codexRoot: fixture.codexRoot)],
+            processes: table)
+        XCTAssertEqual(state.unreadProviders, [])
+        let rows = state.liveSessions.map(Self.row)
+        try assertPeerReadsTheSame(rows, from: state)
 
         let data = parent.appendingPathComponent("data", isDirectory: true)
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: false,
@@ -66,6 +72,21 @@ final class CollectorParityLinuxTests: XCTestCase {
         if !failures.isEmpty {
             print("collector-parity linux reading:\n\(CollectorParity.render(actual))")
         }
+    }
+
+    /// Another machine shows the names and tokens the collector lists: the
+    /// document through the projection and the peer decoder. A child without
+    /// a token reading stays without one there.
+    private func assertPeerReadsTheSame(_ rows: [ParityRow], from state: CollectorState) throws {
+        func facts(_ name: String?, _ tokens: Int?, _ children: [(String?, Int?)]) -> String {
+            let children = children.map { "\($0.0 ?? "-")=\($0.1.map(String.init) ?? "unknown")" }.sorted()
+            return "\(name ?? "-")=\(tokens.map(String.init) ?? "unknown") \(children)"
+        }
+        let wire = try NetworkStateProjection.encode(state.encoded(), keepDisplayNames: true, platform: "linux")
+        let peer = try PeerState.decode(wire).sessions
+        XCTAssertEqual(
+            peer.map { facts($0.name, $0.tokens?.total, ($0.children ?? []).map { ($0.displayName, $0.tokens?.total) }) }.sorted(),
+            rows.map { facts($0.name, $0.totalTokens, $0.children.map { ($0.name, $0.tokens) }) }.sorted())
     }
 
     // MARK: The expected-answers file itself

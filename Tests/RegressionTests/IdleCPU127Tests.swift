@@ -92,9 +92,9 @@ private func testIdleAppIsWiredThroughTheGates() {
     }
 
     let scanner = source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
-    for (assignment, rows, gate) in [("sessions = activeSessions", "activeSessions", "claudeScanGate"),
-                                      ("codexSessions = visibleSessions", "visibleSessions", "codexScanGate"),
-                                      ("opencodeSessions = visibleSessions", "visibleSessions", "opencodeScanGate"),
+    for (assignment, rows, gate) in [("sessions = listedSessions", "listedSessions", "claudeScanGate"),
+                                      ("codexSessions = listedSessions", "listedSessions", "codexScanGate"),
+                                      ("opencodeSessions = listedSessions", "listedSessions", "opencodeScanGate"),
                                       ("hermesSessions = visibleSessions", "visibleSessions", "hermesScanGate")] {
         idleExpect(scanner.contains("if \(gate).admit(\(rows)) { \(assignment) }"),
                    "`\(assignment)` happens only when \(gate) admits the rows")

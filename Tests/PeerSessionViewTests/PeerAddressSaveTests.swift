@@ -13,6 +13,8 @@ final class PeerAddressSaveFixtureProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var usage: [String: Data] = [:]
     static var states: [String: Data] = [:]
+    /// The entity tag a host's usage document has; asked with it, 304.
+    static var tags: [String: String] = [:]
     static var down: Set<String> = []
     static var requests: [String] = []
     static var holdFirst: Set<String> = []
@@ -23,6 +25,7 @@ final class PeerAddressSaveFixtureProtocol: URLProtocol, @unchecked Sendable {
         lock.lock()
         usage = [:]
         states = [:]
+        tags = [:]
         down = []
         requests = []
         holdFirst = []
@@ -78,14 +81,17 @@ final class PeerAddressSaveFixtureProtocol: URLProtocol, @unchecked Sendable {
         let body = url.path == PeerUsageExchange.route ? Self.usage[host]
             : url.path == "/api/state" ? Self.states[host] : nil
         let isDown = Self.down.contains(host)
+        let tag = url.path == PeerUsageExchange.route ? Self.tags[host] : nil
         Self.lock.unlock()
         if isDown {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
-        let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let unchanged = tag != nil && request.value(forHTTPHeaderField: "If-None-Match") == tag
+        let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : unchanged ? 304 : 200, httpVersion: "HTTP/1.1",
+                                       headerFields: tag.map { ["ETag": $0] })!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if let body { client?.urlProtocol(self, didLoad: body) }
+        if let body, !unchanged { client?.urlProtocol(self, didLoad: body) }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {}
@@ -127,7 +133,7 @@ final class PeerAddressSaveTests: XCTestCase {
         let primary = PeerStateClient(defaults: defaults, configuration: configuration(), automaticallyPoll: false)
         let peers = PeerConnections(primary: primary, defaults: defaults, configuration: configuration(),
                                     automaticallyPoll: false, credentialStore: { _ in CachedSecretStore(backend: MultiPeerMemorySecret()) })
-        let importer: (Data) async -> PeerUsageExchange.ImportResult = { _ in .refused("fixture_no_import") }
+        let importer: (Data) async -> PeerUsageExchange.ImportReceipt = { _ in .refused("fixture_no_import") }
         primary.usageSync = PeerUsageSync(peer: primary, configuration: configuration(), automaticallyPoll: false,
                                           importer: importer)
         let added = peers.addMachine()!
@@ -402,6 +408,152 @@ final class PeerAddressSaveTests: XCTestCase {
         XCTAssertEqual(added.client.address, "", "nothing saved")
         XCTAssertNil(defaults.object(forKey: PeerConnectionList.keys(for: added.id).address), "nothing written")
         XCTAssertEqual(PeerAddressSaveFixtureProtocol.requested, [], "the address rule needs no network")
+    }
+}
+
+// MARK: - What the last usage sync brought (#205)
+
+/// The machine page's usage rows: kept through a 304 and a failed sync,
+/// dropped when the machine's addresses, key or switch change. Same fake
+/// machines; the importer's receipts are fixtures (Core tests cover them).
+final class PeerUsageSyncStatusTests: XCTestCase {
+    private let lan = "192.168.1.61"
+    private let tailscale = "100.64.0.61"
+
+    override func setUp() {
+        super.setUp()
+        PeerAddressSaveFixtureProtocol.reset()
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async throws {
+        for _ in 0..<50 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+        XCTFail("timed out", file: file, line: line)
+    }
+
+    @MainActor
+    private final class Importer {
+        var receipt = PeerUsageExchange.ImportReceipt(result: .imported(factCount: 3, label: "Other Mac"),
+                                                      projectNames: .partlyReceived, profileNames: .noneReceived, skippedFacts: 2)
+        var calls = 0
+        var beforeAnswer: () -> Void = {}
+        func answer() -> PeerUsageExchange.ImportReceipt { calls += 1; beforeAnswer(); return receipt }
+    }
+
+    @MainActor
+    private func makeLive(_ label: String) async throws -> (PeerStateClient, PeerUsageSync, Importer) {
+        let defaults = isolatedDefaults(label)
+        defaults.set(true, forKey: "peerStateEnabled")
+        defaults.set(lan, forKey: "peerLANAddress")
+        defaults.set(tailscale, forKey: "peerStateAddress")
+        let now = ISO8601DateFormatter().string(from: Date())
+        let state = try NetworkStateProjection.encode(try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "generatedAt": now, "updatedAt": now, "sessions": [[String: Any]]()] as [String: Any]))
+        PeerAddressSaveFixtureProtocol.update {
+            for host in [lan, tailscale] {
+                PeerAddressSaveFixtureProtocol.states[host] = state
+                PeerAddressSaveFixtureProtocol.usage[host] = Data("fixture usage".utf8)
+                PeerAddressSaveFixtureProtocol.tags[host] = "\"fixture-tag\""
+            }
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PeerAddressSaveFixtureProtocol.self]
+        let client = PeerStateClient(defaults: defaults, configuration: configuration, automaticallyPoll: false)
+        let importer = Importer()
+        let sync = PeerUsageSync(peer: client, configuration: configuration, automaticallyPoll: false) { _ in await importer.answer() }
+        client.usageSync = sync
+        client.fetchNow()
+        try await waitUntil { client.freshness == .live }
+        return (client, sync, importer)
+    }
+
+    /// Ticks far enough apart that each one is due.
+    private func due(_ round: Int) -> Date { Date().addingTimeInterval(Double(round) * 2_000) }
+
+    @MainActor
+    private func isSynced(_ sync: PeerUsageSync) -> Bool { if case .synced = sync.status { return true } else { return false } }
+
+    @MainActor
+    func testA304KeepsWhatTheLastDocumentHeldAndAFailureRecovers() async throws {
+        let (client, sync, importer) = try await makeLive("usage-sync-304")
+        defer { client.stop() }  // The sync holds only a weak reference.
+        XCTAssertNil(sync.lastSync)
+        sync.tick(now: due(1))
+        try await waitUntil { sync.lastSync != nil }
+        let first = try XCTUnwrap(sync.lastSync)
+        XCTAssertEqual([first.projectNames, first.profileNames], [.partlyReceived, .noneReceived])
+        XCTAssertEqual(first.skippedFacts, 2)
+
+        sync.tick(now: due(2))
+        try await waitUntil { (sync.lastSync?.at ?? .distantPast) > first.at }
+        XCTAssertEqual(importer.calls, 1, "a 304 imports nothing")
+        var expected = first
+        expected.at = try XCTUnwrap(sync.lastSync).at
+        XCTAssertEqual(sync.lastSync, expected, "only the time moves")
+
+        // The usage request fails; the last good facts stay beside the note.
+        PeerAddressSaveFixtureProtocol.update { PeerAddressSaveFixtureProtocol.down = [lan] }
+        sync.tick(now: due(3))
+        try await waitUntil { sync.problemText != nil }
+        XCTAssertEqual(sync.lastSync, expected)
+        PeerAddressSaveFixtureProtocol.update { PeerAddressSaveFixtureProtocol.down = [] }
+        sync.tick(now: due(4))
+        try await waitUntil { self.isSynced(sync) }
+        XCTAssertNil(sync.problemText, "the next 304 clears the failure")
+        XCTAssertEqual(importer.calls, 1)
+        XCTAssertEqual(sync.lastSync?.projectNames, .partlyReceived)
+    }
+
+    /// #18: LAN drops while usage is fetched. Once Tailscale answers, the
+    /// machine works, so its page has no orange note until the next sync.
+    @MainActor
+    func testAFailureOnAPathNoLongerUsedIsNotAProblem() async throws {
+        let (client, sync, _) = try await makeLive("usage-sync-path")
+        PeerAddressSaveFixtureProtocol.update { PeerAddressSaveFixtureProtocol.down = [lan] }
+        sync.tick(now: due(1))
+        try await waitUntil { sync.problemText != nil }
+        client.fetchNow()
+        try await waitUntil { client.activeNetwork == .tailscale }
+        XCTAssertNil(sync.problemText)
+        XCTAssertNil(sync.statusText)
+        sync.tick(now: due(1).addingTimeInterval(30))  // next tick, not fifteen minutes later
+        try await waitUntil { sync.lastSync != nil }
+        XCTAssertTrue(isSynced(sync))
+    }
+
+    @MainActor
+    func testAnotherAddressKeyOrSwitchDropsTheOldFactsAndAsksForAWholeDocument() async throws {
+        let changes: [(String, (PeerStateClient) -> Void)] = [
+            ("address", { $0.setLANAddress("") }),
+            ("key", { $0.credentialsDidChange() }),
+            ("switch", { $0.toggle(); $0.toggle() }),
+        ]
+        for (name, change) in changes {
+            let (client, sync, importer) = try await makeLive("usage-sync-reset-\(name)")
+            sync.tick(now: due(1))
+            try await waitUntil { sync.lastSync != nil }
+            change(client)
+            XCTAssertNil(sync.lastSync, "\(name): nothing stale is shown")
+            XCTAssertEqual(sync.status, .waitingForPeer, name)
+            try await waitUntil { client.freshness == .live }
+            sync.tick(now: due(1).addingTimeInterval(30))
+            try await waitUntil { sync.lastSync != nil }
+            XCTAssertEqual(importer.calls, 2, "\(name): the whole document again, not a 304 about facts already dropped")
+        }
+    }
+
+    @MainActor
+    func testAChangeWhileTheLedgerImportsIsNotReportedAsTheNewMachines() async throws {
+        let (client, sync, importer) = try await makeLive("usage-sync-superseded")
+        importer.beforeAnswer = { client.setLANAddress("") }
+        sync.tick(now: due(1))
+        try await waitUntil { importer.calls == 1 }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(sync.lastSync)
+        XCTAssertEqual(sync.status, .waitingForPeer)
     }
 }
 

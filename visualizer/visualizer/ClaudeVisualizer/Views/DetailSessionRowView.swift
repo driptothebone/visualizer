@@ -30,10 +30,10 @@ struct DetailSessionRowView: View {
                             .frame(width: 10)
 
                         Text(session.displayName)
-                            .help(session.hermesConversation?.title ?? session.displayName)
+                            .help(profileExpanded == nil ? session.rowFacts(shownName: session.displayName, rowShowsUsage: true) : "")
                             .font(.headline)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                            .truncationMode(profileExpanded == nil ? .tail : .middle)
                     }
                     .contentShape(Rectangle())
                 }
@@ -156,7 +156,8 @@ struct DetailSessionRowView: View {
                             if session.provider == .claude {
                                 Text("\u{00B7}")
                                     .foregroundStyle(.secondary)
-                                Text(session.provider == .codex && ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") == nil ? "Unpriced — no verified model rate" : formatCost(session.estimatedCostUSD))
+                                Text(session.hasCompleteCost ? formatCost(session.estimatedCostUSD)
+                                     : UsagePricingResolution.unpricedLabel(Int64(session.unpricedTokens)) ?? VisualizerLocalization.text("No price"))
                                     .help(CostEstimateCopy.help)
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
@@ -473,7 +474,7 @@ struct DetailSessionRowView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .frame(width: 58, alignment: .trailing)
-                        Text(formatTokensShort(agent.tokenCount))
+                        Text(agent.readTokenCount.map(formatTokensShort) ?? "—")
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .frame(width: 52, alignment: .trailing)
@@ -484,8 +485,11 @@ struct DetailSessionRowView: View {
                                 .frame(width: 46, alignment: .trailing)
                                 .help(VisualizerLocalization.format("%@ tool calls", VisualizerLocalization.argument(agent.toolUseCount)))
                         } else {
-                            Text(formatCost(agent.estimatedCostUSD))
-                                .help(CostEstimateCopy.help)
+                            let complete = agent.usageWasRead && agent.hasCompleteCost(provider: session.provider.rawValue)
+                            let unpriced = UsagePricingResolution.unpricedLabel(Int64(agent.unpricedTokens))
+                                ?? VisualizerLocalization.text("No price")
+                            let missing = agent.usageWasRead ? unpriced : VisualizerLocalization.text("No reading")
+                            Text(complete ? formatCost(agent.estimatedCostUSD) : "—")
                                 .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(.secondary)
                                 .frame(width: 46, alignment: .trailing)
@@ -494,7 +498,7 @@ struct DetailSessionRowView: View {
                                 // OpenCode amount is the PROVIDER'S own report whose
                                 // billing class is unproved, so it is named as a
                                 // report and never as a Visualizer estimate.
-                                .help(moneyHelp(session.provider))
+                                .help(complete ? moneyHelp(session.provider) : missing)
                         }
                     }
                     Text(agentModelLine(agent))
@@ -696,14 +700,14 @@ struct DetailSessionRowView: View {
             let lines = CodexCostParts.detailLines(model: session.usage?.model ?? "", parts: session.codexCostParts)
             let uncachedInput = max(session.totalInputTokens - session.totalCacheRead, 0)
             VStack(alignment: .leading, spacing: 3) {
-                statRow(String(localized: "Input:", bundle: VisualizerLocalization.bundle), tokens: uncachedInput, cost: lines.input)
-                statRow(String(localized: "Cached input:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, cost: lines.cachedInput)
+                statRow(String(localized: "Input:", bundle: VisualizerLocalization.bundle), tokens: uncachedInput, cost: session.hasCompleteCost ? lines.input : nil)
+                statRow(String(localized: "Cached input:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, cost: session.hasCompleteCost ? lines.cachedInput : nil)
             }
         } else {
-            let pricing = ModelPricing.forModel(session.usage?.model ?? "")
+            let costs = session.hasCompleteCost ? session.claudeCacheCosts : nil
             VStack(alignment: .leading, spacing: 3) {
-                statRow(String(localized: "Cache creation:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheCreation, rate: pricing.cacheWritePerMTok)
-                statRow(String(localized: "Cache read:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, rate: pricing.cacheReadPerMTok)
+                statRow(String(localized: "Cache creation:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheCreation, cost: costs?.creationUSD)
+                statRow(String(localized: "Cache read:", bundle: VisualizerLocalization.bundle), tokens: session.totalCacheRead, cost: costs?.readUSD)
                 if let ratio = session.cacheHitRatio {
                     HStack {
                         Text(String(localized: "Read share:", bundle: VisualizerLocalization.bundle))
@@ -726,10 +730,6 @@ struct DetailSessionRowView: View {
                 }
             }
         }
-    }
-
-    private func statRow(_ label: String, tokens: Int, rate: Double?) -> some View {
-        statRow(label, tokens: tokens, cost: rate.map { Double(tokens) / 1_000_000 * $0 })
     }
 
     private func statRow(_ label: String, tokens: Int, cost: Double?) -> some View {

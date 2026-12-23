@@ -35,7 +35,7 @@ struct NotificationSettingsView: View {
             ) {
                 toggleRow(String(localized: "5-hour limit", bundle: VisualizerLocalization.bundle), detail: String(localized: "From 80%", bundle: VisualizerLocalization.bundle), on: \.rateLimitFiveHour)
                 toggleRow(String(localized: "Weekly limit", bundle: VisualizerLocalization.bundle), detail: String(localized: "From 80%", bundle: VisualizerLocalization.bundle), on: \.rateLimitWeekly)
-                toggleRow(String(localized: "Fable 5 weekly limit", bundle: VisualizerLocalization.bundle), detail: String(localized: "From 80%", bundle: VisualizerLocalization.bundle), on: \.rateLimitFable)
+                toggleRow(String(localized: "Fable · weekly", bundle: VisualizerLocalization.bundle), detail: String(localized: "From 80%", bundle: VisualizerLocalization.bundle), on: \.rateLimitFable)
             }
             SettingsRowDivider()
             SettingsDisclosureRow(

@@ -6,7 +6,8 @@ import ClaudeVisualizerCore
 /// not fully covered (`occlusionState`), so a minimised, hidden (⌘H), closed
 /// or covered window counts as not looked at. Put it in the window content's
 /// background: an empty view that draws nothing and takes no clicks, so both
-/// themes render exactly as before.
+/// themes render exactly as before. Key status and app activation do not
+/// affect whether someone can see the window.
 struct EnergySaverWindowReader: NSViewRepresentable {
     let surface: EnergySaverSurface
 
@@ -60,7 +61,7 @@ struct EnergySaverWindowReader: NSViewRepresentable {
         }
 
         private func report(closing: Bool) {
-            let visible = !closing && window.map { $0.isVisible && $0.occlusionState.contains(.visible) } == true
+            let visible = !closing && window.map { $0.isVisible && !$0.isMiniaturized && $0.occlusionState.contains(.visible) } == true
             EnergySaver.shared.setVisible(surface, visible)
         }
 

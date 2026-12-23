@@ -51,7 +51,7 @@ private func testTheScannerAndTheCollectorUseTheOneRule() {
                              "the scanner decides with the shared rule")
     subprocessChildrenExpect(scanner.contains("subprocessParents[session.id] = parserState.subprocessParentSessionId"),
                              "the scanner reads each row's parent from its transcript's parser state")
-    let grouping = "activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })"
+    let grouping = "activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil },"
     let attach = "activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)"
     // Children leave the roots before the grouped-pid owners (SDK runs a
     // child starts), Recent Events, notifications, counts and the export read
@@ -61,7 +61,7 @@ private func testTheScannerAndTheCollectorUseTheOneRule() {
        let attachAt = offset(scanner, attach),
        let pidOwnersAt = offset(scanner, "groupedChildPidOwners = childPidOwners"),
        let eventsAt = offset(scanner, "recordRecentEvents(\n            previous: prevSessionsSnapshot"),
-       let publishAt = offset(scanner, "if claudeScanGate.admit(activeSessions) { sessions = activeSessions }") {
+       let publishAt = offset(scanner, "if claudeScanGate.admit(listedSessions) { sessions = listedSessions }") {
         subprocessChildrenExpect(ownersAt < groupingAt && groupingAt < attachAt && attachAt < pidOwnersAt
                                  && pidOwnersAt < eventsAt && eventsAt < publishAt,
                                  "children are listed under their parent before anything reads the roots")

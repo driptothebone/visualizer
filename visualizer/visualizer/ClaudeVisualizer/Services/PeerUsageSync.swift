@@ -30,8 +30,24 @@ final class PeerUsageSync: NSObject {
 
     private(set) var status: Status = .idle
 
+    /// The last sync that succeeded, and what its document held. An unchanged
+    /// document (304) moves only `at`; a failed sync changes nothing here.
+    struct LastSync: Equatable {
+        var at: Date
+        let label: String
+        let projectNames: PeerUsageExchange.NameArrival?
+        let profileNames: PeerUsageExchange.NameArrival?
+        let skippedFacts: Int
+    }
+
+    /// Nil until a sync succeeds for the machine's current addresses, key
+    /// and switch (`contextDidChange`).
+    private(set) var lastSync: LastSync?
+    /// The address a sync could not connect to, while that is the last result.
+    private var unreachedAddress: String?
+
     @ObservationIgnored private weak var peer: PeerStateClient?
-    @ObservationIgnored private let importer: (Data) async -> PeerUsageExchange.ImportResult
+    @ObservationIgnored private let importer: (Data) async -> PeerUsageExchange.ImportReceipt
     @ObservationIgnored private var session: URLSession!
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private let startedAt = Date()
@@ -49,7 +65,7 @@ final class PeerUsageSync: NSObject {
     @ObservationIgnored private var identityMemory: PeerAddressIdentity?
 
     init(peer: PeerStateClient, configuration: URLSessionConfiguration? = nil, automaticallyPoll: Bool = true,
-         importer: @escaping (Data) async -> PeerUsageExchange.ImportResult) {
+         importer: @escaping (Data) async -> PeerUsageExchange.ImportReceipt) {
         self.peer = peer
         self.importer = importer
         super.init()
@@ -77,6 +93,21 @@ final class PeerUsageSync: NSObject {
         timer?.invalidate()
         timer = nil
         status = .idle
+        lastSync = nil
+    }
+
+    /// The machine's addresses, key or switch changed, or it refused the key:
+    /// what the previous context gave says nothing about the new one. The tag
+    /// goes too, so the next answer is a whole document that says what it
+    /// holds. Called by `PeerStateClient` where it drops its own snapshot.
+    func contextDidChange() {
+        // A different machine or a retried key must not inherit the
+        // previous attempt's fifteen-minute wait.
+        lastAttemptAt = nil
+        lastSync = nil
+        entityTag = nil
+        unreachedAddress = nil
+        status = peer?.enabled == true ? .waitingForPeer : .idle
     }
 
     // MARK: Which machine this is (#222)
@@ -154,7 +185,24 @@ final class PeerUsageSync: NSObject {
         case .peerNeedsUpdate:
             return "That machine needs this Visualizer version to share usage"
         case .failed(let reason):
+            if let unreachedAddress, let peer, peer.activeAddress != unreachedAddress { return nil }
             return "Usage sharing: \(reason)"
+        }
+    }
+
+    /// What Settings shows when a sync needs the person, in their language;
+    /// `statusText` is the command line's and stays English. Nil for a
+    /// connection that failed on a path the machine no longer uses: it
+    /// answers on its other path, where the next sync goes.
+    var problemText: String? {
+        switch status {
+        case .idle, .waitingForPeer, .syncing, .synced:
+            return nil
+        case .peerNeedsUpdate:
+            return VisualizerLocalization.text("That machine needs this Visualizer version to share usage")
+        case .failed(let reason):
+            if let unreachedAddress, let peer, peer.activeAddress != unreachedAddress { return nil }
+            return VisualizerLocalization.format("Usage sharing: %@", VisualizerLocalization.text(reason))
         }
     }
 
@@ -170,7 +218,9 @@ final class PeerUsageSync: NSObject {
             return
         }
         guard !inFlight, now.timeIntervalSince(startedAt) >= DomainTiming.Peer.usageSyncFirstDelay else { return }
-        if let lastAttemptAt, now.timeIntervalSince(lastAttemptAt) < PeerConnectionList.perMachine.usageSyncInterval { return }
+        let retryOnWorkingPath = unreachedAddress.map { $0 != peer.activeAddress } ?? false
+        if let lastAttemptAt, !retryOnWorkingPath,
+           now.timeIntervalSince(lastAttemptAt) < PeerConnectionList.perMachine.usageSyncInterval { return }
         lastAttemptAt = now
         inFlight = true
         if case .synced = status {} else { status = .syncing }
@@ -199,7 +249,8 @@ final class PeerUsageSync: NSObject {
                 self.status = .waitingForPeer
                 return
             }
-            await self.finish(outcome, address: address, lan: addresses.lan, tailscale: addresses.tailscale)
+            await self.finish(outcome, address: address, lan: addresses.lan, tailscale: addresses.tailscale,
+                              generation: generation)
         }
     }
 
@@ -208,15 +259,27 @@ final class PeerUsageSync: NSObject {
         case notModified
         case notServed
         case failure(String)
+        /// The connection itself failed: no HTTP answer.
+        case unreached(String)
     }
 
-    private func finish(_ outcome: FetchOutcome, address: String, lan: String, tailscale: String) async {
+    private func finish(_ outcome: FetchOutcome, address: String, lan: String, tailscale: String, generation: Int) async {
         defer { inFlight = false }
+        unreachedAddress = nil
         switch outcome {
         case .notModified:
-            if case .synced(_, let label, _) = status {
-                status = .synced(at: Date(), label: label, factCount: nil)
+            // Only an import sets the tag, and `contextDidChange` drops both,
+            // so a 304 without a last sync answers nothing this Mac asked.
+            guard var last = lastSync else {
+                status = .failed(Self.refusalText("unreadable"))
+                return
             }
+            last.at = Date()
+            lastSync = last
+            status = .synced(at: last.at, label: last.label, factCount: nil)
+        case .unreached(let message):
+            unreachedAddress = address
+            status = .failed(message)
         case .notServed:
             status = .peerNeedsUpdate
         case .failure(let message):
@@ -227,17 +290,27 @@ final class PeerUsageSync: NSObject {
             if let installation {
                 remember(PeerAddressIdentity.Answer(installation: installation, address: address), lan: lan, tailscale: tailscale)
             }
-            switch await importer(data) {
+            let receipt = await importer(data)
+            // The context changed while the ledger worked: `contextDidChange`
+            // already set the status, and this result is the old context's.
+            guard peer?.authorizationGeneration == generation else { return }
+            switch receipt.result {
             case .imported(let count, let label, _):
-                status = .synced(at: Date(), label: label, factCount: count)
-                if address == entityTagAddress { entityTag = tag }
+                synced(receipt, label: label, factCount: count, tag: tag, address: address)
             case .unchanged(let label):
-                status = .synced(at: Date(), label: label, factCount: nil)
-                if address == entityTagAddress { entityTag = tag }
+                synced(receipt, label: label, factCount: nil, tag: tag, address: address)
             case .refused(let reason):
                 status = .failed(Self.refusalText(reason))
             }
         }
+    }
+
+    private func synced(_ receipt: PeerUsageExchange.ImportReceipt, label: String, factCount: Int?, tag: String?, address: String) {
+        let at = Date()
+        lastSync = LastSync(at: at, label: label, projectNames: receipt.projectNames,
+                            profileNames: receipt.profileNames, skippedFacts: receipt.skippedFacts)
+        status = .synced(at: at, label: label, factCount: factCount)
+        if address == entityTagAddress { entityTag = tag }
     }
 
     private static func refusalText(_ reason: String) -> String {
@@ -301,7 +374,7 @@ final class PeerUsageSync: NSObject {
             return .body(data, entityTag: http.value(forHTTPHeaderField: "ETag"),
                          installation: PeerUsageExchange.installationIdentity(data))
         } catch {
-            return .failure((error as NSError).code == NSURLErrorCancelled ? "cancelled" : error.localizedDescription)
+            return .unreached("no response")
         }
     }
 }

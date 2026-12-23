@@ -97,6 +97,10 @@ public enum T3AntigravityLifecycle {
         /// T3's thread title as hex of its bytes, decoded strictly (as
         /// `T3ThreadTitles` does) so malformed UTF-8 is no title at all.
         public let titleHex: String?
+        /// 1 when T3 settled or archived the thread (`T3ThreadTitles.settledSQL`).
+        public let settled: Int?
+
+        public var isSettled: Bool { settled == 1 }
 
         public var title: String? {
             guard let titleHex else { return nil }
@@ -105,8 +109,8 @@ public enum T3AntigravityLifecycle {
                   hex.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else { return nil }
             func digit(_ byte: UInt8) -> UInt8 { byte <= 57 ? byte - 48 : byte - 55 }
             let bytes = stride(from: 0, to: hex.count, by: 2).map { digit(hex[$0]) * 16 + digit(hex[$0 + 1]) }
-            guard let raw = String(bytes: bytes, encoding: .utf8), T3DashboardTitles.allowsTitle(raw) else { return nil }
-            return raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let raw = String(bytes: bytes, encoding: .utf8) else { return nil }
+            return T3DashboardTitles.shareable(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         }
 
         public var state: State {
@@ -180,6 +184,9 @@ public enum T3AntigravityLifecycle {
                             THEN hex(CAST(t.title AS BLOB)) END
                   FROM orchestration_v2_projection_threads t
                  WHERE t.thread_id = p.thread_id COLLATE BINARY AND t.deleted_at IS NULL) AS titleHex,
+               (SELECT \(T3ThreadTitles.settledSQL)
+                  FROM orchestration_v2_projection_threads t
+                 WHERE t.thread_id = p.thread_id COLLATE BINARY AND t.deleted_at IS NULL) AS settled,
                (SELECT count(*) FROM orchestration_v2_projection_runtime_requests q
                   INDEXED BY orchestration_v2_projection_runtime_requests_thread_status_idx
                  WHERE q.thread_id = p.thread_id AND q.status = 'pending') AS pendingRequests

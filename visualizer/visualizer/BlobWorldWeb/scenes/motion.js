@@ -1,9 +1,10 @@
-import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-77";
+import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-85";
 
 const TAU = Math.PI * 2;
 const WALL_RESTITUTION = 0.92;
 const BODY_RESTITUTION = 0.94;
-const MAX_STEP_SECONDS = 0.05;
+// One normal idle frame at 8 Hz. Background or wake-up gaps are bounded.
+const MAX_STEP_SECONDS = 0.125;
 const SLEEP_PULSE_SCALE = 1.04;
 const WORK_BADGE_PULSE_SCALE = 1.04;
 export const CONTAINER_ANIMATION_SCALE = 1.15;
@@ -663,6 +664,13 @@ function resolveCollision(left, right) {
   right.vy += impulse * ny * rightWeight;
 }
 
+// A signed 16-bit row fits every normal viewport. Keep the old unambiguous
+// key outside that range so a distant body can never alias another cell.
+function collisionCell(x, y) {
+  if (x >= -32768 && x < 32768 && y >= -32768 && y < 32768) return x * 65536 + y;
+  return String(x) + ":" + y;
+}
+
 export function collisionCandidatePairs(bodies) {
   if (bodies.length < 2) return [];
   const maximumRadius = bodies.reduce(
@@ -679,7 +687,8 @@ export function collisionCandidatePairs(bodies) {
 
     for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
       for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        const nearby = buckets.get(`${cellX + offsetX}:${cellY + offsetY}`) ?? [];
+        const nearby = buckets.get(collisionCell(cellX + offsetX, cellY + offsetY));
+        if (!nearby) continue;
         for (const other of nearby) {
           const dx = body.x - other.x;
           const dy = body.y - other.y;
@@ -691,10 +700,10 @@ export function collisionCandidatePairs(bodies) {
       }
     }
 
-    const key = `${cellX}:${cellY}`;
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(body);
-    buckets.set(key, bucket);
+    const key = collisionCell(cellX, cellY);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(body);
+    else buckets.set(key, [body]);
   }
 
   return pairs;
@@ -702,8 +711,21 @@ export function collisionCandidatePairs(bodies) {
 
 export function stepFloatBodies(bodies, bounds, deltaSeconds) {
   const { width, height } = viewportSize(bounds);
-  const delta = Math.max(0, Math.min(MAX_STEP_SECONDS, finiteNumber(deltaSeconds)));
+  // A 5 fps sleeper still travels the same distance per second. Split a
+  // longer frame so it cannot cross another body in a single large step.
+  const elapsed = Math.max(0, finiteNumber(deltaSeconds));
   const safeBounds = { width, height };
+  // A suspended clock resumes with a single bounded step.
+  if (elapsed > 2 * MAX_STEP_SECONDS) return advanceBodies(bodies, safeBounds, MAX_STEP_SECONDS);
+  if (elapsed > MAX_STEP_SECONDS) {
+    advanceBodies(bodies, safeBounds, elapsed / 2);
+    return advanceBodies(bodies, safeBounds, elapsed / 2);
+  }
+  return advanceBodies(bodies, safeBounds, elapsed);
+}
+
+function advanceBodies(bodies, safeBounds, delta) {
+  const { width, height } = safeBounds;
 
   for (const body of bodies) {
     body.x = finiteNumber(body.x, width / 2);

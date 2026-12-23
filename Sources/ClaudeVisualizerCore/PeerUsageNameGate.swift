@@ -3,8 +3,7 @@ import Foundation
 /// Which profile and project names a publisher that shares names may put on
 /// the wire, beyond `PeerUsageExchange.safeName`.
 ///
-/// The Linux collector passes one; a Mac passes none, and its published bytes
-/// keep the long-standing rule (every name `safeName` accepts). With a gate:
+/// The Mac and Linux publishers both apply these rules when sharing names.
 ///
 /// - a project name goes out only when it is a confirmed Git repository name
 ///   (`projects`: the ledger's `git_resolution.*` record of a `.git` found on
@@ -22,10 +21,17 @@ import Foundation
 /// fact keeps its pseudonymous project or profile, and the reading Mac counts
 /// it under **Other machine project** / **Other machine · profile …**.
 public struct PeerUsageNameGate: Equatable, Sendable {
+    public static func refusedNames(homeURL: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
+        [homeURL.standardizedFileURL.lastPathComponent, NSUserName(),
+         ProcessInfo.processInfo.environment["USER"] ?? "", ProcessInfo.processInfo.environment["LOGNAME"] ?? ""]
+            .filter { !$0.isEmpty && $0 != "/" }
+    }
+
     /// Lowercased confirmed repository names.
     public let projects: Set<String>
     /// Lowercased names never published (home folder, account name).
     public let refused: Set<String>
+    private var aliases: [String: String] = [:]
 
     public init(projects: some Sequence<String>, refused: some Sequence<String>) {
         self.projects = Set(projects.map { $0.lowercased() })
@@ -49,13 +55,16 @@ public struct PeerUsageNameGate: Equatable, Sendable {
                 guard key.hasPrefix("git-path-") else { return nil }
                 return (try? decoder.decode(UsageProjectResolver.RepositoryIdentity.self, from: Data(value.utf8)))?.name
             }
-        return PeerUsageNameGate(projects: names, refused: refused)
+        var gate = PeerUsageNameGate(projects: names, refused: refused)
+        gate.aliases = try store.projectAliases()
+        return gate
     }
 
     /// The project name to publish, or nil.
     public func project(_ name: String?) -> String? {
         guard let name = allowed(name, key: "projectName"), projects.contains(name.lowercased()) else { return nil }
-        return name
+        // Both spellings must independently pass the privacy checks.
+        return allowed(aliases[name.lowercased()] ?? name, key: "projectName")
     }
 
     /// The profile name to publish for a fact of `harness`, or nil.

@@ -113,9 +113,16 @@ final class ProviderSettingsTests: XCTestCase {
         // Brand names, and "session", are spelled the same in French.
         let names = Set(["%@ session", "%@ sessions", "Nous Portal", "Claude", "Codex", "Hermes", "OpenCode", "Antigravity", "DeepSeek",
                          "OpenRouter", "GLM Coding Plan", "Kimi Code"])
+        // French spells these counts like English ("1 session", "14 sessions").
+        // An equal translation is not a fallback: the entry is checked below.
+        let sameInFrench = ["%@ session": "%@ session", "%@ sessions": "%@ sessions"]
         for key in copy {
             XCTAssertEqual(english.localizedString(forKey: key, value: "missing", table: nil), key)
-            if !names.contains(key) {
+            XCTAssertNotEqual(french.localizedString(forKey: key, value: "missing", table: nil), "missing",
+                              "no French entry: \(key)")
+            if let translation = sameInFrench[key] {
+                XCTAssertEqual(VisualizerLocalization.text(key, bundle: french), translation, key)
+            } else if !names.contains(key) {
                 XCTAssertNotEqual(VisualizerLocalization.text(key, bundle: french), key, key)
             }
         }

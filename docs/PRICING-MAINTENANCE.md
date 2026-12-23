@@ -25,7 +25,27 @@ Do not turn a short promotion into a permanent list-price change. Do not guess a
 
 Analytics totals are **estimated from local session logs; your provider bill is authoritative**. A cost the source recorded always wins, including a recorded zero. When no amount was recorded, the current price list supplies an estimate at read time, using the rate that applied on the usage's own day when a price changed on a known date; stored usage, source revisions and imported history are never rewritten, so a newly added price can fill older gaps the next time history is published. Reports carry the price-list digest (`pricing.digest`) they used.
 
-Every model stays its own series, including models with no price. A model that cannot be priced keeps its tokens and shows a named reason instead of an amount: missing model or route, ambiguous historical alias, no API equivalent, no verified rate, no billable token breakdown, or a request pricing tier that cannot be proven. Tool fees, priority tiers, regional premiums, discounts and provider billing adjustments are not reconstructed from token totals. A provider prefix in a model name does not prove which account paid; Nous Portal and OpenRouter routes keep their source-reported amounts and never borrow a direct-vendor price.
+Every model stays its own series, including models with no price. A model that cannot be priced keeps its tokens and shows a named reason instead of an amount: missing model or route, ambiguous historical alias, no API equivalent, no verified rate, no billable token breakdown, or a dated rate that cannot be determined. Tool fees, priority tiers, regional premiums, discounts and provider billing adjustments are not reconstructed from token totals. A provider prefix in a model name does not prove which account paid; Nous Portal and OpenRouter routes keep their source-reported amounts and never borrow a direct-vendor price.
+
+## 23 December 2026 pricing check
+
+Standard rates in USD per million tokens. The cache-write column uses 30 minutes for OpenAI and 5 minutes for Anthropic when the source has no retention information.
+
+| Model | Input | Cache read | Cache write | Output |
+| --- | ---: | ---: | ---: | ---: |
+| GPT-6.2 Sol | 2 | 0.10 | 2.50 | 10 |
+| GPT-6 Sol | 2 | 0.20 | 2.50 | 10 |
+| GPT-6.1 Terra | 1 | 0.05 | 1.25 | 5 |
+| GPT-6.3 Astra | 8 | 0.40 | 10 | 40 |
+| GPT-5.6 Sol and GPT-5.6 | 5 | 0.50 | 6.25 | 30 |
+| Opus 5.5 and Opus 5.6 | 4 | 0.20 | 5 | 20 |
+| Fable 5.2 | 8 | 0.20 | 10 | 40 |
+
+OpenAI doubles input and cache prices and multiplies output by 1.5 above 272,000 prompt tokens per request. The official GPT-5.6 page points to GPT-5.6 Sol and lists $5 input and $30 output. The $4/$20 values in models.dev match the expired Sol promotion. The exact Sol identifier keeps its dated promotion through 30 November. The GPT-5.6 alias gains the verified $6.25 write rate. [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [GPT-6 Sol](https://developers.openai.com/api/docs/models/gpt-6-sol) · [GPT-5.6 Sol](https://developers.openai.com/api/docs/models/gpt-5.6-sol)
+
+Opus 5.6 now resolves to its own entry. It was previously matched by Opus 5 at $5 input, $0.50 cache read, $6.25 cache write and $25 output. Opus 5.5 and 5.6 both list $8 for one-hour writes. Fable 5.2 lists $16. Analytics and Usage reports recompute old visualizer estimates for Opus 5.6, Fable 5.2 and Mythos 5.2 from their full recorded token counts. The Claude Code transcript reader always calculates the subscription equivalent itself, so this correction also works across machines. A Hermes correction requires the original pricing snapshot. The reader preserves source amounts, mixed amounts and recorded zeroes. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing)
+
+Hermes model/day aggregates can exceed 272,000 prompt tokens without establishing any one request's tier. Usage reports now use the same published Standard base-rate comparison as Analytics for those facts. This also fills gaps on earlier days. The rollups rebuild from the original counts, leaving the underlying usage and source-reported money intact.
 
 ## 14 December 2026: GPT-6.3 Astra
 
@@ -102,7 +122,7 @@ Each is an exact identifier (optionally provider-namespaced, case-insensitive) p
 
 ### Known limitation: estimates already stored
 
-The app stores its own list-price estimate when it reads usage, and it keeps that number. This change prices everything read after the upgrade correctly, but it does not rewrite estimates already stored. Days stored before the upgrade keep the rate they were stored with: GPT-5.6 Sol and Daybreak Blue days from 1 December stay at the promotional rate (about 20-33% low), and Mythos 5.2, Kimi K3.1 Pro and GLM-5.3-FlashX days keep their sibling model's rate. Stored history is not corrected (decided in #14): the fix is to add a dated row as soon as a change is announced. OpenAI announced this end date by 20 November, so a row added then would have priced every December day at the list rate.
+The ledger keeps its original estimates. The read-time correction above covers known flat-rate Claude models. Earlier estimates for GPT-5.6 Sol and Daybreak Blue days from 1 December can still use promotional rates (about 20–33% low). Kimi K3.1 Pro and GLM-5.3-FlashX days may still keep their sibling model's rate. To preserve past entries (#14), add a dated row as soon as a change is announced. OpenAI announced this end date by 20 November, so a row added then would have priced every December day at the list rate.
 
 ## 29 October 2026: GPT-6.1 Terra and unpriced models
 

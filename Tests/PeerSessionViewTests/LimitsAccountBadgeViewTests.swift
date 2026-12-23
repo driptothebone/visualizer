@@ -131,8 +131,8 @@ final class LimitsAccountBadgeViewTests: XCTestCase {
             try String(contentsOf: root.appendingPathComponent("visualizer/visualizer/ClaudeVisualizer/" + path), encoding: .utf8)
         }
         let scanner = try source("Services/SessionScanner.swift")
-        XCTAssertTrue(scanner.contains("var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerAccountRateLimits }"))
-        XCTAssertTrue(scanner.contains("        ).peerAccountRateLimits\n    }\n\n    var sharedCodexRateLimits"))
+        XCTAssertTrue(scanner.contains("var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }"))
+        XCTAssertTrue(scanner.contains(#"linked: linkedQuota("codex")).peerOnly"#))
         XCTAssertTrue(scanner.contains("PeerRules.peerAccountLabel("), "limits name the other machine's account")
         XCTAssertTrue(scanner.contains("QuotaAccountProjection.displaysPeerOnlyAccount("), "heading badge uses the visible subset")
         XCTAssertTrue(scanner.contains("selection: DisplayPreferences.shared.rateLimitSelection(for: .codex)"))

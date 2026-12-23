@@ -31,9 +31,16 @@ os.umask(0o077)
 control = home / 'gateway.sock'
 parent = None
 if len(os.fsencode(control)) >= 103:
-    parent = Path(tempfile.gettempdir()).resolve() / ('hermes-gw-' + hashlib.sha256(os.fsencode(home)).hexdigest()[:16])
+    name = 'hermes-gw-' + hashlib.sha256(os.fsencode(home)).hexdigest()[:16]
+    # A test run's own TMPDIR can be too long for a socket as well (check-all
+    # nests one under macOS's per-user folder). /tmp always fits; the folder
+    # is private to this user and `stop` removes it.
+    for base in (tempfile.gettempdir(), '/tmp'):
+        parent = Path(base).resolve() / name
+        control = parent / 'control.sock'
+        if len(os.fsencode(control)) < 103:
+            break
     parent.mkdir(mode=0o700)
-    control = parent / 'control.sock'
     (home / 'gateway.sock.path').write_text(str(control))
 
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:

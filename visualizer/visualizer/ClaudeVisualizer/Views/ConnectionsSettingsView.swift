@@ -424,6 +424,7 @@ struct ConnectionsSettingsView: View {
                 }
             }
         }
+        PeerUsageSyncGroup(client: peer)
         if let error = services.peerTokenError { SettingsNote(error, tint: .orange) }
         AddressCheckNote(check: peers.addressChecks[PeerConnectionList.primaryID])
         // #139: one error only when every path failed; while one path
@@ -432,23 +433,13 @@ struct ConnectionsSettingsView: View {
             SettingsNote(note)
         }
         if peer.freshness == .unreachable && peer.hasFinishedRound && peer.credentialProblem == nil && !peer.authenticationRefused && (!peer.address.isEmpty || !peer.lanAddress.isEmpty) {
-            SettingsNote(
-                String(localized: "No response from this machine. Make sure Visualizer or its collector is running there with sharing turned on.", bundle: VisualizerLocalization.bundle),
-                tint: .orange
-            )
-            .help(peer.lastError ?? "")
+            SettingsNote(PeerPathRules.noResponseText(paths: peer.paths), tint: .orange)
+                .help(peer.lastError ?? "")
         }
         if peer.authenticationRefused && peer.credentialProblem == nil, let error = peer.lastError {
             SettingsNote(error, tint: .orange)
         }
-        if let usage = peer.usageSync, let text = usage.statusText {
-            switch usage.status {
-            case .failed, .peerNeedsUpdate:
-                SettingsNote(text, tint: .orange)
-            default:
-                SettingsNote(text)
-            }
-        }
+        if let problem = peer.usageSync?.problemText { SettingsNote(problem, tint: .orange) }
     }
 
     // MARK: Share this Mac
@@ -738,7 +729,7 @@ struct ConnectionsSettingsView: View {
         case .stale: return SettingsStatus(text: String(localized: "Out of date", bundle: VisualizerLocalization.bundle), tone: .warning, help: String(localized: "That machine answers, but its data stopped updating.", bundle: VisualizerLocalization.bundle))
         case .unreachable:
             guard peer.hasFinishedRound else { return SettingsStatus(text: String(localized: "Checking…", bundle: VisualizerLocalization.bundle), tone: .warning) }
-            return SettingsStatus(text: String(localized: "Can't reach", bundle: VisualizerLocalization.bundle), tone: .warning, help: peer.lastError ?? peer.activeAddress)
+            return SettingsStatus(text: String(localized: "Can't reach", bundle: VisualizerLocalization.bundle), tone: .warning, help: peer.lastError)
         }
     }
 

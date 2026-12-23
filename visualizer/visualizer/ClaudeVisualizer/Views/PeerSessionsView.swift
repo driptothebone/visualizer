@@ -38,13 +38,11 @@ struct PeerSessionRowView: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 10)
                     Text(session.name)
-                        .help(session.hermesConversation?.title ?? session.name)
                         .font(.headline)
                         .lineLimit(1)
                         .truncationMode(.middle)
                         .layoutPriority(1)
-                        // The working directory is reference detail, not a row.
-                        .help(session.cwd.map { "\(session.name)\n\($0)" } ?? session.name)
+                        .help(profileExpanded == nil ? session.rowFacts(machine: nil, rowShowsUsage: true) : "")
                     PeerTag(label: peerLabel)
                     if session.goalActive == true {
                         Image(systemName: "target")
@@ -490,11 +488,10 @@ struct CompactPeerSessionRowView: View {
                     .font(.caption2).foregroundStyle(.secondary).frame(width: 8)
             }
             Text(session.name)
-                .help(session.hermesConversation?.title ?? session.name)
                 .font(.system(.caption, design: .rounded))
                 .fontWeight(.semibold)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(profileExpanded == nil ? .tail : .middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
             // Icon-only machine marker: every peer row still carries its origin
@@ -520,7 +517,7 @@ struct CompactPeerSessionRowView: View {
         }
         .frame(height: 30)
         .contentShape(Rectangle())
-        .help(compactHelp)
+        .help(profileExpanded == nil ? session.rowFacts(machine: peerLabel, rowShowsUsage: false) : "")
         .accessibilityElement(children: .combine)
         .accessibilityLabel(VisualizerLocalization.format("Remote %@ on %@, %@, %@ context", VisualizerLocalization.argument(session.name), VisualizerLocalization.argument(peerLabel), VisualizerLocalization.argument(statusText), VisualizerLocalization.argument(percentText)))
     }
@@ -535,21 +532,6 @@ struct CompactPeerSessionRowView: View {
             return String(localized: "Available", bundle: VisualizerLocalization.bundle)
         case .unavailable: return String(localized: "Status unknown", bundle: VisualizerLocalization.bundle)
         }
-    }
-
-    private var compactHelp: String {
-        var context = "context \(percentText)"
-        if !tokensText.isEmpty { context += " (\(tokensText))" }
-        var text = "\(session.name) on \(peerLabel) — \(statusText), \(context)"
-        // The backend is its own fact (P6), shown only when the peer read it.
-        if session.onLinuxPeer, let backend = session.backendProvider {
-            text += "\n" + String(localized: "Provider", bundle: VisualizerLocalization.bundle) + ": " + backend
-        }
-        if let cwd = session.cwd, !cwd.isEmpty { text += "\n\(cwd)" }
-        if session.hermesConversation?.kind == .unresolved {
-            text += "\n" + String(localized: "Ancestry unavailable", bundle: VisualizerLocalization.bundle)
-        }
-        return text
     }
 
     private var providerMark: some View {
@@ -625,7 +607,6 @@ struct CompactPeerSessionRowView: View {
 
     private var fraction: Double { min(max(session.contextFraction ?? 0, 0), 1) }
     private var percentText: String { session.contextFraction == nil ? "--" : (session.contextCapacitySource == .estimated ? String(localized: "Est.", bundle: VisualizerLocalization.bundle) + " " : "") + "\(Int(fraction * 100))%" }
-    private var tokensText: String { session.contextUsed.map(formatTokensCompact) ?? "" }
     private var activityText: String {
         if profileExpanded != nil, let time = session.timestamps?.lastActiveAt {
             return time.formatted(.dateTime.hour().minute())
@@ -662,11 +643,6 @@ struct CompactPeerSessionRowView: View {
         case "critical": return .red
         default: return usageSeverity(percent: fraction * 100).color
         }
-    }
-    private func formatTokensCompact(_ count: Int) -> String {
-        if count >= 1_000_000 { return String(format: "%.1fM", Double(count) / 1_000_000) }
-        if count >= 1_000 { return String(format: "%.0fK", Double(count) / 1_000) }
-        return "\(count)"
     }
 }
 

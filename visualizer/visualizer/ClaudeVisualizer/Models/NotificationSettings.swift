@@ -10,7 +10,7 @@ struct NotificationSettings: Codable {
     var cacheVelocity: Bool = true      // >200K/min cache creation
     var rateLimitFiveHour: Bool = true  // 5h rate limit >80%
     var rateLimitWeekly: Bool = true    // weekly rate limit >80%
-    var rateLimitFable: Bool = true     // Fable 5 weekly model limit >80%
+    var rateLimitFable: Bool = true     // Fable weekly model limit >80%
     var hookBlocks: Bool = true         // hook blocks
     var claudeTaskCompletion: Bool = true // Claude task completed
     var sessionDeath: Bool = true       // session ended

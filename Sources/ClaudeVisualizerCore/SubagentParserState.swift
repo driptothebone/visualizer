@@ -12,6 +12,7 @@ public final class SubagentParserState {
     public var model: String = "unknown"
     public var cumulativeTokens: Int = 0
     public var totalCost: Double = 0
+    public var unpricedTokens = 0
     public var firstDate: Date?
     public var lastDate: Date?
     /// Per-response usage memory (s127) — see `ClaudeResponseUsage`.
@@ -62,6 +63,7 @@ public final class SubagentParserState {
     // for; zero when no week was given). Feeds the session's weekly row.
     public var weeklyTokens: Int = 0
     public var weeklyCost: Double = 0
+    public var weeklyUnpricedTokens = 0
     public var weeklyCacheCreation: Int = 0
     public var weeklyCacheRead: Int = 0
     public var weeklyInputTokens: Int = 0
@@ -72,7 +74,8 @@ public final class SubagentParserState {
             cost: weeklyCost,
             cacheCreation: weeklyCacheCreation,
             cacheRead: weeklyCacheRead,
-            inputTokens: weeklyInputTokens
+            inputTokens: weeklyInputTokens,
+            unpricedTokens: weeklyUnpricedTokens
         )
     }
 
@@ -85,12 +88,14 @@ public final class SubagentParserState {
         model = "unknown"
         cumulativeTokens = 0
         totalCost = 0
+        unpricedTokens = 0
         firstDate = nil
         lastDate = nil
         responseUsage.reset()
         clearPendingToolUses()
         weeklyTokens = 0
         weeklyCost = 0
+        weeklyUnpricedTokens = 0
         weeklyCacheCreation = 0
         weeklyCacheRead = 0
         weeklyInputTokens = 0

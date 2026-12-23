@@ -35,7 +35,7 @@ struct CodexQuotaAccountsView: View {
                     : "Current unknown"
                 let spokenLabel = "\(label) · \(prefix)\(value.percentage)% · \(resetDescription)"
                 SharedQuotaLimitRow(label: label, percentage: value.percentage,
-                                    resetsAt: current ? value.resetsAt : nil, historical: !current)
+                                    resetsAt: value.resetsAt, observedAt: current ? value.observedAt : nil, historical: !current)
                     .help(Self.readingHelp(value, peerLabel: peerLabel, localAccounts: localAccounts, now: now))
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(spokenLabel)

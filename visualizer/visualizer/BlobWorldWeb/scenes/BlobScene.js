@@ -1,14 +1,14 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-77";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-77";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-77";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-85";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-85";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-85";
 
-import { FrameGovernor } from "../idle.js?v=16bit-blob-77";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-77";
+import { FrameGovernor, FULL_FPS, IDLE_FPS, WORK_FPS } from "../idle.js?v=16bit-blob-85";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-85";
 
-console.log("[BlobScene] v16bit-blob-77 loaded");
+console.log("[BlobScene] v16bit-blob-85 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
-// tweens; isMotionBusy() also keeps frames running until it finishes).
+// tweens, with motionRate() keeping frames running until it finishes).
 const MILESTONE_HOLD_MS = 15_000;
 
 const STATUS_TINTS = {
@@ -19,7 +19,7 @@ const STATUS_TINTS = {
 };
 
 // Names draw on their own layer above every shape (containers use depth 1-3)
-// and below the CRT sweep (39) and scanlines (40). In a crowded field each
+// and below the CRT sweep (39) and the scanline overlay. In a crowded field each
 // name sits on a dark plate.
 const NAME_LAYER_DEPTH = 30;
 const NAME_PLATE_COLOR = "rgba(5, 3, 15, 0.72)";
@@ -390,29 +390,47 @@ export class BlobScene extends Phaser.Scene {
     this.milestoneCelebrated = null;
   }
 
-  /// #127: nothing is busy once the last drag, despawn and celebration end.
-  /// #135: a working blob is busy too. Its cruise, bob and work badge are
-  /// information (this agent is working right now), so they run for as long
-  /// as it works; only idle, settled fields stand still.
-  isMotionBusy() {
-    if (this.celebrating) return true;
-    if (this.pendingDespawns?.size || this.despawningViews?.size) return true;
+  /// Keep working and sleeping motion continuous, reserving full rate
+  /// for short interactions, transitions and celebrations.
+  motionRate() {
+    if (this.celebrating || this.pendingDespawns?.size || this.despawningViews?.size) return FULL_FPS;
+    let rate = IDLE_FPS;
     for (const view of this.nodes?.values() ?? []) {
-      if (view.dragging) return true;
-      if (view.node?.status === "working") return true;
+      if (view.dragging) return FULL_FPS;
+      if (view.node?.status === "working") rate = WORK_FPS;
     }
-    return false;
+    return rate;
   }
 
   create() {
     this.idle?.dispose();
-    this.idle = new FrameGovernor({
+    const motion = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+    this.reducedMotion = motion?.matches === true;
+    // Rebuild once when the system preference changes. That also disposes
+    // any half-finished spawn, despawn, or overlay before the still frame.
+    const changeMotion = () => {
+      this.scene.restart();
+      this.idle?.poke();
+    };
+    motion?.addEventListener?.("change", changeMotion);
+    this.removeMotionListener = () => motion?.removeEventListener?.("change", changeMotion);
+    this.tweens.paused = this.reducedMotion;
+    this.celebrating = false;
+    this.backgroundLabelAlpha = null;
+    this.sweepTween = null;
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.stopRuntime, this);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.stopRuntime, this);
+    const governor = this.idle = new FrameGovernor({
       getLoop: () => this.game?.loop,
-      isBusy: () => this.isMotionBusy(),
+      sceneRate: () => this.motionRate(),
+      onDemand: this.reducedMotion,
     });
-    this.idle.install({ events: this.game?.events, resumeEvent: GAME_RESUME_EVENT });
+    // The first scene can be created during Phaser's READY event, just
+    // before its TimeStep starts. Hand over the clock after boot returns.
+    queueMicrotask(() => {
+      if (this.idle === governor) governor.install({ events: this.game.events, resumeEvent: GAME_RESUME_EVENT });
+    });
     this.idle.poke();
-    this.cameras.main.setBackgroundColor("#08060f");
     this.drawBackdrop();
     this.createGuardian();
     this.renderWorld(this.world, { added: [], removed: [] });
@@ -429,6 +447,7 @@ export class BlobScene extends Phaser.Scene {
     }
 
     this.client = new StateClient();
+    this.installEnergySaver();
     this.client.start(
       (state, diff) => {
         this.reportMachineCount(machineCountIn(state));
@@ -437,7 +456,6 @@ export class BlobScene extends Phaser.Scene {
       (error) => this.showConnectionError(error),
     );
     this.installStateWake();
-    this.installEnergySaver();
 
     // Blob World is a picture only (owner 2026-10-05): no status strip, banner
     // or error text is ever drawn over it. Problems go to the console and the
@@ -480,8 +498,6 @@ export class BlobScene extends Phaser.Scene {
     });
 
     this.installResizeHandler();
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.stopRuntime());
-    this.events.once(Phaser.Scenes.Events.DESTROY, () => this.stopRuntime());
   }
 
   /// #188: the web dashboard's overlay says how many machines the scene shows.
@@ -501,10 +517,10 @@ export class BlobScene extends Phaser.Scene {
 
   /// #135: fetch /state at once when the native host says the app published a
   /// change (HOST_STATE_CHANGED_EVENT) or the page is resumed (shown, focused,
-  /// the host's resume signal). The 1.5 s poll timer stays as the fallback
-  /// (a browser tab has no host), but WebKit throttles it in an unfocused
-  /// window once the loop sleeps, so on its own a change could wait for a
-  /// click. A changed world reaches renderWorld(), which wakes the loop.
+  /// the host's resume signal). Polling stays as a fallback for missed
+  /// signals and expiring remote data, but WebKit throttles it in an unfocused
+  /// window, so on its own a change could wait for a click. A changed world
+  /// reaches renderWorld(), which briefly raises the frame rate.
   installStateWake(host = globalThis) {
     this.removeStateWake?.();
     const fetchNow = () => { this.client?.pollNow(); };
@@ -522,17 +538,25 @@ export class BlobScene extends Phaser.Scene {
   /// looked at, the field freezes and the poll stops; the last world stays
   /// drawn. The next look fetches at once and lets the field move again. The
   /// host's global covers a pause sent before this scene started.
-  installEnergySaver(host = globalThis) {
+  installEnergySaver(host = globalThis, documentTarget = host.document) {
     this.removeEnergySaver?.();
+    // A native window can stay visible while WebKit considers it hidden.
+    // Its host already accounts for occlusion, minimisation and scroll.
+    const updatePolling = () => {
+      const hidden = host.blobWorldNativeClock !== true &&
+        (documentTarget?.hidden === true || documentTarget?.visibilityState === "hidden");
+      this.client?.setPaused(this.energyPaused || hidden);
+    };
     const apply = (event) => {
-      const paused = hostEnergyPaused(event, host);
-      this.energyPaused = paused;
-      this.client?.setPaused(paused);
-      this.idle?.setPaused(paused);
+      this.energyPaused = hostEnergyPaused(event, host);
+      updatePolling();
+      this.idle?.setPaused(this.energyPaused);
     };
     host?.addEventListener?.(HOST_ENERGY_SAVER_EVENT, apply);
+    documentTarget?.addEventListener("visibilitychange", updatePolling);
     this.removeEnergySaver = () => {
       host?.removeEventListener?.(HOST_ENERGY_SAVER_EVENT, apply);
+      documentTarget?.removeEventListener("visibilitychange", updatePolling);
       this.removeEnergySaver = null;
     };
     apply(null);
@@ -595,11 +619,7 @@ export class BlobScene extends Phaser.Scene {
       }
       return view.motion;
     });
-    stepFloatBodies(
-      bodies,
-      this.motionBounds(),
-      deltaMs / 1000,
-    );
+    if (!this.reducedMotion) stepFloatBodies(bodies, this.motionBounds(), deltaMs / 1000);
     views.forEach((view) => {
       if (view.dragging && view.dragTarget) {
         // Re-pin after the physics step: collisions shoved the neighbors, and
@@ -618,8 +638,6 @@ export class BlobScene extends Phaser.Scene {
         view.workBadgeSide = badgeSide;
       }
     });
-    // #127: once the world has been quiet for the settle window, stop the loop.
-    this.idle?.tick();
   }
 
   /// Keeps a name on the name layer under its body, following the body's bob,
@@ -646,6 +664,9 @@ export class BlobScene extends Phaser.Scene {
   stopRuntime() {
     this.removeStateWake?.();
     this.removeEnergySaver?.();
+    this.removeMotionListener?.();
+    this.removeMotionListener = null;
+    this.events?.off?.(Phaser.Scenes.Events.DESTROY, this.stopRuntime, this);
     this.client?.stop();
     this.client = null;
     this.idle?.dispose();
@@ -685,32 +706,10 @@ export class BlobScene extends Phaser.Scene {
   drawBackdrop() {
     const { width, height } = this.scale;
     this.generateGridTile();
-    this.generateScanlineTile();
     this.generateSweepBand();
-
-    // Base grid sits behind the blobs; scanlines wash over EVERYTHING (that is
-    // what makes it a CRT rather than wallpaper) at a low enough alpha that
-    // labels stay readable.
-    const grid = this.ensureBackdropTile("backdrop", "crt-grid-tile", -10);
-    grid.setSize(width, height);
-    grid.setPosition(width / 2, height / 2);
-
-    const scanlines = this.ensureBackdropTile("crt-scanlines", "crt-scanline-tile", 40);
-    scanlines.setSize(width, height);
-    scanlines.setPosition(width / 2, height / 2);
-    scanlines.setAlpha(0.16);
-
+    // The stationary scanlines are composited over the game by the page.
     this.layoutSweep(width, height);
     this.drawVignette(width, height);
-  }
-
-  ensureBackdropTile(name, textureKey, depth) {
-    const existing = this.children.getByName(name);
-    if (existing) return existing;
-    const tile = this.add.tileSprite(0, 0, 8, 8, textureKey);
-    tile.setName(name);
-    tile.setDepth(depth);
-    return tile;
   }
 
   /// The slow raster sweep — a soft additive band drifting down the screen the
@@ -718,6 +717,7 @@ export class BlobScene extends Phaser.Scene {
   /// tween is ALWAYS-RUNNING; it never depends on state bookkeeping to be
   /// alive. Rebuilt on resize because the travel range depends on the height.
   layoutSweep(width, height) {
+    if (this.reducedMotion) return;
     let sweep = this.children.getByName("crt-sweep");
     if (!sweep) {
       sweep = this.add.image(0, 0, "crt-sweep-band");
@@ -750,11 +750,16 @@ export class BlobScene extends Phaser.Scene {
   drawVignette(width, height) {
     const w = Math.max(8, Math.round(width));
     const h = Math.max(8, Math.round(height));
-    const key = `crt-vignette-${w}x${h}`;
+    const key = `crt-vignette-${w}x${h}-${this.compact ? 3 : 4}`;
     if (!this.textures.exists(key)) {
       const tex = this.textures.createCanvas(key, w, h);
       const ctx = tex.getContext();
       ctx.imageSmoothingEnabled = false;
+      // The grid and dither have the same lifetime. Cache the finished
+      // opaque surface, avoiding two screen-sized blends on every frame.
+      const tile = this.textures.get("crt-grid-tile").getSourceImage();
+      ctx.fillStyle = ctx.createPattern(tile, "repeat");
+      ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
       const block = this.compact ? 3 : 4;
       const cx = w / 2;
@@ -834,17 +839,6 @@ export class BlobScene extends Phaser.Scene {
     tex.refresh();
   }
 
-  generateScanlineTile() {
-    const key = "crt-scanline-tile";
-    if (this.textures.exists(key)) return;
-    const tex = this.textures.createCanvas(key, 4, 3);
-    const ctx = tex.getContext();
-    ctx.clearRect(0, 0, 4, 3);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-    ctx.fillRect(0, 2, 4, 1);
-    tex.refresh();
-  }
-
   generateSweepBand() {
     const key = "crt-sweep-band";
     if (this.textures.exists(key)) return;
@@ -903,8 +897,7 @@ export class BlobScene extends Phaser.Scene {
   }
 
   renderWorld(rawWorld, diff, options = {}) {
-    // #127: a new world (live change, resize, first draw) animates for a
-    // settle window, then the loop goes back to sleep.
+    // A changed world gets full-rate frames while its layout settles.
     this.idle?.poke();
     const world = this.awakeOnly ? awakeOnlyWorld(rawWorld) : rawWorld;
     this.world = world;
@@ -938,7 +931,7 @@ export class BlobScene extends Phaser.Scene {
       const parentId = view.node?.parentId ?? null;
       const parentPos = parentId ? positionSnapshot.get(parentId) ?? null : null;
       const lifetime = now - (view.spawnedAt ?? 0);
-      if (lifetime < MIN_LIFETIME_MS) {
+      if (!this.reducedMotion && lifetime < MIN_LIFETIME_MS) {
         const delay = MIN_LIFETIME_MS - lifetime;
         const handle = this.time.delayedCall(delay, () => {
           this.pendingDespawns.delete(id);
@@ -1021,7 +1014,7 @@ export class BlobScene extends Phaser.Scene {
       this.milestoneCelebrated = step.celebrated;
       this.writeMilestoneFlag(step.celebrated);
     }
-    if (step.play && !this.celebrating) this.playMilestone(layout);
+    if (step.play && !this.celebrating && !this.reducedMotion) this.playMilestone(layout);
   }
 
   readMilestoneFlag() {
@@ -1121,7 +1114,7 @@ export class BlobScene extends Phaser.Scene {
     // A despawned id can respawn while its fade-out is still frozen mid-tween
     // (see destroyPendingDespawn) — clear the half-dead view first.
     this.destroyPendingDespawn(node.id);
-    const animate = addedSet.has(node.id);
+    const animate = !this.reducedMotion && addedSet.has(node.id);
     const container = this.add.container(node.x, node.y);
     const body = this.add.container(0, 0);
     const halfH = 8 * node.scale;
@@ -1384,7 +1377,7 @@ export class BlobScene extends Phaser.Scene {
     // snapping.
     const rebuilt = this.nodes.get(id);
     const previousScale = Number(view.node?.scale);
-    if (rebuilt && view.node?.role === node.role && previousScale > 0 && previousScale !== node.scale) {
+    if (rebuilt && !this.reducedMotion && view.node?.role === node.role && previousScale > 0 && previousScale !== node.scale) {
       rebuilt.container.setScale(previousScale / node.scale);
       rebuilt.resizeTween = this.tweens.add({
         targets: rebuilt.container,
@@ -1515,6 +1508,7 @@ export class BlobScene extends Phaser.Scene {
       this.destroyView(view);
       this.releaseProcessResources(id);
     };
+    if (this.reducedMotion) return finish();
     if (parentPos) {
       this.despawningViews.set(id, {
         view,
@@ -1590,12 +1584,20 @@ export class BlobScene extends Phaser.Scene {
       const size = Math.max(6, Math.round(fontSize * (0.6 + 0.28 * index)));
       const gx = index * fontSize * 0.62;
       const gy = -index * fontSize * 0.78;
-      const text = this.add.text(gx, gy, glyph, {
-        color: "#d7dee7",
-        fontFamily: '"Press Start 2P", monospace',
-        fontSize: `${size}px`,
-        resolution: 2,
-      }).setOrigin(0, 0.5).setAlpha(0);
+      // One high-resolution glyph per size for the entire scene. Each
+      // sleeper still has its own images, position, alpha and tween phase.
+      const key = "sleep-glyph-" + glyph + "-" + size;
+      if (!this.textures.exists(key)) {
+        const source = this.make.text({
+          x: 0, y: 0, text: glyph, add: false,
+          style: { color: "#d7dee7", fontFamily: '"Press Start 2P", monospace', fontSize: size + "px", resolution: 2 },
+        });
+        const shared = this.textures.createCanvas(key, source.canvas.width, source.canvas.height);
+        shared.getContext().drawImage(source.canvas, 0, 0);
+        shared.refresh();
+        source.destroy();
+      }
+      const text = this.add.image(gx, gy, key).setScale(0.5).setOrigin(0, 0.5).setAlpha(this.reducedMotion ? 1 : 0);
       container.add(text);
       tweens.push(this.tweens.add({
         targets: text,

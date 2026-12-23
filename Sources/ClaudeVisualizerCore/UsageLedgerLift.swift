@@ -92,6 +92,9 @@ enum UsageLedgerLift {
         case unknownPrice = "lift_unknown_price"
         case reportRecorded = "lift_report_recorded"
         case reportEstimated = "lift_report_estimated"
+        case apiEstimated = "lift_api_estimated"
+        case apiUnpriced = "lift_api_unpriced"
+        case reportUnpriced = "lift_report_unpriced"
         case reportReported = "lift_report_reported"
         case toolEstimate = "lift_tool_estimate"
         case visualizerEstimate = "lift_visualizer_estimate"
@@ -115,11 +118,13 @@ enum UsageLedgerLift {
         }
         list += [
             (P.equivalentSQL, "f.lift_equivalent", 3),
+            (P.correctedFlatPriceSQL, "f.lift_corrected_flat_price", 3),
             (P.estimateSQL, "f.lift_estimate", 3),
             (P.modelSQL, "f.lift_model", 2),
             (P.selfHostedSQL, "f.lift_self_hosted", 2),
             (P.localProvenanceSQL, "f.lift_local_provenance", 2),
             (P.hasMoneySQL, "f.lift_has_money", 1),
+            (P.correctFlatRateSQL, "f.lift_correct_flat_rate", 1),
         ]
         for kind in moneyKinds { list.append((P.storedMoneySQL(kind), storedColumn(kind), 1)) }
         list += [(P.hostSQL, "f.lift_host", 1), (P.peerSQL, "f.lift_peer", 1)]
@@ -145,6 +150,7 @@ enum UsageLedgerLift {
             (2, "lift_local_provenance", P.localProvenanceSQL),
             (3, "lift_estimate", P.estimateSQL),
             (3, "lift_equivalent", P.equivalentSQL),
+            (3, "lift_corrected_flat_price", P.correctedFlatPriceSQL),
         ]
         for kind in moneyKinds { columns.append((4, "lift_money_" + kind.rawValue, P.moneySQL(kind))) }
         columns += [
@@ -159,6 +165,9 @@ enum UsageLedgerLift {
             (5, Value.reportRecorded.rawValue, P.reportRecordedSQL),
             (5, Value.reportEstimated.rawValue, P.reportEstimatedSQL),
             (5, Value.reportReported.rawValue, P.reportReportedSQL),
+            (5, Value.apiEstimated.rawValue, P.apiEstimatedSQL),
+            (5, Value.apiUnpriced.rawValue, P.apiUnpricedSQL),
+            (5, Value.reportUnpriced.rawValue, P.reportUnpricedSQL),
             (5, Value.toolEstimate.rawValue, P.toolEstimateSQL),
             (5, Value.visualizerEstimate.rawValue, P.visualizerEstimateSQL),
             (5, Value.visualizerEquivalent.rawValue, P.visualizerEquivalentSQL),
@@ -173,7 +182,21 @@ enum UsageLedgerLift {
     /// repository arrays), so the fold's `json_each` restores exactly the
     /// rows the old LEFT JOIN produced.
     static let attributionsSQL = "lift_attributions AS MATERIALIZED (SELECT json_extract(value,'$.installationID') installation, json_extract(value,'$.profileID') profile, json_extract(value,'$.sessionID') session, json_extract(value,'$.repositories') repositories, json_extract(value,'$.installationID') || char(31) || json_extract(value,'$.profileID') || char(31) || json_extract(value,'$.sessionID') lookup FROM ledger_metadata WHERE key LIKE 'session_attribution.%')"
-    static let resolvedRepositorySQL = "CASE WHEN f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) AND f.source_event_id NOT LIKE 'peer-%' AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%') THEN NULL ELSE f.project_id END"
+    // The CLI importer retains an unresolved working folder as a repair hint
+    // even on new ledgers (whose migration cutoff is zero). Keep that hint
+    // out of every report until Git confirms a project. A peer's evidence
+    // lives on the sending machine.
+    static let requiresKnownProjectSQL = """
+        f.source_event_id NOT LIKE 'peer-%' AND (
+            f.measurement_source IN ('\(CLILedgerMeasurementSource.claudeCode)','\(CLILedgerMeasurementSource.codexCLI)')
+            OR f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0)
+        )
+        """
+    static let resolvedRepositorySQL = """
+        CASE WHEN \(requiresKnownProjectSQL)
+                  AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
+             THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END
+        """
     static let attributionJoinSQL = "LEFT JOIN lift_attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id"
     static let touchedSQL = "json_group_array(coalesce(a.repositories,'[]')) FILTER (WHERE a.lookup IS NOT NULL)"
 
@@ -189,6 +212,7 @@ enum UsageLedgerLift {
         first.append("\(P.hostSQL) lift_host")
         first.append("\(P.peerSQL) lift_peer")
         first.append("\(P.hasMoneySQL) lift_has_money")
+        first.append("\(P.correctFlatRateSQL) lift_correct_flat_rate")
         for kind in moneyKinds { first.append("\(P.storedMoneySQL(kind)) lift_stored_\(kind.rawValue)") }
         var ctes: [String] = []
         if projects {

@@ -1,9 +1,11 @@
 import Foundation
 import SQLite3
 
-/// Bounded read-only session metadata for report labels. Only tool-recorded
-/// titles cross this boundary: Codex `thread_name` (session_index.jsonl) and
-/// Claude Code `custom-title` / `ai-title` / `summary` records. Prompt and
+/// Bounded read-only session metadata for report labels. Only recorded
+/// titles cross this boundary: T3 Code's thread title, which names a session
+/// here as it does in the live list (#206), else the tool's own, Codex
+/// `thread_name` (session_index.jsonl) and Claude Code `custom-title` /
+/// `ai-title` / `summary` records. Prompt and
 /// assistant text are never used as a title. A transcript is re-read only when
 /// its size or modification date changes.
 public final class UsageSessionMetadata: @unchecked Sendable {
@@ -19,6 +21,8 @@ public final class UsageSessionMetadata: @unchecked Sendable {
     private var perFile: [String: (stamp: FileStamp, entry: UsageReportDashboard.SessionDirectoryEntry?)] = [:]
     private let sources: SourceRegistry?
     private let minimumInterval: TimeInterval
+    /// T3 Code's titles, from the same home as the tools' files.
+    private var t3: (home: URL, titles: T3ThreadTitles)?
 
     public init(home: URL? = nil, minimumInterval: TimeInterval = 60, registry: SourceRegistry? = nil) {
         self.sources = registry ?? home.map { SourceRegistry(environment: [:], homeURL: $0) }
@@ -57,6 +61,13 @@ public final class UsageSessionMetadata: @unchecked Sendable {
             }
         }
         for entry in Self.hermesEntries(registry: sources) where entries[entry.rawID] == nil { entries[entry.rawID] = entry }
+        if t3?.home != sources.homeURL { t3 = (sources.homeURL, T3ThreadTitles(home: sources.homeURL)) }
+        for (provider, tool) in [("claude", "Claude Code"), ("codex", "Codex CLI")] {
+            let ids = entries.values.filter { $0.tool == tool }.map(\.rawID)
+            for (id, raw) in t3?.titles.titles(provider: provider, sessionIDs: ids) ?? [:] {
+                if let title = Self.cleanTitle(raw), let entry = entries[id] { entries[id] = entry.with(title: title) }
+            }
+        }
         perFile = perFile.filter { seen.contains($0.key) }
         cached = entries.values.sorted { $0.rawID < $1.rawID }
         cachedAt = now
@@ -133,7 +144,7 @@ public final class UsageSessionMetadata: @unchecked Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 200,
               !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
-        return trimmed
+        return SessionFolderName.title(trimmed)
     }
 
     static func files(_ root: URL) -> [URL] {

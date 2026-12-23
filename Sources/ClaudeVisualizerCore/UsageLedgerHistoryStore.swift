@@ -87,7 +87,9 @@ extension UsageLedgerStore {
             || key == "git_only_project_cutoff_v1" || key.hasPrefix("self_hosted_route.") || key.hasPrefix("self_hosted_peer.")
             || key.hasPrefix("session_attribution.") || key.hasPrefix("session_attribution_stamp.")
             || key == "legacy_project_max_fact_id" || key.hasPrefix("git_project.") || key.hasPrefix("git_resolution.")
+            || key.hasPrefix(GitProjectNames.prefix) || key == "project_alias_version"
             || key == CLILedgerProjectRepair.progressKey || key == CLILedgerProjectRepair.t3ProgressKey
+            || key == CLILedgerProjectRepair.linksProgressKey
             || key.hasPrefix(HermesProjectRepair.progressPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.labelMetadataPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.liveMetadataPrefix)
@@ -339,6 +341,9 @@ extension UsageLedgerStore {
             }
             for entry in batch.metadata {
                 try writeMetadata(key: entry.key, value: entry.value)
+            }
+            if batch.metadata.contains(where: { $0.key.hasPrefix("git_resolution.") || $0.key.hasPrefix("git_project.") }) {
+                try reconcileProjectAliases()
             }
         }
         try ensurePrivateArtifacts()

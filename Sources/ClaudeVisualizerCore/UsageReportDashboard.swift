@@ -42,11 +42,13 @@ public enum UsageReportDashboard {
         public var recordedMicroUSD: Int64
         public var estimatedMicroUSD: Int64
         public var reportedMicroUSD: Int64
+        public var unpricedTokens: Int64
 
-        public init(recordedMicroUSD: Int64 = 0, estimatedMicroUSD: Int64 = 0, reportedMicroUSD: Int64 = 0) {
+        public init(recordedMicroUSD: Int64 = 0, estimatedMicroUSD: Int64 = 0, reportedMicroUSD: Int64 = 0, unpricedTokens: Int64 = 0) {
             self.recordedMicroUSD = recordedMicroUSD
             self.estimatedMicroUSD = estimatedMicroUSD
             self.reportedMicroUSD = reportedMicroUSD
+            self.unpricedTokens = unpricedTokens
         }
 
         public static let zero = APIPrice()
@@ -67,7 +69,8 @@ public enum UsageReportDashboard {
             APIPrice(
                 recordedMicroUSD: Self.add(recordedMicroUSD, other.recordedMicroUSD),
                 estimatedMicroUSD: Self.add(estimatedMicroUSD, other.estimatedMicroUSD),
-                reportedMicroUSD: Self.add(reportedMicroUSD, other.reportedMicroUSD)
+                reportedMicroUSD: Self.add(reportedMicroUSD, other.reportedMicroUSD),
+                unpricedTokens: Self.add(unpricedTokens, other.unpricedTokens)
             )
         }
 
@@ -621,6 +624,7 @@ public enum UsageReportDashboard {
     }
 
     public static func profileDisplayName(_ key: String) -> String {
+        if key == UsageHistoryDocument.otherMachineFold { return VisualizerLocalization.text("Other machine") }
         if let code = peerPseudonymCode(key) { return "\(PeerMachineNaming.fallbackLabel) · profile \(code)" }
         guard let first = key.first else { return key }
         return first.uppercased() + key.dropFirst()
@@ -776,7 +780,8 @@ public struct UsageReportDetailSource: Sendable {
         scope: UsageBillingScope,
         includeBreakdowns: Bool,
         projectAssignments: [String: String]? = nil,
-        projectGroups: [String: [String]]? = nil
+        projectGroups: [String: [String]]? = nil,
+        selfHostedDefaults: UserDefaults = .standard
     ) throws -> UsageReportDetails {
         guard !measurementSources.isEmpty else {
             throw UsageReportSourceError.reportSourceUnavailable("no_measurement_sources_named")
@@ -786,7 +791,7 @@ public struct UsageReportDetailSource: Sendable {
         }
         let store: UsageLedgerStore
         do {
-            store = try UsageLedgerStore.openReadOnly(path: ledgerPath)
+            store = try UsageLedgerStore.openReadOnly(path: ledgerPath, selfHostedDefaults: selfHostedDefaults)
         } catch {
             throw UsageReportSourceError.reportSourceUnavailable("ledger_unavailable")
         }
@@ -816,20 +821,13 @@ public struct UsageReportDetailSource: Sendable {
         }
         let prices = try store.measureSums(
             filter(nil), grouping: .billingClass,
-            measures: [.reportRecorded, .reportEstimated, .reportReported, .payPerUse, .payPerUseEstimated]
+            measures: [.payPerUse, .payPerUseEstimated]
         )
-        for billingClass in details.classTotals.keys {
-            guard let sums = prices[billingClass.rawValue] else {
-                details.classAPIPrice[billingClass] = .zero
-                continue
-            }
-            details.classAPIPrice[billingClass] = UsageReportDashboard.APIPrice(
-                recordedMicroUSD: sums[0], estimatedMicroUSD: sums[1], reportedMicroUSD: sums[2]
-            )
-            if billingClass == .meteredAPI, sums[3] > 0 {
-                // The estimated portion is already included in the total.
-                details.payPerUse = .init(microUSD: sums[3], isEstimate: sums[4] > 0)
-            }
+        for (billingClass, totals) in details.classTotals {
+            details.classAPIPrice[billingClass] = UsageReportDashboard.apiPrice(totals)
+        }
+        if let sums = prices[BillingClass.meteredAPI.rawValue], sums[0] > 0 {
+            details.payPerUse = .init(microUSD: sums[0], isEstimate: sums[1] > 0)
         }
 
         let scopeClasses = scope.includedBillingClasses.filter { details.classTotals[$0] != nil }

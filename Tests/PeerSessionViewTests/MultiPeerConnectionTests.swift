@@ -318,9 +318,7 @@ final class MultiPeerConnectionTests: XCTestCase {
         }
         let hermes = try XCTUnwrap(SessionProvider(rawValue: "hermes"))
         XCTAssertTrue(peers.liveSessions(provider: hermes).isEmpty)
-        let ended = PeerRules.sessions(primary.listedSessions, provider: .antigravity)
-            + peers.additionalListedSessions(provider: .antigravity)
-        XCTAssertEqual(ended.map(\.lifecycle), [.ended, .ended])
+        XCTAssertTrue(peers.liveSessions(provider: .antigravity).isEmpty, "a stopped thread leaves like any ended session")
         let global = primary.visibleSessions + peers.additionalVisibleSessions
         XCTAssertEqual(global.count, 2 * cap)
         XCTAssertTrue(global.allSatisfy { $0.provider == "claude" && !$0.isDead })

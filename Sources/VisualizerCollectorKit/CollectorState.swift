@@ -45,6 +45,29 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         self.unreadProviders = Array(Set(unreadProviders)).sorted()
     }
 
+    /// The live rows as this machine shows and sends them: the later of two
+    /// that share a visible name reads "name 2", across tools, by the Mac
+    /// scanner's own rule (#178). `sessions` keeps the names as read, so a
+    /// number is worked out anew for each document and never carried over.
+    /// Hermes numbers its own conversations; its rows are only counted here.
+    public var liveSessions: [CollectorSession] {
+        let live = ExternalStateRules.liveRows(sessions, status: { $0.status })
+        let ordinals = SessionLabelDisambiguator.liveRowOrdinals(live.map { row in
+            .init(provider: row.provider, id: row.id, name: row.visibleName,
+                  keepsExactName: row.displayNameSource == "t3" || row.hidesProviderTitle,
+                  startedAt: row.timestamps?.startedAt)
+        })
+        guard !ordinals.isEmpty else { return live }
+        return live.map { row in
+            guard row.provider != "hermes",
+                  let ordinal = ordinals[SessionLabelDisambiguator.liveRowKey(provider: row.provider, id: row.id)]
+            else { return row }
+            var numbered = row
+            numbered.displayName = "\(row.visibleName) \(ordinal)"
+            return numbered
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, machineName, generatedAt, updatedAt, counts, providerCounts, sessions, rateLimits
         case unreadProviders
@@ -59,14 +82,9 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         // The Mac's publication policy: only live roots are published, at
         // most `publishedSessionBudget` of them on the wire (the peer reader
         // rejects a larger snapshot whole), while the counts describe every
-        // live root before that cap. Issue #11: roots their own tool reported
-        // ended (status `dead`, lifecycle `ended`: a stopped T3 Antigravity
-        // thread) follow the live ones, newest first, so the Mac can list
-        // them as Ended; they are never counted. Every other dead row is
-        // still left out.
-        let publication = ExternalStateRules.rosterForPublication(
-            live: ExternalStateRules.liveRows(sessions, status: { $0.status }),
-            reportedEnded: Self.reportedEnded(sessions))
+        // live root before that cap. An ended row is left out for every tool
+        // alike (#206).
+        let publication = ExternalStateRules.rosterForPublication(live: liveSessions)
         // Counted exactly as the Mac counts its own export: only rows whose
         // status was read count as working or available. With a tool unread
         // the machine total is unknown and left out, never published as a
@@ -80,19 +98,6 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         try container.encode(publication.sessions, forKey: .sessions)
         if !rateLimits.isEmpty { try container.encode(rateLimits, forKey: .rateLimits) }
         if !unreadProviders.isEmpty { try container.encode(unreadProviders, forKey: .unreadProviders) }
-    }
-
-    /// Root rows their tool reported ended (`SessionLifecycle.reportsEnded`),
-    /// newest first (ended, else last active), then by id.
-    static func reportedEnded(_ sessions: [CollectorSession]) -> [CollectorSession] {
-        sessions
-            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle) }
-            .sorted { lhs, rhs in
-                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
-                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
-                if l != r { return l > r }
-                return lhs.id < rhs.id
-            }
     }
 
     /// The bytes written to `state.json`: sorted keys and ISO-8601 dates, as
@@ -112,6 +117,12 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var provider: String
     public var displayName: String?
     public var displayNameSource: String? = nil
+    /// Other native ids the same session is known by, for finding its T3
+    /// thread (#206). Never encoded: it stays in this process.
+    var alsoKnownAs: [String] = []
+    /// T3 knows the thread but its title cannot be shown, so the row reads
+    /// "Session". Never encoded.
+    var hidesProviderTitle = false
     /// `session` for a root, `child`/`subagent`/`agent` below it.
     public var role: String?
     /// `working`, `available` or `dead`, when liveness was read.
@@ -191,6 +202,13 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         self.children = children
     }
 
+    /// The name every reader shows for the row (`PeerSession.name`).
+    var visibleName: String {
+        if let hermesConversation { return hermesConversation.rowName }
+        if let displayName, !displayName.isEmpty { return displayName }
+        return SessionFolderName.generic(provider: provider)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case id, provider, displayName, displayNameSource, role, status, operationalState, lifecycle, model, backendProvider, route
         case shellCount, monitorCount
@@ -267,6 +285,7 @@ public struct CollectorTimestamps: Encodable, Equatable, Sendable {
 public struct CollectorRateLimits: Encodable, Equatable, Sendable {
     public var fiveHour: CollectorRateWindow?
     public var weekly: CollectorRateWindow?
+    public var fableWeekly: CollectorRateWindow?
     /// Where the weekly window came from (e.g. `Codex CLI rollout`).
     public var weeklySource: String?
     public var weeklyFetchedAt: Date?
@@ -275,10 +294,12 @@ public struct CollectorRateLimits: Encodable, Equatable, Sendable {
     public var weeklyAccountFingerprint: String?
 
     public init(fiveHour: CollectorRateWindow? = nil, weekly: CollectorRateWindow? = nil,
+                fableWeekly: CollectorRateWindow? = nil,
                 weeklySource: String? = nil, weeklyFetchedAt: Date? = nil,
                 weeklyAccountFingerprint: String? = nil) {
         self.fiveHour = fiveHour
         self.weekly = weekly
+        self.fableWeekly = fableWeekly
         self.weeklySource = weeklySource
         self.weeklyFetchedAt = weeklyFetchedAt
         self.weeklyAccountFingerprint = weeklyAccountFingerprint
@@ -297,6 +318,13 @@ public struct CollectorRateWindow: Encodable, Equatable, Sendable {
     public var validUntil: Date?
     public var source: String
     public var reasonCode: QuotaAccountProjection.Reason?
+
+    init(_ window: RateLimits.RateWindow, source: String, now: Date) {
+        let validity = QuotaWindowValidity(window: window, source: source, now: now)
+        self.init(usagePercent: validity.isCurrent ? window.effectivePercentage(now: now) : nil,
+                  reportedPercent: window.usedPercentage, resetsAt: window.resetsAt, observedAt: window.observedAt,
+                  isStale: !validity.isCurrent, validUntil: validity.validUntil, source: source, reasonCode: validity.reason)
+    }
 
     public init(usagePercent: Int?, reportedPercent: Int, resetsAt: Date, observedAt: Date?, isStale: Bool,
                 validUntil: Date? = nil, source: String, reasonCode: QuotaAccountProjection.Reason? = nil) {

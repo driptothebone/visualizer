@@ -92,7 +92,7 @@ final class DecemberPricingBoundaryTests: XCTestCase {
         XCTAssertNil(list?.effectiveUntilDay)
         XCTAssertNil(list?.promotion)
         XCTAssertEqual(list?.sourceURL, "https://developers.openai.com/api/docs/pricing")
-        XCTAssertEqual(list?.verifiedDate, "2026-12-10")
+        XCTAssertEqual(list?.verifiedDate, "2026-12-23")
         XCTAssertEqual(snapshot.entry(provider: "openAI", model: "gpt-daybreak-blue-latest", on: .day(lastPromotionalDay))?.entryID,
                        PricingProvenance.daybreakBlueSnapshotEntryID)
         XCTAssertEqual(snapshot.entry(provider: "openAI", model: "gpt-daybreak-blue-latest", on: .day(firstListDay))?.entryID,

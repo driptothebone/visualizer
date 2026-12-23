@@ -95,6 +95,99 @@ final class AntigravityUsageTests: XCTestCase {
         return url
     }
 
+    private func link(_ rows: [(id: String, folder: URL, strength: String)]) throws -> URL {
+        let url = root.appendingPathComponent(".t3/userdata/statev2.sqlite")
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        try execute(db, """
+            CREATE TABLE orchestration_v2_projection_provider_sessions(provider_session_id TEXT PRIMARY KEY,
+                thread_id TEXT, driver TEXT, provider_instance_id TEXT, payload_json TEXT);
+            CREATE TABLE orchestration_v2_projection_provider_threads(driver TEXT, provider_instance_id TEXT, owner_node_id TEXT,
+                provider_session_id TEXT, thread_id TEXT, payload_json TEXT);
+            CREATE INDEX orchestration_v2_projection_provider_threads_native_id_idx ON orchestration_v2_projection_provider_threads(
+                driver,provider_instance_id,CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END,thread_id)
+                WHERE (CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END) IS NOT NULL;
+            """)
+        for (i, row) in rows.enumerated() {
+            let folder = row.folder.path.replacingOccurrences(of: "'", with: "''")
+            try execute(db, """
+                INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('s\(i)','t\(i)','antigravity','instance',
+                    json_object('cwd','\(folder)'));
+                INSERT INTO orchestration_v2_projection_provider_threads VALUES ('antigravity','instance',NULL,'s\(i)','t\(i)',
+                    json_object('nativeThreadRef',json_object('driver','antigravity','nativeId','\(row.id)','strength','\(row.strength)')));
+                """)
+        }
+        return url
+    }
+
+    func testT3ProjectFromTheConversationFolderAlsoRepairsRecordedUsage() throws {
+        let repo = root.appendingPathComponent("Orbit")
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let calls = row(0, generation(usage("a"), at: at)) + row(1, generation(usage("b"), at: at))
+        let file = try fixture(t3, id, calls)
+        try fixture(cli, other, row(0, generation(usage("c"), at: at)))
+        let writer = try store()
+        defer { writer.close() }
+        let first = try AntigravityLedgerIngestion().run(home: root, store: writer, installationID: "local")
+        XCTAssertEqual(first.projectsFilled, 0)
+        let before = try writer.allFacts(installationID: "local", limit: 10)
+        try FileManager.default.removeItem(at: file)
+        let state = try link([(id, repo.appendingPathComponent("subfolder"), "strong"), (other, repo, "strong")])
+        let lane = AntigravityLedgerIngestion()
+        let repaired = try lane.run(home: root, store: writer, installationID: "local")
+        XCTAssertEqual(repaired.factsWritten, 0)
+        XCTAssertEqual(repaired.projectsFilled, 2)
+        XCTAssertTrue(repaired.committed)
+        let after = try writer.allFacts(installationID: "local", limit: 10)
+        XCTAssertEqual(after.map(\.contentDigest).sorted(), before.map(\.contentDigest).sorted())
+        XCTAssertEqual(after.compactMap(\.projectID), ["Orbit", "Orbit"])
+        XCTAssertNil(after.first(where: { $0.childSessionID == other })?.projectID, "standalone CLI has no T3 binding")
+        XCTAssertEqual(try lane.run(home: root, store: writer, installationID: "local").projectsFilled, 0)
+        for suffix in ["-wal", "-shm", "-journal"] {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: state.path + suffix))
+        }
+    }
+
+    func testT3ProjectRejectsConflictingAndWeakLinksAndResumesByPage() throws {
+        let repo = root.appendingPathComponent("Garden")
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let third = UUID().uuidString.lowercased()
+        for session in [id, other, third] {
+            try fixture(t3, session, row(0, generation(usage("test"), at: at)))
+        }
+        let writer = try store()
+        defer { writer.close() }
+        _ = try AntigravityLedgerIngestion().run(home: root, store: writer, installationID: "local")
+        _ = try link([(id, repo, "strong"), (id, root, "strong"), (other, repo, "weak"), (third, repo, "strong")])
+        let projects = T3AntigravityProjects(pageSize: 1)
+        func step(cancelled: Bool = false) throws -> Int {
+            try projects.fill(home: root, store: writer, installation: "local", newFacts: false, isCancelled: { cancelled })
+        }
+        XCTAssertEqual(try step(cancelled: true), 0)
+        XCTAssertEqual(try step() + step() + step(), 1)
+        XCTAssertEqual(try step(), 0)
+        let facts = try writer.allFacts(installationID: "local", limit: 10)
+        XCTAssertEqual(facts.compactMap(\.projectID), ["Garden"])
+        XCTAssertEqual(facts.first { $0.projectID != nil }?.childSessionID, third)
+    }
+
+    func testT3ProjectAppearsOnFirstCallOfNewSessionBetweenRefreshes() throws {
+        let repo = root.appendingPathComponent("Signal")
+        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        let writer = try store()
+        defer { writer.close() }
+        let lane = AntigravityLedgerIngestion()
+        try fixture(t3, id, row(0, generation(usage("a"), at: at)))
+        XCTAssertEqual(try lane.run(home: root, store: writer, installationID: "local").projectsFilled, 0)
+        _ = try link([(other, repo, "strong")])
+        try fixture(t3, other, row(0, generation(usage("b"), at: at + 20)))
+        XCTAssertEqual(try lane.run(home: root, store: writer, installationID: "local").projectsFilled, 1)
+        let facts = try writer.allFacts(installationID: "local", limit: 10)
+        XCTAssertNil(facts.first { $0.childSessionID == id }?.projectID)
+        XCTAssertEqual(facts.first { $0.childSessionID == other }?.projectID, "Signal")
+    }
+
     func testRealIngestionPublishesBothDaysBeforeAndAfterRollupAndBackup() throws {
         let yesterday = generation(usage("first"), at: at - 26 * 3600)
         let today = generation(usage("second") + int(4, 50) + int(5, 100) + int(9, 10), at: at)

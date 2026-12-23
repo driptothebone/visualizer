@@ -365,12 +365,13 @@ protocol UsageLedgerFoldEngine {
 enum UsageLedgerMeasure {
     case apiPrice, payPerUse, payPerUseEstimated, contextTier, unknownPrice
     /// Usage reports' per-fact API price parts (#30).
-    case reportRecorded, reportEstimated, reportReported
+    case reportRecorded, reportEstimated, reportReported, reportUnpriced
+    case apiEstimated, apiUnpriced
 }
 
 extension UsageLedgerFoldEngine {
     var reportPriceColumns: [String] {
-        [measure(.reportRecorded), measure(.reportEstimated), measure(.reportReported)]
+        [measure(.reportRecorded), measure(.reportEstimated), measure(.reportReported), measure(.reportUnpriced)]
     }
 }
 
@@ -378,7 +379,8 @@ extension UsageLedgerStore {
     func reportPrice(_ statement: OpaquePointer, startingAt index: Int32) -> UsageReportDashboard.APIPrice {
         .init(recordedMicroUSD: columnInt64(statement, index) ?? 0,
               estimatedMicroUSD: columnInt64(statement, index + 1) ?? 0,
-              reportedMicroUSD: columnInt64(statement, index + 2) ?? 0)
+              reportedMicroUSD: columnInt64(statement, index + 2) ?? 0,
+              unpricedTokens: columnInt64(statement, index + 3) ?? 0)
     }
 }
 
@@ -406,6 +408,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return LedgerWeeklyTotals.unknownPriceSQL
         case .reportRecorded: return UsagePricingResolution.reportRecordedSQL
         case .reportEstimated: return UsagePricingResolution.reportEstimatedSQL
+        case .apiEstimated: return UsagePricingResolution.apiEstimatedSQL
+        case .apiUnpriced: return UsagePricingResolution.apiUnpricedSQL
+        case .reportUnpriced: return UsagePricingResolution.reportUnpricedSQL
         case .reportReported: return UsagePricingResolution.reportReportedSQL
         case .toolEstimate: return UsagePricingResolution.toolEstimateSQL
         case .visualizerEstimate: return UsagePricingResolution.visualizerEstimateSQL
@@ -425,6 +430,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return "sum(\(value(.unknownPrice)))"
         case .reportRecorded: return "sum(\(allocated(value(.reportRecorded))))"
         case .reportEstimated: return "sum(\(allocated(value(.reportEstimated))))"
+        case .apiEstimated: return "sum(\(allocated(value(.apiEstimated))))"
+        case .apiUnpriced: return "sum(\(allocated(value(.apiUnpriced))))"
+        case .reportUnpriced: return "sum(\(allocated(value(.reportUnpriced))))"
         case .reportReported: return "sum(\(allocated(value(.reportReported))))"
         }
     }
@@ -476,6 +484,9 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return "sum(f.unk)"
         case .reportRecorded: return "sum(f.rpr)"
         case .reportEstimated: return "sum(f.rpe)"
+        case .apiEstimated: return "sum(f.ape)"
+        case .apiUnpriced: return "sum(f.apu)"
+        case .reportUnpriced: return "sum(f.rpt)"
         case .reportReported: return "sum(f.rpu)"
         }
     }
@@ -539,11 +550,13 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
     /// their rows with exactly these CTEs.
     static func projectCTEs(lift: String, allocates: Bool) -> [String] {
         var ctes = [
-            "project_assignments(profile, project) AS (SELECT lower(key), value FROM json_each(?))",
-            "project_groups(name, members) AS (SELECT lower(key), value FROM json_each(?))",
+            "project_assignments(profile, project) AS (SELECT lower(x.key), CASE WHEN lower(x.value) IN (SELECT name FROM project_groups) THEN x.value ELSE \(GitProjectNames.lookupSQL("x.value")) END FROM json_each(?) x)",
+            "project_groups(name, members) AS MATERIALIZED (SELECT lower(g.key), (SELECT json_group_array(\(GitProjectNames.lookupSQL("m.value"))) FROM json_each(g.value) m) FROM json_each(?) g)",
             "project_base AS (SELECT f.*, pa.project assigned, pg.members members, coalesce(t.value,'[]') touched FROM \(lift) f LEFT JOIN project_assignments pa ON f.harness = 'hermes' AND pa.profile = lower(f.profile_id) LEFT JOIN project_groups pg ON pg.name = lower(pa.project) LEFT JOIN json_each(f.lift_touched) t)",
-            "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(j.value) value FROM json_each(touched) j WHERE lower(j.value) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
-            "project_resolved AS (SELECT *, CASE WHEN harness != 'hermes' THEN lower(resolved_repo) ELSE lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) END attributed_project FROM project_candidates)"
+            "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(\(GitProjectNames.lookupSQL("j.value"))) value FROM json_each(touched) j WHERE lower(\(GitProjectNames.lookupSQL("j.value"))) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
+            // Only Hermes joined an assignment. All other sources also
+            // contribute to the same selectable unassigned project.
+            "project_resolved AS (SELECT *, lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) attributed_project FROM project_candidates)"
         ]
         if allocates {
             ctes.append("usage_input AS (SELECT r.*, coalesce(r.resolved_repo, CASE WHEN r.members IS NULL THEN r.assigned ELSE j.value END) allocated_repository, CASE WHEN r.resolved_repo IS NULL AND r.members IS NOT NULL THEN max(1,json_array_length(r.eligible)) ELSE 1 END allocation_n, coalesce(j.key,0) allocation_ordinal FROM project_resolved r LEFT JOIN json_each(CASE WHEN r.resolved_repo IS NULL AND r.members IS NOT NULL THEN r.eligible ELSE '[null]' END) j)")
@@ -614,7 +627,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
     /// The static SQL expression for one grouping. In a composed read a day
     /// fact is keyed by the ISO week its day belongs to, so a `week` grouping
     /// puts a week's day facts and its (uncovered) week fact in one row.
-    private func expression(for dimension: UsageLedgerGrouping) -> String {
+    func expression(for dimension: UsageLedgerGrouping) -> String {
         if dimension == .project && filter.projectMemberBreakdown { return "lower(f.allocated_repository)" }
         guard isComposed, dimension == .week else { return groupExpression(dimension) }
         return "COALESCE(f.week_key, (SELECT wk.week_key FROM wk WHERE f.day_key BETWEEN wk.first_day AND wk.last_day))"
@@ -671,7 +684,12 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         }
         if !rawColumnsOnly, let projectID = filter.projectID {
             let column = allocatesProjects && projectGroups[projectID.lowercased()] == nil ? "lower(f.allocated_repository)" : "f.attributed_project"
-            clauses.append("\(column) = lower(?)")
+            if projectGroups[projectID.lowercased()] != nil || projectID.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
+                clauses.append("\(column) = lower(?)")
+            } else {
+                clauses.append("\(column) = lower(\(GitProjectNames.lookupSQL("?")))")
+                bindings.append(.text(projectID))
+            }
             bindings.append(.text(projectID))
         }
         if !rawColumnsOnly, filter.projectMixedOnly { clauses.append("f.mixed = 1") }
@@ -914,7 +932,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                 }
                 let userPriced = store.columnInt64(statement, index) ?? 0
                 let noPriceTokens = store.columnInt64(statement, index + 1) ?? 0
-                let sources = Self.sources(store.columnText(statement, index + 9))
+                let sources = Self.sources(store.columnText(statement, index + 10))
                 rows.append(
                     AggregateRow(
                         groupKey: key,

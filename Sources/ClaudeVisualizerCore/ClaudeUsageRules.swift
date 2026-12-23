@@ -116,8 +116,8 @@ public enum ClaudeUsageRules {
         let id = model?.id?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let displayName = model?.displayName?
             .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let idMatches = id == "claude-fable-5"
-        let displayMatches = displayName == "fable" || displayName == "fable 5"
+        let idMatches = id?.range(of: #"^claude-fable-[0-9]+(?:-[0-9]+)*$"#, options: .regularExpression) != nil
+        let displayMatches = displayName?.range(of: #"^fable(?: [0-9]+(?:\.[0-9]+)*)?$"#, options: .regularExpression) != nil
         guard idMatches || displayMatches else { return .notFable }
         if (id != nil && !idMatches) || (displayName != nil && !displayMatches) {
             return .conflicting

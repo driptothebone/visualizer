@@ -112,7 +112,7 @@ final class BlobWorldHTTPServer {
             guard let self else { return }
             switch state {
             case .ready:
-                NSLog("BlobWorldHTTPServer ready on 127.0.0.1:\(self.port)")
+                NSLog("BlobWorldHTTPServer ready on 127.0.0.1:\(self.listener.port?.rawValue ?? self.port)")
                 onReady()
             case .failed(let err):
                 NSLog("BlobWorldHTTPServer failed: \(err)")
@@ -258,7 +258,10 @@ final class BlobWorldHTTPServer {
     }
 
     private func isAllowedHost(_ host: String) -> Bool {
-        NetworkStateProjection.allowsBlobHost(host, port: port)
+        // Port zero asks Network.framework for an available port. The browser
+        // sends the port actually bound, even on the first page request.
+        guard let boundPort = listener.port?.rawValue, boundPort != 0 else { return false }
+        return NetworkStateProjection.allowsBlobHost(host, port: boundPort)
     }
 
     // MARK: - Routing

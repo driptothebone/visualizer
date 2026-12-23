@@ -475,9 +475,10 @@ struct AccessKeysCreateSheet: View {
             if scopes.isEmpty { SettingsNote(AccessKeysWording.noScopesMessage, tint: .orange) }
 
             SettingsGroup {
-                SettingsControlRow(title: String(localized: "Expires", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Expires", bundle: VisualizerLocalization.bundle)) { stacked in
                     ThemedMenuPicker(String(localized: "Expires", bundle: VisualizerLocalization.bundle), selection: $expiryToken,
-                                     options: AccessKeysWording.expiryChoices.map { ($0.token, $0.label) })
+                                     options: AccessKeysWording.expiryChoices.map { ($0.token, VisualizerLocalization.text($0.label)) },
+                                     allowsCompression: stacked)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(String(localized: "Expires", bundle: VisualizerLocalization.bundle))
