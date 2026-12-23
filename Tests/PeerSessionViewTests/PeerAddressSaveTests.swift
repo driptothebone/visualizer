@@ -478,7 +478,8 @@ final class PeerUsageSyncStatusTests: XCTestCase {
 
     @MainActor
     func testA304KeepsWhatTheLastDocumentHeldAndAFailureRecovers() async throws {
-        let (_, sync, importer) = try await makeLive("usage-sync-304")
+        let (client, sync, importer) = try await makeLive("usage-sync-304")
+        defer { client.stop() }  // The sync holds only a weak reference.
         XCTAssertNil(sync.lastSync)
         sync.tick(now: due(1))
         try await waitUntil { sync.lastSync != nil }
@@ -487,10 +488,10 @@ final class PeerUsageSyncStatusTests: XCTestCase {
         XCTAssertEqual(first.skippedFacts, 2)
 
         sync.tick(now: due(2))
-        try await waitUntil { sync.lastSync!.at > first.at }
+        try await waitUntil { (sync.lastSync?.at ?? .distantPast) > first.at }
         XCTAssertEqual(importer.calls, 1, "a 304 imports nothing")
         var expected = first
-        expected.at = sync.lastSync!.at
+        expected.at = try XCTUnwrap(sync.lastSync).at
         XCTAssertEqual(sync.lastSync, expected, "only the time moves")
 
         // The usage request fails; the last good facts stay beside the note.
@@ -517,7 +518,8 @@ final class PeerUsageSyncStatusTests: XCTestCase {
         client.fetchNow()
         try await waitUntil { client.activeNetwork == .tailscale }
         XCTAssertNil(sync.problemText)
-        sync.tick(now: due(2))
+        XCTAssertNil(sync.statusText)
+        sync.tick(now: due(1).addingTimeInterval(30))  // next tick, not fifteen minutes later
         try await waitUntil { sync.lastSync != nil }
         XCTAssertTrue(isSynced(sync))
     }
@@ -537,7 +539,7 @@ final class PeerUsageSyncStatusTests: XCTestCase {
             XCTAssertNil(sync.lastSync, "\(name): nothing stale is shown")
             XCTAssertEqual(sync.status, .waitingForPeer, name)
             try await waitUntil { client.freshness == .live }
-            sync.tick(now: due(2))
+            sync.tick(now: due(1).addingTimeInterval(30))
             try await waitUntil { sync.lastSync != nil }
             XCTAssertEqual(importer.calls, 2, "\(name): the whole document again, not a 304 about facts already dropped")
         }

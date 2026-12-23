@@ -101,6 +101,9 @@ final class PeerUsageSync: NSObject {
     /// goes too, so the next answer is a whole document that says what it
     /// holds. Called by `PeerStateClient` where it drops its own snapshot.
     func contextDidChange() {
+        // A different machine or a retried key must not inherit the
+        // previous attempt's fifteen-minute wait.
+        lastAttemptAt = nil
         lastSync = nil
         entityTag = nil
         unreachedAddress = nil
@@ -182,6 +185,7 @@ final class PeerUsageSync: NSObject {
         case .peerNeedsUpdate:
             return "That machine needs this Visualizer version to share usage"
         case .failed(let reason):
+            if let unreachedAddress, let peer, peer.activeAddress != unreachedAddress { return nil }
             return "Usage sharing: \(reason)"
         }
     }
@@ -214,7 +218,9 @@ final class PeerUsageSync: NSObject {
             return
         }
         guard !inFlight, now.timeIntervalSince(startedAt) >= DomainTiming.Peer.usageSyncFirstDelay else { return }
-        if let lastAttemptAt, now.timeIntervalSince(lastAttemptAt) < PeerConnectionList.perMachine.usageSyncInterval { return }
+        let retryOnWorkingPath = unreachedAddress.map { $0 != peer.activeAddress } ?? false
+        if let lastAttemptAt, !retryOnWorkingPath,
+           now.timeIntervalSince(lastAttemptAt) < PeerConnectionList.perMachine.usageSyncInterval { return }
         lastAttemptAt = now
         inFlight = true
         if case .synced = status {} else { status = .syncing }
@@ -368,7 +374,7 @@ final class PeerUsageSync: NSObject {
             return .body(data, entityTag: http.value(forHTTPHeaderField: "ETag"),
                          installation: PeerUsageExchange.installationIdentity(data))
         } catch {
-            return .unreached((error as NSError).code == NSURLErrorCancelled ? "cancelled" : error.localizedDescription)
+            return .unreached("no response")
         }
     }
 }
