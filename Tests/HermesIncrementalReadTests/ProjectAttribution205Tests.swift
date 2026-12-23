@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import XCTest
 @_spi(LedgerOracle) @testable import ClaudeVisualizerCore
 import VisualizerTestSupport
@@ -52,6 +53,187 @@ final class ProjectAttribution205Tests: XCTestCase {
             XCTAssertEqual(result.aggregates.first?.counters.totalTokens, tokens, project)
         }
         return groups
+    }
+
+    private typealias Identity = UsageProjectResolver.RepositoryIdentity
+
+    func testAssignmentAndArchiveValidateTheWholeSelectionBeforeChangingAnyProfile() throws {
+        try IsolatedDefaults.with("project-selection-205") { defaults in
+            let preferences = UsageProjectPreferences(defaults: defaults)
+            let projects = ["Atlas"]
+            try preferences.assign(["a", "b"], to: "Atlas", knownRepositories: projects)
+            let saved = UsageProjectAssignments.load(defaults: defaults)
+            XCTAssertEqual(saved, ["a": "Atlas", "b": "Atlas"])
+            XCTAssertThrowsError(try preferences.assign(["a", "bad/path"], to: nil, knownRepositories: projects))
+            XCTAssertThrowsError(try preferences.assign((1...256).map { "profile\($0)" }, to: "Atlas", knownRepositories: projects))
+            XCTAssertEqual(UsageProjectAssignments.load(defaults: defaults), saved)
+            try UsageProfileArchive.setArchived(["A", "b"], archived: true, defaults: defaults)
+            XCTAssertThrowsError(try UsageProfileArchive.setArchived(["b", "bad/path"], archived: false, defaults: defaults))
+            XCTAssertEqual(UsageProfileArchive.load(defaults: defaults), ["a", "b"])
+            try preferences.createGroup("Release", repositories: ["Atlas-old", "Atlas", "Lab"])
+            try preferences.removeRepository("Atlas", from: "Release", aliases: ["atlas-old": "Atlas"])
+            XCTAssertEqual(preferences.groups["Release"], ["lab"])
+        }
+    }
+
+    private func record(_ key: String, _ label: String, remote: String? = nil, seen: Int64 = 1) throws -> Identity {
+        var identity = Identity(commonDirectoryID: key, name: label, ownCheckout: true, seenMs: seen)
+        if let remote {
+            identity.origin = try XCTUnwrap(GitProjectOrigin.parse("[remote \"origin\"]\n\turl = \(remote)\n"))
+        }
+        return identity
+    }
+
+    private func save(_ records: [Identity], to store: UsageLedgerStore) throws {
+        try store.inTransaction {
+            for item in records {
+                try store.writeMetadata(key: "git_project." + item.name.lowercased(), value: item.name)
+                try store.writeMetadata(key: "git_resolution.git-path-" + item.commonDirectoryID,
+                                        value: String(decoding: JSONEncoder().encode(item), as: UTF8.self))
+            }
+            try store.reconcileProjectAliases()
+        }
+    }
+
+    func testDifferentCheckoutNamesGroupByTheirVerifiedOriginWithoutRewritingFacts() throws {
+        try withLedger { store in
+            let left = try record("a", "Atlas-Old", remote: "https://forge.example/owner/Atlas.git")
+            let right = try record("b", "Different-checkout", remote: "git@forge.example:owner/Atlas.git")
+            XCTAssertEqual(left.origin, right.origin)
+            let encoded = String(decoding: try JSONEncoder().encode(left), as: UTF8.self)
+            for part in ["forge.example", "https", "owner", ".git"] { XCTAssertFalse(encoded.contains(part)) }
+            try store.writeMetadata(key: "git_project.atlas-old", value: left.name)
+            try store.writeMetadata(key: "git_project.different-checkout", value: right.name)
+            _ = try store.apply(facts: [
+                fact(sources[0], "one", left.name, 11), fact(sources[1], "two", right.name, 13),
+                fact(sources[0], "peer-import-v1:three", "Atlas", 19),
+                fact(sources[2], "profile", nil, 29)
+            ], cursor: nil)
+            XCTAssertEqual(try projects(store).count, 4)
+            let old = try store.allFacts(installationID: "local", limit: 20)
+            try UsageLiftFoldFixture.onStepClock {
+                _ = try store.maintainRollups(now: AccountingCalendar.date(fromDayKey: "2026-11-20")!)
+            }
+            try save([left, right], to: store)
+            XCTAssertEqual(try projects(store), ["atlas": 43, noProject: 29])
+            XCTAssertEqual(try projects(store, assignments: ["builder": left.name]), ["atlas": 72])
+            var filter = UsageLedgerFilter(periodFrom: day, periodTo: day, measurementSources: sources)
+            filter.projectID = right.name
+            XCTAssertEqual(try store.query(filter, grouping: [], limit: 1).aggregates.first?.counters.totalTokens, 43)
+            let gate = try PeerUsageNameGate.confirmed(in: store, refused: [])
+            XCTAssertEqual(gate.project(left.name), "Atlas")
+            XCTAssertEqual(gate.project(right.name), "Atlas")
+            XCTAssertNil(gate.project("Atlas"))
+            XCTAssertNil(try PeerUsageNameGate.confirmed(in: store, refused: ["Atlas"]).project(left.name))
+            XCTAssertNil(try PeerUsageNameGate.confirmed(in: store, refused: [left.name]).project(left.name))
+            let menu = try store.projectSettingsInventory().projects
+            XCTAssertTrue(menu.contains("Atlas"))
+            XCTAssertFalse(menu.contains(left.name) || menu.contains(right.name))
+            try UsageLiftFoldFixture.onStepClock {
+                _ = try store.maintainRollups(now: AccountingCalendar.date(fromDayKey: "2026-11-20")!)
+            }
+            XCTAssertEqual(try projects(store), ["atlas": 43, noProject: 29])
+            // New evidence that the remote names collide withdraws the aliases.
+            try save([record("c", "Atlas-Fork", remote: "https://forge.example/another/Atlas.git")], to: store)
+            XCTAssertEqual(try projects(store), ["atlas-old": 11, "different-checkout": 13, "atlas": 19, noProject: 29])
+            XCTAssertEqual(try store.allFacts(installationID: "local", limit: 20), old)
+        }
+    }
+
+    func testGroupAllocationCountsClonesOnlyOnceAndFindsAnOlderAssignment() throws {
+        try withLedger { store in
+            let url = "https://forge.example/org/Compass.git"
+            let left = try record("left", "Compass-A", remote: url)
+            let right = try record("right", "Compass-B", remote: url)
+            let other = try record("third", "Other")
+            try save([left, right, other], to: store)
+            _ = try store.apply(facts: [fact(sources[2], "edition", nil, 46)], cursor: nil)
+            let attribute = UsageSessionAttribution(installationID: "local", profileID: "builder", sessionID: "edition",
+                repositories: [left.name, right.name, other.name], isSubagent: false, parentSessionID: nil, startedAtMs: nil)
+            try store.writeMetadata(key: "session_attribution.edition", value: String(decoding: JSONEncoder().encode(attribute), as: UTF8.self))
+            var filter = UsageLedgerFilter(periodFrom: day, periodTo: day, measurementSources: sources)
+            filter.projectAssignments = ["builder": "Group"]
+            filter.projectGroups = ["Group": [left.name, right.name, other.name]]
+            filter.projectMemberBreakdown = true
+            for members in [[left.name, right.name, other.name], ["Compass", other.name], [right.name, "Other"]] {
+                filter.projectGroups = ["Group": members]
+                let rows = try store.query(filter, grouping: [.project], limit: 10).aggregates
+                let amounts = Dictionary(uniqueKeysWithValues: rows.map { ($0.groupKey[0] ?? "", $0.counters.totalTokens ?? 0) })
+                XCTAssertEqual(amounts, ["compass": 23, "other": 23])
+            }
+        }
+    }
+
+    func testPlainFoldersAndDistinctGitProjectsAreNeverJoinedBySpelling() throws {
+        try withLedger { store in
+            let root = try record("one", "Sample-Hub")
+            try save([root], to: store)
+            _ = try store.apply(facts: [
+                fact(sources[0], "folder", "samplehub", 13), fact(sources[1], "known", root.name, 17)
+            ], cursor: nil)
+            XCTAssertEqual(try projects(store), ["sample-hub": 17, noProject: 13])
+            // An explicit historic repository root has a unique known spelling.
+            try store.writeMetadata(key: "git_project.samplehub", value: "SampleHub")
+            try store.reconcileProjectAliases()
+            XCTAssertEqual(try projects(store), ["sample-hub": 30])
+            XCTAssertNil(try PeerUsageNameGate.confirmed(in: store, refused: []).project("samplehub"))
+            // Finding a second real repository keeps these two distinct.
+            try save([record("two", "SampleHub")], to: store)
+            XCTAssertEqual(try projects(store), ["sample-hub": 17, "samplehub": 13])
+        }
+    }
+
+    func testOriginUsesOnlyAnUnambiguousRemoteFromABoundedRegularConfig() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let config = folder.appendingPathComponent("config")
+        let valid = "[remote \"other\"]\nurl = https://forge.example/org/Wrong\n[remote \"origin\"]\n  url = \"ssh://git@forge.example/org/Right.git\"\n"
+        try valid.write(to: config, atomically: true, encoding: .utf8)
+        XCTAssertEqual(GitProjectOrigin.read(commonDirectory: folder)?.name, "Right")
+        XCTAssertNil(GitProjectOrigin.parse(valid + valid))
+        for bad in ["/local/path", "file:///local/path", "https://user:pass@forge.example/org/Thing",
+                    "https://forge.example/org/Thing?x=y", "https://forge.example/org/Thing#fragment",
+                    "https://forge.example/org/112233aabbccddeeff", "ssh://forge.example/org/.hidden",
+                    "git@forge.example:org/../project.git", "https://forge.example/org/a%2fb"] {
+            XCTAssertNil(GitProjectOrigin.parse("[remote \"origin\"]\nurl = " + bad))
+        }
+        let other = folder.appendingPathComponent("other")
+        try FileManager.default.moveItem(at: config, to: other)
+        try FileManager.default.createSymbolicLink(at: config, withDestinationURL: other)
+        XCTAssertNil(GitProjectOrigin.read(commonDirectory: folder))
+        try FileManager.default.removeItem(at: config)
+        try (valid + String(repeating: " ", count: GitProjectOrigin.maximumBytes)).write(to: config, atomically: true, encoding: .utf8)
+        XCTAssertNil(GitProjectOrigin.read(commonDirectory: folder))
+    }
+
+    func testPreviouslyRecordedT3CheckoutRefreshesWithoutNewUsage() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let repo = home.appendingPathComponent("Checkout")
+        let git = repo.appendingPathComponent(".git")
+        let file = home.appendingPathComponent(".t3/userdata/statev2.sqlite")
+        try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let old = UsageProjectResolver(searchBoundary: home, homeDirectory: home, terminalHomes: [])
+        let identity = try XCTUnwrap(old.repositoryIdentity(forWorkingDirectory: repo.path))
+        XCTAssertNil(identity.origin)
+        let config = "[remote \"origin\"]\nurl = git@forge.example:owner/Rebranded.git\n"
+        try config.write(to: git.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        var database: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(file.path, &database), SQLITE_OK)
+        let sql = "CREATE TABLE projection_projects(workspace_root TEXT); INSERT INTO projection_projects VALUES ('\(repo.path.replacingOccurrences(of: "'", with: "''"))');"
+        XCTAssertEqual(sqlite3_exec(database, sql, nil, nil, nil), SQLITE_OK)
+        sqlite3_close(database)
+        let resolver = UsageProjectResolver(searchBoundary: home, homeDirectory: home, terminalHomes: [])
+        XCTAssertFalse(resolver.refreshRecordedCheckouts(now: 0))
+        resolver.restoreRecordedRepositories(old.recordedRepositories)
+        XCTAssertTrue(resolver.refreshRecordedCheckouts(now: 1))
+        let refreshed = try XCTUnwrap(resolver.recordedRepositories.values.first)
+        XCTAssertEqual(refreshed.origin?.name, "Rebranded")
+        XCTAssertEqual(refreshed.name, "Checkout")
+        XCTAssertEqual(refreshed.commonDirectoryID, identity.commonDirectoryID)
+        XCTAssertFalse(resolver.refreshRecordedCheckouts(now: 2))
     }
 
     func testUnverifiedFoldersStayRepairableButDoNotBecomeProjects() throws {

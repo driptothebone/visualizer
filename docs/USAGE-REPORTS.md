@@ -76,7 +76,9 @@ Session and event identities remain pseudonymized regardless of that setting. Se
 
 ## Projects
 
-A project is a **Git repository**, identified locally by its Git common directory. Linked and agent worktrees fold into the repository of the main worktree; its basename supplies the name, merged case-insensitively. Non-Git folders never become projects. Opaque recorded common-directory identities keep deleted worktrees attributable. Without one, a source explicitly recorded as a repository root may retain that root's basename; an arbitrary missing working folder is **Unknown project**, not a guessed repository.
+A project is a **Git repository**. A worktree belongs to its main repository. For a checkout with one readable Git origin, visualizer uses the repository name from that origin. Two clones of the same remote can have different folder names and still share a total. A conflicting origin keeps its own checkout label. The local folder name is the fallback when a remote cannot be verified. A recorded Git root can keep its name even after the folder is gone. A plain working folder goes under **No project**.
+
+Project search ignores case, accents and punctuation. A leading digit also matches its English spelling. Search results keep their original names. If a tool previously recorded a repository root with different punctuation, the old name joins a verified checkout only when the match is unique. The underlying usage records and their token counts stay unchanged.
 
 For Antigravity in T3 Code, visualizer matches the conversation to its recorded working directory and checks Git. This also fills in earlier calls when that evidence is still available. Standalone Antigravity CLI calls and conversations without a unique match count toward usage without a project.
 

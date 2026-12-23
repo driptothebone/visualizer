@@ -195,7 +195,7 @@ enum UsageLedgerLift {
     static let resolvedRepositorySQL = """
         CASE WHEN \(requiresKnownProjectSQL)
                   AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
-             THEN NULL ELSE f.project_id END
+             THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END
         """
     static let attributionJoinSQL = "LEFT JOIN lift_attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id"
     static let touchedSQL = "json_group_array(coalesce(a.repositories,'[]')) FILTER (WHERE a.lookup IS NOT NULL)"

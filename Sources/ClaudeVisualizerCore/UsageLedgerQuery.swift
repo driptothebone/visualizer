@@ -550,10 +550,10 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
     /// their rows with exactly these CTEs.
     static func projectCTEs(lift: String, allocates: Bool) -> [String] {
         var ctes = [
-            "project_assignments(profile, project) AS (SELECT lower(key), value FROM json_each(?))",
-            "project_groups(name, members) AS (SELECT lower(key), value FROM json_each(?))",
+            "project_assignments(profile, project) AS (SELECT lower(x.key), CASE WHEN lower(x.value) IN (SELECT name FROM project_groups) THEN x.value ELSE \(GitProjectNames.lookupSQL("x.value")) END FROM json_each(?) x)",
+            "project_groups(name, members) AS MATERIALIZED (SELECT lower(g.key), (SELECT json_group_array(\(GitProjectNames.lookupSQL("m.value"))) FROM json_each(g.value) m) FROM json_each(?) g)",
             "project_base AS (SELECT f.*, pa.project assigned, pg.members members, coalesce(t.value,'[]') touched FROM \(lift) f LEFT JOIN project_assignments pa ON f.harness = 'hermes' AND pa.profile = lower(f.profile_id) LEFT JOIN project_groups pg ON pg.name = lower(pa.project) LEFT JOIN json_each(f.lift_touched) t)",
-            "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(j.value) value FROM json_each(touched) j WHERE lower(j.value) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
+            "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(\(GitProjectNames.lookupSQL("j.value"))) value FROM json_each(touched) j WHERE lower(\(GitProjectNames.lookupSQL("j.value"))) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
             // Only Hermes joined an assignment. All other sources also
             // contribute to the same selectable unassigned project.
             "project_resolved AS (SELECT *, lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) attributed_project FROM project_candidates)"
@@ -684,7 +684,12 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         }
         if !rawColumnsOnly, let projectID = filter.projectID {
             let column = allocatesProjects && projectGroups[projectID.lowercased()] == nil ? "lower(f.allocated_repository)" : "f.attributed_project"
-            clauses.append("\(column) = lower(?)")
+            if projectGroups[projectID.lowercased()] != nil || projectID.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
+                clauses.append("\(column) = lower(?)")
+            } else {
+                clauses.append("\(column) = lower(\(GitProjectNames.lookupSQL("?")))")
+                bindings.append(.text(projectID))
+            }
             bindings.append(.text(projectID))
         }
         if !rawColumnsOnly, filter.projectMixedOnly { clauses.append("f.mixed = 1") }

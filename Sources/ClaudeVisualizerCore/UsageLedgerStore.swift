@@ -244,6 +244,13 @@ public final class UsageLedgerStore {
             // resolver's raw-path answers, which must not happen per row.
             UsageProjectResolver.shared.restoreRecordedRepositories(restored)
             savedGitResolutions = restored
+            UsageProjectResolver.shared.rememberDisplayNames(try projectAliases().values)
+            if !restored.isEmpty, try metadataValue(forKey: "project_alias_version") == nil {
+                try inTransaction {
+                    try reconcileProjectAliases(using: restored)
+                    try writeMetadata(key: "project_alias_version", value: "1")
+                }
+            }
             // #185: a record the restore learned more about is saved again.
             // #200: so is one a walk in this process changed since it was
             // saved; a later walk's time alone waits for a round that writes
@@ -347,6 +354,7 @@ public final class UsageLedgerStore {
         try execute("PRAGMA query_only = 1;")
         isReadOnly = true
         for (_, name) in try metadataValues(withPrefix: "git_project.") { UsageProjectResolver.shared.registerGitProject(name) }
+        UsageProjectResolver.shared.rememberDisplayNames(try projectAliases().values)
     }
 
     /// One attempt at a read-only connection, verified by an actual read. A
@@ -1251,12 +1259,15 @@ extension UsageLedgerStore {
         } else if !facts.isEmpty {
             // #200: with usage written anyway, records whose last walk moved
             // on by a day (or that a walk changed since the open).
+            var aliasesChanged = false
             for (key, identity) in records where identity.needsSaving(over: savedGitResolutions[key]) {
                 if let (metadataKey, value) = try gitResolutionUpdate(key: key, identity: identity) {
                     try writeMetadata(key: metadataKey, value: value)
+                    if !identity.sameRecord(savedGitResolutions[key]) { aliasesChanged = true }
                 }
                 savedGitResolutions[key] = identity
             }
+            if aliasesChanged { try reconcileProjectAliases(using: savedGitResolutions) }
         }
         var outcomes: [UsageLedgerFactOutcome] = []
         for fact in facts {

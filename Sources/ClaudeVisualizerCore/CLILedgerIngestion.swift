@@ -1192,11 +1192,13 @@ public final class CLILedgerImporter {
         /// Transcript bytes the one-off project repair reads per round
         /// (`CLILedgerProjectRepair`); 0 switches it off.
         public var projectRepairByteBudget: Int64 = CLILedgerProjectRepair.defaultByteBudget
+        var refreshRecordedCheckouts = false
 
         public init(registry: SourceRegistry, installationID: String, roundByteBudget: Int64 = CLILedgerTiming.roundByteBudget) {
             self.init(claudeProjectsRoot: registry.primary(.claude).root.appendingPathComponent("projects"),
                 codexSessionsRoot: registry.primary(.codex).root.appendingPathComponent("sessions"),
                 installationID: installationID, roundByteBudget: roundByteBudget)
+            refreshRecordedCheckouts = true
             profileRoots = Dictionary((registry.all(.claude) + registry.all(.codex)).compactMap { source in
                 source.profileName.map { (source.root.path, $0) }
             }, uniquingKeysWith: { first, _ in first })
@@ -1278,6 +1280,10 @@ public final class CLILedgerImporter {
         isCancelled: () -> Bool = { false }
     ) -> CLILedgerRoundOutcome {
         var outcome = CLILedgerRoundOutcome()
+        if configuration.refreshRecordedCheckouts, !isCancelled(), UsageProjectResolver.shared.refreshRecordedCheckouts() {
+            do { try store.inTransaction { try store.reconcileProjectNames() } }
+            catch { outcome.failedFiles += 1 }
+        }
         let files = discover()
         outcome.filesSeen = files.count
         let coverage = coverage(for: files)

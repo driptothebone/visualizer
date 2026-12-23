@@ -148,6 +148,13 @@ Local files include:
   not paths, tool arguments or message text. Source-home sub-agent provenance,
   project groups/assignments and archived-profile preferences remain local;
   no peer split is inferred without its attribution metadata.
+- To group clones, visualizer checks the origin entry in a verified repository’s
+  local Git config. It can revisit a previously verified checkout using T3 Code’s
+  project directory list. It never contacts a Git host, runs Git, follows config
+  includes or invokes a credential helper. URLs with credentials are ignored.
+  The ledger stores a repository basename and an opaque local identifier.
+  Origin URLs, hosts, owners and paths are never saved or sent. The basename
+  is subject to the same optional name-sharing rules as the checkout name.
 - Weekly accumulators and `*-weekly-reports`, `usage-history.json`,
   `usage-summary.json`, and sealed reports under `usage-reports`.
 - `peer-usage.bin`: the versioned, pseudonymized usage-sharing document described

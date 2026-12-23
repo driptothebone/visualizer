@@ -31,6 +31,7 @@ public struct PeerUsageNameGate: Equatable, Sendable {
     public let projects: Set<String>
     /// Lowercased names never published (home folder, account name).
     public let refused: Set<String>
+    private var aliases: [String: String] = [:]
 
     public init(projects: some Sequence<String>, refused: some Sequence<String>) {
         self.projects = Set(projects.map { $0.lowercased() })
@@ -54,13 +55,16 @@ public struct PeerUsageNameGate: Equatable, Sendable {
                 guard key.hasPrefix("git-path-") else { return nil }
                 return (try? decoder.decode(UsageProjectResolver.RepositoryIdentity.self, from: Data(value.utf8)))?.name
             }
-        return PeerUsageNameGate(projects: names, refused: refused)
+        var gate = PeerUsageNameGate(projects: names, refused: refused)
+        gate.aliases = try store.projectAliases()
+        return gate
     }
 
     /// The project name to publish, or nil.
     public func project(_ name: String?) -> String? {
         guard let name = allowed(name, key: "projectName"), projects.contains(name.lowercased()) else { return nil }
-        return name
+        // Both spellings must independently pass the privacy checks.
+        return allowed(aliases[name.lowercased()] ?? name, key: "projectName")
     }
 
     /// The profile name to publish for a fact of `harness`, or nil.

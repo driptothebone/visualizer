@@ -8,6 +8,9 @@ public final class UsageProjectResolver: @unchecked Sendable {
     public struct RepositoryIdentity: Codable, Equatable, Sendable {
         public let commonDirectoryID: String
         public let name: String
+        /// Display only. The folder name and the time evidence below stay
+        /// independent of any rename or new remote.
+        var origin: GitProjectOrigin?
         /// #185: set (true) only on a record of the home folder's own
         /// repository, when a linked worktree's own `.git` file is known to
         /// be its source. Builds before #185 recorded that repository for
@@ -41,9 +44,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
             self.reused = reused
         }
 
-        fileprivate func with(ownMarker: Bool? = nil, reused: Bool? = nil) -> RepositoryIdentity {
-            RepositoryIdentity(commonDirectoryID: commonDirectoryID, name: name, ownMarker: ownMarker ?? self.ownMarker,
-                               ownCheckout: ownCheckout, linkedSinceMs: linkedSinceMs, seenMs: seenMs, reused: reused ?? self.reused)
+        fileprivate func with(ownMarker: Bool? = nil, reused: Bool? = nil, seenMs: Int64? = nil) -> RepositoryIdentity {
+            var result = RepositoryIdentity(commonDirectoryID: commonDirectoryID, name: name, ownMarker: ownMarker ?? self.ownMarker,
+                                            ownCheckout: ownCheckout, linkedSinceMs: linkedSinceMs,
+                                            seenMs: seenMs ?? self.seenMs, reused: reused ?? self.reused)
+            result.origin = origin
+            return result
         }
 
         fileprivate var marked: RepositoryIdentity { with(ownMarker: true) }
@@ -56,6 +62,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
             guard let other else { return false }
             return commonDirectoryID == other.commonDirectoryID && name == other.name && ownMarker == other.ownMarker
                 && ownCheckout == other.ownCheckout && linkedSinceMs == other.linkedSinceMs && reused == other.reused
+                && origin == other.origin
         }
 
         /// #200: how far `seenMs` moves on before it is saved again.
@@ -102,6 +109,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
         }
     }
     private var recorded: [String: RepositoryIdentity] = [:]
+    private var origins: [String: (checkedAt: TimeInterval, origin: GitProjectOrigin?)] = [:]
+    private var lastCheckoutRefresh: TimeInterval?
     /// #200: paths a walk in this process recorded. A ledger restore, which
     /// is older, never replaces them.
     private var walked: Set<String> = []
@@ -115,9 +124,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
             // #200: a time alone is nothing learned. The later walk is kept.
             if let current = recorded[key], current.sameRecord(value) {
                 if let seen = value.seenMs, seen > current.seenMs ?? 0 {
-                    recorded[key] = RepositoryIdentity(commonDirectoryID: current.commonDirectoryID, name: current.name,
-                                                       ownMarker: current.ownMarker, ownCheckout: current.ownCheckout,
-                                                       linkedSinceMs: current.linkedSinceMs, seenMs: seen, reused: current.reused)
+                    recorded[key] = current.with(seenMs: seen)
                 }
                 continue
             }
@@ -241,6 +248,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
     public static let automountRoots = ["/net", "/Network"]
     #endif
     private var repositories: [String: String] = [:]
+    private var displayNames: [String: String] = [:]
 
     private let searchBoundary: String?
     private let home: URL
@@ -365,6 +373,18 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return repositories[label.lowercased()]
     }
 
+    /// Keep a canonical label's case for grouped SQL keys. Never grant the
+    /// label the status of a verified working directory.
+    func rememberDisplayNames(_ names: some Sequence<String>) {
+        lock.withLock {
+            for name in names where GitProjectOrigin.safeLabel(name) { displayNames[name.lowercased()] = name }
+        }
+    }
+
+    func displayName(_ key: String) -> String {
+        lock.withLock { displayNames[key.lowercased()] ?? repositories[key.lowercased()] ?? key }
+    }
+
     public func fold(_ label: String, worktree: Bool = false) -> String {
         lock.lock(); defer { lock.unlock() }
         return repositories[label.lowercased()] ?? label
@@ -394,6 +414,52 @@ public final class UsageProjectResolver: @unchecked Sendable {
 
     private func isSkipped(_ raw: String) -> Bool {
         skippedRoots.contains { raw == $0 || raw.hasPrefix($0 + "/") }
+    }
+
+    /// An older ledger may never see another transcript in a verified root.
+    /// T3 supplies candidate paths only. Recheck Git and the saved identity.
+    func refreshRecordedCheckouts(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        let database: URL? = lock.withLock {
+            guard !recorded.isEmpty, now - (lastCheckoutRefresh ?? -.infinity) >= 600 else { return nil }
+            lastCheckoutRefresh = now
+            return t3Storage.databaseURL
+        }
+        guard let database else { return false }
+        struct Checkout: Decodable { let root: String }
+        let sql = """
+            SELECT DISTINCT workspace_root AS root FROM projection_projects
+            WHERE typeof(workspace_root) = 'text' AND length(workspace_root) BETWEEN 2 AND 1024
+            ORDER BY workspace_root LIMIT 512
+            """
+        guard let rows = T3WorktreeProjects.bracketedRead(
+            database, sql: sql, startingAt: T3ThreadTitles.Generation(database.path),
+            decode: { try? JSONDecoder().decode([Checkout].self, from: Data($0.utf8)) }
+        ) else { return false }
+        var changed = false
+        for row in rows {
+            let path = row.root
+            guard path.hasPrefix("/"), !path.hasPrefix("//"), path.utf8.count <= 1024,
+                  !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+                  !isSkipped(path) else { continue }
+            let root = URL(fileURLWithPath: path).standardizedFileURL
+            guard !isSkipped(root.path) else { continue }
+            let key = pathKey(root.path)
+            guard let prior = lock.withLock({ recorded[key] }),
+                  prior.ownMarker != true, prior.reused != true, !isHomeFolder(root.path),
+                  let link = Self.gitLink(in: root), link.ownCheckout,
+                  prior.commonDirectoryID == Self.commonDirectoryID(link.common),
+                  prior.name.lowercased() == root.lastPathComponent.lowercased() else { continue }
+            let origin = GitProjectOrigin.read(commonDirectory: link.common)
+            lock.withLock {
+                origins[prior.commonDirectoryID] = (now, origin)
+                guard recorded[key] == prior, prior.origin != origin else { return }
+                var refreshed = prior.with(seenMs: Self.nowMs())
+                refreshed.origin = origin
+                _ = record(refreshed, at: key)
+                changed = true
+            }
+        }
+        return changed
     }
 
     /// What T3 Code's records say about a session folder that is gone.
@@ -769,9 +835,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
                     registerGitProject(label)
                     let name = fold(label)
                     let id = Self.commonDirectoryID(link.common)
-                    let identity = RepositoryIdentity(commonDirectoryID: id, name: name, ownMarker: homeRepositoryIDs.contains(id) ? true : nil,
+                    var identity = RepositoryIdentity(commonDirectoryID: id, name: name, ownMarker: homeRepositoryIDs.contains(id) ? true : nil,
                                                       ownCheckout: link.ownCheckout ? true : nil, linkedSinceMs: link.linkedSinceMs,
                                                       seenMs: Self.nowMs())
+                    if identity.ownMarker != true {
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now - (origins[id]?.checkedAt ?? -.infinity) >= 600 {
+                            origins[id] = (now, GitProjectOrigin.read(commonDirectory: link.common))
+                        }
+                        identity.origin = origins[id]?.origin
+                    }
                     let found = record(identity, at: pathKey(path))
                     _ = record(identity, at: pathKey(directory.path))
                     cache[path] = (Live(label: name, linkedSinceMs: found.linkedSinceMs, root: directory.path), true)
@@ -935,6 +1008,7 @@ extension UsageLedgerStore {
             try writeMetadata(key: "git_project." + name.lowercased(), value: name)
         }
         reconciledGitNames = Set(UsageProjectResolver.shared.gitProjectNames)
+        try reconcileProjectAliases()
         let cutoff = Int64(try metadataValue(forKey: "legacy_project_max_fact_id") ?? "0") ?? 0
         let labels = try withStatement("SELECT DISTINCT project_id FROM usage_fact WHERE project_id IS NOT NULL AND fact_id <= \(cutoff);") { statement in
             var labels: [String] = []

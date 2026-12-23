@@ -44,7 +44,8 @@ enum UsageLedgerRollups {
     // v8 keeps recorded zero authoritative in the report price columns (#79).
     // v9 includes nominal API-price estimates and token coverage.
     // v10 excludes CLI folder hints and combines unassigned usage across tools (#205).
-    static let liftVersion = 10
+    // v11 applies verified checkout aliases to local and shared usage (#205).
+    static let liftVersion = 11
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -308,10 +309,11 @@ enum UsageLedgerRollups {
         func dependent(_ key: String, _ value: String) -> String {
             bumpFactsIf("\(key) LIKE 'session_attribution.%'", attributionFacts(value))
                 + bumpFactsIf("\(key) LIKE 'git_project.%'", gitProjectFacts(value))
+                + bumpFactsIf("\(key) LIKE 'git_alias.%'", "lower(f.project_id) = substr(\(key), 11) OR (f.harness = 'hermes' AND f.project_id IS NULL)")
                 + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1")
                 + "UPDATE rollup_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'sh_rev' AND \(key) LIKE 'self_hosted_%'; "
         }
-        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
+        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
         let existing = "(SELECT m.value FROM ledger_metadata m WHERE m.key = NEW.key)"
         out.append("CREATE TEMP TRIGGER IF NOT EXISTS rollup_metadata_before_insert BEFORE INSERT ON main.ledger_metadata WHEN \(relevant.replacingOccurrences(of: "KEY", with: "NEW.key")) AND \(existing) IS NOT NEW.value BEGIN "
             + dependent("NEW.key", existing) + dependent("NEW.key", "NEW.value") + "\(contentSQL) END")
