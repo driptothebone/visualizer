@@ -255,6 +255,18 @@ final class UsageExplorerViewTests: XCTestCase {
         }
     }
 
+    func testMetricKeepsItsWholeLabelInANarrowColumn() throws {
+        let scratch = IsolatedDefaults("metric-width")
+        defer { scratch.remove() }
+        for theme in VisualTheme.allCases {
+            let metric = ReportDetailStat(label: "subscription value", value: "$1,234,567.89")
+            let content = themed(metric, theme, scratch.defaults)
+            let wide = try render(content, width: 340, name: "metric-wide-\(theme.rawValue)")
+            let narrow = try render(content, width: 154, name: "metric-narrow-\(theme.rawValue)")
+            XCTAssertGreaterThan(narrow, wide + 6, "Keep a second line for the full label")
+        }
+    }
+
     func testChartOpensJustTheMatchingSessionsInEitherTheme() async throws {
         let scratch = IsolatedDefaults("chart-sessions")
         defer { scratch.remove() }

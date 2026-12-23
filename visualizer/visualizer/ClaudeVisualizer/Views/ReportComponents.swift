@@ -4,8 +4,7 @@ import TicToolsTheme
 
 // s127 — the weekly browser's stat / delta / bar / section building blocks,
 // lifted out of `WeeklyDetailView` so the Usage reports section renders the
-// SAME components instead of look-alikes. Each body is byte-for-byte what the
-// weekly view drew before, so the weekly browser is pixel-identical.
+// same components. A narrow metric column can stack a value over its label.
 
 /// "4.2M tokens" — a monospaced value with a secondary label.
 struct ReportStatItem: View {
@@ -62,15 +61,21 @@ struct ReportDetailStat: View {
     let value: String
 
     var body: some View {
-        HStack(spacing: 3) {
-            Text(value)
-                .font(.system(.caption2, design: .monospaced))
-                .fontWeight(.medium)
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 3) { contents }
+                .fixedSize()
+            VStack(alignment: .leading, spacing: 1) { contents }
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .lineLimit(1)
+    }
+
+    @ViewBuilder private var contents: some View {
+        Text(value)
+            .font(.system(.caption2, design: .monospaced))
+            .fontWeight(.medium)
+        Text(label)
+            .font(.caption2)
+            .foregroundStyle(.secondary)
     }
 }
 

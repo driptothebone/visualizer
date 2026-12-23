@@ -67,7 +67,20 @@ final class CollectorParityMacTests: XCTestCase {
         let fixture = CollectorParityHome(home: home)
         defer { fixture.removeScratch() }
         try fixture.build()
-        try fixture.installCodexExecutable(copying: URL(fileURLWithPath: "/bin/sleep"))
+        // Copying a signed Apple system executable to the fixture path can
+        // leave two short-lived zombies. Build an ordinary test program so
+        // proc_pidpath and the descriptor scan see real, live processes.
+        let source = home.appendingPathComponent("sleeper.c")
+        let binary = home.appendingPathComponent("sleeper")
+        try "#include <unistd.h>\nint main(void) { sleep(300); return 0; }\n"
+            .write(to: source, atomically: true, encoding: .utf8)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/cc")
+        compiler.arguments = [source.path, "-o", binary.path]
+        try compiler.run()
+        compiler.waitUntilExit()
+        guard compiler.terminationStatus == 0 else { return XCTFail("Could not build the Codex test process") }
+        try fixture.installCodexExecutable(copying: binary)
 
         var processes: [Process] = []
         defer {
@@ -95,6 +108,8 @@ final class CollectorParityMacTests: XCTestCase {
         for rollout in fixture.codexRollouts {
             _ = try launch(fixture.codexExecutable, input: rollout)
         }
+        try await Task.sleep(for: .milliseconds(250))
+        guard processes.allSatisfy(\.isRunning) else { return XCTFail("A sample session process quit at startup") }
 
         let scanner = SessionScanner()
         defer { scanner.stopPolling() }

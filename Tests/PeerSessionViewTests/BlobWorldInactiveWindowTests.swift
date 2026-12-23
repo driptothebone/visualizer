@@ -40,10 +40,25 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let webRoot = directory.appendingPathComponent("web")
         try FileManager.default.copyItem(at: root.appendingPathComponent("visualizer/visualizer/BlobWorldWeb"), to: webRoot)
         let mainURL = webRoot.appendingPathComponent("main.js")
-        let source = try String(contentsOf: mainURL, encoding: .utf8)
+        var source = try String(contentsOf: mainURL, encoding: .utf8)
+        // A/B measurements use only this fixture's temporary resource copy.
+        // The default run always tests the untouched shipping renderer.
+        let probeMode = ProcessInfo.processInfo.environment["VISUALIZER_BLOB_RENDERER_PROBE"] ?? ""
+        if ["auto", "auto-plain"].contains(probeMode) {
+            XCTAssertTrue(source.contains("type: Phaser.CANVAS"))
+            source = source.replacingOccurrences(of: "type: Phaser.CANVAS", with: "type: Phaser.AUTO")
+        }
+        if ["plain", "auto-plain"].contains(probeMode) {
+            let html = webRoot.appendingPathComponent("index.html")
+            let contents = try String(contentsOf: html, encoding: .utf8)
+            XCTAssertTrue(contents.contains("#game::after"))
+            try contents.replacingOccurrences(of: "#game::after", with: "#unused::after")
+                .write(to: html, atomically: true, encoding: .utf8)
+        }
         let gameStart = "game = new Phaser.Game(config);"
         XCTAssertTrue(source.contains(gameStart))
         let probe = """
+          window.fixtureRenderer = game.renderer.type === Phaser.WEBGL ? "WebGL" : "Canvas";
           window.fixtureFrames = 0;
           game.events.on("postrender", () => { window.fixtureFrames = game.getFrame(); });
           window.fixtureSample = () => {
@@ -144,6 +159,10 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU",
                      baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu))
         XCTAssertEqual(baseline.frames, 0)
+        if !probeMode.isEmpty {
+            let backend = try await view.evaluateJavaScript("window.fixtureRenderer")
+            print("Blob World test renderer", probeMode, backend as? String ?? "unknown")
+        }
         let running = try await sample(view)
         XCTAssertTrue(running.polling)
         if initial.reduced {
