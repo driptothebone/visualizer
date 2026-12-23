@@ -50,6 +50,41 @@ public final class UsageProjectResolver: @unchecked Sendable {
 
         fileprivate var reusing: RepositoryIdentity { with(reused: true) }
 
+        /// #200: the same record but for when a walk last found it: a time
+        /// alone is nothing learned, and nothing a report shows.
+        public func sameRecord(_ other: RepositoryIdentity?) -> Bool {
+            guard let other else { return false }
+            return commonDirectoryID == other.commonDirectoryID && name == other.name && ownMarker == other.ownMarker
+                && ownCheckout == other.ownCheckout && linkedSinceMs == other.linkedSinceMs && reused == other.reused
+        }
+
+        /// #200: how far `seenMs` moves on before it is saved again.
+        public static let seenSavingIntervalMs: Int64 = 24 * 3600 * 1000
+
+        /// #200: whether this record must be written over `stored`, what the
+        /// ledger holds: another record, or a last walk at least
+        /// `seenSavingIntervalMs` later (a rewrite of saved usage trusts a
+        /// saved record only up to its last walk).
+        public func needsSaving(over stored: RepositoryIdentity?) -> Bool {
+            guard let stored, sameRecord(stored) else { return true }
+            guard let seen = seenMs else { return false }
+            return seen - (stored.seenMs ?? 0) >= Self.seenSavingIntervalMs
+        }
+
+        /// What can change a report or a filter: the record without its
+        /// #200 times and flags, which only decide rewrites of saved usage
+        /// and new usage (that changes the ledger itself). Encodes as a
+        /// record saved before #200 did.
+        public struct ReportFields: Codable, Equatable, Sendable {
+            public let commonDirectoryID: String
+            public let name: String
+            public let ownMarker: Bool?
+        }
+
+        public var reportFields: ReportFields {
+            ReportFields(commonDirectoryID: commonDirectoryID, name: name, ownMarker: ownMarker)
+        }
+
         /// #200: whether this answer for a folder shows the folder was in
         /// this repository at `at` (ms), for a permanent rewrite: a folder in
         /// its repository's own checkout, at a path no other repository was
@@ -77,8 +112,17 @@ public final class UsageProjectResolver: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         var learned = false
         for (key, value) in values where PeerUsageExchange.safeName(value.name) != nil && recorded[key] != value {
+            // #200: a time alone is nothing learned. The later walk is kept.
+            if let current = recorded[key], current.sameRecord(value) {
+                if let seen = value.seenMs, seen > current.seenMs ?? 0 {
+                    recorded[key] = RepositoryIdentity(commonDirectoryID: current.commonDirectoryID, name: current.name,
+                                                       ownMarker: current.ownMarker, ownCheckout: current.ownCheckout,
+                                                       linkedSinceMs: current.linkedSinceMs, seenMs: seen, reused: current.reused)
+                }
+                continue
+            }
             // What is known about a record's source is never forgotten again.
-            if recorded[key]?.ownMarker == true, recorded[key] == value.marked { continue }
+            if recorded[key]?.ownMarker == true, recorded[key]?.sameRecord(value.marked) == true { continue }
             // #200: a walk in this process is newer than the ledger. A saved
             // record of another repository there is not forgotten either.
             if walked.contains(key), let current = recorded[key] {
@@ -158,18 +202,24 @@ public final class UsageProjectResolver: @unchecked Sendable {
         var label: String?
         var linkedSinceMs: Int64? = nil
         var root: String? = nil
-        /// A saved record's last walk (nil for a walk now).
+        /// A saved record (the folder is gone) of a path where a walk found
+        /// two repositories, and that record's last walk.
+        var reused = false
         var seenMs: Int64? = nil
 
-        /// Whether the folder is known not to have been this repository's
-        /// at `at` (ms): a later worktree, or a saved record that says
-        /// nothing after its last walk. A record with neither time, from
-        /// before #200, still answers here as it did.
-        func isNewer(than at: Int64?) -> Bool {
+        /// #200: whether the answer is known to be wrong for usage at `at`
+        /// (ms): the linked worktree became this repository's after it, or
+        /// the folder is gone and its path was seen in two repositories,
+        /// unless the record shows `at` (a linked worktree's time up to its
+        /// last walk). Otherwise it answers as before #200: a saved record
+        /// after its last walk too (new usage of a removed worktree read
+        /// after a restart keeps its repository), and a record with no time.
+        func isKnownWrong(at: Int64?) -> Bool {
             guard let at else { return false }
             if let since = linkedSinceMs, since > at { return true }
-            if let seen = seenMs, at > seen { return true }
-            return false
+            guard reused else { return false }
+            guard linkedSinceMs != nil, let seen = seenMs else { return true }
+            return at > seen
         }
     }
     private var cache: [String: (answer: Live, git: Bool)] = [:]
@@ -471,13 +521,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// repository it resolves to through Git, or (#176) when the folder is
     /// gone, the repository T3 Code's records name for that exact folder.
     /// Answers that needed T3 Code are kept for `missingRecheckInterval`.
-    /// #200: `at` is the time of the transcript line (ms). A linked worktree
-    /// that became its repository's after it (an old transcript read late)
+    /// #200: `at` is the time of the transcript line (ms). An answer known
+    /// to be wrong then (`Live.isKnownWrong`: a linked worktree that became
+    /// its repository's after it, as when an old transcript is read late)
     /// names the repository only when T3 Code's checkpoints show it for
-    /// that folder; otherwise the line keeps its folder's name.
+    /// that folder; otherwise the line keeps its folder's name. The answer
+    /// is kept per folder, like the gone folders' answers: T3 Code's proof
+    /// does not depend on the line.
     public func projectID(forSessionDirectory raw: String?, at: Int64? = nil) -> String? {
         if let found = liveAnswer(forWorkingDirectory: raw), let name = found.label {
-            guard found.isNewer(than: at), let folder = found.root ?? raw else { return name }
+            guard found.isKnownWrong(at: at), let folder = found.root ?? raw else { return name }
             // Kept like the gone folders' answers, by the worktree's folder.
             let key = "\u{1F}" + folder
             let now = ProcessInfo.processInfo.systemUptime
@@ -513,11 +566,11 @@ public final class UsageProjectResolver: @unchecked Sendable {
         return label
     }
 
-    /// #200: with `at`, the time of the usage (ms), nil for a linked
-    /// worktree that became its repository's after it: a source read late
+    /// #200: with `at`, the time of the usage (ms), nil when the answer is
+    /// known to be wrong then (`Live.isKnownWrong`): a source read late
     /// keeps no repository its folder joined later.
     public func projectID(forWorkingDirectory raw: String?, at: Int64? = nil) -> String? {
-        guard let found = liveAnswer(forWorkingDirectory: raw), let name = found.label, !found.isNewer(than: at) else { return nil }
+        guard let found = liveAnswer(forWorkingDirectory: raw), let name = found.label, !found.isKnownWrong(at: at) else { return nil }
         return name
     }
 
@@ -550,7 +603,8 @@ public final class UsageProjectResolver: @unchecked Sendable {
             return Live(label: found.identity.name, linkedSinceMs: found.identity.linkedSinceMs, root: found.root)
         }
         if let identity = savedIdentity(path) {
-            let answer = Live(label: identity.name, linkedSinceMs: identity.linkedSinceMs, seenMs: identity.seenMs)
+            let answer = Live(label: identity.name, linkedSinceMs: identity.linkedSinceMs, reused: identity.reused == true,
+                              seenMs: identity.seenMs)
             cache[path] = (answer, true)
             return answer
         }
@@ -854,7 +908,8 @@ extension UsageLedgerStore {
     }
 
     /// Canonical bytes for new writes, but old key order alone is not a
-    /// changed resolution. Both production writers use the same comparison.
+    /// changed resolution, nor (#200) a last walk less than a day later.
+    /// Both production writers use the same comparison.
     func gitResolutionUpdate(key: String, identity: UsageProjectResolver.RepositoryIdentity) throws -> (String, String)? {
         let metadataKey = "git_resolution." + key
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
@@ -862,7 +917,7 @@ extension UsageLedgerStore {
         if let stored = try metadataValue(forKey: metadataKey) {
             if stored == value { return nil }
             if let decoded = try? JSONDecoder().decode(UsageProjectResolver.RepositoryIdentity.self, from: Data(stored.utf8)),
-               decoded == identity { return nil }
+               !identity.needsSaving(over: decoded) { return nil }
         }
         return (metadataKey, value)
     }
@@ -871,6 +926,7 @@ extension UsageLedgerStore {
         for (key, identity) in UsageProjectResolver.shared.recordedRepositories {
             if let (metadataKey, value) = try gitResolutionUpdate(key: key, identity: identity) {
                 try writeMetadata(key: metadataKey, value: value)
+                savedGitResolutions[key] = identity
             }
             reconciledGitResolutions.insert(key)
         }

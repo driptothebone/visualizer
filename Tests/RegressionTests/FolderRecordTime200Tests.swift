@@ -5,7 +5,8 @@ import ClaudeVisualizerCore
 /// when the folder became that repository's. A linked worktree's start is
 /// the newest write of its `.git` file and of Git's `commondir` and `gitdir`
 /// (read through Darwin's `st_mtimespec` here), which must lead back to it;
-/// a saved record says nothing after a walk last found it; a record from
+/// a saved record moves saved usage only up to its last walk (new usage
+/// read later keeps it); a record from
 /// before #200 shows nothing on its own; the previous build still reads a
 /// record this one saves. Real Git, in this test's own folder under
 /// `/var/tmp`; public API only. The Linux side, with the transcript repair,
@@ -106,6 +107,10 @@ func runFolderRecordTime200Tests() {
               "a saved record does not move an older one")
         check(restarted.durableAnswer(forWorkingDirectory: reused.path, seenAt: ms(base) + 3_600_000) == .unproven,
               "nor one after it was last seen")
+        check(restarted.projectID(forWorkingDirectory: reused.path, at: ms(base) + 3_600_000) == "b-repo",
+              "new usage read after a restart keeps a removed worktree's repository")
+        check(restarted.projectID(forWorkingDirectory: reused.path, at: ms(ago(48))) == nil,
+              "but not from before the worktree was added")
 
         // A record saved before #200 has no time: it shows nothing on its own.
         if let (key, value) = records.first(where: { $0.value.name == "b-repo" }) {
