@@ -48,6 +48,63 @@ final class PartialCLIPriceTests: XCTestCase {
         }
     }
 
+    func testFlatRateCorrectionsReachTheViewerWithoutRepricingToolReadings() throws {
+        let fixture = try Fixture(seed: 0x207D, factsPerDay: 0...0, bigDayFacts: 0)
+        defer { fixture.remove() }
+        let day = fixture.bigDay
+        let at = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
+        let fable = "claude-fable-5-2"
+        func fact(_ id: String, _ model: String, local: Bool = false, toolReport: Bool = false,
+                  recorded: Int64 = 1_000_000) throws -> UsageLedgerFact {
+            // One million cache reads. Old Fable/Mythos charged $1,
+            // old Opus charged $0.50. Each named model here is $0.20.
+            let source = toolReport ? HermesLedgerMeasurementSource.sessionModelUsage : CLILedgerLane.claudeCode.measurementSource
+            let event = local ? "cli-day-v1-" + id : UsageLedgerMachineImport.eventIDPrefix + "sample:" + id
+            return UsageLedgerFact(installationID: local ? Fixture.local : Fixture.peer,
+                measurementSource: source, sourceEventID: event, sourceRevision: 0,
+                harness: toolReport ? Fixture.profileTool : Fixture.transcriptTool, profileID: toolReport ? "primary" : nil,
+                childSessionID: id, provider: "anthropic", model: model, billingClass: .subscriptionIncluded,
+                quality: .exactSourceRecorded, periodGrain: .day, dayKey: day,
+                counts: .init(totalTokens: 1_000_000, inputTokens: 0, cacheReadTokens: 1_000_000, outputTokens: 0, apiCallCount: 12),
+                money: [.init(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(recorded))],
+                pricingSnapshotID: local && !toolReport ? PricingProvenance.current.snapshotID : nil,
+                sourceAtMs: at, observedAtMs: at)
+        }
+        try Oracle.within(fixture, budget: .init(days: 0, milliseconds: 0)) {
+            let store = try fixture.writableStore()
+            defer { store.close() }
+            try store.recordPricingSnapshot(PricingProvenance.current)
+            _ = try store.apply(facts: [
+                fact("local", fable, local: true), fact("remote", fable),
+                fact("opus", "claude-opus-5-6", recorded: 500_000), fact("mythos", "claude-mythos-5-2"),
+                fact("source", fable, local: true, toolReport: true, recorded: 30),
+                fact("peer-tool", fable, toolReport: true, recorded: 70), fact("zero", fable, recorded: 0),
+                fact("near", fable + "-unknown"), fact("sibling", "claude-fable-5"),
+            ])
+        }
+        func verify() throws {
+            try Oracle.within(fixture) {
+                let store = try fixture.readOnlyStore()
+                defer { store.close() }
+                let filter = UsageLedgerFilter(grain: .day, periodFrom: day, periodTo: day, measurementSources: Fixture.sources)
+                func prices() throws -> [String?: [Int64]] {
+                    try store.measureSums(filter, grouping: .childSession, measures: [.apiPrice, .reportRecorded])
+                }
+                let result = try prices()
+                XCTAssertEqual(result, try onLegacyEngine { try prices() })
+                XCTAssertEqual(result.count, 9)
+                for id in ["local", "remote", "opus", "mythos"] { XCTAssertEqual(result[id], [200_000, 200_000], id) }
+                XCTAssertEqual(result["source"], [30, 30])
+                XCTAssertEqual(result["peer-tool"], [70, 70])
+                XCTAssertEqual(result["zero"], [0, 0])
+                for id in ["near", "sibling"] { XCTAssertEqual(result[id], [1_000_000, 1_000_000], id) }
+            }
+        }
+        try verify()
+        try Oracle.buildAll(fixture)
+        try verify()
+    }
+
     func testUnderpricedEarlyCodexFactsUseFullCountersBeforeAndAfterRollup() throws {
         let fixture = try Fixture(seed: 0x207C, factsPerDay: 0...0, bigDayFacts: 0)
         defer { fixture.remove() }

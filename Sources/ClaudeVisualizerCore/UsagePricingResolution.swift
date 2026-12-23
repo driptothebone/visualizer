@@ -1,8 +1,8 @@
 import Foundation
 import SQLite3
 
-/// Read-time enrichment of immutable source facts. Stored amounts always win;
-/// missing amounts use the current catalogue without rewriting source history,
+/// Respect source-reported amounts. Fill missing prices and repair known
+/// visualizer estimates at read time without rewriting source history,
 /// cursor revisions, imports, or their content digests.
 public enum UsagePricingResolution {
     public static func unpricedLabel(_ tokens: Int64) -> String? {
@@ -206,29 +206,35 @@ public enum UsagePricingResolution {
         return "COALESCE(\(stored), CASE WHEN NOT \(hasMoneySQL) AND \(eligible) THEN \(estimateSQL) END)"
     }
 
-    /// Opus 5.6 previously matched Opus 5. Its standard rate is flat, so
-    /// cumulative counters can recover wrong generated amounts even if an
-    /// incremental update advanced the snapshot. A snapshot alone is not
-    /// sufficient: restrict this to adapters that stamp their own estimate,
-    /// and require the expected kind to be the sole money row.
-    static let correctOpus56SQL = """
-        CASE WHEN f.pricing_snapshot_id IS NOT NULL
-        AND (('/' || lower(f.model)) GLOB '*/claude-opus-5-6'
-             OR ('/' || lower(f.model)) GLOB '*/claude-opus-5-6[[]1m]')
-        AND f.measurement_source IN (\((HermesLedgerMeasurementSource.all + [CLILedgerLane.claudeCode.measurementSource])
-            .map { "'\($0)'" }.joined(separator: ",")))
+    /// Older builds priced these exact model IDs as their costlier siblings.
+    /// Their Standard rates are flat, so the full bucket counters suffice.
+    /// Hermes can carry a tool's own estimate: require the writer's pricing
+    /// snapshot there. Peer documents omit that snapshot. Only the Claude
+    /// transcript adapter always creates its own subscription equivalent.
+    /// Never change an actual charge, reported amount, zero or mixed row.
+    static let correctFlatRateSQL = """
+        CASE WHEN (('/' || lower(f.model)) GLOB '*/claude-opus-5-6'
+             OR ('/' || lower(f.model)) GLOB '*/claude-opus-5-6[[]1m]'
+             OR ('/' || lower(f.model)) GLOB '*/claude-fable-5-2'
+             OR ('/' || lower(f.model)) GLOB '*/claude-mythos-5-2')
+        AND ((f.pricing_snapshot_id IS NOT NULL
+              AND f.measurement_source IN (\((HermesLedgerMeasurementSource.all + [CLILedgerLane.claudeCode.measurementSource])
+                .map { "'\($0)'" }.joined(separator: ","))))
+             OR (f.measurement_source = '\(CLILedgerLane.claudeCode.measurementSource)'
+                 AND f.harness = 'claudeCode' AND f.billing_class = 'subscriptionIncluded'
+                 AND f.provider = 'anthropic' AND f.source_event_id GLOB '\(UsageLedgerMachineImport.eventIDPrefix)*'))
         THEN (SELECT count(*) FROM usage_money pm WHERE pm.fact_id = f.fact_id) = 1
         ELSE 0 END
         """
 
-    static let correctedOpusPriceSQL = "CASE WHEN (\(correctOpus56SQL)) THEN vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) END"
+    static let correctedFlatPriceSQL = "CASE WHEN (\(correctFlatRateSQL)) THEN vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) END"
 
     private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
         guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
         let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded
         return """
         CASE WHEN \(source) > 0 AND f.billing_class = '\(billing.rawValue)'
-        THEN COALESCE(\(correctedOpusPriceSQL), \(source)) ELSE \(source) END
+        THEN COALESCE(\(correctedFlatPriceSQL), \(source)) ELSE \(source) END
         """
     }
 
