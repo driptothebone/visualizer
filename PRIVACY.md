@@ -84,6 +84,18 @@ ten minutes while the repair needs it. Only the resulting repository name is
 kept; session ids, thread ids, branches, folders and titles are not stored,
 logged or shared.
 
+A worktree folder can belong to one repository and later to another. So that
+usage moves to a repository only for what ran there after the folder became
+part of it, visualizer also reads the modification times of a linked
+worktree's `.git` file and of Git's `commondir` and `gitdir` files for it
+(never their contents beyond what it already reads), the time on the
+Claude Code or Codex transcript lines it already reads, and a Hermes session's
+start time. With each opaque Git identity it keeps, it stores only whether the
+folder is in the repository's own checkout, when a linked worktree became that
+repository's, when visualizer last found it there, and whether it ever found
+another repository at the same folder: times and flags, under the same opaque
+key, never a path.
+
 ## Local storage and the usage ledger
 
 Visualizer-owned data lives in `~/Library/Application Support/visualizer`.

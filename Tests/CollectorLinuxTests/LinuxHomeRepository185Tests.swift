@@ -168,6 +168,11 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         try Data("\(worktree.path)/.git\n".utf8).write(to: admin.appendingPathComponent("gitdir"))
         try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.appendingPathComponent(".git"))
         try FileManager.default.createDirectory(at: worktree.appendingPathComponent("src"), withIntermediateDirectories: true)
+        // #200: added an hour ago.
+        for file in [admin.appendingPathComponent("commondir"), admin.appendingPathComponent("gitdir"),
+                     worktree.appendingPathComponent(".git")] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: file.path)
+        }
         return (worktree, admin)
     }
 
@@ -224,19 +229,22 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         try remove(worktree)
         try FileManager.default.removeItem(atPath: notes)
         let later = reopened(records)
+        // #200: a session seen there after the worktree was added and
+        // before the walk that saved its record.
+        let now = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
         for path in paths {
-            XCTAssertEqual(later.durableProjectID(forWorkingDirectory: path), "alex", path)
+            XCTAssertEqual(later.durableProjectID(forWorkingDirectory: path, seenAt: now), "alex", path)
             XCTAssertEqual(later.recordedRepository(forFolder: path), "alex", path)
             XCTAssertEqual(later.recordedRepository(forFolder: path + "/"), "alex", path)
         }
         for path in [notes, notes + "/", home.path, home.path + "/"] {
-            XCTAssertNil(later.durableProjectID(forWorkingDirectory: path), path)
+            XCTAssertNil(later.durableProjectID(forWorkingDirectory: path, seenAt: now), path)
             XCTAssertNil(later.recordedRepository(forFolder: path), path)
         }
         // Hermes's recorded root: never home, else its folder name.
-        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: home.path))
-        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: nil))
-        XCTAssertEqual(later.durableProjectID(forRecordedRepositoryRoot: root.appendingPathComponent("gone/tool").path), "tool")
+        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: home.path, seenAt: now))
+        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: nil, seenAt: now))
+        XCTAssertEqual(later.durableProjectID(forRecordedRepositoryRoot: root.appendingPathComponent("gone/tool").path, seenAt: now), "tool")
     }
 
     /// Seen by this build while it existed: the record knows its source, also
@@ -340,7 +348,9 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         XCTAssertNil(resolver.projectID(forRecordedRepositoryRoot: home.path))
     }
 
-    /// The saved form of every other record does not change.
+    /// The saved form of every other record carries no #185 marker (#200
+    /// adds that a plain checkout's path names its repository, and when a
+    /// walk last found it).
     func testOnlyRecordsOfTheHomeRepositoryCarryTheirSource() throws {
         let app = try folder("code/app")
         try makeRepository(app)
@@ -349,7 +359,8 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         for identity in resolver.recordedRepositories.values {
             let text = String(decoding: try encoder.encode(identity), as: UTF8.self)
-            XCTAssertEqual(text, "{\"commonDirectoryID\":\"\(identity.commonDirectoryID)\",\"name\":\"app\"}")
+            let seen = try XCTUnwrap(identity.seenMs)
+            XCTAssertEqual(text, "{\"commonDirectoryID\":\"\(identity.commonDirectoryID)\",\"name\":\"app\",\"ownCheckout\":true,\"seenMs\":\(seen)}")
         }
     }
 
@@ -383,6 +394,11 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
         try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
         try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.folder.appendingPathComponent(".git"))
+        try Data("\(worktree.folder.path)/.git\n".utf8).write(to: admin.appendingPathComponent("gitdir"))
+        for file in [admin.appendingPathComponent("commondir"), admin.appendingPathComponent("gitdir"),
+                     worktree.folder.appendingPathComponent(".git")] {
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)], ofItemAtPath: file.path)
+        }
         let walked = resolver()
         XCTAssertEqual(walked.projectID(forWorkingDirectory: worktree.folder.path), "x-repo")
         var records = try saved(walked)
@@ -391,6 +407,7 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         try FileManager.default.removeItem(at: worktree.folder)
         let reopened = reopened(records)
         XCTAssertEqual(reopened.recordedRepository(forFolder: worktree.folder.path), "x-repo")
-        XCTAssertEqual(reopened.durableProjectID(forWorkingDirectory: worktree.folder.path), "x-repo")
+        XCTAssertEqual(reopened.durableProjectID(forWorkingDirectory: worktree.folder.path,
+                                                  seenAt: Int64(Date().timeIntervalSince1970 * 1000) - 60_000), "x-repo")
     }
 }

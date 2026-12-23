@@ -202,6 +202,17 @@ public final class CollectorParityHome {
         try git(["init", "-q", repository])
         try git(["-C", repository, "commit", "-q", "--allow-empty", "-m", "fixture"])
         try git(["-C", repository, "worktree", "add", "-q", "-b", "feature", worktree])
+        // #200: the worktree existed before its sessions, as a real one does:
+        // visualizer files a session under the repository only then.
+        let dotGit = URL(fileURLWithPath: worktree).appendingPathComponent(".git")
+        let marker = try String(contentsOf: dotGit, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard marker.hasPrefix("gitdir: /") else {
+            throw NSError(domain: "CollectorParityHome", code: 1, userInfo: [NSLocalizedDescriptionKey: "worktree has no gitdir"])
+        }
+        let admin = String(marker.dropFirst("gitdir: ".count))
+        for file in [dotGit.path, admin + "/commondir", admin + "/gitdir"] {
+            try FileManager.default.setAttributes([.modificationDate: ago(1_000)], ofItemAtPath: file)
+        }
     }
 
     private static func iso(_ date: Date) -> String {

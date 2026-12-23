@@ -54,8 +54,9 @@ final class LinuxWorktreeProjectTests: XCTestCase {
     }
 
     /// A linked worktree, as `git worktree add` leaves it: a `.git` file
-    /// naming its admin folder, whose `commondir` leads back to the repository.
-    private func makeWorktree(of repo: URL, at folder: URL) throws {
+    /// naming its admin folder, whose `commondir` leads back to the
+    /// repository. #200: added (by default) before the fixtures' sessions.
+    private func makeWorktree(of repo: URL, at folder: URL, addedAt: Date? = Date(timeIntervalSince1970: 1_577_836_800)) throws {
         let name = folder.lastPathComponent
         let admin = repo.appendingPathComponent(".git/worktrees/\(name)", isDirectory: true)
         try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
@@ -63,6 +64,10 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         try Data((folder.path + "/.git\n").utf8).write(to: admin.appendingPathComponent("gitdir"))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("gitdir: \(admin.path)\n".utf8).write(to: folder.appendingPathComponent(".git"))
+        guard let addedAt else { return }
+        for file in [admin.appendingPathComponent("commondir"), admin.appendingPathComponent("gitdir"), folder.appendingPathComponent(".git")] {
+            try FileManager.default.setAttributes([.modificationDate: addedAt], ofItemAtPath: file.path)
+        }
     }
 
     /// `url` spelled as a path under `/home`.
@@ -772,10 +777,12 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         let worktree = work.appendingPathComponent("worktrees/hermes-wt", isDirectory: true)
         try makeWorktree(of: repo, at: worktree)
         let state = root.appendingPathComponent("state.db").path
-        _ = try sql(state, "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);")
-        let worktreeRows = (0..<worktreeSessions).map { "('s-wt-\($0)', '\(underHome(worktree))')" }.joined(separator: ", ")
+        // #200: Hermes records when each session started.
+        _ = try sql(state, "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, started_at REAL);")
+        let started = try XCTUnwrap(AccountingCalendar.date(fromDayKey: day)).timeIntervalSince1970
+        let worktreeRows = (0..<worktreeSessions).map { "('s-wt-\($0)', '\(underHome(worktree))', \(started))" }.joined(separator: ", ")
         _ = try sql(state, "INSERT INTO sessions VALUES \(worktreeRows), "
-            + "('s-gone', '\(underHome(work.appendingPathComponent("worktrees/deleted-wt")))'), ('s-none', NULL), ('s-other', NULL);")
+            + "('s-gone', '\(underHome(work.appendingPathComponent("worktrees/deleted-wt")))', \(started)), ('s-none', NULL, \(started)), ('s-other', NULL, \(started));")
         let ledger = try openLedger()
         let dayStart = Int64(try XCTUnwrap(AccountingCalendar.date(fromDayKey: day)).timeIntervalSince1970 * 1000)
         func fact(_ session: String, project: String? = nil, installation: String? = nil, event: String? = nil) -> UsageLedgerFact {

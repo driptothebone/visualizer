@@ -73,6 +73,15 @@ import SQLite3
 /// app starts like the T3 Code walk (the starts that walk counted included).
 /// A walk that met such rows with no T3 Code database (`linksMissed`) leaves
 /// them to that walk too, so a repair begun without T3 Code still looks again.
+///
+/// #200: a folder's repository counts only for a session that ran there
+/// after the folder joined it (`UsageProjectResolver.durableAnswer`, dated
+/// by the directory's first transcript line). A linked worktree's start is
+/// when Git wrote its files; a saved record covers sessions up to when a walk
+/// last found it; a record from before #200, or a line with no time, shows
+/// nothing alone. Such a folder can still be shown by T3 Code's checkpoints
+/// (the worktree's own folder for one inside it); otherwise the row stays,
+/// counted as `worktreeNewer` or `worktreeUnproven`.
 public enum CLILedgerProjectRepair {
     static let progressKey = "cli_project_repair.v1"
     static let t3ProgressKey = "cli_project_repair.t3.v1"
@@ -109,6 +118,12 @@ public enum CLILedgerProjectRepair {
         /// repository, but visualizer's own saved record of that exact folder
         /// names another: a path does not say which of them it was.
         case t3RecordedElsewhere
+        /// #200: the folder became its repository's linked worktree after
+        /// the session was first seen there.
+        case worktreeNewer
+        /// #200: nothing shows which repository the folder was in when the
+        /// session was there (`UsageProjectResolver.DurableAnswer.unproven`).
+        case worktreeUnproven
     }
 
     public struct Totals: Codable, Equatable, Sendable {
@@ -143,10 +158,15 @@ public enum CLILedgerProjectRepair {
         var t3ReusedPath: Bool?
         /// #195: T3 Code names the gone folder, but nothing shows it belongs to that repository.
         var t3Unproven: Bool?
+        /// #200: a folder with the name became its repository's after the session was there.
+        var newer: Bool?
+        /// #200: nothing shows which repository a folder with the name was in then.
+        var unproven: Bool?
 
         /// Nothing read later can make this folder name move.
         var settled: Bool {
             gone || outsideGit || names.count > 1 || t3CheckoutGone == true || t3ReusedPath == true || t3Unproven == true
+                || newer == true || unproven == true
         }
     }
 
@@ -487,33 +507,47 @@ public enum CLILedgerProjectRepair {
                         scan.fileCursor = file.cursorID
                         let from = scan.offset
                         let read = workingDirectories(in: file, from: from, budget: budget,
-                                                      fullBudget: budget == byteBudget, isCancelled: isCancelled) { directory in
+                                                      fullBudget: budget == byteBudget, isCancelled: isCancelled) { directory, seenAt in
                             guard let label = PathFormatting.projectLabel(fromWorkingDirectory: directory),
                                   labels.contains(label) else { return settled() }
-                            // A rewrite of saved usage: the disk now, never a cached answer.
-                            if let name = resolver.durableProjectID(forWorkingDirectory: directory) {
+                            // A rewrite of saved usage: the disk now, never a
+                            // cached answer, and (#200) only what shows the
+                            // folder's repository when the session was there.
+                            let (answer, root) = resolver.durableLookup(forWorkingDirectory: directory, seenAt: seenAt)
+                            if case .repository(let name) = answer {
                                 scan.evidence[label, default: Evidence()].names.insert(name)
-                            } else if FileManager.default.fileExists(atPath: URL(fileURLWithPath: directory).standardizedFileURL.path) {
+                                return settled()
+                            }
+                            if answer == .none,
+                               FileManager.default.fileExists(atPath: URL(fileURLWithPath: directory).standardizedFileURL.path) {
                                 scan.evidence[label, default: Evidence()].outsideGit = true
-                            } else {
-                                // #176: T3 Code's own record of this exact folder.
-                                let records = t3()
-                                switch resolver.t3WorktreeAnswer(forGoneDirectory: directory, in: records, durable: true) {
-                                case .repository(let name):
-                                    scan.evidence[label, default: Evidence()].names.insert(name)
-                                    scan.evidence[label, default: Evidence()].t3Names = (scan.evidence[label]?.t3Names ?? []).union([name])
-                                case .checkoutGone:
-                                    scan.evidence[label, default: Evidence()].t3CheckoutGone = true
-                                case .reusedPath:
-                                    scan.evidence[label, default: Evidence()].t3ReusedPath = true
-                                case .notEstablished:
-                                    scan.evidence[label, default: Evidence()].t3Unproven = true
-                                case .unavailable:
-                                    if records.availability == .unreadable { state.t3Missed = true }
-                                    scan.evidence[label, default: Evidence()].gone = true
-                                case .notNamed:
-                                    scan.evidence[label, default: Evidence()].gone = true
-                                }
+                                return settled()
+                            }
+                            // #176: T3 Code's own record of this exact gone
+                            // folder. #200: also of a folder on disk (its
+                            // worktree's folder, which T3 Code records) whose
+                            // repository then is not shown otherwise: T3
+                            // Code's checkpoints show it for every run there.
+                            let records = t3()
+                            switch resolver.t3WorktreeAnswer(forGoneDirectory: root ?? directory, in: records, durable: true) {
+                            case .repository(let name):
+                                scan.evidence[label, default: Evidence()].names.insert(name)
+                                scan.evidence[label, default: Evidence()].t3Names = (scan.evidence[label]?.t3Names ?? []).union([name])
+                            case _ where answer == .newer:
+                                scan.evidence[label, default: Evidence()].newer = true
+                            case _ where answer == .unproven:
+                                scan.evidence[label, default: Evidence()].unproven = true
+                            case .checkoutGone:
+                                scan.evidence[label, default: Evidence()].t3CheckoutGone = true
+                            case .reusedPath:
+                                scan.evidence[label, default: Evidence()].t3ReusedPath = true
+                            case .notEstablished:
+                                scan.evidence[label, default: Evidence()].t3Unproven = true
+                            case .unavailable:
+                                if records.availability == .unreadable { state.t3Missed = true }
+                                scan.evidence[label, default: Evidence()].gone = true
+                            case .notNamed:
+                                scan.evidence[label, default: Evidence()].gone = true
                             }
                             return settled()
                         }
@@ -559,6 +593,8 @@ public enum CLILedgerProjectRepair {
                     else if evidence.t3ReusedPath == true { reason = .t3ReusedPath }
                     else if evidence.t3CheckoutGone == true { reason = .t3CheckoutGone }
                     else if evidence.t3Unproven == true { reason = .t3RepositoryUnproven }
+                    else if evidence.newer == true { reason = .worktreeNewer }
+                    else if evidence.unproven == true { reason = .worktreeUnproven }
                     else if evidence.outsideGit { reason = .outsideGit }
                     else if evidence.names.count > 1 { reason = .ambiguous }
                     else if cutShort { reason = .cutShort }
@@ -633,12 +669,13 @@ public enum CLILedgerProjectRepair {
     }
 
     /// Reads the working directories recorded from `offset` on, at most
-    /// `budget` bytes, in whole lines, handing each new one to `visit`; it
-    /// stops after the chunk in which `visit` returns true. Only the fields
-    /// the importer reads count.
+    /// `budget` bytes, in whole lines, handing each new one to `visit` with
+    /// the time of the line it is first seen on in this read (#200: nil when
+    /// that line has none, which shows nothing); it stops after the chunk in
+    /// which `visit` returns true. Only the fields the importer reads count.
     static func workingDirectories(in file: CLILedgerSourceFile, from offset: Int64, budget: Int64,
                                    fullBudget: Bool, isCancelled: () -> Bool,
-                                   visit: (String) -> Bool) -> Read {
+                                   visit: (String, Int64?) -> Bool) -> Read {
         var read = Read(offset: offset)
         guard budget > 0 else { return read }
         guard let handle = FileHandle(forReadingAtPath: file.path) else { read.reachedEnd = true; return read }
@@ -649,15 +686,18 @@ public enum CLILedgerProjectRepair {
             guard line.range(of: marker) != nil,
                   let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else { return }
             let cwd: String?
+            var at = CLILedgerText.timestampMs(json["timestamp"])
             switch file.lane {
             case .claudeCode:
                 cwd = json["cwd"] as? String
             case .codexCLI:
                 let type = json["type"] as? String
-                cwd = type == "session_meta" || type == "turn_context"
-                    ? (json["payload"] as? [String: Any])?["cwd"] as? String : nil
+                let payload = json["payload"] as? [String: Any]
+                cwd = type == "session_meta" || type == "turn_context" ? payload?["cwd"] as? String : nil
+                at = at ?? CLILedgerText.timestampMs(payload?["timestamp"])
             }
-            if let cwd, seen.insert(cwd).inserted, visit(cwd) { read.settled = true }
+            // Lines are in time order: a folder's first line is its earliest.
+            if let cwd, seen.insert(cwd).inserted, visit(cwd, at) { read.settled = true }
         }
         var pending = Data()
         while read.bytes < budget {
@@ -807,6 +847,8 @@ public enum HermesProjectRepair {
 
     public enum Reason: String, CaseIterable, Sendable, Error {
         case sessionGone, noFolder, folderGone, outsideGit
+        /// #200: as the Claude Code and Codex repair's reasons of these names.
+        case worktreeNewer, worktreeUnproven
     }
 
     public struct Outcome: Equatable, Sendable {
@@ -929,8 +971,10 @@ public enum HermesProjectRepair {
             guard let columns = HermesLedgerSourceReader.tableColumns(db, table: "sessions"),
                   columns.contains("id"), columns.contains("cwd") else { sqlite3_close(db); return nil }
             let root = columns.contains("git_repo_root") ? "git_repo_root" : "NULL"
+            // #200: when the session started, to date its folder's repository.
+            let started = columns.contains("started_at") ? "started_at" : "NULL"
             var prepared: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "SELECT cwd, \(root) FROM sessions WHERE id = ?;", -1, &prepared, nil) == SQLITE_OK,
+            guard sqlite3_prepare_v2(db, "SELECT cwd, \(root), \(started) FROM sessions WHERE id = ?;", -1, &prepared, nil) == SQLITE_OK,
                   let prepared else { sqlite3_close(db); return nil }
             self.db = db
             self.statement = prepared
@@ -949,13 +993,18 @@ public enum HermesProjectRepair {
             guard sqlite3_step(statement) == SQLITE_ROW else { return .failure(.sessionGone) }
             let cwd = HermesLedgerSourceReader.text(statement, 0)
             let root = HermesLedgerSourceReader.text(statement, 1)
+            let started = HermesLedgerSourceReader.milliseconds(fromEpochSeconds: HermesLedgerSourceReader.double(statement, 2))
             // #195: a fill of saved usage: the disk now (or visualizer's saved
             // record of that folder), never a cached answer; else Hermes's own
             // `git_repo_root`, by its folder name when it is not on disk.
-            if let project = resolver.durableProjectID(forWorkingDirectory: cwd)
-                ?? resolver.durableProjectID(forRecordedRepositoryRoot: root) {
+            // #200: either only when it shows the repository at the session's start.
+            let answer = resolver.durableAnswer(forWorkingDirectory: cwd, seenAt: started)
+            if case .repository(let project) = answer { return .success(project) }
+            if let project = resolver.durableProjectID(forRecordedRepositoryRoot: root, seenAt: started) {
                 return .success(project)
             }
+            if answer == .newer { return .failure(.worktreeNewer) }
+            if answer == .unproven { return .failure(.worktreeUnproven) }
             guard let cwd, cwd.hasPrefix("/") else { return .failure(.noFolder) }
             return FileManager.default.fileExists(atPath: URL(fileURLWithPath: cwd).standardizedFileURL.path)
                 ? .failure(.outsideGit) : .failure(.folderGone)

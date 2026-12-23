@@ -1004,8 +1004,9 @@ public enum HermesLedgerSourceReader {
             costStatus: text(statement, 14).map { boundedKeyMaterial($0) },
             costSource: text(statement, 15).map { boundedKeyMaterial($0) },
             startedAtMs: startedAt,
-            projectID: UsageProjectResolver.shared.hermesProjectID(forWorkingDirectory: text(statement, 17))
-                ?? UsageProjectResolver.shared.projectID(forRecordedRepositoryRoot: text(statement, 18))
+            // #200: dated by the row's start.
+            projectID: UsageProjectResolver.shared.hermesProjectID(forWorkingDirectory: text(statement, 17), at: startedAt)
+                ?? UsageProjectResolver.shared.projectID(forRecordedRepositoryRoot: text(statement, 18), at: startedAt)
         )
         return .decoded(observation, bytes: HermesLedgerByteAccounting.bytes(forSession: observation))
     }

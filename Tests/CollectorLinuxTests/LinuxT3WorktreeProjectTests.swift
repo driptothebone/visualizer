@@ -528,6 +528,56 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertEqual(t3.readCount, 1, "read once for the round that needed it")
     }
 
+    /// #200: a T3 Code worktree folder made again at the same path after the
+    /// sessions (on disk now, its Git files newer than them) does not show
+    /// their repository by itself. T3 Code's checkpoints of every run in it
+    /// do, also for a session in a folder inside it: new usage and the repair
+    /// both. A folder T3 Code does not record stays, counted.
+    func testAWorktreeT3MadeAgainAfterTheSessionsMovesByItsCheckpoints() throws {
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        let scene = try makeScene()
+        let inner = scene.named + "/apps/web"
+        for folder in [scene.named, scene.unnamed] {
+            let leaf = URL(fileURLWithPath: folder).lastPathComponent
+            let admin = scene.repo.appendingPathComponent(".git/worktrees/\(leaf)", isDirectory: true)
+            try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
+            try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+            try Data((folder + "/.git\n").utf8).write(to: admin.appendingPathComponent("gitdir"))
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try Data("gitdir: \(admin.path)\n".utf8).write(to: URL(fileURLWithPath: folder).appendingPathComponent(".git"))
+        }
+        try FileManager.default.createDirectory(atPath: inner, withIntermediateDirectories: true)
+        let named = "c2000000-0000-4000-8000-000000000001"
+        let insideNamed = "c2000000-0000-4000-8000-000000000002"
+        let unnamed = "c2000000-0000-4000-8000-000000000003"
+        let live = "c2000000-0000-4000-8000-000000000004"
+        // New usage read with T3 Code's records: the repository.
+        try writeClaude(ledger, session: live, cwd: scene.named)
+        ingestWithoutT3(ledger)
+        XCTAssertEqual(try projects(ledger, session: live), [scene.repo.lastPathComponent])
+        // An older build, without them: the folder names.
+        try FileManager.default.removeItem(at: t3Database)
+        UsageProjectResolver.shared.t3Worktrees = T3WorktreeProjects(home: root)
+        try writeClaude(ledger, session: named, cwd: scene.named)
+        try writeClaude(ledger, session: insideNamed, cwd: inner)
+        try writeClaude(ledger, session: unnamed, cwd: scene.unnamed)
+        ingestWithoutT3(ledger)
+        XCTAssertEqual(try projects(ledger, session: named), ["wt-named-1950c0ffee195195"])
+        XCTAssertEqual(try projects(ledger, session: insideNamed), ["web"])
+        try writeSceneT3(scene)
+        let (resolver, _) = resolver()
+        _ = try CLILedgerProjectRepair.run(store: ledger.store, files: ledger.importer.discover(),
+                                           installationID: installation, resolver: resolver)
+        let repo = scene.repo.lastPathComponent
+        XCTAssertEqual(try projects(ledger, session: named), [repo])
+        XCTAssertEqual(try projects(ledger, session: insideNamed), [repo])
+        XCTAssertEqual(try projects(ledger, session: unnamed), ["wt-unnamed-1950c0ffee195195"])
+        let counts = try totals(ledger, CLILedgerProjectRepair.progressKey)
+        XCTAssertEqual(counts["rowsMovedByT3"] as? Int, 2)
+        XCTAssertEqual((counts["rowsLeft"] as? [String: Int])?["worktreeNewer"], 1)
+    }
+
     /// #195 review: the repair decides with the checkout on disk now, never
     /// with the answer a live lookup kept for the same T3 Code read; and a
     /// folder whose checkout points at another repository stays, counted.

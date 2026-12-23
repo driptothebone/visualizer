@@ -240,8 +240,9 @@ public final class UsageLedgerStore {
             // resolver's raw-path answers, which must not happen per row.
             UsageProjectResolver.shared.restoreRecordedRepositories(restored)
             // #185: a record the restore learned more about is saved again.
+            // #200: so is one a walk in this process changed since it was saved.
             let known = UsageProjectResolver.shared.recordedRepositories
-            for (pathKey, identity) in restored where identity.ownMarker != known[pathKey]?.ownMarker { reconciledGitResolutions.remove(pathKey) }
+            for (pathKey, identity) in restored where identity != known[pathKey] { reconciledGitResolutions.remove(pathKey) }
             rollupsReady = true
             try ensurePrivateArtifacts()
         } catch {
