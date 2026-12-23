@@ -195,7 +195,7 @@ public enum SettingsCatalog {
             network("other-mac.share-lan", "Share this Mac over the local network", "Let other machines read this Mac over the local network. Optional peer-scoped key; unencrypted HTTP."),
             network("other-mac.share-tailscale", "Share this Mac over Tailscale", "Let other machines read this Mac over Tailscale. Optional peer-scoped key."),
             SettingSpec("peer.share-names", page: "network", "Share profile and project names with other machines",
-                        "Include validated profile and project labels in usage exchange. Session and event identities stay pseudonymized; does not enable network access.", .bool, default: .bool(false)),
+                        "Include verified project names and Hermes profile names in shared usage, including repositories used by Hermes tools. Session and event IDs stay pseudonymized. Network access is unchanged.", .bool, default: .bool(false)),
             network("other-mac.share-session-names", "Share session names", "Share privacy-filtered session labels with other machines. Off keeps generic provider labels; does not enable network access."),
             network("blob-world", "Blob World", "Run the Blob World scene on this Mac (127.0.0.1:7777, never on a network)."),
             network("blob-world.other-mac-blobs", "Other machines' blobs", "Also show other machines' sessions as blobs.", .bool, .bool(true)),

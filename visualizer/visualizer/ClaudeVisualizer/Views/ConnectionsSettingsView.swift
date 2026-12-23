@@ -480,6 +480,7 @@ struct ConnectionsSettingsView: View {
             SettingsRowDivider()
             // Usage labels only, never paths or raw session identities.
             SettingsSwitchRow(title: String(localized: "Share profile and project names", bundle: VisualizerLocalization.bundle),
+                detail: String(localized: "Includes repositories used by Hermes tools", bundle: VisualizerLocalization.bundle),
                 isOn: $peerShareNames)
             SettingsRowDivider()
             SettingsValueRow(title: String(localized: "This Mac LAN address", bundle: VisualizerLocalization.bundle),

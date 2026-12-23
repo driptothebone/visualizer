@@ -22,8 +22,9 @@ import Foundation
 //   own-installation fact of that period (old and new period on an update)
 //   and of its money rows, on local self-hosted price writes, and when Git
 //   evidence changes whether a folder is a project. Peer imports and
-//   session attribution never rebuild
-//   this machine's parts (design 3.1/4.1). A period without a state row is
+//   session attribution never rebuild this machine's parts. Session
+//   launchers and approved Hermes group evidence are read for the header
+//   each cycle, independently of the cached measurement bytes. A period without a state row is
 //   never cached: it is read every cycle;
 // - the self-hosted price attached to each of its facts, resolved again every
 //   cycle from the route metadata and the CURRENT settings exactly as
@@ -189,20 +190,23 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         let selfHosted: [UsageLedgerFact]
         /// The launcher header can change after the part was frozen.
         let cliSessions: Set<String>
+        let groupCandidates: Set<PeerHermesProjects.Session>
         /// (entry index, price) of every entry built with a price.
         let attached: [Attachment]
         /// The decoder refused one of its facts (that reason).
         let failure: String?
 
         init(id: PartID, revision: Int64?, rows: Int, blob: Data, entries: [Entry], selfHosted: [UsageLedgerFact],
-             attached: [Attachment], failure: String?, cliSessions: Set<String>) {
+             attached: [Attachment], failure: String?, cliSessions: Set<String>, groupCandidates: Set<PeerHermesProjects.Session>) {
+            self.groupCandidates = groupCandidates
             self.cliSessions = cliSessions
             self.id = id; self.revision = revision; self.rows = rows; self.blob = blob; self.entries = entries
             self.selfHosted = selfHosted; self.attached = attached; self.failure = failure
         }
 
         func sameContent(_ other: Part) -> Bool {
-            cliSessions == other.cliSessions && blob == other.blob && entries == other.entries && attached == other.attached && failure == other.failure
+            cliSessions == other.cliSessions && groupCandidates == other.groupCandidates
+                && blob == other.blob && entries == other.entries && attached == other.attached && failure == other.failure
         }
     }
 
@@ -498,8 +502,15 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         if !known.isEmpty {
             for part in list { t3Sessions.formUnion(part.cliSessions.intersection(known)) }
         }
+        var hermesProjects: PeerHermesProjects.Wire = [:]
+        if shareNames, let nameGate {
+            var eligible = Set<PeerHermesProjects.Session>()
+            for part in list { eligible.formUnion(part.groupCandidates) }
+            hermesProjects = try store.peerHermesProjects(installation: pinned, gate: nameGate, sessions: eligible)
+        }
         let object = PeerUsageExchange.wireObject(installationID: pinned, machineID: machine, ledgerSchema: schema,
-                                                  accountingZone: zone, pseudonymize: true, t3Sessions: t3Sessions, facts: [])
+                                                  accountingZone: zone, pseudonymize: true, t3Sessions: t3Sessions,
+                                                  hermesProjects: hermesProjects, facts: [])
         let header = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         // Sorted keys: `accountingZone` (#257) precedes `facts`. The empty
         // array is spliced where it is, once, as an object key.
@@ -585,7 +596,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         }
         return Part(id: id, revision: revision, rows: rows, blob: blob, entries: entries,
                     selfHosted: facts.filter { $0.billingClass == .localSelfHosted }, attached: attached, failure: failure,
-                    cliSessions: CLISessionLauncher.sessions(in: facts))
+                    cliSessions: CLISessionLauncher.sessions(in: facts),
+                    groupCandidates: shareNames && nameGate != nil ? Set(facts.compactMap(PeerHermesProjects.Session.init)) : [])
     }
 
     /// The decoder's cross-fact price rule over the whole document: every
@@ -613,7 +625,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
     func plantForTesting(period: String, _ change: (Data) -> Data) {
         guard let (id, part) = parts.first(where: { $0.key.period == period }) else { return }
         parts[id] = Part(id: part.id, revision: part.revision, rows: part.rows, blob: change(part.blob), entries: part.entries,
-                         selfHosted: part.selfHosted, attached: part.attached, failure: part.failure, cliSessions: part.cliSessions)
+                         selfHosted: part.selfHosted, attached: part.attached, failure: part.failure,
+                         cliSessions: part.cliSessions, groupCandidates: part.groupCandidates)
     }
 
     /// Forgets every part, as a new process would.

@@ -83,6 +83,7 @@ public enum PeerUsageExchange {
         /// CLI sessions with an explicit T3 launch marker. On the wire
         /// these are only child pseudonyms already present in this document.
         var t3Sessions = Set<String>()
+        var hermesProjects: PeerHermesProjects.Wire = [:]
 
         public init(
             installationID: String,
@@ -136,6 +137,10 @@ public enum PeerUsageExchange {
             accountingZone: try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)
         )
         document.nameGate = nameGate
+        if shareNames, let nameGate {
+            document.hermesProjects = try store.peerHermesProjects(installation: pinned, gate: nameGate,
+                sessions: Set(facts.compactMap(PeerHermesProjects.Session.init)))
+        }
         document.t3Sessions = try store.localT3Sessions(pinned).intersection(CLISessionLauncher.sessions(in: facts))
         for fact in facts where fact.billingClass == .localSelfHosted {
             guard let price = try selfHostedPrice(fact, store: store, defaults: defaults) else { continue }
@@ -174,7 +179,8 @@ public enum PeerUsageExchange {
     private static func encode(_ document: Document, pseudonymize: Bool) throws -> Data {
         let object = wireObject(installationID: document.installationID, machineID: document.machineID,
                                 ledgerSchema: document.ledgerSchema, accountingZone: document.accountingZone,
-                                pseudonymize: pseudonymize, t3Sessions: document.t3Sessions, facts: document.facts.map { fact -> [String: Any] in
+                                pseudonymize: pseudonymize, t3Sessions: document.t3Sessions,
+                                hermesProjects: document.shareNames ? document.hermesProjects : [:], facts: document.facts.map { fact -> [String: Any] in
             wireFact(fact, price: document.selfHostedPrices[priceKey(fact)], pseudonymize: pseudonymize, shareNames: document.shareNames,
                      nameGate: document.nameGate)
         })
@@ -184,7 +190,8 @@ public enum PeerUsageExchange {
     /// The top-level wire object around `facts`. #205: the frozen-days
     /// assembler encodes it with no facts and splices its parts in.
     static func wireObject(installationID: String, machineID: String, ledgerSchema: Int, accountingZone: String?,
-                           pseudonymize: Bool, t3Sessions: Set<String> = [], facts: [[String: Any]]) -> [String: Any] {
+                           pseudonymize: Bool, t3Sessions: Set<String> = [],
+                           hermesProjects: PeerHermesProjects.Wire = [:], facts: [[String: Any]]) -> [String: Any] {
         func identity(_ kind: String, _ value: String) -> String {
             pseudonymize ? pseudonym(kind, value) : value
         }
@@ -201,6 +208,7 @@ public enum PeerUsageExchange {
         // #257: the zone the facts' day/week labels were made in. Older
         // receivers ignore unknown header keys (lenient decode).
         if let accountingZone { object["accountingZone"] = accountingZone }
+        if !hermesProjects.isEmpty { object["hermesProjects"] = hermesProjects }
         if !t3Sessions.isEmpty {
             object["t3Sessions"] = t3Sessions.map { identity("session", $0) }.sorted()
         }
@@ -265,8 +273,8 @@ public enum PeerUsageExchange {
 
     /// The keys `encode` writes, at the top level and per fact. A header
     /// key in `optionalDocumentKeys` is absent when its value is unknown.
-    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName", "t3Sessions"]
-    static let optionalDocumentKeys: Set<String> = ["accountingZone", "t3Sessions"]
+    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName", "t3Sessions", "hermesProjects"]
+    static let optionalDocumentKeys: Set<String> = ["accountingZone", "t3Sessions", "hermesProjects"]
     static let factKeys: Set<String> = [
         "source", "event", "revision", "harness", "provider", "model", "billing", "quality", "grain",
         "sourceAt", "observedAt", "profile", "project", "profileName", "projectName", "parent", "child",
@@ -327,6 +335,9 @@ public enum PeerUsageExchange {
             accountingZone: zone
         )
         document.selfHostedPrices = prices
+        if let raw = object["hermesProjects"] {
+            document.hermesProjects = try PeerHermesProjects.decoded(raw, facts: facts, canonical: canonical)
+        }
         if let sent = object["t3Sessions"] as? [String], sent.count <= rawFacts.count {
             document.t3Sessions = CLISessionLauncher.sessions(in: facts).intersection(sent)
             if canonical, sent != document.t3Sessions.sorted() {
@@ -374,6 +385,13 @@ public enum PeerUsageExchange {
                 guard let ids = raw as? [String], !ids.isEmpty, ids.count <= maximumFacts, ids.allSatisfy(isOpaque) else {
                     throw ExchangeError.malformed("not_canonical_launchers")
                 }
+            }
+            if let raw = object["hermesProjects"] {
+                guard let wire = raw as? PeerHermesProjects.Wire, !wire.isEmpty, wire.count <= maximumFacts,
+                      wire.allSatisfy({ key, names in
+                          let ids = key.split(separator: ".", omittingEmptySubsequences: false)
+                          return ids.count == 2 && ids.allSatisfy { isOpaque(String($0)) } && PeerHermesProjects.valid(names)
+                      }) else { throw ExchangeError.malformed("not_canonical_hermes_projects") }
             }
             let keys = Set(object.keys)
             guard keys.isSubset(of: documentKeys), documentKeys.subtracting(optionalDocumentKeys).isSubset(of: keys),
@@ -687,7 +705,8 @@ extension PeerUsageExchange {
         }
 
         init(result: ImportResult, document: Document) {
-            var projects = (named: 0, total: 0), profiles = (named: 0, total: 0)
+            let groups = document.hermesProjects.count
+            var projects = (named: groups, total: groups), profiles = (named: 0, total: 0)
             for fact in document.facts {
                 if fact.projectID != nil {
                     projects.total += 1

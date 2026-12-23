@@ -143,6 +143,7 @@ public enum UsageLedgerMachineImport {
         /// this Mac's zone, as before).
         public let accountingZone: String?
         var t3Sessions: [String] = []
+        var hermesProjects: [String: String] = [:]
 
         public init(
             installationID: String,
@@ -459,6 +460,8 @@ public enum UsageLedgerMachineImport {
         var digestParts = [liveVersion, "label:\(label)", "installation:\(document.installationID)"]
             + facts.map { $0.contentDigest + "|project:" + ($0.projectID ?? "-") }
         digestParts += t3Sessions.map { "t3:" + $0 }
+        let groups = try PeerHermesProjects.metadata(document.hermesProjects, installation: installation, facts: facts)
+        digestParts += groups.values.sorted().map { "hermes:" + $0 }
         var plan = Plan(
             installationID: installation,
             machineID: machine,
@@ -469,6 +472,7 @@ public enum UsageLedgerMachineImport {
             accountingZone: document.accountingZone
         )
         plan.t3Sessions = t3Sessions
+        plan.hermesProjects = groups
         return plan
     }
 
@@ -951,6 +955,7 @@ extension UsageLedgerStore {
             receiptIdentity: UsageLedgerMachineImport.receiptIdentity(installationID: plan.installationID),
             labelIsAuthoritative: true,
             t3Sessions: plan.t3Sessions,
+            hermesProjects: plan.hermesProjects,
             live: live,
             source: source,
             importedAtMs: importedAtMs
@@ -997,6 +1002,7 @@ extension UsageLedgerStore {
         receiptIdentity identity: String,
         labelIsAuthoritative: Bool,
         t3Sessions: [String]? = nil,
+        hermesProjects: [String: String]? = nil,
         live: Bool,
         source: UsageLedgerMachineImport.Source? = nil,
         importedAtMs: Int64
@@ -1095,6 +1101,7 @@ extension UsageLedgerStore {
                 try self.bind(statement, 3, upper)
                 try self.stepToCompletion(statement)
             }
+            if let hermesProjects { try replacePeerHermesProjects(installation: installationID, values: hermesProjects) }
             _ = try applyFactsInOpenTransaction(facts)
             if let t3Sessions {
                 let key = CLISessionLauncher.peerPrefix + installationID

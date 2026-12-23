@@ -117,6 +117,7 @@ extension PeerUsageExchange {
 /// | `machineName == "Other Mac"` | constant | runs |
 /// | facts ≤ `maximumFacts` | `document()` only (`allFacts(limit:)`); a built `Document` has no bound | `factCount` bound here, and runs |
 /// | per fact: types, enums, integers below 9e15, `validate()`; else SKIPPED | enums by raw value only; `Int64` unbounded; `encode` never validates | canonical: a fact that would be skipped is refused |
+/// | launcher and Hermes group headers | matched to published sessions, with group names behind the name gate | canonical: matching CLI sessions and named Hermes profiles only, sorted approved labels |
 /// | event, profile, project, session ids opaque | `pseudonym()` | runs (throws) |
 /// | source, provider, model allowed labels | `DashboardSafeLabel.label`; a model fallback label is not proven allowed | runs (throws) |
 /// | no `snapshot` (pricing id) | `encode` never writes it | runs; canonical refuses the key |
@@ -130,7 +131,9 @@ extension PeerUsageExchange {
 /// (`PublishedWire.prechecked`) skip the inflate and the full canonical
 /// decode. Each of their facts already passed the decoder's own per-fact
 /// function (`PeerUsageExchange.checkedFact`, canonical) on its own JSON
-/// bytes when its part was built; the header checks (`checkedHeader`) and
+/// bytes when its part was built. The optional session headers are made
+/// from the same parts' eligible session sets and current name gate;
+/// the header checks (`checkedHeader`) and
 /// the cross-fact price rule ran on this whole document; the byte and fact
 /// bounds above run here every time; and "inflated again" holds by
 /// construction (this process's deflate of JSON it spliced itself). A part

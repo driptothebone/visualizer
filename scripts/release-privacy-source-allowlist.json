@@ -5074,6 +5074,22 @@
       "reason": "The Swift harness enum checks the native tool before displaying the launcher.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/PeerHermesProjects.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Swift harness enum cases select Hermes sessions in the paired group projection.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/PeerHermesProjects219Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Swift enum and property references verify synthetic Hermes group evidence and its removal.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }

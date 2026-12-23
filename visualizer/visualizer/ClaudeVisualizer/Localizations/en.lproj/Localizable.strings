@@ -1546,6 +1546,7 @@
 "Connected means a fresh snapshot from that machine reached this display. Usage refreshes separately. LAN and Tailscale are two routes to the same machine; LAN is tried first. Local Blob World on/off does not stop Other machines sharing. Other machines port: %@" = "Connected means a fresh snapshot from that machine reached this display. Usage refreshes separately. LAN and Tailscale are two routes to the same machine; LAN is tried first. Local Blob World on/off does not stop Other machines sharing. Other machines port: %@";
 "Ready means this Mac can be read, not that another machine is displaying it." = "Ready means this Mac can be read, not that another machine is displaying it.";
 "Share profile and project names" = "Share profile and project names";
+"Includes repositories used by Hermes tools" = "Includes repositories used by Hermes tools";
 "Key for a machine that views this Mac" = "Key for a machine that views this Mac";
 "Which Mac runs it" = "Which Mac runs it";
 "Enable this only on the Mac hosting the browser dashboard. Another Mac viewing that dashboard does not need its own dashboard enabled. Devices on a key-required network sign in at /login." = "Enable this only on the Mac hosting the browser dashboard. Another Mac viewing that dashboard does not need its own dashboard enabled. Devices on a key-required network sign in at /login.";

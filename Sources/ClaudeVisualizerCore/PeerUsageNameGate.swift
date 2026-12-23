@@ -74,10 +74,15 @@ public struct PeerUsageNameGate: Equatable, Sendable {
     }
 
     private func allowed(_ name: String?, key: String) -> String? {
-        guard let name = PeerUsageExchange.safeName(name), !refused.contains(name.lowercased()),
-              ReadOnlyQueryPrivacy.valueRule(name, key: key, exemptIdentifiers: false) == nil,
-              !Self.looksGenerated(name) else { return nil }
+        guard let name, Self.allowsLabel(name, key: key), !refused.contains(name.lowercased()) else { return nil }
         return name
+    }
+
+    /// Shared label checks, also used when projecting a received document.
+    /// Only the publishing machine can prove Git ownership and exclude its own account name.
+    static func allowsLabel(_ name: String, key: String) -> Bool {
+        PeerUsageExchange.safeName(name) != nil &&
+            ReadOnlyQueryPrivacy.valueRule(name, key: key, exemptIdentifiers: false) == nil && !looksGenerated(name)
     }
 
     /// Only hex digits and `-`/`_`, with at least eight hex digits.

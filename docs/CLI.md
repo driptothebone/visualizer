@@ -493,7 +493,7 @@ Each is a macOS notification, on or off, default on.
 | `network.other-mac.tailscale-address` | IP address or empty | empty | The first machine's Tailscale IP. |
 | `network.other-mac.share-lan` | on / off | off | Let other machines read this Mac over the local network. Optional peer-scoped key; unencrypted HTTP. |
 | `network.other-mac.share-tailscale` | on / off | off | Let other machines read this Mac over Tailscale, with optional peer-scoped key protection. |
-| `peer.share-names` | on / off | off | On Mac and Linux, include validated Hermes profile names and confirmed Git repository names in paired usage. Session, event and machine identities stay pseudonymized. No network or key settings change. |
+| `peer.share-names` | on / off | off | On Mac and Linux, include validated Hermes profiles and confirmed Git repository names in paired usage, including repositories used by Hermes tools for group estimates. Session, event and machine identities stay pseudonymized. No network or key settings change. |
 | `network.other-mac.share-session-names` | on / off | off | Share privacy-filtered session labels with other machines. Off keeps generic provider labels. Does not enable sharing or change key requirements. |
 | `network.blob-world` | on / off | off | Run Blob World on this Mac (`127.0.0.1:7777`, never on a network). |
 | `network.blob-world.other-mac-blobs` | on / off | on | Also show other machines' sessions as blobs. |

@@ -1546,6 +1546,7 @@
 "Connected means a fresh snapshot from that machine reached this display. Usage refreshes separately. LAN and Tailscale are two routes to the same machine; LAN is tried first. Local Blob World on/off does not stop Other machines sharing. Other machines port: %@" = "Connectée signifie qu’un instantané récent de cette machine est arrivé ici. L’utilisation se met à jour séparément. Réseau local et Tailscale sont deux chemins vers la même machine ; le réseau local est essayé en premier. Activer ou couper Blob World ici n’arrête pas le partage Autres machines. Port Autres machines : %@";
 "Ready means this Mac can be read, not that another machine is displaying it." = "Prêt signifie que ce Mac peut être lu, pas qu’une autre machine l’affiche.";
 "Share profile and project names" = "Partager les noms de profils et de projets";
+"Includes repositories used by Hermes tools" = "Y compris les dépôts utilisés par les outils Hermes";
 "Key for a machine that views this Mac" = "Clé pour une machine qui affiche ce Mac";
 "Which Mac runs it" = "Quel Mac l’héberge";
 "Enable this only on the Mac hosting the browser dashboard. Another Mac viewing that dashboard does not need its own dashboard enabled. Devices on a key-required network sign in at /login." = "Activez-le uniquement sur le Mac qui héberge le tableau de bord web. Un autre Mac qui consulte ce tableau de bord n’a pas besoin d’activer le sien. Les appareils d’un réseau qui exige une clé se connectent sur /login.";

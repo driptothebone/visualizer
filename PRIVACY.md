@@ -272,8 +272,16 @@ and `projectName` fields. These are labels only (at most 100 characters, no
 control characters, slashes, backslashes or home-path markers). Both Mac and
 Linux publishers share project names only for repositories verified on disk
 and profile names only for Hermes. They withhold account and home folder
-names, key-shaped labels and hashes. Event, session,
-installation and machine identities remain pseudonymized. The receiver uses
+names, key-shaped labels and hashes.
+
+With that setting on, a Hermes session without a starting repository can
+also include the names of confirmed repositories its tools used. The
+optional `hermesProjects` field pairs the existing profile and session
+pseudonyms with those names. A withheld profile or repository suppresses
+that session's list. No local assignments, tool arguments, paths or message
+text are sent. Switching sharing off removes the lists on the next
+successful import. Event, session, installation and machine identities
+remain pseudonymized. The receiver uses
 validated names, otherwise `Other Mac profile` / `Other Mac project`; it never
 labels a non-Hermes tool as a profile. Older peers ignore the optional fields.
 This option does not enable sharing, add a route/port or change key policy.
