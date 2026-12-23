@@ -4804,6 +4804,14 @@
       "reviewedAt": "2026-12-23"
     },
     {
+      "path": "Tests/HermesIncrementalReadTests/PeerUsageFrozenDays205Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift enum members select the Claude Code harness and measurement source in the synthetic peer project tests.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
       "path": "Tests/HermesIncrementalReadTests/ProjectAttribution205Tests.swift",
       "rule": "forbidden_value",
       "matchSha256": "71205e4480342d97",
