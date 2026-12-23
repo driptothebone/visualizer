@@ -207,6 +207,13 @@ struct ClaudeVisualizerApp: App {
         scanner.peerRateLimitsResolver = { [weak peer] provider in
             peer?.rateLimits(provider: provider)
         }
+        scanner.linkedQuotaResolver = { [weak peers] provider in
+            guard let peers else { return [] }
+            return ([peers.primary] + peers.additional.map(\.client)).compactMap { client in
+                guard let limits = client.rateLimits(provider: provider) else { return nil }
+                return (PeerRules.peerAccountLabel(client.displayLabel), limits)
+            }
+        }
         scanner.peerDisplayLabelResolver = { [weak peer] in
             peer?.displayLabel ?? VisualizerLocalization.text("Other machine")
         }
@@ -254,8 +261,7 @@ struct ClaudeVisualizerApp: App {
 
     /// #94: each machine read besides the first gets its own web-dashboard
     /// entry, Blob World rows and usage sync, under its own name. Account-level
-    /// readings (shared quota, balances, quota history) stay the first
-    /// machine's. Idempotent (`PeerConnections.wire`).
+    /// balances and persisted quota history stay the first machine's. Idempotent (`PeerConnections.wire`).
     private func wireAdditionalPeers() {
         services.dashboardAdditionalPeerSnapshotsProvider = { [weak peers] in
             (peers?.additional ?? []).map { connection -> DashboardLocalHTTP.AdditionalPeerSnapshot in
@@ -266,9 +272,10 @@ struct ClaudeVisualizerApp: App {
         }
         peers.wire(connect: { [weak services, weak scanner] connection in
             let id = connection.id
-            connection.client.onDashboardSnapshot = { [weak services, weak connection] enabled, status, raw in
+            connection.client.onDashboardSnapshot = { [weak services, weak scanner, weak connection] enabled, status, raw in
                 services?.updateDashboardPeer(id: id, enabled: enabled, status: status, rawState: raw,
                                               viewerLabel: connection?.client.localName)
+                scanner?.refreshPeerQuotaHistoryPresentation()
             }
             connection.client.onSnapshot = { [weak services, weak connection] state in
                 services?.updatePeerBlobFeed(id: id, from: state, viewerLabel: connection?.client.localName)

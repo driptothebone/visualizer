@@ -350,7 +350,7 @@ public enum PeerRules {
     /// local reading. A peer on an older build sends no raw value, and we return
     /// nil rather than guess — its windows stay displayable, just not mergeable.
     public static func rateLimits(from peer: PeerRateLimits?, now: Date = Date()) -> RateLimits? {
-        guard let peer else { return nil }
+        guard let peer, !peer.isDashboardObservation else { return nil }
         let five = window(from: peer.fiveHour, type: .fiveHour, now: now)
         let seven = window(from: peer.weekly, type: .sevenDay, now: now)
         let fable = window(from: peer.fableWeekly, type: .sevenDay, now: now)
@@ -382,6 +382,7 @@ public enum PeerRules {
         // Weekly ignores age/withheld flags; `effectivePercentage` zeroes a window
         // whose `resetsAt` has passed, which is pure clock arithmetic and safe.
         guard peer.isStale != nil, type == .sevenDay || peer.isStale == false else { return nil }
+        if type == .fiveHour, let validUntil = peer.validUntil, validUntil <= now { return nil }
         let observationAge = now.timeIntervalSince(observedAt)
         guard observationAge >= -DomainTiming.Peer.maximumClockSkew,
               (type == .sevenDay || observationAge <= DomainTiming.Peer.quotaObservationStaleAfter),
@@ -400,7 +401,8 @@ public enum PeerRules {
             windowType: type,
             canBeStaleImmediatelyAfterReset: false,
             observedAt: observedAt,
-            maximumObservationAge: DomainTiming.Peer.quotaObservationStaleAfter
+            maximumObservationAge: min(DomainTiming.Peer.quotaObservationStaleAfter,
+                peer.validUntil?.timeIntervalSince(observedAt) ?? .infinity)
         )
     }
 
@@ -426,11 +428,7 @@ public enum PeerRules {
         return NetworkStateProjection.accountPseudonym(local) == NetworkStateProjection.accountPseudonym(remote)
     }
 
-    /// True only when BOTH Macs prove their account and the proofs differ: two
-    /// subscriptions of one provider (issue #4). The peer's windows then belong
-    /// to another account; they are never merged or adopted, and the app says
-    /// so instead of dropping them silently. A missing proof on either side is
-    /// "unknown", not "different".
+    /// Two subscriptions require two different identities for the same provider.
     public static func accountsDiffer(
         localFingerprint: String?,
         peer: PeerRateLimits?
@@ -463,6 +461,19 @@ public enum PeerRules {
         let identity = localFingerprint?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard identity.isEmpty else { return false }
         return local?.fiveHour == nil && local?.sevenDay == nil && local?.fableWeekly == nil
+    }
+
+    /// Normalize the identity evidence before assigning anonymous readings.
+    /// An anonymous reading can follow a single known account, or a provider
+    /// with no known identities. It cannot choose between proven accounts.
+    public static func quotaAccount(_ fingerprint: String?) -> String? {
+        guard let value = fingerprint?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty else { return nil }
+        return NetworkStateProjection.accountPseudonym(value)
+    }
+
+    public static func quotaAccount(_ fingerprint: String?, among known: Set<String>) -> String? {
+        quotaAccount(fingerprint) ?? (known.count == 1 ? known.first : nil)
     }
 
     /// Display-only provenance follows the same selection as the percentages.
@@ -503,11 +514,16 @@ public enum PeerRules {
         guard var remote = rateLimits(from: peer, now: now) else {
             return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
         }
-        if peerFreshness != .live { remote.fiveHour = nil }
+        if peerFreshness != .live {
+            guard !mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) else {
+                return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
+            }
+            remote.fiveHour = nil
+        }
         guard remote.fiveHour != nil || remote.sevenDay != nil || remote.fableWeekly != nil else {
             return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
         }
-        if accountMatches(localFingerprint: localAccountFingerprint, peer: peer) {
+        if !accountsDiffer(localFingerprint: localAccountFingerprint, peer: peer) {
             let fiveHour = RateLimits.preferredWindow(local?.fiveHour, remote.fiveHour, now: now)
             let weekly = RateLimits.preferredWindow(local?.sevenDay, remote.sevenDay, now: now)
             let fable = RateLimits.preferredWindow(local?.fableWeekly, remote.fableWeekly, now: now)
@@ -521,10 +537,7 @@ public enum PeerRules {
             return SharedQuotaSelection(
                 rateLimits: RateLimits(fiveHour: fiveHour.window, sevenDay: weekly.window, fableWeekly: fable.window),
                 peerRateLimits: hasPeer ? fromPeer : nil,
-                peerAccountRateLimits: nil)
-        }
-        if peerFreshness == .live, mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) {
-            return SharedQuotaSelection(rateLimits: remote, peerRateLimits: remote, peerAccountRateLimits: remote)
+                peerAccountRateLimits: hasPeer && mayAdoptPeerQuota(localFingerprint: localAccountFingerprint, local: local) ? fromPeer : nil)
         }
         return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
     }

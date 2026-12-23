@@ -524,7 +524,7 @@ public enum NotificationDecisionRules {
             if crossedRateLimitBucket(current: percentage, previous: previousPercentage) {
                 candidates.append(Candidate(
                     id: "claude-rate-fable-\(percentage / 10)-\(ratePeriodStamp(fable.resetsAt))",
-                    title: "\(name): \(percentage)% of Fable 5 weekly limit used",
+                    title: "\(name): \(percentage)% of Fable · weekly used",
                     body: resetBody(fable.resetsAt, includesWeekday: true, now: now, resetTimeText: resetTimeText),
                     sound: percentage > 90 ? .morse : nil,
                     reason: .rateLimit

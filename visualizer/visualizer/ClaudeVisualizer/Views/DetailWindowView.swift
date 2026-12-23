@@ -899,22 +899,20 @@ struct DetailWindowView: View {
     @ViewBuilder
     private var claudeLimitContent: some View {
         let limits = scanner.sharedRateLimits
-        let hasCurrent = [limits?.fiveHour, limits?.sevenDay, limits?.fableWeekly].contains {
-            RateLimitDisplayValue(window: $0).percentage != nil
+        let history = quotaHistoryRows(provider: "claude")
+        if isCompactMode {
+            compactProviderRateLimitBlock(rateLimits: limits, provider: .claude,
+                                          signedOut: claudeShowsLoginWaiting,
+                                          peerRateLimits: scanner.sharedClaudePeerRateLimits, history: history)
+        } else {
+            RateLimitsView(rateLimits: limits, provider: .claude,
+                           signedOut: claudeShowsLoginWaiting,
+                           peerRateLimits: scanner.sharedClaudePeerRateLimits,
+                           peerLabel: scanner.peerQuotaLabel, history: history)
         }
-        if hasCurrent || quotaHistoryRows(provider: "claude").isEmpty {
-            if isCompactMode {
-                compactProviderRateLimitBlock(rateLimits: scanner.sharedRateLimits, provider: .claude,
-                                              signedOut: claudeShowsLoginWaiting,
-                                              peerRateLimits: scanner.sharedClaudePeerRateLimits)
-            } else {
-                RateLimitsView(rateLimits: scanner.sharedRateLimits, provider: .claude,
-                               signedOut: claudeShowsLoginWaiting,
-                               peerRateLimits: scanner.sharedClaudePeerRateLimits,
-                               peerLabel: scanner.peerQuotaLabel)
-            }
+        ForEach(Array(scanner.otherClaudeQuotaAccounts.enumerated()), id: \.offset) { _, account in
+            RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: "Claude · " + account.label)
         }
-        historicalLimitRows(quotaHistoryRows(provider: "claude"))
     }
 
     /// Claude's week of usage (tokens, time, cost) behind one disclosure.
@@ -1996,7 +1994,8 @@ struct DetailWindowView: View {
         rateLimits: RateLimits?,
         provider: SessionProvider,
         signedOut: Bool = false,
-        peerRateLimits: RateLimits? = nil
+        peerRateLimits: RateLimits? = nil,
+        history: [QuotaHistoryPresentation] = []
     ) -> some View {
         // Honor the same Display preferences as the full rows so a hidden row does
         // not silently reappear when the user switches to compact mode — and so the
@@ -2014,24 +2013,24 @@ struct DetailWindowView: View {
         let shownRows = [
             visibility.showFiveHour ? (VisualizerLocalization.text("5-hour"), rateLimits?.fiveHour) : nil,
             visibility.showWeekly ? (String(localized: "Weekly", bundle: VisualizerLocalization.bundle), rateLimits?.sevenDay) : nil,
-            visibility.showFable ? ("Fable 5", rateLimits?.fableWeekly) : nil,
+            visibility.showFable ? ("Fable · weekly", rateLimits?.fableWeekly) : nil,
         ].compactMap { $0 }.map { (label: $0.0, value: RateLimitDisplayValue(window: $0.1)) }
         let waitingLabel = ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: shownRows)
         return VStack(spacing: 4) {
             // Same vocabulary as the detailed bars: "5-hour" above String(localized: "Weekly", bundle: VisualizerLocalization.bundle).
-            if waitingLabel != nil {
+            if waitingLabel != nil && history.isEmpty {
                 // Every shown line waits for the Claude sign-in: say it once
                 // (the 52pt label column cannot hold "5-hour · Weekly").
                 compactLimitLine(label: VisualizerLocalization.text("Limits"), percentage: nil, trailing: "", waiting: true)
             } else {
                 if visibility.showFiveHour {
-                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour)
+                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour, history: history, windowID: "fiveHour")
                 }
                 if visibility.showWeekly {
-                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay)
+                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay, history: history, windowID: "weekly")
                 }
                 if visibility.showFable {
-                    compactRateLimitLine(label: "Fable 5", window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly)
+                    compactRateLimitLine(label: VisualizerLocalization.text("Fable · weekly"), window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly, history: history, windowID: "fableWeekly")
                 }
             }
         }
@@ -2081,18 +2080,35 @@ struct DetailWindowView: View {
         .padding(.bottom, 6)
     }
 
-    private func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false, peerWindow: RateLimits.RateWindow? = nil) -> some View {
-        SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: window)) { now in
+    private func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false,
+                                      peerWindow: RateLimits.RateWindow? = nil, history: [QuotaHistoryPresentation] = [],
+                                      windowID: String = "") -> some View {
+        SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: window)
+                            + history.flatMap { QuotaDisplayDeadlines.edges(of: $0) }) { now in
             let display = RateLimitDisplayValue(window: window, now: now)
+            let saved = display.percentage == nil ? RateLimitsView.savedWindow(history, id: windowID, now: now) : nil
+            let reset = saved?.resetsAt ?? window?.resetsAt
+            let observed = saved?.observedAt ?? window?.observedAt
+            let historical = saved.map { $0.weeklyPercentage(now: now) == nil } ?? false
+            let ageStarts = observed.map { historical ? $0 : $0.addingTimeInterval(15 * 60) }
             SessionDisplayClock(quotaLabels: QuotaLabelClockPlan(
-                resets: display.isStale ? [] : (window.map { [$0.resetsAt] } ?? []))) { labelNow in
-                compactLimitLine(
-                    label: label,
-                    percentage: display.percentage,
-                    trailing: display.isStale ? VisualizerLocalization.text("No recent reading") : (window.map { compactResetText($0.resetsAt, isStale: false, now: labelNow) } ?? ""),
-                    waiting: ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: display),
-                    peerWindow: display.percentage == nil ? nil : peerWindow
-                )
+                resets: reset.map { [$0] } ?? [], relativeAgeStarts: ageStarts.map { [$0] } ?? [])) { labelNow in
+                VStack(spacing: 3) {
+                    compactLimitLine(
+                        label: label,
+                        percentage: saved.map { $0.weeklyPercentage(now: now) ?? $0.percentage } ?? display.percentage,
+                        trailing: reset.map { compactResetText($0, isStale: false, now: labelNow) }
+                            ?? (display.isStale ? VisualizerLocalization.text("No recent reading") : ""),
+                        waiting: saved == nil && ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: display),
+                        historical: historical,
+                        peerWindow: display.percentage == nil ? nil : peerWindow
+                    )
+                    if let observed, let ageStarts, labelNow >= ageStarts {
+                        Text(SharedQuotaLimitRow.observationAge(observed, historical: historical, now: labelNow))
+                            .font(.caption2).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
             }
         }
     }
@@ -2143,7 +2159,8 @@ struct DetailWindowView: View {
                 .fontWeight(.medium)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: 52, alignment: .leading)
+                .frame(minWidth: 52, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     ThemedBarShape(retro: visualTheme.isRetro)
@@ -2498,7 +2515,8 @@ struct DetailWindowView: View {
 
     private func compactResetText(_ date: Date, isStale: Bool, now: Date) -> String {
         if isStale { return VisualizerLocalization.text("No recent reading") }
-        let remaining = max(0, date.timeIntervalSince(now))
+        let remaining = date.timeIntervalSince(now)
+        if remaining <= 0 { return VisualizerLocalization.text("reset passed") }
         if remaining < 24 * 60 * 60 {
             let hours = Int(remaining) / 3600
             let minutes = (Int(remaining) % 3600) / 60

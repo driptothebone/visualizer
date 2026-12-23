@@ -304,7 +304,7 @@ struct WeeklyLimitsVisualHarness {
         let peerFive = RateLimits(fiveHour: fresh)
         precondition(sources(mixed, peerFive) == [VisualizerLocalization.text("5-hour")], "mixed-source help names only peer window")
         precondition(sources(allPeer, allPeer, .init(showFiveHour: false, showWeekly: false, showFable: false)).isEmpty, "hidden rows do not trigger account marker")
-        precondition(sources(allPeer, allPeer, .init(showFiveHour: false, showWeekly: false, showFable: true)) == ["Fable 5"], "visible peer zero still triggers marker")
+        precondition(sources(allPeer, allPeer, .init(showFiveHour: false, showWeekly: false, showFable: true)) == ["Fable · weekly"], "visible peer zero still triggers marker")
         precondition(sources(mixed, .init(fiveHour: testWindow(7, observed: now))).isEmpty, "non-winning observation cannot claim account source")
         precondition(sources(allPeer, .init(fiveHour: testWindow(7, observed: now.addingTimeInterval(-601)))).isEmpty, "expired peer cannot claim account source")
         precondition(QuotaPeerTag.readingHelp(label: "Office Mac", window: zero, now: now) == "Office Mac", "zero reading names only the machine in help (no age)")

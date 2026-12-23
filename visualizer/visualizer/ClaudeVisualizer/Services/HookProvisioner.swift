@@ -4,7 +4,7 @@ import ClaudeVisualizerCore
 /// Provisions the rate-limit capture hook on app launch.
 ///
 /// The status-line hook supplies Claude's session and general weekly windows.
-/// The Fable 5 weekly window is fetched separately by the bounded read-only
+/// The Fable weekly window is fetched separately by the bounded read-only
 /// OAuth usage probe; this hook remains the local fallback for the other rows.
 /// Claude Code pipes its statusLine JSON (which carries a
 /// `rate_limits` object) to a command we configure, and that command writes the

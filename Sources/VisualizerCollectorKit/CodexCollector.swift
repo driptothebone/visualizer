@@ -340,21 +340,8 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// `Codex CLI rollout`): a window's display value only while it is
     /// current, so an expired reading never reads as a real 0%.
     static func rateLimits(_ limits: RateLimits, now: Date) -> CollectorRateLimits? {
-        func window(_ window: RateLimits.RateWindow?) -> CollectorRateWindow? {
-            guard let window else { return nil }
-            let validity = QuotaWindowValidity(window: window, source: rolloutSource, currentReadSucceeded: true, now: now)
-            return CollectorRateWindow(
-                usagePercent: validity.isCurrent ? window.effectivePercentage(now: now) : nil,
-                reportedPercent: window.usedPercentage,
-                resetsAt: window.resetsAt,
-                observedAt: window.observedAt,
-                isStale: !validity.isCurrent,
-                validUntil: validity.validUntil,
-                source: validity.source,
-                reasonCode: validity.reason)
-        }
-        let fiveHour = window(limits.fiveHour)
-        let weekly = window(limits.sevenDay)
+        let fiveHour = limits.fiveHour.map { CollectorRateWindow($0, source: rolloutSource, now: now) }
+        let weekly = limits.sevenDay.map { CollectorRateWindow($0, source: rolloutSource, now: now) }
         guard fiveHour != nil || weekly != nil else { return nil }
         return CollectorRateLimits(fiveHour: fiveHour, weekly: weekly, weeklySource: rolloutSource,
                                    weeklyFetchedAt: limits.sevenDay?.observedAt, weeklyAccountFingerprint: nil)

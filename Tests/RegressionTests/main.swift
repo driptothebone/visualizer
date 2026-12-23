@@ -7256,8 +7256,8 @@ private func testPeerSharedRateLimitsReconcileRatherThanSum() {
            "an unmergeable peer window leaves the local reading untouched")
 
     expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: nil, peer: peer, peerFreshness: .live)?
-            .fiveHour?.usedPercentage == 40,
-           "a peer cannot replace quota when the local account is unidentified")
+            .fiveHour?.usedPercentage == 71,
+           "the only known identity can refine the unidentified local reading")
     let mismatchedPeer = PeerRateLimits(
         fiveHour: peer.fiveHour,
         weeklyAccountFingerprint: "account-b"
@@ -7916,7 +7916,7 @@ private func testSettingsSurfaceSourceInvariants() {
     }
     expect(limits.contains("showFable: requested.showFable"), "Fable selection reaches rendered limits")
     expect(
-        detail.contains("compactRateLimitLine(label: \"Fable 5\", window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly)"),
+        detail.contains("compactRateLimitLine(label: VisualizerLocalization.text(\"Fable · weekly\"), window: rateLimits?.fableWeekly"),
         "compact mode must render the authoritative Fable 5 quota window"
     )
     for tool in ["claude", "codex", "hermes", "opencode"] {
@@ -8928,6 +8928,10 @@ private func testHermesProviderProcessBridgeFinalReapIsBounded() {
 private func testClaudeUsageAPIDecodesFableFiveWeeklyLimit() {
     let observedAt = Date(timeIntervalSince1970: 1_786_300_000)
     let payload = #"{"five_hour":{"utilization":8,"resets_at":"2026-08-09T16:40:00.000Z"},"seven_day":{"utilization":66,"resets_at":"2026-08-12T02:00:00.000Z"},"limits":[{"kind":"session","group":"session","percent":8,"scope":null},{"kind":"weekly_all","group":"weekly","percent":66,"scope":null},{"kind":"weekly_scoped","group":"weekly","percent":21,"resets_at":"2026-08-12T02:00:00.000Z","is_active":true,"scope":{"model":{"id":"claude-fable-5","display_name":"Fable"}}}] }"#
+    let newerModel = payload.replacingOccurrences(of: "claude-fable-5", with: "claude-fable-5-2")
+        .replacingOccurrences(of: #"display_name":"Fable"#, with: #"display_name":"Fable 5.2"#)
+    expect(ClaudeUsageRules.decodeRateLimits(Data(newerModel.utf8), observedAt: observedAt)?.fableWeekly?.usedPercentage == 21,
+           "a versioned Fable identifier maps to the same weekly window")
     let decoded = ClaudeUsageRules.decodeRateLimits(Data(payload.utf8), observedAt: observedAt)
 
     expect(decoded?.fiveHour?.usedPercentage == 8,
@@ -9046,7 +9050,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         previousHookBlockKey: nil, provider: .claude, settings: notificationSettings,
         now: now, resetTimeText: { _ in "later" }
     )
-    expect(fableCandidates.contains { $0.title.contains("Fable 5") },
+    expect(fableCandidates.contains { $0.title.contains("Fable · weekly") },
            "Fable 5 must have its own rate-limit notification control")
     let noBaselineWindow = NotificationDecisionRules.candidates(
         sessions: [], previousSessions: [:], rateLimits: RateLimits(fableWeekly: fable),
@@ -9054,7 +9058,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         provider: .claude, settings: notificationSettings, now: now,
         resetTimeText: { _ in "later" }
     )
-    expect(!noBaselineWindow.contains { $0.title.contains("Fable 5") },
+    expect(!noBaselineWindow.contains { $0.title.contains("Fable · weekly") },
            "the first authoritative Fable observation must establish a baseline, not alert")
     notificationSettings.rateLimitFable = false
     let muted = NotificationDecisionRules.candidates(
@@ -9063,7 +9067,7 @@ private func testFableFiveQuotaPropagatesThroughMergeVisibilityAndPeerState() {
         previousHookBlockKey: nil, provider: .claude, settings: notificationSettings,
         now: now, resetTimeText: { _ in "later" }
     )
-    expect(!muted.contains { $0.title.contains("Fable 5") },
+    expect(!muted.contains { $0.title.contains("Fable · weekly") },
            "disabling Fable alerts must not disable or borrow another quota control")
 }
 
@@ -9172,7 +9176,7 @@ private func testClaudeReadOnlyUsageProbeAndFablePresentationSourceInvariants() 
            "the native quota surface must render real Fable 5 telemetry, not a placeholder")
     expect(detail.contains("rateLimits?.fableWeekly") && !detail.contains("Fable 5\", status: \"not reported"),
            "the detail window must render the Fable 5 window")
-    expect(dashboard.contains("[\"fableWeekly\",\"Fable 5\"]"),
+    expect(dashboard.contains("[\"fableWeekly\",\"Fable · weekly\"]"),
            "the web dashboard must render the exported Fable 5 quota window")
 }
 
@@ -10283,11 +10287,8 @@ private func testWidgetSnapshotStoreReadHandlesMissingAndCorruptFiles() {
            "a corrupt snapshot reads as nil")
 }
 
-// s113: a Mac with NO provider identity and NO local quota observations may
-// display a live peer's account-level windows — that is the owner's "check the
-// Codex quota from the laptop" case. The moment any local evidence exists, the
-// strict fingerprint-proved merge is back in charge.
-private func testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows() {
+// A reader that supplies no identity can contribute to the sole known account.
+private func testPeerQuotaAdoptionWithMissingIdentity() {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let reset = now.addingTimeInterval(3 * 24 * 60 * 60)
     let peer = PeerRateLimits(
@@ -10319,8 +10320,8 @@ private func testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows() {
     let kept = PeerRules.sharedRateLimits(
         local: localOnly, localAccountFingerprint: nil, peer: peer, peerFreshness: .live, now: now
     )
-    expect(kept?.sevenDay?.usedPercentage == 20,
-           "local observations must never be overridden by an unproven peer account")
+    expect(kept?.sevenDay?.usedPercentage == 63,
+           "an anonymous local reading and one known account share the latest reading")
 
     // Adoption still honors the liveness gate: a frozen peer shows nothing.
     expect(PeerRules.sharedRateLimits(
@@ -31975,7 +31976,7 @@ private struct RecentSessionEventStoreSelfTest {
             runClaudePeerKeyRulesTests()
             testClaudeReadOnlyUsageProbeAndFablePresentationSourceInvariants()
             testPeerSharedRateLimitsReconcileRatherThanSum()
-            testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows()
+            testPeerQuotaAdoptionWithMissingIdentity()
             testPeerFreshnessRejectsFrozenSnapshotDespiteSuccessfulFetch()
             testSettingsSurfaceSourceInvariants()
             print("PASS: Claude/native/web wiring and peer quota regression checks")
@@ -32448,7 +32449,7 @@ private struct RecentSessionEventStoreSelfTest {
         testNotificationSettingsTogglesSuppressTheirCandidates()
         testScanCoalescingCancelReleasesTheInFlightSlot()
         testWidgetSnapshotStoreReadHandlesMissingAndCorruptFiles()
-        testPeerQuotaAdoptionRequiresNoLocalIdentityAndNoLocalWindows()
+        testPeerQuotaAdoptionWithMissingIdentity()
         testPeerCapacityAndBalanceAreAdoptedOnlyWhenNothingLocal()
         testChunkedJSONLReadsMatchWholeFileReads()
         testDisclosureRowsAreWholeRowHitTargets()

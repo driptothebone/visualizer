@@ -205,12 +205,15 @@ class SessionScanner {
     /// on the peer being live. Injected by the app so the scanner never learns
     /// about the networking layer. Nil until a peer is configured.
     ///
-    /// Account-level quota is eligible for peer reconciliation only when both
-    /// snapshots carry the same non-secret account fingerprint. Provider windows
-    /// without that proof remain local. Session data always stays structurally
-    /// separate, and `state.json` exports LOCAL values only so peers cannot form
-    /// an A-to-B amplification loop.
+    /// Native quota combines all linked readers. The state exporter still
+    /// publishes this machine's own observations.
     var peerRateLimitsResolver: ((String) -> PeerRateLimits?)?
+    var linkedQuotaResolver: ((String) -> [(label: String, limits: PeerRateLimits)])?
+
+    private func linkedQuota(_ provider: String) -> [(label: String, limits: PeerRateLimits)] {
+        if let linkedQuotaResolver { return linkedQuotaResolver(provider) }
+        return peerRateLimitsResolver?(provider).map { [(peerQuotaLabel, $0)] } ?? []
+    }
     var peerDisplayLabelResolver: (() -> String)?
     /// The live peer's GLM/Kimi capacity export, or nil when the peer is not
     /// live. Injected alongside `peerRateLimitsResolver` (s126).
@@ -234,28 +237,50 @@ class SessionScanner {
     private var claudeReadingsCountFrom: Date?
     private var codexRolloutReadingsCountFrom: Date?
 
-    /// A peer may refine quota only after both observations prove the same
-    /// account. Both Macs sign in to one Anthropic account, so a Claude window
-    /// is ONE resource observed twice — reconciled, never summed, exactly like
-    /// Codex. `state.json` still exports LOCAL values only, so reconciliation
-    /// cannot form an A-to-B amplification loop.
-    private var claudeQuotaSelection: PeerRules.SharedQuotaSelection {
-        PeerRules.sharedQuotaSelection(
-            local: rateLimits,
-            localAccountFingerprint: claudeAccountFingerprint,
-            peer: peerRateLimitsResolver?("claude"),
-            peerFreshness: .live
-        )
+    private func quotaGroups(_ provider: String, local: RateLimits?, fingerprint: String?,
+                             now: Date = Date()) -> (limits: RateLimits?, peerOnly: RateLimits?,
+                                                     others: [(label: String, limits: RateLimits)]) {
+        let linked = linkedQuota(provider)
+        let localProof = PeerRules.quotaAccount(fingerprint)
+        let proofs = Set(linked.compactMap { PeerRules.quotaAccount($0.limits.weeklyAccountFingerprint) }
+            + [localProof].compactMap { $0 })
+        let anonymous = ""
+        let home = PeerRules.quotaAccount(fingerprint, among: proofs) ?? anonymous
+        var groups: [String: RateLimits] = [:]
+        if let local, localProof != nil || proofs.count < 2 { groups[home] = local }
+        var labels: [String: String] = [:]
+        var order: [String] = []
+        for reader in linked {
+            let proof = PeerRules.quotaAccount(reader.limits.weeklyAccountFingerprint, among: proofs)
+            guard proof != nil || proofs.count < 2,
+                  let limits = PeerRules.rateLimits(from: reader.limits, now: now) else { continue }
+            let account = proof ?? anonymous
+            if labels[account] == nil {
+                labels[account] = reader.label
+                order.append(account)
+            }
+            groups[account] = RateLimits.merged(groups[account], limits, now: now)
+        }
+        // With no local account evidence, use the first proven account as the
+        // primary block and show the remaining proven accounts separately.
+        let primary = groups[home] == nil && localProof == nil ? order.first ?? home : home
+        let limits = groups[primary]
+        let peerOnly = localProof == nil && local == nil ? limits : nil
+        let others = order.filter { $0 != primary }.compactMap { account -> (String, RateLimits)? in
+            guard let label = labels[account], let limits = groups[account] else { return nil }
+            return (label, limits)
+        }
+        return (limits, peerOnly, others)
     }
 
-    var sharedRateLimits: RateLimits? { claudeQuotaSelection.rateLimits }
+    private var claudeQuotaSelection: (limits: RateLimits?, peerOnly: RateLimits?, others: [(label: String, limits: RateLimits)]) {
+        quotaGroups("claude", local: rateLimits, fingerprint: claudeAccountFingerprint)
+    }
 
-    /// Only windows the peer supplied for an account this Mac does not have,
-    /// with their original dates: the ones that carry the machine badge. A
-    /// same-account reading the peer polled last is one account value and is
-    /// not here (#115). Used by native presentation, never the local-only
-    /// state exporter.
-    var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerAccountRateLimits }
+    var sharedRateLimits: RateLimits? { claudeQuotaSelection.limits }
+    var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }
+    var otherClaudeQuotaAccounts: [(label: String, limits: RateLimits)] { claudeQuotaSelection.others }
+
     /// Limits wording for the other machine: its ACCOUNT, not the machine (#115).
     var peerQuotaLabel: String {
         PeerRules.peerAccountLabel(peerDisplayLabelResolver?() ?? VisualizerLocalization.text("Other machine"))
@@ -265,21 +290,11 @@ class SessionScanner {
     /// not have (1.5.15 added the Codex heading's icon; #115 keeps it off a
     /// same-account reading).
     var sharedCodexPeerRateLimits: RateLimits? {
-        PeerRules.sharedQuotaSelection(
-            local: codexRateLimits,
-            localAccountFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peerRateLimitsResolver?("codex"),
-            peerFreshness: .live
-        ).peerAccountRateLimits
+        quotaGroups("codex", local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint).peerOnly
     }
 
     var sharedCodexRateLimits: RateLimits? {
-        PeerRules.sharedRateLimits(
-            local: codexRateLimits,
-            localAccountFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peerRateLimitsResolver?("codex"),
-            peerFreshness: .live
-        )
+        quotaGroups("codex", local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint).limits
     }
 
     /// Whether the diagnostics mirrors below should describe the PEER's window.
@@ -2598,11 +2613,24 @@ class SessionScanner {
             append(account.observation?.rateLimits, account: account.accountFingerprint, label: account.label,
                 source: "account-api", success: account.failure == nil)
         }
-        append(codexRateLimits, account: codexWeeklyQuotaAccountFingerprint,
+        let readers = includePeer ? linkedQuota("codex") : []
+        let known = Set(ownAccounts.compactMap { PeerRules.quotaAccount($0) }
+            + readers.compactMap { PeerRules.quotaAccount($0.limits.weeklyAccountFingerprint) })
+        // The anonymous key is used for display only. It is never exported.
+        let anonymous = includePeer && known.isEmpty ? "unidentified-codex-account" : nil
+        let localAccount = includePeer
+            ? PeerRules.quotaAccount(codexWeeklyQuotaAccountFingerprint, among: known) ?? anonymous
+            : codexWeeklyQuotaAccountFingerprint
+        append(codexRateLimits, account: localAccount,
             label: "Codex", source: codexWeeklyQuotaSource ?? "rollout", success: codexQuotaFailure == nil || codexRolloutRateLimits != nil)
-        if includePeer, let peer = peerRateLimitsResolver?("codex") {
-            append(PeerRules.rateLimits(from: peer, now: now), account: peer.weeklyAccountFingerprint,
-                label: peer.weeklyAccountFingerprint.map(peerLabel) ?? peerAccountLabel, source: "peer", success: true)
+        for (label, peer) in readers {
+            let account = PeerRules.quotaAccount(peer.weeklyAccountFingerprint, among: known) ?? anonymous
+            let name = account.map { key in
+                known.count <= 1 || ownAccounts.contains(where: { PeerRules.quotaAccount($0) == key })
+                    ? peerLabel(key) : label
+            } ?? label
+            append(PeerRules.rateLimits(from: peer, now: now), account: account,
+                label: name, source: "peer", success: true)
         }
         return QuotaAccountProjection.select(candidates, now: now)
     }
@@ -2683,7 +2711,7 @@ class SessionScanner {
             legacyFileRateLimits = legacyResult.rateLimits
             rememberQuota(legacyResult.rateLimits, provider: "claude", source: "statusline", account: claudeAccountFingerprint)
         }
-        claudeFileRateLimits = currentFileRateLimits ?? legacyFileRateLimits
+        claudeFileRateLimits = RateLimits.merged(currentFileRateLimits, legacyFileRateLimits, now: Date())
 
         rateLimits = RateLimits.merged(claudeFileRateLimits, claudeAPIRateLimits?.observed(since: readingsCountFrom), now: Date())
     }

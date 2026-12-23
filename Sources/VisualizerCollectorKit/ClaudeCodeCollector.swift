@@ -18,9 +18,8 @@ import Foundation
 /// did (a reused pid is not the session).
 ///
 /// What it never does: write, lock or touch any Claude file; read
-/// credentials; provision a status line or hook. So Claude's subscription
-/// limits stay unknown on Linux (`rateLimits` is always nil): Claude writes
-/// them only through a status line the user configures.
+/// credentials; provision a status line or hook. Account limits are available
+/// when a configured status line has already saved compatible captures.
 ///
 /// Left out on purpose (Mac-only signals with no Claude file behind them on
 /// Linux): hook blocks, the task list, goals, background-task metering and
@@ -59,13 +58,23 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     private var additionalRoots: [URL] = []
     private var additionalRootsFoundAt: Date?
 
+    private let captureDirectory: URL?
+    private let t3Directory: URL?
+    private var captureFileIndices: [URL: RateLimitFilePollingIndex] = [:]
+    private var capturePoll = ClaudeCapturePoll()
+    private var captureClock = ClaudeStatuslineRateLimits.ObservationClock()
+    private var capturedLimits: RateLimits?
+
     /// - Parameter additionalRoots: T3 Code's own Claude folders, asked
     ///   again every `additionalRootsRefreshInterval` (#194). A folder that
     ///   is the primary one, or one listed before, is read once.
     public init(claudeRoot: URL, timeZone: TimeZone = .current,
+                captureDirectory: URL? = nil, t3Directory: URL? = nil,
                 additionalRoots: @escaping () -> [URL] = { [] }) {
         self.claudeRoot = claudeRoot.standardizedFileURL
         self.timeZone = timeZone
+        self.captureDirectory = captureDirectory
+        self.t3Directory = t3Directory
         self.discoverAdditionalRoots = additionalRoots
     }
 
@@ -73,10 +82,11 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     /// `$CLAUDE_CONFIG_DIR`), then T3 Code's own Claude folders: the one an
     /// inherited `CLAUDE_CONFIG_DIR` names, those found in its provider
     /// folders and those its settings name (#194).
-    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
+    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current, captureDirectory: URL? = nil) {
         let named = sources.t3ClaudeSources.map(\.root)
         let home = sources.homeURL
         self.init(claudeRoot: sources.primary(.claude).root, timeZone: timeZone,
+                  captureDirectory: captureDirectory, t3Directory: home.appendingPathComponent(T3ProviderFolders.t3RelativePath),
                   additionalRoots: { named + T3ProviderFolders.claudeFolders(home: home).map(\.root) })
     }
 
@@ -90,6 +100,49 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             additionalRootsFoundAt = now
         }
         return [claudeRoot.path] + additionalRoots.map(\.path)
+    }
+
+    private func readCapturedLimits(roots: [String], now: Date) -> CollectorRateLimits? {
+        let fm = FileManager.default
+        var files: [String: Date] = [:]
+        let directories = Set([claudeRoot, captureDirectory ?? claudeRoot].map(\.standardizedFileURL))
+        for directory in directories {
+            var index = captureFileIndices[directory] ?? RateLimitFilePollingIndex()
+            let modified = TranscriptFiles.attributes(directory.path)?[.modificationDate] as? Date
+            let names = index.requiresDirectoryListing(directoryModificationDate: modified, now: now)
+                ? Set(((try? fm.contentsOfDirectory(atPath: directory.path)) ?? []).filter {
+                    $0.hasPrefix("rate-limits") && $0.hasSuffix(".json")
+                }) : nil
+            let candidates = index.filesToStat(directoryModificationDate: modified, candidateFileNames: names, now: now)
+            var dates: [String: Date] = [:]
+            for name in candidates {
+                let path = directory.appendingPathComponent(name).path
+                if let attributes = TranscriptFiles.attributes(path), attributes[.type] as? FileAttributeType == .typeRegular,
+                   let size = attributes[.size] as? Int, size <= 256 * 1024,
+                   let date = attributes[.modificationDate] as? Date {
+                    dates[name] = date
+                }
+            }
+            index.recordStats(attemptedFileNames: candidates, modificationDates: dates,
+                              cutoff: now.addingTimeInterval(-14 * 86400))
+            captureFileIndices[directory] = index
+            for (name, date) in index.recentModificationDates {
+                files[directory.appendingPathComponent(name).path] = date
+            }
+        }
+        let ownership = ClaudeCaptureOwnership(primary: claudeRoot.path, others: Array(roots.dropFirst()),
+                                              excludedTrees: t3Directory.map { [$0.path] } ?? [])
+        if let counted = capturePoll.countedFilesIfChanged(files, readingsCountFrom: nil, ownership: ownership,
+                                                          contents: { fm.contents(atPath: $0) }) {
+            capturedLimits = ClaudeStatuslineRateLimits.load(files: counted, clock: &captureClock, now: now)
+        }
+        guard let capturedLimits else { return nil }
+        let source = "Claude Code status line"
+        return CollectorRateLimits(
+            fiveHour: capturedLimits.fiveHour.map { CollectorRateWindow($0, source: source, now: now) },
+            weekly: capturedLimits.sevenDay.map { CollectorRateWindow($0, source: source, now: now) },
+            fableWeekly: capturedLimits.fableWeekly.map { CollectorRateWindow($0, source: source, now: now) },
+            weeklySource: source, weeklyFetchedAt: capturedLimits.sevenDay?.observedAt)
     }
 
     private func projectDir(cwd: String, root: String) -> String {
@@ -118,6 +171,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             agentCoverage.endPass()
         }
         let claudeRoots = roots(now: now)
+        let limits = readCapturedLimits(roots: claudeRoots, now: now)
         var listed: [(root: String, name: String)] = []
         for (index, root) in claudeRoots.enumerated() {
             let sessionsDir = "\(root)/sessions"
@@ -126,7 +180,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                 // The primary folder: one that cannot be read leaves the tool
                 // unread this pass (throws), as before.
                 files = try TranscriptFiles.optionalListing(sessionsDir)
-                if files == nil && claudeRoots.count == 1 { return CollectorReading(sessions: []) }
+                if files == nil && claudeRoots.count == 1 { return CollectorReading(sessions: [], rateLimits: limits) }
             } else {
                 // A T3 Code folder that cannot be read is left out on its own.
                 files = try? TranscriptFiles.optionalListing(sessionsDir)
@@ -181,7 +235,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             if lhs.startedAt != rhs.startedAt { return lhs.startedAt < rhs.startedAt }
             return lhs.id < rhs.id
         }
-        return CollectorReading(sessions: roots.map { $0.collectorSession(now: now) }, rateLimits: nil)
+        return CollectorReading(sessions: roots.map { $0.collectorSession(now: now) }, rateLimits: limits)
     }
 
     // MARK: - Session files

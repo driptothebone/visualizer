@@ -33,11 +33,11 @@ test('same-account current reading suppresses per-machine expired warning, inclu
   }
 });
 
-test('different, unproven and stale accounts never hide a source failure', () => {
-  for (const [proof, status, stale] of [['different', 'live', false], [undefined, 'live', false], ['shared', 'stale', false], ['shared', 'live', true]]) {
+test('a different account keeps its source failure', () => {
+  for (const [proof, status, stale] of [['different', 'live', false], ['shared', 'stale', true]]) {
     const {context, container} = page();
     const failed = machine('shared', {readHealth: {failureCode: 'expired'}});
-    const other = {...machine(proof, {weekly: win(78, stale)}), status};
+    const other = {...machine(proof, {weekly: {...win(78, stale), reportedPercent: stale ? null : 78}}), status};
     context.payload = {machines: [failed, other]}; context.visibleMachines = () => context.payload.machines;
     context.renderLimitsOverview();
     assert.match(container.innerHTML, /credential expired/);
@@ -56,17 +56,46 @@ test('serving Mac row choices apply to current and history even on a peer tab; o
   for (const selected of [[local, peer], [peer]]) {
     context.visibleMachines = () => selected; context.renderLimitsOverview();
     assert.match(container.innerHTML, /78%/);
-    assert.doesNotMatch(container.innerHTML, /Fable 5|5-hour<|Last known 3%/);
+    assert.doesNotMatch(container.innerHTML, /Fable · weekly|5-hour<|Last known 3%/);
   }
   peer.state.rateLimits.claude.fiveHour = win(80);
   peer.state.rateLimits.claude.fableWeekly = win(79);
   context.renderLimitsOverview();
   assert.match(container.innerHTML, /5-hour/); assert.match(container.innerHTML, /80%/);
-  assert.doesNotMatch(container.innerHTML, /Fable 5|Last known 3%/);
+  assert.doesNotMatch(container.innerHTML, /Fable · weekly|Last known 3%/);
 });
 
 test('legacy missing row choices retain compatibility and no zero is invented', () => {
   const {context} = page();
-  assert.match(context.renderQuotas({claude: {fiveHour: win(0), fableWeekly: win(0)}}, 'live'), /Fable 5/);
+  assert.match(context.renderQuotas({claude: {fiveHour: win(0), fableWeekly: win(0)}}, 'live'), /Fable · weekly/);
   assert.equal(context.renderQuotas({claude: {}}, 'live'), '');
+});
+
+
+test('four readers use the newest window and suppress the issue screenshot’s duplicate history', () => {
+  const {context, container} = page();
+  const old = {...win(47), observedAt: new Date(Date.now() - 16 * 60000).toISOString()};
+  const retained = {provider: 'claude', limitID: 'fableWeekly', percentage: 9, currentUnknown: false,
+    ownershipVerified: true, observedAt: old.observedAt, resetsAt: old.resetsAt};
+  const local = machine('shared', {readHealth: {failureCode: 'expired'}}, {quotaHistory: [retained]});
+  const other = machine('shared', {weekly: old, fableWeekly: win(15)});
+  const linux = machine(undefined, {weekly: win(49)});
+  const secondLinux = machine(undefined, {});
+  context.payload = {machines: [local, other, linux, secondLinux]};
+  for (const selected of [context.payload.machines, [local]]) {
+    context.visibleMachines = () => selected;
+    context.renderLimitsOverview();
+    assert.equal((container.innerHTML.match(/Fable · weekly/g) || []).length, 1);
+    assert.match(container.innerHTML, /49%/);
+    assert.doesNotMatch(container.innerHTML, />9%|last known|expired/);
+  }
+  linux.state.rateLimits.claude.weekly = old;
+  context.renderLimitsOverview();
+  assert.match(container.innerHTML, /47% · reset · 3 days ago/);
+  linux.state.rateLimits.claude.weeklyAccountCorrelator = 'different';
+  secondLinux.state.rateLimits.claude.weekly = win(99);
+  context.visibleMachines = () => context.payload.machines;
+  context.renderLimitsOverview();
+  assert.equal((container.innerHTML.match(/claude · Weekly/g) || []).length, 2);
+  assert.doesNotMatch(container.innerHTML, /99%/);
 });

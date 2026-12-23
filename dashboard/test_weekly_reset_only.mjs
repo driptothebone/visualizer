@@ -33,15 +33,16 @@ for (const provider of ['claude', 'codex']) {
     assert.doesNotMatch(rendered, /23%|history-meter|Current unknown/);
   });
 }
-test('verified persisted weekly and Fable history render coloured; unverified stays separate', () => {
+test('verified saved weekly history shows the provider, retained percentage and age', () => {
   const context = page();
   for (const limitID of ['weekly', 'fableWeekly']) {
     const row = {provider: 'claude', limitID, percentage: 23, ownershipVerified: true, currentUnknown: false,
       observedAt: new Date(Date.now() - 36000000).toISOString(), resetsAt: new Date(Date.now() + 86400000).toISOString()};
     const rendered = context.renderQuotaHistory([row]);
     assert.match(rendered, /23%/);
-    assert.doesNotMatch(rendered, /history-meter|last known|Current unknown/);
+    assert.match(rendered, /claude · (Weekly|Fable · weekly)/);
+    assert.match(rendered, /history-meter|last known|Current unknown/);
     row.resetsAt = new Date(Date.now() - 1000).toISOString();
-    assert.doesNotMatch(context.renderQuotaHistory([row]), /23%/);
+    assert.match(context.renderQuotaHistory([row]), /reset passed/);
   }
 });

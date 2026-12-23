@@ -54,7 +54,7 @@ for (const legacy of [false, true]) {
 const absent = dashboardFixture({sameAccount: true});
 delete absent.machines[1].state.rateLimits.claude.weeklyAccountCorrelator;
 api.setPayload(absent);
-assert.equal((dom('limitsOverview').match(/class="limit-machine"/g) || []).length, 2);
+assert.equal((dom('limitsOverview').match(/class="limit-machine"/g) || []).length, 1);
 const mixed = dashboardFixture({sameAccount: true});
 mixed.machines[1].state.rateLimits.claude.weeklyAccountFingerprint = 'fixture-account-a';
 delete mixed.machines[1].state.rateLimits.claude.weeklyAccountCorrelator;

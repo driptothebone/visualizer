@@ -157,7 +157,7 @@ private func testV1330SignedOutReachesEverySurface() {
     let sharedLimitRow = v1330Source(v1330Views + "SharedQuotaLimitRow.swift")
     expect(limits.contains("SharedQuotaLimitRow(") && limits.contains("var signedOut = false")
             && limits.contains("ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: value)")
-            && limits.contains("ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: shownRows)")
+            && limits.contains("ClaudeQuotaLoginRules.combinedWaitingLabel(signedOut: signedOut, rows: waitingRows)")
             && sharedLimitRow.contains("Text(ClaudeQuotaLoginRules.waitingText)")
             && sharedLimitRow.contains(".opacity(waiting ? 0 : 1)"),
            "RateLimitsView replaces the empty bar and dash with the waiting state")
