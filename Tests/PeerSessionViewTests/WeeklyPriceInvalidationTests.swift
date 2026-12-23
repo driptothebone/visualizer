@@ -33,8 +33,12 @@ final class WeeklyPriceInvalidationTests: XCTestCase {
             XCTAssertEqual(process.terminationStatus, 0, "isolated native scanner regression")
             return
         }
-        XCTAssertEqual(FileManager.default.homeDirectoryForCurrentUser.path, home)
-        guard FileManager.default.homeDirectoryForCurrentUser.path == home else { return }
+        // Compare the folders, not their spelling: Foundation can report a
+        // checkout under /private/tmp or /private/var without /private.
+        let isolatedHome = try XCTUnwrap(VisualizerCLILocal.physicalPath(URL(fileURLWithPath: home)))
+        let actualHome = VisualizerCLILocal.physicalPath(FileManager.default.homeDirectoryForCurrentUser)
+        XCTAssertEqual(actualHome, isolatedHome)
+        guard actualHome == isolatedHome else { return }
         let defaults = IsolatedDefaults("weekly-price-caller")
         defer { defaults.remove() }
         func save(_ rate: String) throws {
