@@ -76,13 +76,35 @@ gives only a count.
 
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's
-worktree folder and project, and that project's folder. It reads this at most
+id, worktree folder and project, and that project's folder. To check that the
+folder belonged to that project's repository, it also reads, for each of those
+threads, the id, ordinal and request time of each of its runs (through T3
+Code's index of runs by thread and ordinal), its checkpoint scopes (scope id,
+kind, run id, and the working folder `cwd` and repository path in their record)
+and, for a scope whose working folder is that folder, its finished checkpoints
+(run id, ordinal, run ordinal, status and capture time). From files in the
+repository's Git folder (never by running Git, and writing nothing) it reads
+the refs of those checkpoints (`refs/t3/orchestration-v2/checkpoints/…` as
+loose refs or in `packed-refs`), the commit each names and, of that commit,
+only its committer time (from loose objects or pack files, including object
+folders listed in `objects/info/alternates`), and, when the project's folder
+is a linked worktree, its `commondir`. Thread ids, scope ids, run ids, ref
+names, commit ids and times stay in memory. It reads this at most
 once every ten minutes, and only while a Claude Code or Codex session's folder
 is missing. The one-time catch-up of older usage also reads it, at most once
 every ten minutes while it runs, even when no session is being read. The
 repository name that project's folder resolves to through Git is kept, along
 with the same opaque Git identity kept for any folder visualizer resolves;
 folders, projects, thread ids and titles are not stored, logged or shared.
+
+When a Claude Code or Codex session's transcript is gone too, the one-time
+repair also reads, in the same read-only way, T3 Code's link from each session
+id to its thread (the provider thread's driver, owner node and native session
+reference), that thread's id and its worktree folder. For a sub-agent session, it uses
+the parent session id the usage ledger already holds to find the parent's link. It reads this at most once every
+ten minutes while the repair needs it. Only the resulting repository name is
+kept; session ids, thread ids, branches, folders and titles are not stored,
+logged or shared.
 
 ## Local storage and the usage ledger
 
