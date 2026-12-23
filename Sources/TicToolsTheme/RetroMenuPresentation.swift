@@ -430,6 +430,15 @@ struct RetroMenuPresentation: NSViewRepresentable {
             }
             menu.orderFront(nil)
             observe(owner)
+
+            // SwiftUI may lay out the rows before the panel has its final
+            // frame. Recenter once at the actual height. A keypress, search
+            // or another opening always takes priority.
+            let openingRequest = model.scrollRequest
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isOpen, self.model.scrollRequest == openingRequest else { return }
+                self.model.requestScroll(centered: true)
+            }
         }
 
         /// Places the panel under the button (or above it when there is more

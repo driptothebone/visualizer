@@ -178,6 +178,27 @@ final class ThemedMenuLongListTests: XCTestCase {
         }
     }
 
+    /// Measure the visible rows in the actual clip view. The model can
+    /// highlight an item even when it is hundreds of rows off screen.
+    private func assertSelectionVisible(_ panel: NSWindow, row: Int) throws {
+        func list(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentVisibleRect.height > 50 { return scroll }
+            for child in view.subviews {
+                if let scroll = list(child) { return scroll }
+            }
+            return nil
+        }
+        let content = try XCTUnwrap(panel.contentView)
+        let scroll = try XCTUnwrap(list(content))
+        let document = try XCTUnwrap(scroll.documentView)
+        let clip = scroll.documentVisibleRect
+        let top = document.isFlipped ? clip.minY : document.bounds.maxY - clip.maxY
+        // The small picker has four points of inset and 20-point rows.
+        let y = CGFloat(4 + row * 20)
+        XCTAssertLessThanOrEqual(top, y + 1, "selection above the clip")
+        XCTAssertGreaterThanOrEqual(top + clip.height, y + 19, "selection below the clip")
+    }
+
     /// Below the button in a wide window, above it in a narrow one, in both
     /// themes: inside the window, never over the button. Pictures for review.
     func testLongMenuPlacementAndPictures() throws {
@@ -201,12 +222,20 @@ final class ThemedMenuLongListTests: XCTestCase {
                 }
                 XCTAssertEqual(ThemedMenuInspector.highlightedLabel, Self.longOptions(500)[250].label,
                                "the current choice is highlighted when it opens")
+                try assertSelectionVisible(panel, row: 250)
                 try picture(window, name: "menu203-\(theme.rawValue)-\(layout)")
                 if !atBottom {
                     ThemedMenuInspector.type("project-4")
                     pump(window, seconds: 0.3)
                     try picture(window, name: "menu203-\(theme.rawValue)-search")
                 }
+                ticker.open = nil
+                pump(window, seconds: 0.1)
+                ticker.selection = "option-499"
+                ticker.open = "Project"
+                pump(window, seconds: 0.35)
+                XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 500)
+                try assertSelectionVisible(XCTUnwrap(ThemedMenuInspector.panel), row: 499)
                 ticker.open = nil
                 pump(window, seconds: 0.1)
             }
