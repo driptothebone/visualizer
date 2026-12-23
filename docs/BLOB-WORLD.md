@@ -12,7 +12,7 @@ Blob World is an optional animated view of your sessions in Visualizer. It is of
 - The coloured portion of an agent's body shows reported context use; the dark portion has not filled yet. Missing context stays unknown and is not drawn as a full body; a conversation with no messages or token/context evidence does not appear. A robot's fill reflects its measured CPU use instead. The little screen beside a working agent hints at its current tool: green for shell, blue for reading, amber for writing, purple for web, pink for agent tasks. A busy robot has a red shell light or blue monitor light.
 - Awake/working characters move faster; a working agent has a little screen. Available/asleep characters drift slowly, dim a little and show **z-z-Z**. An idle robot is one measured below 2% CPU; a running task with no CPU reading stays awake. An unknown status is not treated as idle.
 
-A visible scene keeps moving when you switch apps. Sleeping blobs breathe, drift gently and show rising z’s at 8 frames per second. Work and interaction bring the scene back to full speed. Animation pauses when you hide or minimise the window, cover it completely, scroll the pane out of view, or when Energy saver pauses the display. An inactive window you can still see counts as visible for Energy saver.
+A visible scene keeps moving when you switch apps. Sleeping blobs breathe, drift gently and show rising z’s at 7.5 frames per second in the app and 8 in the browser. Work and interaction bring the scene back to full speed. Animation pauses when you hide or minimise the window, cover it completely, scroll the pane out of view, or when Energy saver pauses the display. An inactive window you can still see counts as visible for Energy saver.
 
 ## Hiding idle sessions
 

@@ -120,8 +120,8 @@ struct BlobWorldView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         private static let resumeScript = "window.dispatchEvent(new Event('blob-world-resume'))"
         private static let frameScript = "window.blobWorldNativeFrame?.()"
-        private static let idleFPS = 8
-        private static let watchdogFPS = 2
+        private static let idleFPS = 7.5
+        private static let watchdogFPS = 2.0
 
         private var lastLoadedURL: URL?
         private var lastReloadToken: Int?
@@ -241,10 +241,10 @@ struct BlobWorldView: NSViewRepresentable {
             scheduleFrames(at: Self.watchdogFPS)
         }
 
-        private func scheduleFrames(at fps: Int) {
+        private func scheduleFrames(at fps: Double) {
             frameTimer?.invalidate()
             frameRate = fps
-            let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
+            let timer = Timer(timeInterval: 1.0 / fps, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.drawFrame() }
             }
             timer.tolerance = fps == Self.idleFPS ? 0.01 : 0
@@ -281,7 +281,7 @@ struct BlobWorldView: NSViewRepresentable {
                 guard let self else { return }
                 self.frameInFlight = false
                 guard self.frameTimer != nil, self.canDraw else { return }
-                let requestedRate = (result as? NSNumber)?.intValue
+                let requestedRate = (result as? NSNumber)?.doubleValue
                 let fps = [Self.idleFPS, 60].first { $0 == requestedRate } ?? Self.watchdogFPS
                 if fps != self.frameRate { self.scheduleFrames(at: fps) }
             }

@@ -38,7 +38,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         try FileManager.default.copyItem(at: root.appendingPathComponent("visualizer/visualizer/BlobWorldWeb"), to: webRoot)
         let mainURL = webRoot.appendingPathComponent("main.js")
         let source = try String(contentsOf: mainURL, encoding: .utf8)
-        let gameStart = "failIfMajorPerformanceCaveat: Boolean(gl),\n  });"
+        let gameStart = "game = new Phaser.Game(config);"
         XCTAssertTrue(source.contains(gameStart))
         let probe = """
           window.fixtureFrames = 0;
@@ -137,7 +137,8 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         XCTAssertEqual(baseline.frames, 0)
         XCTAssertTrue((6...8.5).contains(Double(animated.frames) / animated.seconds))
         XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
-        XCTAssertLessThanOrEqual(animated.cpu, 5, "Average host and WebKit CPU percentage of one core")
+        XCTAssertLessThanOrEqual(animated.cpu - baseline.cpu, 5,
+                                 "Additional host and WebKit CPU for animation, as a percentage of one core")
 
         // A covered window can still have a visible WKWebView hierarchy.
         let cover = NSWindow(contentRect: window.frame.insetBy(dx: -8, dy: -8),

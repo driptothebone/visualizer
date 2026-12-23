@@ -2,6 +2,7 @@
 // native clock. The embedded host watches for throttled WebKit callbacks
 // and supplies frames when the page's own scheduler falls behind.
 export const IDLE_FPS = 8;
+export const NATIVE_IDLE_FPS = 7.5;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
 export const NATIVE_CLOCK = "blobWorldNativeClock";
@@ -43,7 +44,8 @@ export class FrameGovernor {
 
   frameRate() {
     if (this.paused || this.isHidden()) return 0;
-    return this.now() < this.deadline || this.isBusy() ? FULL_FPS : IDLE_FPS;
+    if (this.now() < this.deadline || this.isBusy()) return FULL_FPS;
+    return this.native ? NATIVE_IDLE_FPS : IDLE_FPS;
   }
 
   poke({ holdMs = SETTLE_MS } = {}) {

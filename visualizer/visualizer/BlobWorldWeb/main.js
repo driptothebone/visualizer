@@ -1,15 +1,18 @@
-import { NATIVE_CLOCK } from "./idle.js?v=16bit-blob-83";
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-83";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-83";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-84";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-84";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
 
 const config = {
+  // This 2D scene uses sprites and text. Avoid the overhead of WebGL
+  // compositing when the field can be drawn directly to a Canvas.
+  type: Phaser.CANVAS,
   parent: "game",
   backgroundColor: "#0a0612",
   pixelArt: true,
   antialias: false,
+  clearBeforeRender: false, // The opaque grid covers the entire canvas.
   roundPixels: true,
   fps: { smoothStep: false },
   scale: {
@@ -21,17 +24,7 @@ const config = {
 };
 
 function startGame() {
-  // Keep WebKit's accelerated renderer where available. The browser surface
-  // uses Canvas, avoiding software WebGL on headless or unaccelerated systems.
-  const probe = globalThis[NATIVE_CLOCK] && document.createElement("canvas");
-  const gl = probe ? probe.getContext("webgl", { failIfMajorPerformanceCaveat: true }) : null;
-  gl?.getExtension?.("WEBGL_lose_context")?.loseContext();
-  game = new Phaser.Game({
-    ...config,
-    type: gl ? Phaser.WEBGL : Phaser.CANVAS,
-    clearBeforeRender: Boolean(gl), // In Canvas the opaque grid covers the view.
-    failIfMajorPerformanceCaveat: Boolean(gl),
-  });
+  game = new Phaser.Game(config);
   game.events.once("postrender", () => {
     document.getElementById("blob-loading")?.remove();
   });
