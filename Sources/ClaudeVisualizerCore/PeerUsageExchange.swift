@@ -632,6 +632,74 @@ extension PeerUsageExchange {
         case refused(String)
     }
 
+    /// Whether the names of one kind (projects or profiles) came with the
+    /// usage that has an id of that kind. It says what arrived, never why: a
+    /// missing name can be the sender's setting or its privacy checks.
+    public enum NameArrival: Equatable, Sendable {
+        case received, partlyReceived, noneReceived
+
+        /// Nil when no usage has an id of this kind, so no name was expected.
+        init?(named: Int, of total: Int) {
+            guard total > 0 else { return nil }
+            self = named == 0 ? .noneReceived : named == total ? .received : .partlyReceived
+        }
+    }
+
+    /// One import's result plus what the validated document held, for the
+    /// machine's page in Settings. Counts and states only: no name, id or
+    /// address leaves the import.
+    public struct ImportReceipt: Equatable, Sendable {
+        public let result: ImportResult
+        /// Nil when no usage names a project (or the import was refused).
+        public let projectNames: NameArrival?
+        /// Nil when no usage names a profile (or the import was refused).
+        public let profileNames: NameArrival?
+        /// Records this Mac could not read. Also set for an unchanged
+        /// document, whose `ImportResult` has no count.
+        public let skippedFacts: Int
+
+        public init(result: ImportResult, projectNames: NameArrival? = nil, profileNames: NameArrival? = nil,
+                    skippedFacts: Int = 0) {
+            self.result = result
+            self.projectNames = projectNames
+            self.profileNames = profileNames
+            self.skippedFacts = skippedFacts
+        }
+
+        init(result: ImportResult, document: Document) {
+            var projects = (named: 0, total: 0), profiles = (named: 0, total: 0)
+            for fact in document.facts {
+                if fact.projectID != nil {
+                    projects.total += 1
+                    if fact.projectName != nil { projects.named += 1 }
+                }
+                if fact.profileID != nil {
+                    profiles.total += 1
+                    if fact.profileName != nil { profiles.named += 1 }
+                }
+            }
+            self.init(result: result,
+                      projectNames: NameArrival(named: projects.named, of: projects.total),
+                      profileNames: NameArrival(named: profiles.named, of: profiles.total),
+                      skippedFacts: document.skippedFacts)
+        }
+
+        public static func refused(_ reason: String) -> ImportReceipt { ImportReceipt(result: .refused(reason)) }
+    }
+
+    /// `importReceipt` for callers that need only the result.
+    public static func importDocument(
+        body: Data,
+        store: UsageLedgerStore,
+        localMachineID: String,
+        nowMs: Int64,
+        machineLabel: String? = nil,
+        source: UsageLedgerMachineImport.Source? = nil
+    ) -> ImportResult {
+        importReceipt(body: body, store: store, localMachineID: localMachineID, nowMs: nowMs,
+                      machineLabel: machineLabel, source: source).result
+    }
+
     /// Decodes, plans and commits one received body in this Mac's ledger —
     /// the same replace-never-add machine import as a dropped folder, marked
     /// live so that machine's dropped folder is skipped from then on.
@@ -645,14 +713,14 @@ extension PeerUsageExchange {
     /// and names the first machine's rows (`PeerMachineNaming.importedNames`).
     /// A refused or failed import records nothing; nil records nothing (the
     /// app always says which connection it is).
-    public static func importDocument(
+    public static func importReceipt(
         body: Data,
         store: UsageLedgerStore,
         localMachineID: String,
         nowMs: Int64,
         machineLabel: String? = nil,
         source: UsageLedgerMachineImport.Source? = nil
-    ) -> ImportResult {
+    ) -> ImportReceipt {
         let document: Document
         do {
             document = try decode(body)
@@ -699,11 +767,13 @@ extension PeerUsageExchange {
             switch result {
             case .unchanged:
                 if !metadata.isEmpty {
-                    return .imported(factCount: plan.facts.count, label: plan.label, skippedFacts: document.skippedFacts)
+                    return ImportReceipt(result: .imported(factCount: plan.facts.count, label: plan.label,
+                                                           skippedFacts: document.skippedFacts), document: document)
                 }
-                return .unchanged(label: plan.label)
+                return ImportReceipt(result: .unchanged(label: plan.label), document: document)
             case .imported(_, _, let count):
-                return .imported(factCount: count, label: plan.label, skippedFacts: document.skippedFacts)
+                return ImportReceipt(result: .imported(factCount: count, label: plan.label,
+                                                       skippedFacts: document.skippedFacts), document: document)
             }
         } catch let refusal as UsageLedgerMachineImport.Refusal {
             return .refused(UsageLedgerMachineImport.token(refusal))

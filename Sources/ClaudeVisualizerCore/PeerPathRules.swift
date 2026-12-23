@@ -204,6 +204,17 @@ public enum PeerPathRules {
         return order.map { networkName($0) + ": " + (reasons[$0] ?? "") }.joined(separator: "; ")
     }
 
+    /// The visible line when a whole round got no usable answer (#18): with
+    /// two routes it says both were tried. `paths` are the machine's own; a
+    /// round without an answer always tries every network in them. No address
+    /// is named; each route's reason stays in `failureText`.
+    public static func noResponseText(paths: [Path]) -> String {
+        let networks = Set(paths.map(\.network))
+        return networks.isSuperset(of: [.lan, .tailscale])
+            ? VisualizerLocalization.text("No response from this machine over LAN or Tailscale. Make sure Visualizer or its collector is running there with sharing turned on.")
+            : VisualizerLocalization.text("No response from this machine. Make sure Visualizer or its collector is running there with sharing turned on.")
+    }
+
     /// The status word for a machine that answers: through which network.
     public static func connectedText(via network: DashboardNetworkScope?) -> String {
         switch network {

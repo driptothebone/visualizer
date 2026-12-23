@@ -401,4 +401,69 @@ final class LinuxOtherMachinesSourceTests: XCTestCase {
     private func series(_ document: WebDocument) throws -> [[String: Any]] { try series(document.data) }
     private func seriesLabels(_ data: Data) throws -> [String] { try series(data).compactMap { $0["label"] as? String }.sorted() }
     private func seriesLabels(_ document: WebDocument) throws -> [String] { try seriesLabels(document.data) }
+
+    // MARK: - What one import says about names (#205)
+
+    /// A machine's body: one fact per (project, profile) pair, names shared or not.
+    private func namedBody(_ ids: [(project: String?, profile: String?)], shareNames: Bool, unreadable: Int = 0) throws -> Data {
+        let machine = UsageLedgerMachineIdentity.machineID(platformUUID: "named-machine")
+        let installation = HermesLedgerInstallationIdentity.installationID(machineID: machine)
+        let base = try facts(installation: installation, prefix: "named", tokens: ids.map { _ in 100 })
+        let facts = zip(base, ids).map { fact, id -> UsageLedgerFact in
+            var fact = fact
+            fact.projectID = id.project
+            fact.profileID = id.profile
+            return fact
+        }
+        let body = try PeerUsageExchange.encode(PeerUsageExchange.Document(
+            installationID: installation, machineID: machine, machineName: nil,
+            ledgerSchema: UsageLedgerStore.currentSchemaVersion, facts: facts, shareNames: shareNames))
+        guard unreadable > 0 else { return body }
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(
+            with: try PeerUsageExchange.inflateForTesting(body, limit: 1 << 20)) as? [String: Any])
+        object["facts"] = try XCTUnwrap(object["facts"] as? [Any]) + Array(repeating: ["source": "x"], count: unreadable)
+        return try PeerUsageExchange.deflateForTesting(try JSONSerialization.data(withJSONObject: object))
+    }
+
+    private func receipt(_ body: Data, _ store: UsageLedgerStore) -> PeerUsageExchange.ImportReceipt {
+        PeerUsageExchange.importReceipt(body: body, store: store, localMachineID: local, nowMs: 1_000, source: .first)
+    }
+
+    func testAReceiptSaysWhichNamesArrived() throws {
+        try fixture { root in
+            let (_, store) = try makeStore(root)
+            defer { store.close() }
+            let both: [(project: String?, profile: String?)] = [("repo-a", "alpha"), ("repo-b", "beta")]
+
+            let off = receipt(try namedBody(both, shareNames: false), store)
+            XCTAssertEqual([off.projectNames, off.profileNames], [.noneReceived, .noneReceived])
+            let on = receipt(try namedBody(both, shareNames: true), store)
+            XCTAssertEqual([on.projectNames, on.profileNames], [.received, .received])
+            // A path is never sent as a name, so one project stays unnamed.
+            let partial = receipt(try namedBody([("repo-a", "alpha"), ("/srv/private", nil)], shareNames: true), store)
+            XCTAssertEqual([partial.projectNames, partial.profileNames], [.partlyReceived, .received])
+            // No id of a kind: nothing is said about its names.
+            let profilesOnly = receipt(try namedBody([(nil, "alpha")], shareNames: true), store)
+            XCTAssertNil(profilesOnly.projectNames)
+            XCTAssertEqual(profilesOnly.profileNames, .received)
+            XCTAssertEqual(profilesOnly.skippedFacts, 0)
+        }
+    }
+
+    func testAnUnchangedOrRefusedImportStillSaysWhatItKnows() throws {
+        try fixture { root in
+            let (_, store) = try makeStore(root)
+            defer { store.close() }
+            let body = try namedBody([("repo-a", "alpha")], shareNames: true, unreadable: 2)
+            let first = receipt(body, store)
+            XCTAssertEqual(first.result, .imported(factCount: 1, label: "Other Mac", skippedFacts: 2))
+            let again = receipt(body, store)
+            XCTAssertEqual(again.result, .unchanged(label: "Other Mac"))
+            XCTAssertEqual(again, .init(result: .unchanged(label: "Other Mac"), projectNames: .received,
+                                        profileNames: .received, skippedFacts: 2), "the count is not lost when nothing is written")
+            XCTAssertEqual(PeerUsageExchange.importDocument(body: body, store: store, localMachineID: local, nowMs: 2_000),
+                           again.result, "the result-only call is the same import")
+            XCTAssertEqual(receipt(Data("not zlib".utf8), store), .refused("unreadable"))
+        }
+    }
 }

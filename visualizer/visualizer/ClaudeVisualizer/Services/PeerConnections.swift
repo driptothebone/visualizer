@@ -280,7 +280,7 @@ final class AdditionalPeerConnection: Identifiable {
     }
 
     /// Imports this machine's usage document under this machine's name.
-    func importUsage(_ body: Data, into scanner: SessionScanner?) async -> PeerUsageExchange.ImportResult {
+    func importUsage(_ body: Data, into scanner: SessionScanner?) async -> PeerUsageExchange.ImportReceipt {
         guard let scanner else { return .refused("app_closing") }
         // #138 (PR #219 round 2): recorded as THIS added connection, so its
         // rows never take the first machine's name, even with no name here.

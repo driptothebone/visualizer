@@ -158,6 +158,20 @@ final class LinuxPeerPathFallbackTests: XCTestCase {
         XCTAssertNil(PeerPathRules.failureText([]))
     }
 
+    /// #18: the visible line says both routes were tried when there are two,
+    /// in both languages, and never names an address.
+    func testNoResponseSaysWhichRoutesWereTried() throws {
+        let both = PeerPathRules.noResponseText(paths: PeerPathRules.paths(lan: lan, tailscale: tailscale))
+        let one = PeerPathRules.noResponseText(paths: PeerPathRules.paths(lan: "", tailscale: tailscale))
+        XCTAssertTrue(both.hasPrefix("No response from this machine over LAN or Tailscale."), both)
+        XCTAssertTrue(one.hasPrefix("No response from this machine. "), one)
+        let french = try XCTUnwrap(VisualizerLocalization.bundle.path(forResource: "fr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        for text in [both, one] {
+            XCTAssertFalse(text.contains(lan) || text.contains(tailscale), text)
+            XCTAssertNotEqual(VisualizerLocalization.text(text, bundle: french), text, "translated")
+        }
+    }
+
     /// LAN goes down while the machine is shown, comes back later. Every
     /// round answers, so the rows never leave the screen (#137), the
     /// identity lists use never changes, and LAN is used again once back.
