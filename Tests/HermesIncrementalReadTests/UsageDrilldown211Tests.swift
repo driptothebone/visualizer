@@ -207,6 +207,23 @@ final class UsageDrilldown211Tests: XCTestCase {
                          machine: machine, machineLabel: nil, tool: tool, profile: profile, project: project, model: model))
     }
 
+    func testSpokenDigitsAndPunctuationFindProjectsModelsAndSessionsWithoutCombiningTotals() throws {
+        let hand = try Hand([
+            fact("a", day: "2026-11-04", tokens: 23, project: "three-doodle", session: "s1", model: "claude-haiku-4-5"),
+            fact("b", day: "2026-11-04", tokens: 17, project: "Audio-Hub", session: "s2"),
+            fact("c", day: "2026-11-04", tokens: 13, project: "AudioHub", session: "s3")
+        ])
+        defer { hand.remove() }
+        let result = page(try hand.read(.allTime))
+        let projects = try XCTUnwrap(result.sections.first { $0.dimension == .project })
+        XCTAssertEqual(projects.matching("3Doodle").map(\.amount.tokens), [23])
+        XCTAssertEqual(projects.matching("audiohub").map(\.amount.tokens), [17, 13])
+        XCTAssertEqual(projects.matching("audio-hub").map(\.amount.tokens), [17, 13])
+        let sessions = try XCTUnwrap(result.sections.first { $0.dimension == .childSession })
+        XCTAssertEqual(sessions.matching("3doodle haiku4.5").map(\.amount.tokens), [23])
+        XCTAssertTrue(sessions.matching("3doodle haiku5.5").isEmpty)
+    }
+
     func testChartFollowsRowAndAllFiltersBeforeSessionCap() throws {
         let source = HermesLedgerMeasurementSource.all[0]
         let hand = try Hand([

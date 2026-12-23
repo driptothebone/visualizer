@@ -21,8 +21,10 @@ let package = Package(
             dependencies: ["ClaudeVisualizerCore", "VisualizerTestSupport"],
             path: "Tests/HermesIncrementalReadTests"
         ),
+        .target(name: "VisualizerSearch"),
         .target(
             name: "ClaudeVisualizerCore",
+            dependencies: ["VisualizerSearch"],
             path: "Sources/ClaudeVisualizerCore",
             resources: [.process("Localizations")],
             // System libsqlite3 only: OpenCode's store is read directly with
@@ -35,6 +37,7 @@ let package = Package(
         // incidentally during release housekeeping.
         .target(
             name: "TicToolsTheme",
+            dependencies: ["VisualizerSearch"],
             path: "Sources/TicToolsTheme",
             resources: [
                 .copy("Resources/PressStart2P-Regular.ttf"),

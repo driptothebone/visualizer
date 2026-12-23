@@ -1,4 +1,5 @@
 import Foundation
+import VisualizerSearch
 
 /// #211: names for everything in a `UsageDrilldownUsage`, made once per read.
 /// Session names come from the same directory and fallback as the report's own.
@@ -135,9 +136,9 @@ public struct UsageDrilldownSection: Identifiable, Sendable {
 
     /// The rows that contain every word of `query`, in their order.
     public func matching(_ query: String) -> [UsageDrilldownRow] {
-        let words = UsageDrilldownText.searchable(query).split(whereSeparator: \.isWhitespace)
-        guard !words.isEmpty else { return rows }
-        return rows.filter { row in words.allSatisfy { row.searchText.contains($0) } }
+        let search = MenuSearchQuery(query)
+        guard !search.isEmpty else { return rows }
+        return rows.filter { search.matches(indexed: $0.searchText) }
     }
 }
 
@@ -245,8 +246,7 @@ public struct UsageDrilldownPager: Equatable, Sendable {
 
 public enum UsageDrilldownText {
     static func searchable(_ text: String) -> String {
-        // Most names are plain ASCII, where lowercasing is the same and quick.
-        text.utf8.allSatisfy { $0 < 0x80 } ? text.lowercased() : text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        MenuSearchQuery.index(text)
     }
 
     public static func tokens(_ value: Int) -> String {
