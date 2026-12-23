@@ -200,12 +200,14 @@ public enum UsagePricingResolution {
         ELSE 0 END
         """
 
+    static let correctedOpusPriceSQL = "CASE WHEN (\(correctOpus56SQL)) THEN vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) END"
+
     private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
         guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
         let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded
         return """
-        CASE WHEN \(source) > 0 AND f.billing_class = '\(billing.rawValue)' AND (\(correctOpus56SQL))
-        THEN COALESCE(\(estimateSQL), \(source)) ELSE \(source) END
+        CASE WHEN \(source) > 0 AND f.billing_class = '\(billing.rawValue)'
+        THEN COALESCE(\(correctedOpusPriceSQL), \(source)) ELSE \(source) END
         """
     }
 

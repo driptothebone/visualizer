@@ -118,6 +118,7 @@ enum UsageLedgerLift {
         }
         list += [
             (P.equivalentSQL, "f.lift_equivalent", 3),
+            (P.correctedOpusPriceSQL, "f.lift_corrected_opus_price", 3),
             (P.estimateSQL, "f.lift_estimate", 3),
             (P.modelSQL, "f.lift_model", 2),
             (P.selfHostedSQL, "f.lift_self_hosted", 2),
@@ -149,6 +150,7 @@ enum UsageLedgerLift {
             (2, "lift_local_provenance", P.localProvenanceSQL),
             (3, "lift_estimate", P.estimateSQL),
             (3, "lift_equivalent", P.equivalentSQL),
+            (3, "lift_corrected_opus_price", P.correctedOpusPriceSQL),
         ]
         for kind in moneyKinds { columns.append((4, "lift_money_" + kind.rawValue, P.moneySQL(kind))) }
         columns += [
