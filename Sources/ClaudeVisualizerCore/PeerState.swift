@@ -815,7 +815,7 @@ public struct PeerRateLimits: Decodable, Equatable, Sendable {
     public let weeklyAccountFingerprint: String?
     public let failureCode: String?
     private let weeklyAccountCorrelator: String?
-    var isDashboardObservation: Bool { weeklyAccountCorrelator != nil }
+    public var isDashboardObservation: Bool { weeklyAccountCorrelator != nil }
     public init(
         fiveHour: PeerRateWindow? = nil,
         weekly: PeerRateWindow? = nil,

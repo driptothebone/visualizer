@@ -39,10 +39,6 @@ struct SharedQuotaLimitRow: View {
             .opacity(waiting ? 0 : 1)
             HStack(spacing: 4) {
                 Text(label).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                if ownershipUnverified {
-                    Text("· " + VisualizerLocalization.text("Account unverified"))
-                        .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-                }
                 Spacer(minLength: 4)
                 if waiting {
                     Text(ClaudeQuotaLoginRules.waitingText).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
@@ -66,14 +62,22 @@ struct SharedQuotaLimitRow: View {
             if let observedAt {
                 let ageStarts = historical ? observedAt : observedAt.addingTimeInterval(15 * 60)
                 SessionDisplayClock(quotaLabels: QuotaLabelClockPlan(relativeAgeStarts: [ageStarts])) { now in
-                    if now >= ageStarts {
-                        Text(Self.observationAge(observedAt, historical: historical, now: now))
-                            .font(.caption2).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    let age = now >= ageStarts ? Self.observationAge(observedAt, historical: historical, now: now) : nil
+                    if let age {
+                        quotaNote(ownershipUnverified ? age + " · " + VisualizerLocalization.text("Account unverified") : age)
+                    } else if ownershipUnverified {
+                        quotaNote(VisualizerLocalization.text("Account unverified"))
                     }
                 }
+            } else if ownershipUnverified {
+                quotaNote(VisualizerLocalization.text("Account unverified"))
             }
         }
+    }
+
+    private func quotaNote(_ text: String) -> some View {
+        Text(text).font(.caption2).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static func observationAge(_ observedAt: Date, historical: Bool, now: Date) -> String {

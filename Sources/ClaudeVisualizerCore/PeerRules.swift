@@ -350,7 +350,7 @@ public enum PeerRules {
     /// local reading. A peer on an older build sends no raw value, and we return
     /// nil rather than guess — its windows stay displayable, just not mergeable.
     public static func rateLimits(from peer: PeerRateLimits?, now: Date = Date()) -> RateLimits? {
-        guard let peer, !peer.isDashboardObservation else { return nil }
+        guard let peer else { return nil }
         let five = window(from: peer.fiveHour, type: .fiveHour, now: now)
         let seven = window(from: peer.weekly, type: .sevenDay, now: now)
         let fable = window(from: peer.fableWeekly, type: .sevenDay, now: now)
@@ -478,6 +478,7 @@ public enum PeerRules {
     public static func quotaGroups(local: RateLimits?, fingerprint: String?,
                                    linked: [(label: String, limits: PeerRateLimits)], now: Date = Date())
         -> (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+        let linked = linked.filter { !$0.limits.isDashboardObservation }
         let localProof = quotaAccount(fingerprint)
         let proofs = Set(linked.compactMap { quotaAccount($0.limits.weeklyAccountFingerprint) }
             + [localProof].compactMap { $0 })
@@ -545,7 +546,7 @@ public enum PeerRules {
         peerFreshness: Freshness,
         now: Date = Date()
     ) -> SharedQuotaSelection {
-        guard var remote = rateLimits(from: peer, now: now) else {
+        guard peer?.isDashboardObservation != true, var remote = rateLimits(from: peer, now: now) else {
             return SharedQuotaSelection(rateLimits: local, peerRateLimits: nil)
         }
         if peerFreshness != .live {

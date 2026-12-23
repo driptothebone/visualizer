@@ -307,7 +307,7 @@ final class PeerStateClient: NSObject {
     /// windows still require a live snapshot; changing/removing a peer clears state.
     func rateLimits(provider: String) -> PeerRateLimits? {
         guard enabled, !authenticationRefused, answeredPath?.port != PeerRules.legacyDashboardPort,
-              let limits = state?.rateLimits?[provider] else { return nil }
+              let limits = state?.rateLimits?[provider], !limits.isDashboardObservation else { return nil }
         if freshness == .live { return limits }
         return PeerRateLimits(weekly: limits.weekly, fableWeekly: limits.fableWeekly,
             weeklySource: limits.weeklySource, weeklyFetchedAt: limits.weeklyFetchedAt,
