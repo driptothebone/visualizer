@@ -7965,8 +7965,8 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     // The popover renders the same customizable window set as the dashboard
     // (5h session / weekly / Fable 5) rather than a weekly-only reduction, so
     // the owner's display toggles govern both surfaces identically.
-    // s120: the provider is named ONCE, by the header that also toggles its
-    // sessions, so the limit bars under it carry no second provider label.
+    // The header names the provider. Extra proven accounts get their own
+    // account labels inside the provider section.
     // Preserve the exact view/argument contract without freezing indentation:
     // the account-level peer marker legitimately indented this shared block.
     let compactPopover = popover.filter { !$0.isWhitespace }
@@ -7974,8 +7974,9 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
             && popover.contains("title: \"Claude\"")
             && compactPopover.contains("RateLimitsView(rateLimits:rateLimits,"),
            "the popover must render the customizable 5h/weekly/Fable rate-limit rows")
-    expect(!popover.contains("providerLabel:"),
-           "the popover names each provider once, in its header, not again over the limit bars")
+    expect(popover.components(separatedBy: "providerLabel:").count == 2
+            && popover.contains("providerLabel: account.label"),
+           "the popover nests distinct accounts under one provider heading")
     expect(popover.contains("\"Hide sessions\"") && popover.contains("format(\"Show %@ session%@\", VisualizerLocalization.argument(sessionCount)"),
            "the session disclosure says what it does in plain words")
     // The header is the theme kit's (name "Visualizer", wordmark VISUALIZER;
