@@ -22,7 +22,7 @@ test("loading text remains through font loading and is removed at the first rend
       assert.equal(id, "blob-loading"); return {remove() { removed = true; }};
     }},
     Phaser: {CANVAS: 1, Scale: {RESIZE: 1, CENTER_BOTH: 2}, Game: class {
-      constructor() { constructed = true; this.events = {once(event, callback) {
+      constructor(config) { assert.equal(config.audio.noAudio, true); constructed = true; this.events = {once(event, callback) {
         assert.equal(event, "postrender"); firstRender = callback;
       }}; }
     }},

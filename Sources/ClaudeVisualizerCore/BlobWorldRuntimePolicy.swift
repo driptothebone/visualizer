@@ -70,7 +70,7 @@ public enum BlobWorldRuntimePolicy {
     /// change it publishes (a new launch-private export, a new peer feed).
     /// The embedded web view hears it and tells the page to fetch `/state` now.
     ///
-    /// The page's own 1.5 s poll is a timer, and WebKit throttles the timers
+    /// The embedded page's fallback poll uses a timer. WebKit throttles timers
     /// of a page that is visible but "visually idle" (the app's windows have
     /// stopped changing) while its window is not active, and lets its Web
     /// Content process nap. The host pushes publication events independently

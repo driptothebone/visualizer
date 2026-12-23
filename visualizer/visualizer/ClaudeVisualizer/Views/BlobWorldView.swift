@@ -126,6 +126,7 @@ struct BlobWorldView: NSViewRepresentable {
         private var lastReloadToken: Int?
         private weak var webView: MotionResumingWebView?
         private var pageReady = false
+        private var pagePaused: Bool?
         private var frameTimer: Timer?
         private var frameRate = idleFPS
         private var frameInFlight = false
@@ -224,11 +225,14 @@ struct BlobWorldView: NSViewRepresentable {
                 return
             }
             guard frameTimer == nil else { return }
+            let resuming = pagePaused == true
+            setPagePaused(false)
             activity = ProcessInfo.processInfo.beginActivity(
                 options: .userInitiatedAllowingIdleSystemSleep,
                 reason: "Animate visible Blob World"
             )
-            webView.evaluateJavaScript(Self.resumeScript, completionHandler: nil)
+            // Lifting a pause already fetches state and wakes the scene.
+            if !resuming { webView.evaluateJavaScript(Self.resumeScript, completionHandler: nil) }
             scheduleFrames(at: Self.idleFPS)
             drawFrame()
         }
@@ -245,6 +249,7 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         private func stopFrameClock() {
+            setPagePaused(true)
             frameTimer?.invalidate()
             frameTimer = nil
             if let activity {
@@ -265,7 +270,14 @@ struct BlobWorldView: NSViewRepresentable {
                 guard let self else { return }
                 self.frameInFlight = false
                 guard self.frameTimer != nil, self.canDraw else { return }
-                let fps = (result as? NSNumber)?.intValue == 60 ? 60 : Self.idleFPS
+                // Accept only rates defined by the bundled FrameGovernor.
+                let fps: Int
+                switch (result as? NSNumber)?.intValue {
+                case 60: fps = 60
+                case 30: fps = 30
+                case 0: fps = 1 // Reduced Motion draws on demand.
+                default: fps = Self.idleFPS
+                }
                 if fps != self.frameRate { self.scheduleFrames(at: fps) }
             }
         }
@@ -274,10 +286,9 @@ struct BlobWorldView: NSViewRepresentable {
             signalStateChanged()
         }
 
-        /// Skip views that cannot currently draw. Returning to view sends the
-        /// resume event, so the scene always picks up the latest state.
+        /// Returning to view fetches the latest state.
         func signalStateChanged() {
-            guard let webView,
+            guard canDraw, let webView,
                   !webView.visibleRect.isEmpty,
                   BlobWorldRuntimePolicy.hostSignalsStateChange(
                       windowVisible: webView.window?.isVisible == true,
@@ -288,16 +299,16 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         @objc private func energySaverChanged(_ notification: Notification) {
-            signalEnergySaver()
             updateFrameClock()
         }
 
-        /// Sent whatever the window's state: a paused page is by definition
-        /// not looked at, and the page must hear the pause to stop polling.
-        func signalEnergySaver() {
-            guard let webView else { return }
+        /// The same visibility decision drives frames and polling. Scrolling
+        /// the last pixel out of view also stops the page's fallback timer.
+        private func setPagePaused(_ paused: Bool) {
+            guard pageReady, let webView, pagePaused != paused else { return }
+            pagePaused = paused
             webView.evaluateJavaScript(
-                BlobWorldRuntimePolicy.hostEnergySaverScript(paused: pausesDisplay()),
+                BlobWorldRuntimePolicy.hostEnergySaverScript(paused: paused),
                 completionHandler: nil)
         }
 
@@ -316,7 +327,7 @@ struct BlobWorldView: NSViewRepresentable {
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             (webView as? MotionResumingWebView)?.setLoading(false)
             pageReady = true
-            signalEnergySaver()
+            pagePaused = nil
             updateFrameClock()
         }
 

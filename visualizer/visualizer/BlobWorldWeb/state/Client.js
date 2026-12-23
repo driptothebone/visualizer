@@ -1,4 +1,7 @@
 const POLL_INTERVAL_MS = 1500;
+// Embedded views receive a signal on each export and peer change. Retain
+// a slower fallback there for missed events and expiring remote activity.
+const NATIVE_POLL_INTERVAL_MS = 10_000;
 // Antigravity (#11) has no sprite family of its own and rides the round shape,
 // like OpenCode (motion.js shapeForNode).
 const TRACKED_PROVIDERS = new Set(["claude", "codex", "hermes", "opencode", "antigravity"]);
@@ -52,9 +55,10 @@ function normalizedStatus(raw) {
 }
 
 export class StateClient {
-  constructor({ endpoint = "/state", pollIntervalMs = POLL_INTERVAL_MS } = {}) {
+  constructor({ endpoint = "/state", pollIntervalMs } = {}) {
     this.endpoint = endpoint;
-    this.pollIntervalMs = pollIntervalMs;
+    this.pollIntervalMs = pollIntervalMs ?? (globalThis.blobWorldNativeClock === true
+      ? NATIVE_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
     this.timer = null;
     this.inFlight = false;
     this.running = false;
@@ -77,6 +81,8 @@ export class StateClient {
     this.paused = next;
     if (!this.running) return;
     if (next) {
+      this.pollAgain = false;
+      this.abortController?.abort();
       if (this.timer) {
         window.clearInterval(this.timer);
         this.timer = null;
@@ -128,7 +134,7 @@ export class StateClient {
           throw new Error(`state request failed: ${response.status}`);
         }
         const state = await response.json();
-        if (!this.running || generation !== this.generation) return;
+        if (!this.running || this.paused || controller.signal.aborted || generation !== this.generation) return;
         // Diff the ids the scene will actually draw (live nodes, robots
         // included). Diffing raw export rows counted dead children as present,
         // so a child going dead → working again, and every robot, popped in

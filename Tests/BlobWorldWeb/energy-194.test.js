@@ -18,7 +18,7 @@ import { CLOCK_MS, installTestClock } from "./frame-clock-fixture.js";
 // #194 Energy saver: while the app says nothing of visualizer is looked at,
 // Blob World runs no frames and does not poll, and keeps its last world on
 // screen; the next look fetches at once and lets the field move again. The
-// REAL BlobScene.update()/isMotionBusy()/installStateWake()/
+// REAL BlobScene.update()/motionRate()/installStateWake()/
 // installEnergySaver(), FrameGovernor, lifecycle and StateClient run against
 // a fake 60-Hz Phaser loop and fake page timers (an interval fires only when
 // the test advances time, and only while it is armed).
@@ -88,7 +88,7 @@ async function makeField(statuses, { hostGlobal } = {}) {
     drawActiveDecor() {},
     clampedDragPoint: BlobScene.prototype.clampedDragPoint,
     motionBounds: BlobScene.prototype.motionBounds,
-    isMotionBusy: BlobScene.prototype.isMotionBusy,
+    motionRate: BlobScene.prototype.motionRate,
     installStateWake: BlobScene.prototype.installStateWake,
     installEnergySaver: BlobScene.prototype.installEnergySaver,
     // renderWorld() stand-in (as in freeze-135.test.js): poke, then apply.
@@ -117,7 +117,7 @@ async function makeField(statuses, { hostGlobal } = {}) {
     host: field.host,
     documentTarget: field.documentTarget,
     now: () => field.clock,
-    isBusy: () => scene.isMotionBusy(),
+    sceneRate: () => scene.motionRate(),
   });
   scene.idle.install({ events: field.events, resumeEvent: GAME_RESUME_EVENT });
   field.uninstallLifecycle = installMotionResumeLifecycle({
@@ -125,11 +125,11 @@ async function makeField(statuses, { hostGlobal } = {}) {
     host: field.host,
     documentTarget: field.documentTarget,
   });
-  // As create() does: client, then the host wake, then the energy saver.
+  // Apply any existing pause before the very first request.
   scene.client = new StateClient({ pollIntervalMs: POLL_MS });
+  scene.installEnergySaver(field.host, field.documentTarget);
   scene.client.start((state) => scene.renderWorld(toBlobWorld(state)), () => {});
   scene.installStateWake(field.host);
-  scene.installEnergySaver(field.host);
   field.scene = scene;
   field.frame = (delta) => {
     field.frames += 1;
@@ -170,7 +170,7 @@ test("saver on, nothing looked at: 0 frames, 0 polls, 0 position writes over a 1
   const field = await makeField({ alpha: "working", beta: "available" });
   try {
     await field.advance(2_000);
-    assert.equal(field.scene.idle.frameRate(), 60, "a working field animates while looked at");
+    assert.equal(field.scene.idle.frameRate(), 30, "a working field animates while looked at");
     assert.ok(field.intervals.size === 1, "the poll interval is armed");
 
     field.host.dispatchEvent(paused(true));
@@ -203,6 +203,55 @@ test("saver on, nothing looked at: 0 frames, 0 polls, 0 position writes over a 1
   }
 });
 
+test("a hidden browser stops polling until it is visible and Energy saver is off, in either order", async () => {
+  const field = await makeField({ alpha: "available" });
+  const hide = (hidden) => {
+    field.hidden = hidden;
+    field.documentTarget.dispatchEvent(new Event("visibilitychange"));
+  };
+  const save = (on) => field.host.dispatchEvent(paused(on));
+  try {
+    for (const [first, second] of [[hide, save], [save, hide]]) {
+      const before = field.fetches;
+      first(true);
+      assert.equal(field.intervals.size, 0);
+      await field.advance(10_000);
+      second(true);
+      first(false);
+      field.host.dispatchEvent(new Event(HOST_STATE_CHANGED_EVENT));
+      await field.advance(10_000);
+      assert.equal(field.fetches, before, "the other pause is still active");
+      assert.equal(field.intervals.size, 0);
+      second(false);
+      await settle();
+      assert.equal(field.fetches, before + 1, "exactly one immediate refresh on return");
+      assert.equal(field.intervals.size, 1);
+    }
+  } finally {
+    field.close();
+  }
+});
+
+test("native visibility comes from the host, with a slower polling fallback", async () => {
+  const field = await makeField({ alpha: "available" });
+  try {
+    globalThis.blobWorldNativeClock = field.host.blobWorldNativeClock = true;
+    assert.equal(new StateClient().pollIntervalMs, 10_000);
+    const before = field.fetches;
+    field.hidden = true;
+    field.documentTarget.dispatchEvent(new Event("visibilitychange"));
+    field.host.dispatchEvent(new Event(HOST_STATE_CHANGED_EVENT));
+    await settle();
+    assert.equal(field.fetches, before + 1);
+    field.host.dispatchEvent(paused(true));
+    assert.equal(field.intervals.size, 0);
+  } finally {
+    delete globalThis.blobWorldNativeClock;
+    field.close();
+  }
+  assert.equal(new StateClient().pollIntervalMs, POLL_MS);
+});
+
 test("the next look fetches at once, re-arms the poll and lets the field move again", async () => {
   const field = await makeField({ alpha: "available" });
   try {
@@ -232,6 +281,7 @@ test("a pause the host sent before the scene listened (its global) is honoured",
   const field = await makeField({ alpha: "working" }, { hostGlobal: true });
   try {
     assert.equal(field.scene.energyPaused, true);
+    assert.equal(field.fetches, 0, "even the initial request waits");
     assert.equal(field.intervals.size, 0, "no poll interval while paused");
     const before = { frames: field.frames, fetches: field.fetches };
     field.host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
@@ -249,7 +299,7 @@ test("saver off (no pause ever sent): the page keeps today's poll and frames", a
     const before = { frames: field.frames, fetches: field.fetches };
     await field.advance(POLL_MS * 4 + 10);
     assert.ok(field.fetches - before.fetches >= 4, "polls every 1.5 s");
-    assert.ok(field.frames - before.frames > 300, "a working blob animates");
+    assert.ok(field.frames - before.frames >= 179, "a working blob animates");
     assert.equal(hostEnergyPaused(null, {}), false, "a browser tab with no host is never paused");
   } finally {
     field.close();
@@ -264,9 +314,9 @@ test("Swift and the page agree on the energy-saver event and global; the scene w
   assert.equal(policy.match(/public static let hostEnergySaverGlobal = "([^"]+)"/)?.[1], HOST_ENERGY_SAVER_GLOBAL);
   assert.match(policy, /new CustomEvent\('\\\(hostEnergySaverEvent\)', \{ detail: \{ paused: \\\(paused\) \} \}\)/);
   const scene = await read("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js");
-  assert.match(scene, /this\.installStateWake\(\);\s*this\.installEnergySaver\(\);/);
+  assert.match(scene, /this\.installEnergySaver\(\);\s*this\.client\.start\(/);
   assert.match(scene, /stopRuntime\(\) \{\s*this\.removeStateWake\?\.\(\);\s*this\.removeEnergySaver\?\.\(\);/);
   const host = await read("visualizer/visualizer/ClaudeVisualizer/Views/BlobWorldView.swift");
   assert.match(host, /name: EnergySaverRules\.displayPauseChangedNotification/);
-  assert.match(host, /BlobWorldRuntimePolicy\.hostEnergySaverScript\(paused: pausesDisplay\(\)\)/);
+  assert.match(host, /BlobWorldRuntimePolicy\.hostEnergySaverScript\(paused: paused\)/);
 });

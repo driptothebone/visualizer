@@ -14,7 +14,7 @@ import { CLOCK_MS, installTestClock } from "./frame-clock-fixture.js";
 
 // #135: Blob World froze in a visible window until it was clicked (1.5.20).
 // These tests count frames, the same way idle.test.js does, with the REAL
-// BlobScene.update()/isMotionBusy()/installStateWake(), FrameGovernor,
+// BlobScene.update()/motionRate()/installStateWake(), FrameGovernor,
 // lifecycle and StateClient, against a fake 60-Hz Phaser loop. The page's
 // poll interval is captured but NEVER fires on its own: that is the WebKit
 // case (an unfocused window whose app stopped repainting has its DOM timers
@@ -94,7 +94,7 @@ async function makeField(statuses) {
     drawActiveDecor() {},
     clampedDragPoint: BlobScene.prototype.clampedDragPoint,
     motionBounds: BlobScene.prototype.motionBounds,
-    isMotionBusy: BlobScene.prototype.isMotionBusy,
+    motionRate: BlobScene.prototype.motionRate,
     installStateWake: BlobScene.prototype.installStateWake,
     // renderWorld() stand-in: the scene-wiring test below pins that the real
     // one pokes the governor first; here it applies statuses the way
@@ -124,7 +124,7 @@ async function makeField(statuses) {
     host: field.host,
     documentTarget: field.documentTarget,
     now: () => field.clock,
-    isBusy: () => scene.isMotionBusy(),
+    sceneRate: () => scene.motionRate(),
   });
   scene.idle.install({ events: field.events, resumeEvent: GAME_RESUME_EVENT });
   field.uninstallLifecycle = installMotionResumeLifecycle({
@@ -219,9 +219,9 @@ test("(b) a working agent keeps its working animation for as long as it works", 
   try {
     const start = field.snapshot();
     field.advance(60_000);
-    assert.equal(field.scene.idle.frameRate(), 60);
+    assert.equal(field.scene.idle.frameRate(), 30);
     const perMinute = field.frames - start.frames;
-    assert.ok(perMinute >= 3_590, `60 Hz for the whole minute (${perMinute} frames)`);
+    assert.ok(perMinute >= 1_790 && perMinute <= 1_840, `30 Hz after the opening transition (${perMinute} frames)`);
     const last = field.positions();
     field.advance(1_000);
     assert.notDeepEqual(field.positions(), last, "it is still moving a minute later");
@@ -279,7 +279,7 @@ test("(d) hidden: zero frames even with a working agent and state changes; visib
     field.documentTarget.dispatchEvent(new Event("visibilitychange"));
     assert.equal(field.scene.idle.frameRate(), 60, "shown again: frames resume");
     field.advance(SETTLE_MS * 3);
-    assert.equal(field.scene.idle.frameRate(), 60);
+    assert.equal(field.scene.idle.frameRate(), 30);
   } finally {
     field.close();
   }
@@ -307,9 +307,9 @@ test("scene wiring: create() installs the state wake after the client, stopRunti
   const scene = await readFile(new URL("scenes/BlobScene.js", root), "utf8");
   assert.match(scene, /this\.client\.start\([\s\S]*?\);\s*this\.installStateWake\(\);/);
   assert.match(scene, /stopRuntime\(\) \{\s*this\.removeStateWake\?\.\(\);/);
-  assert.match(scene, /if \(view\.node\?\.status === "working"\) return true;/);
+  assert.match(scene, /if \(view\.node\?\.status === "working"\) rate = WORK_FPS;/);
   // #194 adds the energy-saver names to the same import.
-  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-81";/);
+  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-82";/);
 });
 
 test("Blob World preserves the full T3 label and hover title for local and peer rows", () => {

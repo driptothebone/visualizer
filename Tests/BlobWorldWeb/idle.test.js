@@ -13,7 +13,7 @@ globalThis.Phaser = { Scene: class {} };
 const { BlobScene } = await import("../../visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js");
 
 
-function makeWorld({ bodies = 6, native = false } = {}) {
+function makeWorld({ bodies = 6, native = false, reducedMotion = false } = {}) {
   const world = {
     clock: 1_000,
     hidden: false,
@@ -48,6 +48,7 @@ function makeWorld({ bodies = 6, native = false } = {}) {
   const scene = {
     game: { loop: world.loop, events: world.events },
     scale: { width: 800, height: 600 },
+    reducedMotion,
     nodes,
     pendingDespawns: new Map(),
     despawningViews: new Map(),
@@ -56,14 +57,15 @@ function makeWorld({ bodies = 6, native = false } = {}) {
     drawActiveDecor() {},
     clampedDragPoint: BlobScene.prototype.clampedDragPoint,
     motionBounds: BlobScene.prototype.motionBounds,
-    isMotionBusy: BlobScene.prototype.isMotionBusy,
+    motionRate: BlobScene.prototype.motionRate,
   };
   scene.idle = new FrameGovernor({
     getLoop: () => world.loop,
     host: world.host,
     documentTarget: world.documentTarget,
     now: () => world.clock,
-    isBusy: () => scene.isMotionBusy(),
+    sceneRate: () => scene.motionRate(),
+    onDemand: reducedMotion,
   });
   scene.idle.install({ events: world.events, resumeEvent: GAME_RESUME_EVENT });
   world.scene = scene;
@@ -96,6 +98,62 @@ test("all asleep: 480 frames in a minute and continuous drift", () => {
   assert.equal(world.frames - before.frames, 480);
   assert.equal(world.positionWrites - before.writes, 480 * 6);
   assert.notDeepEqual(positions(world), resting);
+});
+
+test("Reduced Motion draws one still frame per change, including when a worker is busy", () => {
+  for (const native of [false, true]) {
+    const world = makeWorld({ reducedMotion: true, native });
+    const before = positions(world);
+    world.scene.nodes.get("b0").node.status = "working";
+    world.advance(10_000);
+    assert.equal(world.frames, 1);
+    if (native) assert.equal(world.host[NATIVE_FRAME](), 0);
+    world.scene.idle.poke();
+    world.scene.idle.poke();
+    world.advance(5_000);
+    assert.equal(world.frames, 2);
+    world.scene.idle.setPaused(true);
+    world.scene.idle.poke();
+    world.advance(5_000);
+    assert.equal(world.frames, 2);
+    world.scene.idle.setPaused(false);
+    world.advance(5_000);
+    assert.equal(world.frames, 3);
+    assert.deepEqual(positions(world), before);
+  }
+});
+
+test("sleepers share three rasterised glyphs and keep their own visible sleep indicators", () => {
+  const keys = new Set();
+  const images = [];
+  let destroyed = 0;
+  const scene = {
+    reducedMotion: true,
+    add: {
+      container: () => ({ add(image) { images.push(image); } }),
+      image: (x, y, key) => ({
+        key, setScale() { return this; }, setOrigin() { return this; },
+        setAlpha(alpha) { this.alpha = alpha; return this; },
+      }),
+    },
+    make: { text: () => ({ canvas: { width: 25, height: 28 }, destroy() { destroyed++; } }) },
+    textures: {
+      exists: (key) => keys.has(key),
+      createCanvas(key) {
+        keys.add(key);
+        return { getContext: () => ({ drawImage() {} }), refresh() {} };
+      },
+    },
+    tweens: { add: (config) => config },
+  };
+  for (let i = 0; i < 60; i++) {
+    const stack = BlobScene.prototype.createSleepGlyphs.call(scene, 0, 0, 12);
+    assert.deepEqual(stack.tweens.map(t => t.delay), [0, 800, 1600]);
+  }
+  assert.equal(keys.size, 3);
+  assert.equal(destroyed, 3);
+  assert.equal(new Set(images).size, 180);
+  assert.ok(images.every(image => image.alpha === 1));
 });
 
 test("interaction draws at full rate, then returns to 8 fps", () => {
@@ -193,5 +251,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-81/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-82/);
 });

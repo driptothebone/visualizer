@@ -5,7 +5,7 @@ export const GAME_RESUME_EVENT = "blob-world-resume";
 // #135: the native host dispatches this on the page whenever the app has
 // published a changed Blob World state (BlobWorldRuntimePolicy
 // .hostStateChangedEvent names the same string). The scene fetches /state at
-// once instead of waiting for its 1.5 s poll timer, which WebKit throttles in
+// once instead of waiting for its fallback timer, which WebKit throttles in
 // an unfocused window whose app has stopped repainting.
 export const HOST_STATE_CHANGED_EVENT = "blob-world-state";
 // #194 Energy saver: the native host dispatches this (a CustomEvent whose
@@ -36,18 +36,23 @@ export function installMotionResumeLifecycle({
     if (isHidden() || energyPaused) return;
     getGame()?.events?.emit(GAME_RESUME_EVENT);
   };
+  const onVisibility = () => {
+    // WebKit can report a visible second screen as hidden on focus loss.
+    // The native view already sends the actual visibility transitions.
+    if (host.blobWorldNativeClock !== true) resume();
+  };
 
   host.addEventListener(HOST_ENERGY_SAVER_EVENT, onEnergy);
   host.addEventListener(HOST_MOTION_RESUME_EVENT, resume);
   host.addEventListener("focus", resume);
   host.addEventListener("pageshow", resume);
-  documentTarget?.addEventListener("visibilitychange", resume);
+  documentTarget?.addEventListener("visibilitychange", onVisibility);
 
   return () => {
     host.removeEventListener(HOST_ENERGY_SAVER_EVENT, onEnergy);
     host.removeEventListener(HOST_MOTION_RESUME_EVENT, resume);
     host.removeEventListener("focus", resume);
     host.removeEventListener("pageshow", resume);
-    documentTarget?.removeEventListener("visibilitychange", resume);
+    documentTarget?.removeEventListener("visibilitychange", onVisibility);
   };
 }

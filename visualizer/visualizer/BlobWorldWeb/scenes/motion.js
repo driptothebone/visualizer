@@ -1,4 +1,4 @@
-import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-81";
+import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-82";
 
 const TAU = Math.PI * 2;
 const WALL_RESTITUTION = 0.92;
@@ -664,6 +664,13 @@ function resolveCollision(left, right) {
   right.vy += impulse * ny * rightWeight;
 }
 
+// A signed 16-bit row fits every normal viewport. Keep the old unambiguous
+// key outside that range so a distant body can never alias another cell.
+function collisionCell(x, y) {
+  if (x >= -32768 && x < 32768 && y >= -32768 && y < 32768) return x * 65536 + y;
+  return String(x) + ":" + y;
+}
+
 export function collisionCandidatePairs(bodies) {
   if (bodies.length < 2) return [];
   const maximumRadius = bodies.reduce(
@@ -680,7 +687,8 @@ export function collisionCandidatePairs(bodies) {
 
     for (let offsetY = -1; offsetY <= 1; offsetY += 1) {
       for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-        const nearby = buckets.get(`${cellX + offsetX}:${cellY + offsetY}`) ?? [];
+        const nearby = buckets.get(collisionCell(cellX + offsetX, cellY + offsetY));
+        if (!nearby) continue;
         for (const other of nearby) {
           const dx = body.x - other.x;
           const dy = body.y - other.y;
@@ -692,10 +700,10 @@ export function collisionCandidatePairs(bodies) {
       }
     }
 
-    const key = `${cellX}:${cellY}`;
-    const bucket = buckets.get(key) ?? [];
-    bucket.push(body);
-    buckets.set(key, bucket);
+    const key = collisionCell(cellX, cellY);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(body);
+    else buckets.set(key, [body]);
   }
 
   return pairs;

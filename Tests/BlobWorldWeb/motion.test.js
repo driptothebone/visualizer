@@ -317,6 +317,22 @@ test("floating bodies bounce gently from screen edges", () => {
   assert.ok(body.vy > 0, "unaffected velocity component is preserved");
 });
 
+test("grid neighbours still collide across negative and outlying cell boundaries", () => {
+  const bodies = [];
+  for (const edge of [-1_000_000, -32768, -1, 0, 32768, 1_000_000]) {
+    const x = edge * 20;
+    bodies.push({ x, y: x - 1, radius: 10 }, { x, y: x + 1, radius: 10 });
+  }
+  const expected = [];
+  for (let i = 0; i < bodies.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = bodies[i], b = bodies[j];
+      if (Math.hypot(a.x - b.x, a.y - b.y) < a.radius + b.radius) expected.push([b, a]);
+    }
+  }
+  assert.deepEqual(collisionCandidatePairs(bodies), expected);
+});
+
 test("floating bodies separate and exchange their approaching velocity on collision", () => {
   const left = { id: "left", x: 45, y: 50, vx: 18, vy: 0, radius: 10 };
   const right = { id: "right", x: 55, y: 50, vx: -18, vy: 0, radius: 10 };

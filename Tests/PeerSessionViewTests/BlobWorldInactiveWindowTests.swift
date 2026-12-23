@@ -33,8 +33,11 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
           window.fixtureFrames = 0;
           game.events.on("postrender", () => { window.fixtureFrames = game.getFrame(); });
           window.fixtureSample = () => {
-            const nodes = [...game.scene.getScene("BlobScene").nodes.values()];
+            const scene = game.scene.getScene("BlobScene");
+            const nodes = [...scene.nodes.values()];
             return { frames: window.fixtureFrames,
+              polling: scene.client.timer != null && !scene.client.paused,
+              reduced: scene.reducedMotion,
               sleepers: nodes.filter(view => view.node.status === "available").length,
               positions: JSON.stringify(nodes.map(view => [view.container.x, view.container.y, view.body.scaleX]))
             };
@@ -96,10 +99,10 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         try await Task.sleep(for: .seconds(5))
         let initial = try await sample(view)
         XCTAssertEqual(initial.sleepers, 6)
+        XCTAssertTrue(initial.polling)
         checkVisible(window, app: app)
 
-        // Reproduce the old settled scene with its clock stopped and its
-        // polling still enabled, using identical assets, data and window.
+        // Compare the same scene with the clock and polling suspended.
         coordinator.detach()
         try await Task.sleep(for: .seconds(2))
         let baseline = try await measure(view, window: window, app: app)
@@ -111,8 +114,14 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU",
                      baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu))
         XCTAssertEqual(baseline.frames, 0)
-        XCTAssertTrue((7.5...8.5).contains(Double(animated.frames) / animated.seconds))
-        XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
+        let running = try await sample(view)
+        XCTAssertTrue(running.polling)
+        if initial.reduced {
+            XCTAssertEqual(animated.frames, 0, "Reduce Motion redraws only on input or changed data")
+        } else {
+            XCTAssertTrue((7.5...8.5).contains(Double(animated.frames) / animated.seconds))
+            XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
+        }
         XCTAssertLessThanOrEqual(animated.cpu, 5, "Average host and WebKit CPU percentage of one core")
 
         // A covered window can still have a visible WKWebView hierarchy.
@@ -130,10 +139,11 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
 
         try await Task.sleep(for: .seconds(1))
         checkVisible(window, app: app)
-        let resumed = try await sample(view).frames
+        let resumed = try await sample(view)
+        XCTAssertTrue(resumed.polling)
         try await Task.sleep(for: .seconds(1))
         let current = try await sample(view).frames
-        XCTAssertGreaterThan(current, resumed)
+        if !initial.reduced { XCTAssertGreaterThan(current, resumed.frames) }
 
         scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height))
         XCTAssertTrue(view.visibleRect.isEmpty)
@@ -142,8 +152,9 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         XCTAssertFalse(view.visibleRect.isEmpty)
         let afterScroll = try await sample(view).frames
         try await Task.sleep(for: .seconds(1))
-        let afterReturn = try await sample(view).frames
-        XCTAssertGreaterThan(afterReturn, afterScroll)
+        let afterReturn = try await sample(view)
+        XCTAssertTrue(afterReturn.polling)
+        if !initial.reduced { XCTAssertGreaterThan(afterReturn.frames, afterScroll) }
 
         energyPaused = true
         NotificationCenter.default.post(name: EnergySaverRules.displayPauseChangedNotification, object: nil)
@@ -166,18 +177,23 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     @MainActor
     private func checkStopped(_ view: WKWebView) async throws {
         try await Task.sleep(for: .milliseconds(250))
-        let before = try await sample(view).frames
+        let before = try await sample(view)
+        XCTAssertFalse(before.polling)
         try await Task.sleep(for: .seconds(1))
-        let after = try await sample(view).frames
-        XCTAssertEqual(after, before)
+        let after = try await sample(view)
+        XCTAssertFalse(after.polling)
+        XCTAssertEqual(after.frames, before.frames)
     }
 
     @MainActor
-    private func sample(_ view: WKWebView) async throws -> (frames: Int, sleepers: Int, positions: String) {
+    private func sample(_ view: WKWebView) async throws -> (
+        frames: Int, sleepers: Int, positions: String, polling: Bool, reduced: Bool
+    ) {
         let result = try await view.evaluateJavaScript("window.fixtureSample()")
         let values = try XCTUnwrap(result as? [String: Any])
         return (try XCTUnwrap(values["frames"] as? Int), try XCTUnwrap(values["sleepers"] as? Int),
-                try XCTUnwrap(values["positions"] as? String))
+                try XCTUnwrap(values["positions"] as? String), try XCTUnwrap(values["polling"] as? Bool),
+                try XCTUnwrap(values["reduced"] as? Bool))
     }
 
     @MainActor

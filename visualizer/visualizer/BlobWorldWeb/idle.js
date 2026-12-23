@@ -2,6 +2,7 @@
 // native clock. The embedded host supplies frames because WKWebView can
 // throttle both RAF and JS timers in an inactive app.
 export const IDLE_FPS = 8;
+export const WORK_FPS = 30;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
 export const NATIVE_CLOCK = "blobWorldNativeClock";
@@ -18,13 +19,16 @@ export class FrameGovernor {
     host = globalThis,
     documentTarget = globalThis.document,
     now = () => globalThis.performance.now(),
-    isBusy = () => false,
+    sceneRate = () => IDLE_FPS,
+    onDemand = false,
   }) {
     this.getLoop = getLoop;
     this.host = host;
     this.documentTarget = documentTarget;
     this.now = now;
-    this.isBusy = isBusy;
+    this.sceneRate = sceneRate;
+    this.onDemand = onDemand;
+    this.repaint = false;
     this.native = host[NATIVE_CLOCK] === true;
     this.deadline = 0;
     this.lastFrame = 0;
@@ -41,11 +45,13 @@ export class FrameGovernor {
 
   frameRate() {
     if (this.paused || this.isHidden()) return 0;
-    return this.now() < this.deadline || this.isBusy() ? FULL_FPS : IDLE_FPS;
+    if (this.onDemand) return this.repaint ? FULL_FPS : 0;
+    return this.now() < this.deadline ? FULL_FPS : this.sceneRate();
   }
 
   poke({ holdMs = SETTLE_MS } = {}) {
     if (this.paused || this.isHidden()) return;
+    this.repaint = true;
     this.deadline = Math.max(this.deadline, this.now() + holdMs);
     this.schedule();
   }
@@ -60,6 +66,7 @@ export class FrameGovernor {
   step() {
     const fps = this.frameRate();
     if (!fps) return 0;
+    this.repaint = false;
     const loop = this.getLoop();
     const now = this.now();
     // Do not simulate the time spent behind another window or asleep.
@@ -70,7 +77,9 @@ export class FrameGovernor {
   }
 
   schedule() {
-    if (!this.installed || this.native) return;
+    // Reduced Motion still draws input and data changes promptly. The
+    // native tick is a fallback when WebKit withholds browser callbacks.
+    if (!this.installed || (this.native && !this.onDemand)) return;
     const fps = this.frameRate();
     if (fps === this.scheduledRate) return;
     this.cancelFrame?.();
@@ -87,7 +96,10 @@ export class FrameGovernor {
       const id = this.host.requestAnimationFrame(frame);
       this.cancelFrame = () => this.host.cancelAnimationFrame(id);
     } else {
-      const id = this.host.setTimeout(frame, 1000 / fps);
+      // Charge the time spent drawing to this interval. A crowded field
+      // should drift at the same speed as a quiet one.
+      const elapsed = this.lastFrame ? this.now() - this.lastFrame : 0;
+      const id = this.host.setTimeout(frame, Math.max(0, 1000 / fps - elapsed));
       this.cancelFrame = () => this.host.clearTimeout(id);
     }
   }
