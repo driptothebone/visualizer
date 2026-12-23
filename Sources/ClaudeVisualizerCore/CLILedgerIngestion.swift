@@ -645,7 +645,9 @@ public enum CLILedgerReader {
             }
         }
 
-        static let assistantMarker = Data("\"type\":\"assistant\"".utf8)
+        // JSON permits whitespace on either side of the colon. This is
+        // only a fast reject. The decoded top-level type decides below.
+        static let assistantMarker = Data("\"assistant\"".utf8)
         static let durationMarker = Data("\"turn_duration\"".utf8)
 
         mutating func process(line: Data, sink: inout Sink) {
@@ -656,13 +658,14 @@ public enum CLILedgerReader {
                 return
             }
             let type = json["type"] as? String
-            guard let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
+            guard type == "assistant" || (type == "system" && json["subtype"] as? String == "turn_duration"),
+                  let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
             // #200: dated by the line, so an old transcript read late is not
             // filed under a repository its folder joined later.
             let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String, at: atMs)
 
-            if type == "system", json["subtype"] as? String == "turn_duration" {
+            if type == "system" {
                 guard let duration = CLILedgerText.int64(json["durationMs"]), duration > 0 else { return }
                 let key = CLILedgerBucketKey(
                     dayKey: AccountingCalendar.dayKey(forMs: atMs),
@@ -674,7 +677,7 @@ public enum CLILedgerReader {
                 return
             }
 
-            guard type == "assistant", let message = json["message"] as? [String: Any],
+            guard let message = json["message"] as? [String: Any],
                   let usage = message["usage"] as? [String: Any],
                   let input = CLILedgerText.int64(usage["input_tokens"]) else { return }
             let rawModel = (message["model"] as? String) ?? ""
@@ -1233,6 +1236,7 @@ public final class CLILedgerImporter {
         var revision: Int64
         var position: UsageLedgerTranscriptPosition
         var basis: UsageLedgerCursorBasis
+        var checkEmptyTranscript = false
     }
 
     public var configuration: Configuration
@@ -1296,7 +1300,7 @@ public final class CLILedgerImporter {
         outcome.filesSeen = files.count
         let coverage = coverage(for: files)
 
-        var changed: [(file: CLILedgerSourceFile, cursor: CachedCursor?)] = []
+        var changed: [(file: CLILedgerSourceFile, cursor: CachedCursor?, revisit: Bool)] = []
         for file in files {
             let cursor: CachedCursor?
             do {
@@ -1306,16 +1310,19 @@ public final class CLILedgerImporter {
                 continue
             }
             try? recordSubagent(file: file, parent: file.parentSessionID ?? cursor?.position.carryIdentity, startedAtMs: nil, store: store)
-            if let position = cursor?.position,
-               position.sourceSizeBytes == file.sizeBytes,
-               position.sourceModifiedMs == file.modifiedMs,
-               position.byteOffset <= file.sizeBytes {
-                continue
-            }
-            changed.append((file, cursor))
+            let unchanged = cursor.map {
+                $0.position.sourceSizeBytes == file.sizeBytes && $0.position.sourceModifiedMs == file.modifiedMs
+                    && $0.position.byteOffset <= file.sizeBytes
+            } ?? false
+            let revisit = unchanged && cursor?.checkEmptyTranscript == true
+            if unchanged && !revisit { continue }
+            changed.append((file, cursor, revisit))
         }
         outcome.filesChanged = changed.count
-        changed.sort { $0.file.modifiedMs > $1.file.modifiedMs }
+        changed.sort {
+            if $0.revisit != $1.revisit { return !$0.revisit }
+            return $0.file.modifiedMs > $1.file.modifiedMs
+        }
 
         var budget = configuration.roundByteBudget
         for (index, entry) in changed.enumerated() {
@@ -1330,6 +1337,29 @@ public final class CLILedgerImporter {
             }
             let file = entry.file
             var cursor = entry.cursor
+            // #218: Only retry a complete, unchanged first read that
+            // saw no assistant. A duration, another copy of the session,
+            // or any prior recorded usage rules out an additive replay.
+            if entry.revisit {
+                do {
+                    let occupied = try store.withStatement("""
+                        SELECT 1 FROM usage_fact WHERE installation_id = ?
+                          AND measurement_source = ? AND child_session_id = ? LIMIT 1
+                        """) { statement in
+                        try store.bind(statement, 1, self.configuration.installationID)
+                        try store.bind(statement, 2, file.lane.measurementSource)
+                        try store.bind(statement, 3, file.sessionID)
+                        return try store.stepRow(statement)
+                    }
+                    if occupied {
+                        cursors[file.cursorID]?.checkEmptyTranscript = false
+                        continue
+                    }
+                } catch {
+                    outcome.failedFiles += 1
+                    continue
+                }
+            }
             let laneCoverage = coverage[file.lane] ?? .everything
             // A file that shrank below its read position was rewritten: its
             // old lines were counted already, so it is re-read for CONTEXT only
@@ -1338,7 +1368,7 @@ public final class CLILedgerImporter {
             if rewritten { outcome.rebaselinedFiles += 1 }
             let read = CLILedgerReader.read(
                 file: file,
-                from: rewritten ? nil : cursor?.position,
+                from: rewritten || entry.revisit ? nil : cursor?.position,
                 basis: rewritten ? UsageLedgerCursorBasis() : (cursor?.basis ?? UsageLedgerCursorBasis()),
                 byteBudget: rewritten ? Int64.max : budget,
                 coverage: laneCoverage,
@@ -1377,6 +1407,7 @@ public final class CLILedgerImporter {
                     sourceRevision: revision,
                     basis: read.basis,
                     observedAtMs: max(0, nowMs),
+                    schemaEpoch: file.lane == .claudeCode ? "assistant-json-v2" : nil,
                     transcript: read.position
                 )
                 // Cancellation is checked at the storage boundary: a cancelled
@@ -1435,7 +1466,15 @@ public final class CLILedgerImporter {
         let record = try store.cursor(adapterID: file.lane.adapterID, cursorID: file.cursorID)
         loadedCursorIDs.insert(file.cursorID)
         guard let record, let position = record.transcript else { return nil }
-        let cached = CachedCursor(revision: record.sourceRevision, position: position, basis: record.basis)
+        // The old reader skipped even well-formed assistant messages
+        // written with spaces. Its last model is set by every counted
+        // message. A revision after the first may be a file truncation.
+        let checkEmpty = file.lane == .claudeCode && record.schemaEpoch == nil && record.sourceRevision == 0
+            && record.basis == UsageLedgerCursorBasis() && position.carryModel == nil
+            && position.carryIdentity == nil && position.carryAtMs == nil
+            && position.byteOffset > 0 && position.byteOffset == position.sourceSizeBytes
+        let cached = CachedCursor(revision: record.sourceRevision, position: position, basis: record.basis,
+                                  checkEmptyTranscript: checkEmpty)
         cursors[file.cursorID] = cached
         return cached
     }
