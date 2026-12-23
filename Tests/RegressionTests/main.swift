@@ -5165,12 +5165,12 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
            "unreadable Codex rollout discovery must abort publication rather than manufacture an empty authoritative scan")
     expect(scanner.contains("case .unavailable:\n            return"),
            "a failed Codex process lookup must retain prior live rows instead of marking every session dead")
-    expect(scanner.contains("localAccountFingerprint: codexWeeklyQuotaAccountFingerprint"),
+    expect(scanner.contains(#"quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex"))"#),
            "peer Codex quota reconciliation must be tied to the proved local account")
     // Both Macs sign in to one Anthropic account, so a Claude window is one
     // resource observed twice. Returning the bare local value made the two
     // machines report different percentages for the same quota.
-    expect(scanner.contains("localAccountFingerprint: claudeAccountFingerprint"),
+    expect(scanner.contains(#"quotaGroups(local: rateLimits, fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude"))"#),
            "peer Claude quota must be reconciled against the proved local account, not left local-only")
     expect(!scanner.contains("var sharedRateLimits: RateLimits? {\n        rateLimits\n    }"),
            "shared Claude quota must not collapse back to the unreconciled local value")
@@ -5279,7 +5279,7 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
            "Codex process discovery must represent lookup failure separately from verified absence")
     // #134: the candidates come from the kernel's process table in-process
     // (no pgrep child); an over-long candidate list still fails closed.
-    expect(codexProvider.contains("ProcessTableRules.pids(named: \"codex\", in: table)")
+    expect(codexProvider.contains("ProcessTableRules.pids(named: \"codex\", in: table.filter { $0.effectiveUID == uid })")
             && codexProvider.contains("ProcessTableRules.bounded(")
             && codexProvider.contains("maximumCount: DomainTiming.Codex.processPIDLimit"),
            "Codex process enumeration must reject an over-long PID list instead of accepting a partial one")
@@ -5298,7 +5298,8 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
     expect(lsofProbe.contains("Self.openVnodePaths(pid: pid)")
             && !lsofProbe.contains("openRolloutsCacheTTL"),
            "an existing Codex process opening a new rollout is observed on the next round")
-    expect(lsofProbe.contains("identitiesBefore == identitiesAfter")
+    expect(lsofProbe.contains("let before = identitiesBefore[pid]")
+            && lsofProbe.contains("guard codexProcessIdentity(for: pid) == before else { continue }")
             && codexProvider.contains("pbi_start_tvsec")
             && codexProvider.contains("pbi_start_tvusec"),
            "fresh lsof ownership must remain bound to the same Codex process incarnations")
