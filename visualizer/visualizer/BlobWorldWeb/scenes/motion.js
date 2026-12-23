@@ -1,4 +1,4 @@
-import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-82";
+import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-83";
 
 const TAU = Math.PI * 2;
 const WALL_RESTITUTION = 0.92;

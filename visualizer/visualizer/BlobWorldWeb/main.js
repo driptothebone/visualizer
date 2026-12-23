@@ -1,5 +1,5 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-82";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-82";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-83";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-83";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });

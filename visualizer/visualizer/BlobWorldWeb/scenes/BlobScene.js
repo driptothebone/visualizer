@@ -1,11 +1,11 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-82";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-82";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-82";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-83";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-83";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-83";
 
-import { FrameGovernor, FULL_FPS, IDLE_FPS, WORK_FPS } from "../idle.js?v=16bit-blob-82";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-82";
+import { FrameGovernor, FULL_FPS, IDLE_FPS, WORK_FPS } from "../idle.js?v=16bit-blob-83";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-83";
 
-console.log("[BlobScene] v16bit-blob-82 loaded");
+console.log("[BlobScene] v16bit-blob-83 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
 // tweens, with motionRate() keeping frames running until it finishes).
@@ -19,7 +19,7 @@ const STATUS_TINTS = {
 };
 
 // Names draw on their own layer above every shape (containers use depth 1-3)
-// and below the CRT sweep (39) and scanlines (40). In a crowded field each
+// and below the CRT sweep (39) and the scanline overlay. In a crowded field each
 // name sits on a dark plate.
 const NAME_LAYER_DEPTH = 30;
 const NAME_PLATE_COLOR = "rgba(5, 3, 15, 0.72)";
@@ -706,32 +706,10 @@ export class BlobScene extends Phaser.Scene {
   drawBackdrop() {
     const { width, height } = this.scale;
     this.generateGridTile();
-    this.generateScanlineTile();
     this.generateSweepBand();
-
-    // Base grid sits behind the blobs; scanlines wash over EVERYTHING (that is
-    // what makes it a CRT rather than wallpaper) at a low enough alpha that
-    // labels stay readable.
-    const grid = this.ensureBackdropTile("backdrop", "crt-grid-tile", -10);
-    grid.setSize(width, height);
-    grid.setPosition(width / 2, height / 2);
-
-    const scanlines = this.ensureBackdropTile("crt-scanlines", "crt-scanline-tile", 40);
-    scanlines.setSize(width, height);
-    scanlines.setPosition(width / 2, height / 2);
-    scanlines.setAlpha(0.16);
-
+    // The stationary scanlines are composited over the game by the page.
     this.layoutSweep(width, height);
     this.drawVignette(width, height);
-  }
-
-  ensureBackdropTile(name, textureKey, depth) {
-    const existing = this.children.getByName(name);
-    if (existing) return existing;
-    const tile = this.add.tileSprite(0, 0, 8, 8, textureKey);
-    tile.setName(name);
-    tile.setDepth(depth);
-    return tile;
   }
 
   /// The slow raster sweep — a soft additive band drifting down the screen the
@@ -772,11 +750,16 @@ export class BlobScene extends Phaser.Scene {
   drawVignette(width, height) {
     const w = Math.max(8, Math.round(width));
     const h = Math.max(8, Math.round(height));
-    const key = `crt-vignette-${w}x${h}`;
+    const key = `crt-vignette-${w}x${h}-${this.compact ? 3 : 4}`;
     if (!this.textures.exists(key)) {
       const tex = this.textures.createCanvas(key, w, h);
       const ctx = tex.getContext();
       ctx.imageSmoothingEnabled = false;
+      // The grid and dither have the same lifetime. Cache the finished
+      // opaque surface, avoiding two screen-sized blends on every frame.
+      const tile = this.textures.get("crt-grid-tile").getSourceImage();
+      ctx.fillStyle = ctx.createPattern(tile, "repeat");
+      ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = "rgba(0, 0, 0, 0.28)";
       const block = this.compact ? 3 : 4;
       const cx = w / 2;
@@ -853,17 +836,6 @@ export class BlobScene extends Phaser.Scene {
       }
     }
 
-    tex.refresh();
-  }
-
-  generateScanlineTile() {
-    const key = "crt-scanline-tile";
-    if (this.textures.exists(key)) return;
-    const tex = this.textures.createCanvas(key, 4, 3);
-    const ctx = tex.getContext();
-    ctx.clearRect(0, 0, 4, 3);
-    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
-    ctx.fillRect(0, 2, 4, 1);
     tex.refresh();
   }
 
