@@ -261,8 +261,9 @@ public enum UsageDrilldownText {
     /// price" when none of it has: an incomplete amount never looks complete.
     public static func price(_ amount: UsageDrilldownAmount) -> String {
         let micro = amount.price.microUSD
-        if micro == 0 { return amount.unpricedRecords > 0 ? "no price" : (amount.tokens > 0 ? "$0" : "—") }
-        return usd(micro) + (amount.unpricedRecords > 0 ? "+" : "")
+        let incomplete = amount.price.unpricedTokens > 0 || amount.unpricedRecords > 0
+        if micro == 0 { return incomplete ? "no price" : (amount.tokens > 0 ? "$0" : "—") }
+        return usd(micro) + (incomplete ? "+" : "")
     }
 
     public static func usd(_ micro: Int64) -> String {

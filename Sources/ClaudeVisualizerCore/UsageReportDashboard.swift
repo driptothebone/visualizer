@@ -779,7 +779,8 @@ public struct UsageReportDetailSource: Sendable {
         scope: UsageBillingScope,
         includeBreakdowns: Bool,
         projectAssignments: [String: String]? = nil,
-        projectGroups: [String: [String]]? = nil
+        projectGroups: [String: [String]]? = nil,
+        selfHostedDefaults: UserDefaults = .standard
     ) throws -> UsageReportDetails {
         guard !measurementSources.isEmpty else {
             throw UsageReportSourceError.reportSourceUnavailable("no_measurement_sources_named")
@@ -789,7 +790,7 @@ public struct UsageReportDetailSource: Sendable {
         }
         let store: UsageLedgerStore
         do {
-            store = try UsageLedgerStore.openReadOnly(path: ledgerPath)
+            store = try UsageLedgerStore.openReadOnly(path: ledgerPath, selfHostedDefaults: selfHostedDefaults)
         } catch {
             throw UsageReportSourceError.reportSourceUnavailable("ledger_unavailable")
         }

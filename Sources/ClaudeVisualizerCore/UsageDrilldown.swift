@@ -24,13 +24,13 @@ public enum UsageDrilldownRange: Hashable, Sendable {
 public struct UsageDrilldownAmount: Equatable, Sendable {
     // tokens, input, output, cache read, cache write, reasoning, calls, tool
     // calls, active ms, records, recorded price, estimated price, reported
-    // price, records at the person's own price, tokens without a local price,
-    // pay-per-use spend
+    // price, tokens without a report price, records at the person's own price,
+    // tokens without a local price
     var counts = SIMD16<Int64>()
     // records per `Gap.allCases` (7), then per quality (5)
     var evidence = SIMD16<Int64>()
     // amount and records of each money kind (4 + 4), the price sources (4),
-    // the estimated part of the pay-per-use spend
+    // estimated pay-per-use spend, total pay-per-use spend
     var money = SIMD16<Int64>()
 
     static let zero = UsageDrilldownAmount()
@@ -46,7 +46,8 @@ public struct UsageDrilldownAmount: Equatable, Sendable {
     public var isEmpty: Bool { counts[9] == 0 }
 
     public var price: UsageReportDashboard.APIPrice {
-        .init(recordedMicroUSD: counts[10], estimatedMicroUSD: counts[11], reportedMicroUSD: counts[12])
+        .init(recordedMicroUSD: counts[10], estimatedMicroUSD: counts[11], reportedMicroUSD: counts[12],
+              unpricedTokens: counts[13])
     }
 
     /// Records whose usage could not be priced, whatever the reason.
@@ -81,7 +82,7 @@ public struct UsageDrilldownAmount: Equatable, Sendable {
             moneyBasis: UsageMoneyBasis(toolEstimate: micro(money[8]), visualizerEstimate: micro(money[9]),
                                         visualizerEquivalent: micro(money[10]), unattributedEquivalent: micro(money[11])),
             reportPrice: price, qualityCounts: qualities, rateMissingFacts: records(with: .rateMissing),
-            userPricedFacts: counts[13], noPriceTokens: counts[14]
+            userPricedFacts: counts[14], noPriceTokens: counts[15]
         )
     }
 }
@@ -95,7 +96,10 @@ public struct UsageDrilldownFilter: Hashable, Sendable {
 
         public init(_ dimension: UsageReportDimension, _ key: String?) {
             self.dimension = dimension
-            self.key = key.flatMap { $0.isEmpty ? nil : $0 }
+            // Project grouping uses the same explicit "No project" key
+            // for every tool, including CLI rows without a known repository.
+            self.key = dimension == .project && key == "" ? UsageProjectAssignments.noProjectPrefix
+                : key.flatMap { $0.isEmpty ? nil : $0 }
         }
     }
 
@@ -214,8 +218,8 @@ public struct UsageDrilldownUsage: Sendable {
                                          sessionCount: scoped.sessions.filter { $0.key != nil }.count,
                                          sessionCountIsLowerBound: !scoped.unlisted.isEmpty)
         details.classAPIPrice = all.classes.mapValues(\.price)
-        if let metered = all.classes[.meteredAPI], metered.counts[15] > 0 {
-            details.payPerUse = .init(microUSD: metered.counts[15], isEstimate: metered.money[12] > 0)
+        if let metered = all.classes[.meteredAPI], metered.money[13] > 0 {
+            details.payPerUse = .init(microUSD: metered.money[13], isEstimate: metered.money[12] > 0)
         }
         if all.classes[.unknown] != nil {
             let unknown = breakdown(.init(), counted: [.unknown])
@@ -458,13 +462,13 @@ public struct UsageDrilldownReader: Sendable {
         let engine = UsageLedgerQueryEngine(store: store, filter: filter, grain: .day)
         let with = engine.withSQL(grouping: Self.groupings), predicates = engine.predicateSQL()
         let counts = ["s_total_tokens", "s_input_tokens", "s_output_tokens", "s_cache_read_tokens", "s_cache_write_tokens",
-                      "s_reasoning_tokens", "s_api_call_count", "s_tool_call_count", "s_active_milliseconds", "n",
-                      "rpr", "rpe", "rpu", "up", "npt", "ppu"].map { "sum(f.\($0))" }
+                      "s_reasoning_tokens", "s_api_call_count", "s_tool_call_count", "s_active_milliseconds", "n"].map { "sum(f.\($0))" }
+            + engine.reportPriceColumns + ["sum(f.up)", "sum(f.npt)"]
         let evidence = UsagePricingResolution.Gap.allCases.map { "sum(f.g_\($0.rawValue))" }
             + UsageLedgerRollups.qualities.map { "sum(CASE WHEN f.quality = '\($0.rawValue)' THEN f.n ELSE 0 END)" }
         let kinds = UsageDrilldownAmount.moneyKinds.map(\.rawValue)
         let money = kinds.map { "sum(f.mo_\($0))" } + kinds.map { "sum(f.mf_\($0))" }
-            + ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent", "ppue"].map { "sum(f.\($0))" }
+            + ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent", "ppue", "ppu"].map { "sum(f.\($0))" }
         let keys = Self.groupings.map(engine.groupExpression)
         let columns = keys + ["min(f.t_min)", "max(f.t_max)"] + counts + evidence + money
         let positions = keys.indices.map { "\($0 + 1)" }.joined(separator: ", ")

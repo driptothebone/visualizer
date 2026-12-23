@@ -145,6 +145,11 @@ final class UsageDrilldown211Tests: XCTestCase {
             defer { store.close() }
             _ = try store.adoptLocalInstallation(proposedInstallationID: "here", machineID: "machine-here", createdAtMs: 1)
             try store.registerInstallation(installationID: "there", machineID: "machine-there", createdAtMs: 1)
+            // These fixture names stand for repositories known to the scanner.
+            // Raw CLI folder names on their own do not establish a project.
+            for key in Set(facts.compactMap(\.projectID).map { $0.lowercased() }) {
+                try store.writeMetadata(key: "git_project." + key, value: key)
+            }
             for start in stride(from: 0, to: facts.count, by: 500) { _ = try store.apply(facts: Array(facts[start..<min(facts.count, start + 500)])) }
         }
 
@@ -250,9 +255,10 @@ final class UsageDrilldown211Tests: XCTestCase {
         for scope in UsageBillingScope.allCases {
             let own = try UsageLedgerRollupControl.$settings.withValue(.init(fixture.defaults.defaults)) {
                 try UsageReportDetailSource(ledgerPath: fixture.path, measurementSources: Fixture.sources)
-                    .read(period: day, scope: scope, includeBreakdowns: true, projectAssignments: Fixture.assignments, projectGroups: Fixture.groups)
+                    .read(period: day, scope: scope, includeBreakdowns: true, projectAssignments: Fixture.assignments,
+                          projectGroups: Fixture.groups, selfHostedDefaults: fixture.defaults.defaults)
             }
-            let mine = try reader(fixture).read(.period(day), now: Fixture.now, selfHostedDefaults: .standard).reportDetails(scope: scope)
+            let mine = try reader(fixture).read(.period(day), now: Fixture.now, selfHostedDefaults: fixture.defaults.defaults).reportDetails(scope: scope)
             XCTAssertEqual(UsageReportDashboard.summary(details: mine, scope: scope), UsageReportDashboard.summary(details: own, scope: scope))
             XCTAssertEqual(UsageReportDashboard.billingSplit(classTotals: mine.classTotals, scope: scope),
                            UsageReportDashboard.billingSplit(classTotals: own.classTotals, scope: scope))
@@ -288,7 +294,7 @@ final class UsageDrilldown211Tests: XCTestCase {
         let project = all.breakdown(.init(project: "atlas"))
         XCTAssertEqual(Int64(project.total.tokens), expected - 1_000)
         XCTAssertEqual(project.sessions.count, 1, "a session across both parts is one session")
-        XCTAssertEqual(project.sessions[0].amount, project.total)
+        XCTAssertEqual(try XCTUnwrap(project.sessions.first).amount, project.total)
         // The old week counts when it lies whole inside the dates.
         XCTAssertEqual(try hand.read(.days(from: "2025-01-06", to: "2025-01-12")).breakdown().total.tokens, 1_000)
         XCTAssertEqual(try hand.read(.days(from: "2025-01-07", to: "2025-01-14")).breakdown().total.tokens, 0)

@@ -120,7 +120,7 @@ final class UsageExplorerViewTests: XCTestCase {
         XCTAssertTrue(rows(model, .harness).isEmpty)
         XCTAssertFalse(rows(model, .childSession).isEmpty, "a session is found by its project")
         XCTAssertEqual(model.pageNumbers, [:], "results start on their first page")
-        model.open(rows(model, .project)[0].step)
+        model.open(try XCTUnwrap(rows(model, .project).first).step)
         try await until("the row opens") { model.page?.filter.steps.count == 1 && !self.rows(model, .harness).isEmpty }
         XCTAssertEqual(model.query, "")
         model.query = "nothing is called this"
