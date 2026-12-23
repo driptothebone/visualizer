@@ -2,7 +2,9 @@ import ClaudeVisualizerCore
 import SwiftUI
 import TicToolsTheme
 
-/// The "Monthly spending limits" section of Settings → Usage & reports.
+/// The "Monthly spending limits" group at the bottom of Settings → Providers:
+/// the API accounts that have no provider page of their own (DeepSeek and
+/// OpenRouter set theirs on their own page, #209).
 ///
 /// A budget is an optional monthly USD limit for ONE normalized metered-API
 /// provider route (for example a gateway portal). It is never keyed by a model
@@ -15,6 +17,8 @@ import TicToolsTheme
 /// and nothing is written to disk until the owner adds one.
 struct UsageProviderBudgetsSettingsView: View {
     @Bindable private var coordinator = UsageProviderBudgetCoordinator.shared
+    /// Routes whose limit is set on their provider's own page.
+    var excludedRoutes: Set<String> = []
 
     /// Draft entry state for the add row.
     @State private var draftRouteID = ""
@@ -23,10 +27,7 @@ struct UsageProviderBudgetsSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SettingsGroup(
-                title: String(localized: "Monthly spending limits", bundle: VisualizerLocalization.bundle),
-                note: String(localized: "Set a monthly dollar limit for a pay-as-you-go API account. Usage reports then show how much of it you've used.", bundle: VisualizerLocalization.bundle)
-            ) {
+            SettingsGroup(title: String(localized: "Monthly spending limits", bundle: VisualizerLocalization.bundle)) {
                 budgetRows
                 SettingsRowDivider()
                 // #65: the add form is collapsed until the owner wants it.
@@ -43,8 +44,6 @@ struct UsageProviderBudgetsSettingsView: View {
             } else if let receipt = coordinator.lastSaveReceipt, receipt.verifiedReadBack {
                 SettingsNote(receiptText(receipt), tint: .green)
             }
-            SettingsNote(String(localized: "Stored only on this Mac.", bundle: VisualizerLocalization.bundle))
-                .help("\(coordinator.store.displayDirectory)/\(UsageProviderBudgetStore.fileName)")
         }
     }
 
@@ -52,12 +51,13 @@ struct UsageProviderBudgetsSettingsView: View {
 
     @ViewBuilder
     private var budgetRows: some View {
-        if coordinator.budgets.isEmpty {
+        let budgets = coordinator.budgets.filter { !excludedRoutes.contains($0.providerRouteID) }
+        if budgets.isEmpty {
             SettingsNote(String(localized: "No limits set yet.", bundle: VisualizerLocalization.bundle))
                 .padding(.vertical, 8)
         } else {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(coordinator.budgets.enumerated()), id: \.element.providerRouteID) { index, budget in
+                ForEach(Array(budgets.enumerated()), id: \.element.providerRouteID) { index, budget in
                     if index > 0 { SettingsRowDivider() }
                     budgetRow(budget)
                 }
@@ -122,7 +122,7 @@ struct UsageProviderBudgetsSettingsView: View {
                     .disabled(draftRouteID.trimmingCharacters(in: .whitespaces).isEmpty
                               || draftLimitText.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            SettingsNote(String(localized: "Use the account name exactly as Usage reports show it under Providers. Subscriptions don't need a limit here.", bundle: VisualizerLocalization.bundle))
+            SettingsNote(String(localized: "Use the account name exactly as Usage reports show it under Providers.", bundle: VisualizerLocalization.bundle))
             if let reason = draftInvalidReason {
                 SettingsNote(reason, tint: .red)
             }

@@ -59,7 +59,7 @@ private func uiSection(_ text: String, from start: String, to end: String? = nil
     return after.components(separatedBy: end).first ?? after
 }
 
-private var uiDirectory: String { uiSource(uiViews + "SettingsDirectoryView.swift") }
+private var uiDirectory: String { uiSource(uiViews + "ConnectionsSettingsView.swift") }
 private var uiPage: String { uiSource(uiViews + "AccessKeysSettingsView.swift") }
 private var uiRows: String { uiSource(uiViews + "ConnectionKeyRows.swift") }
 
@@ -72,11 +72,11 @@ private func testAccessKeysPageIsReachableFromConnections() {
     uiExpect(directory.contains("case accessKeys") && directory.contains("case .accessKeys: \"Access keys\""),
              "Access keys is a connection page with its own title")
 
-    let switchboard = uiSection(directory, from: "private var connectionSettings", to: "private var connectionList")
+    let switchboard = uiSection(directory, from: "private var content", to: "private var connectionList")
     uiExpect(switchboard.contains("case .accessKeys?:") && switchboard.contains("accessKeysPage"),
              "Connections renders the Access keys page")
-    let list = uiSection(directory, from: "private var connectionList", to: "private func openConnection")
-    uiExpect(list.contains("SettingsNavigationRow(title: \"Access keys\"") && list.contains("openAccessKeys(from: nil)"),
+    let list = uiSection(directory, from: "private var connectionList", to: "private func open(")
+    uiExpect(list.contains("SettingsNavigationRow(title: ConnectionPage.accessKeys.title") && list.contains("openAccessKeys(from: nil)"),
              "the Connections list has an Access keys row that opens the page")
     uiExpect(list.contains("AccessKeysWording.listStatus(accessKeyListing, now: Date())"),
              "the row's status counts the keys (\"2 keys\")")
@@ -87,11 +87,11 @@ private func testAccessKeysPageIsReachableFromConnections() {
     let web = uiSection(directory, from: "private var webDashboardSection", to: "private static let accessLogPageSize")
     uiExpect(web.contains("DashboardKeysRow(") && web.contains("openAccessKeys(from: .webDashboard)"),
              "the Web dashboard page's Keys row opens Access keys")
-    let otherMac = uiSection(directory, from: "private var otherMacSection", to: "private var webDashboardSection")
-    uiExpect(otherMac.contains("OtherMacAcceptedKeysRow(") && otherMac.contains("openAccessKeys(from: .otherMac)"),
-             "the Other Mac page's Keys this Mac accepts row opens Access keys")
+    let sharing = uiSection(directory, from: "private var sharingSection", to: "private func sharingAddress(")
+    uiExpect(sharing.contains("OtherMacAcceptedKeysRow(") && sharing.contains("openAccessKeys(from: .shareThisMac)"),
+             "the Share this Mac page's Keys this Mac accepts row opens Access keys")
     uiExpect(directory.contains("SettingsBackRow(title: back?.title ?? \"Connections\")")
-                && directory.contains("selectedConnection = back"),
+                && directory.contains("selectedPage = back"),
              "the page's back row returns to the page it was opened from")
     // Whole-row hit targets: both key rows are the shared navigation row.
     uiExpect(uiSection(uiRows, from: "struct DashboardKeysRow", to: "struct OtherMacAcceptedKeysRow")
@@ -108,11 +108,13 @@ private func testAccessKeysPageActionsGoToTheKeyListOwner() {
                  "services.renameAccessKey(from: old, to: new)",
                  "services.setRequireKeyOnThisMac(on)",
                  "requireKeyOnThisMac: services.requireKeyOnThisMac",
-                 "recoveryNote: services.accessKeys.recoveryNote"] {
+                 "recoveryNote: services.accessKeyRecoveryNote"] {
         uiExpect(wiring.contains(call), "Access keys is wired to \(call)")
     }
     let listing = uiSection(uiDirectory, from: "private var accessKeyListing", to: "private var accessKeysPage")
-    uiExpect(listing.contains("_ = services.accessKeysRevision") && listing.contains("services.accessKeyList()"),
+    uiExpect(listing.contains("_ = services.accessKeysRevision") && listing.contains("services.accessKeySummaries")
+                && uiDirectory.contains("var accessKeySummaries: [AccessKeySummary] { accessKeyList() }")
+                && uiDirectory.contains("var accessKeyRecoveryNote: String? { accessKeys.recoveryNote }"),
              "the list re-reads on every key change (UI or CLI) and never includes revoked keys")
 
     let page = uiPage
@@ -213,10 +215,10 @@ private func testOldAccessTokenUIIsGone() {
              "the key from the other Mac is typed into a secure field, cleared after Save and never shown")
     uiExpect(outbound.contains("Create an Other machines key on the machine you want to view")
                 && outbound.contains("not a key created on this Mac"), "the outbound key's creation direction is stated")
-    let otherMac = uiSection(uiDirectory, from: "private var otherMacSection", to: "private var webDashboardSection")
-    uiExpect(otherMac.contains("OtherMacOutboundKeyRow(") && otherMac.contains("services.savePeerToken($0)")
-                && otherMac.contains("services.removePeerToken()") && otherMac.contains("ConnectionKeyNotes.pairing"),
-             "the Other Mac page saves and removes the outbound key and explains pairing")
+    let machine = uiSection(uiDirectory, from: "private var firstMachineSection", to: "// MARK: Share this Mac")
+    uiExpect(machine.contains("OtherMacOutboundKeyRow(") && machine.contains("services.savePeerToken($0)")
+                && machine.contains("services.removePeerToken()") && uiDirectory.contains("ConnectionKeyNotes.pairing"),
+             "the machine's page saves and removes the outbound key; the guide explains pairing")
 }
 
 private func testKeyRowsSayEverythingInPlainWords() {
@@ -264,10 +266,10 @@ private func testClosedNetworksSayWhyFromTheListener() {
                 && web.contains("noKeyHint: ConnectionKeyNotes.dashboardNoKeyHint"),
              "the Web dashboard page explains each closed network with the listener's own reason")
     uiExpect(web.contains("closedNotes.isEmpty"), "a specific reason replaces the generic no-address line")
-    let otherMac = uiSection(uiDirectory, from: "private var otherMacSection", to: "private var webDashboardSection")
-    uiExpect(otherMac.contains("services.peerNetworkStatus(.lan), services.peerNetworkStatus(.tailscale)")
-                && otherMac.contains("noKeyHint: ConnectionKeyNotes.otherMacNoKeyHint"),
-             "so does the Other Mac page")
+    let sharing = uiSection(uiDirectory, from: "private var sharingSection", to: "private func sharingAddress(")
+    uiExpect(sharing.contains("services.peerNetworkStatus(.lan), services.peerNetworkStatus(.tailscale)")
+                && sharing.contains("noKeyHint: ConnectionKeyNotes.otherMacNoKeyHint"),
+             "so does the Share this Mac page")
     let notes = uiSection(uiRows, from: "enum ConnectionKeyNotes", to: "struct DashboardKeysRow")
     uiExpect(notes.contains("reason.message") && notes.contains("reason != .switchOff"),
              "a switched-off network adds no note; the others use the listener's words")

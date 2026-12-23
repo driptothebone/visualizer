@@ -218,9 +218,11 @@ private func testOverviewSettingsRowCatalogueAndStrings() {
     let display = overviewSource(overviewApp + "Views/DisplaySettingsView.swift")
     let group = overviewSlice(display, from: "SettingsGroup(title: \"Dashboard\")", to: ".zIndex(2)")
     let layout = group.range(of: "SettingsControlRow(title: \"Layout\"")
-    let row = group.range(of: "SettingsControlRow(title: \"Overview\", detail: overviewStyle.detail)")
+    let row = group.range(of: "SettingsControlRow(title: \"Overview\")")
     overviewExpect(layout != nil && row != nil && layout!.lowerBound < row!.lowerBound,
                    "the Overview row sits in the Dashboard group, under Layout")
+    // #209: the choice's explanation is its tooltip, so the label keeps its width.
+    overviewExpect(group.contains(".help(overviewStyle.detail)"), "the Overview row explains the choice on hover")
     overviewExpect(group.contains("ThemedMenuPicker(\"Dashboard overview\", selection: $overviewStyle,")
                    && group.contains("options: DashboardOverviewStyle.allCases.map { ($0, $0.title) },")
                    && group.contains(".accessibilityValue(overviewStyle.title)"),

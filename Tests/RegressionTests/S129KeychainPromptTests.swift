@@ -240,13 +240,15 @@ private func testS129AppReadsTheKeyOnlyThroughTheCache() {
 
     // #65: the DeepSeek key controls live in Settings › Providers.
     let settings = s129Source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
-    // The Refresh row shows for every state but "no key" (so also after a
-    // blocked read, `unavailable`) and is disabled only while reading.
-    let deepSeekActions = settings.components(separatedBy: "if deepSeek.credentialState != .missing {").dropFirst().first?
-        .components(separatedBy: "deepSeek.message").first ?? ""
-    s129Expect(deepSeekActions.contains("deepSeek.refresh()")
-            && deepSeekActions.contains(".disabled(deepSeek.isRefreshing)")
-            && !deepSeekActions.contains("credentialState == .unavailable")
+    // #209: a saved key shows Refresh (disabled only while reading); a key
+    // that can't be read after an update shows Retry on the same page.
+    let keyGroup = settings.components(separatedBy: "private func keyGroups(").dropFirst().first?
+        .components(separatedBy: "private func keyEntryRow(").first ?? ""
+    s129Expect(settings.contains("saved: deepSeek.credentialState != .missing")
+            && settings.contains("actions.refresh = { deepSeek.refresh() }")
+            && keyGroup.contains("{ actions.refresh() }")
+            && keyGroup.contains(".disabled(key.refreshing)")
+            && keyGroup.contains("{ actions.retryKey() }")
             && !settings.contains("to be asked again"),
                "Settings keeps Refresh available for a non-interactive retry after access is restored")
 }

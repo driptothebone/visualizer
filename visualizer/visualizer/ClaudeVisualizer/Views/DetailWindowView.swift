@@ -1200,7 +1200,7 @@ struct DetailWindowView: View {
             return VisualizerLocalization.format("Prepaid balance read on %@ at %@", VisualizerLocalization.argument(peer.displayLabel), VisualizerLocalization.argument(time))
         }
         if openRouter.credentialState == .missing {
-            return String(localized: "Paste an OpenRouter management key in Settings › Appearance to see the account balance", bundle: VisualizerLocalization.bundle)
+            return String(localized: "Paste an OpenRouter management key in Settings › Providers › OpenRouter to see the account balance", bundle: VisualizerLocalization.bundle)
         }
         return openRouter.message ?? String(localized: "Prepaid balance, read from OpenRouter every 15 minutes while shown", bundle: VisualizerLocalization.bundle)
     }
@@ -1361,9 +1361,9 @@ struct DetailWindowView: View {
     private var nousBalanceHelp: String {
         switch nous.signInState {
         case .signedOut:
-            return "Sign in once in Settings › Appearance › Nous Portal to see the balance"
+            return "Sign in once in Settings › Providers › Nous Portal to see the balance"
         case .expired:
-            return nous.message ?? "Sign in again in Settings › Appearance › Nous Portal"
+            return nous.message ?? "Sign in again in Settings › Providers › Nous Portal"
         case .unknown, .signedIn:
             guard let balance = nous.balance else {
                 return nous.message ?? "Balance read through Hermes every 15 minutes while shown"

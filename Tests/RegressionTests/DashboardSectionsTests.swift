@@ -191,7 +191,7 @@ private func testSettingsHasOneSectionsListAndTheWindowReadsIt() {
                    "symbol: \"chevron.up\"", "symbol: \"chevron.down\"",
                    ".disabled(!prefs.sectionOrder.canMove(section, by: offset))",
                    "ThemedMenuPicker(section.title, selection: Binding(", "prefs.setVisibility($0, for: section)",
-                   "openMenu: $openMenu)", "Text(section.detail)", "Button(\"Reset to default\")",
+                   "openMenu: $openMenu)", ".help(section.detail)", "Button(\"Reset to default\")",
                    "prefs.sectionOrder = .standard", ".disabled(sectionsAreDefault)",
                    "SettingsRowIcon(name: \"line.3.horizontal\")", "SettingsGroup("] {
         sectionsExpect(settings.contains(needle), "Settings › Appearance has \(needle)")

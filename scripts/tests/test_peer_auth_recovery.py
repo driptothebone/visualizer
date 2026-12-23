@@ -160,7 +160,7 @@ class PeerAuthRecoveryWiringTests(unittest.TestCase):
         self.assertIn('if let token, !token.isEmpty', client)
 
     def test_ui_refusal_and_approval_do_not_claim_unreachable(self):
-        ui = source(APP / 'Views/SettingsDirectoryView.swift')
+        ui = source(APP / 'Views/ConnectionsSettingsView.swift')
         self.assertIn('services.retrySavedPeerToken()', ui)
         self.assertIn('!peer.authenticationRefused', ui)
         self.assertIn('peer.credentialProblem == nil', ui)

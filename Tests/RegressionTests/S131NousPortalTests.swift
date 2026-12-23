@@ -204,6 +204,6 @@ func runS131NousPortalTests() {
                "compact mode draws GLM/Kimi as compact lines from the shared window rule")
     // #65: Nous lives in Settings › Providers.
     let settings = s131Source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
-    s131Expect(settings.contains("NousPortalLogin.signInCommand") && settings.contains("nousBlock"),
+    s131Expect(settings.contains("NousPortalLogin.signInCommand") && settings.contains("private func nousGroup("),
                "Settings › Providers shows the Nous sign-in command")
 }

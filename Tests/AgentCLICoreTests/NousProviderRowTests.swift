@@ -101,7 +101,7 @@ final class NousProviderRowTests: XCTestCase {
         XCTAssertFalse(signedOut.connected)
         XCTAssertEqual(signedOut.signInCommand, command)
 
-        let expired = row(.expired, message: "The Nous sign-in has expired. Sign in again (Settings › Appearance › Nous Portal).")
+        let expired = row(.expired, message: "The Nous sign-in has expired. Sign in again (Settings › Providers › Nous Portal).")
         XCTAssertEqual(expired.signIn, "expired")
         XCTAssertFalse(expired.connected)
         XCTAssertEqual(expired.signInCommand, command)

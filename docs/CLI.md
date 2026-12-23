@@ -221,7 +221,7 @@ Branch on the exit code first; the `code` says why. These are all the codes the 
 | `folder_not_found` | 2 | A tool-folder setting (`sources.folder-…`) names something that is not a folder on this Mac. Nothing was changed. |
 | `model_not_saved` | 1 | `names models set` or `remove` could not save the change. |
 | `key_not_removed` | 1 | `peer key remove` or `providers key remove` could not remove the saved key from the Keychain. |
-| `budgets_unreadable` | 3 | `budgets list` could not read the spending-limits file. Fix it in **Settings → Usage & reports**. |
+| `budgets_unreadable` | 3 | `budgets list` could not read the spending-limits file. Fix it in **Settings → Providers**. |
 | `budget_not_saved` | 4 | `budgets set` or `budgets remove` could not save the change. The message says why. |
 | `storage_busy` | 4 | Another backup, import, restore or history clear is running, from the tool or from **Settings → Storage**. Nothing was changed; try again when it has finished. |
 | `staging_failed` | 1 | `backups create`: the app could not prepare its private folder for the backup file. |
@@ -440,7 +440,7 @@ The `settings` group reads and writes these ids. `settings list --json` prints t
 | `display.limit-bar-claude-fable` | on / off | on | The Fable weekly limit bar (always shown from 80%). |
 | `display.limit-bar-codex-five-hour` | on / off | off | Codex's 5-hour limit bar (always shown from 80%). |
 | `display.limit-bar-codex-weekly` | on / off | on | Codex's weekly limit bar (always shown from 80%). |
-| `display.limit-bar-nous` | on / off | on | Nous Portal's usage-window limit bars (**Appearance → Nous Portal → Usage-window limits**). |
+| `display.limit-bar-nous` | on / off | on | Nous Portal's usage-window limit bars (**Providers → Nous Portal → Limit bars**). |
 | `energy.saver` | on / off | off | Energy saver: stop live clocks and animations (Blob World included) while no visualizer window, menu-bar panel or web dashboard is open. Data collection and notifications keep running. Always on while macOS Low Power Mode is on; this switch stays as you set it. Shown under Settings → Appearance → Energy. |
 
 `visualizer settings set energy.saver on` turns the energy saver on. The id has no `display.` prefix, but `settings list --page display` and `settings reset --page display --yes` include it.
@@ -520,7 +520,7 @@ Each is a macOS notification, on or off, default on.
 
 | Setting id | Values | Default | What it does |
 | --- | --- | --- | --- |
-| `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Diagnostics › Tool folders › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. T3 Code's own Claude folders are read as well, whatever this is. |
+| `sources.folder-claude` | folder or empty | empty | The folder visualizer reads Claude's data from, read only (Settings › Providers › Claude › Choose folder). An absolute path or `~/path` that exists now. Empty (or `settings reset <id>`) puts back detection: the tool's environment setting, then its usual folder. Takes effect after visualizer restarts. T3 Code's own Claude folders are read as well, whatever this is. |
 | `sources.folder-codex` | folder or empty | empty | The same for Codex. T3 Code's own Codex folders are read as well, whatever this is. |
 | `sources.folder-hermes` | folder or empty | empty | The same for Hermes. |
 | `sources.folder-opencode` | folder or empty | empty | The same for OpenCode. |

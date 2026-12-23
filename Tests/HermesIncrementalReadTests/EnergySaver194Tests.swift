@@ -274,7 +274,7 @@ final class EnergySaver194Tests: XCTestCase {
         XCTAssertTrue(theme.contains("CRTGlass(sweeps: sweeps, exclusions: anchors.map { proxy[$0] })"))
         // Every other surface already stays still.
         for path in ["Views/SessionListView.swift", "Views/BlobWorldWindowView.swift",
-                     "Views/SettingsDirectoryView.swift", "Views/AccessKeysSettingsView.swift"] {
+                     "Views/ConnectionsSettingsView.swift", "Views/AccessKeysSettingsView.swift"] {
             XCTAssertTrue(try source(app + path).contains(".themeRoot(brand: .visualizer, allowsSweep: false)"), path)
         }
     }

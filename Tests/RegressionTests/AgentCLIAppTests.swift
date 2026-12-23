@@ -225,7 +225,7 @@ private func testAppParityCommandsCallTheSettingsOwners() {
               && open.contains("guard services.openDashboardInBrowser() else { return .failure(DashboardOpenRules.browserFailure) }")
               && open.contains("url: services.dashboardOpenURL.absoluteString"),
               "dashboard open calls what Settings › Open in browser calls, only while the dashboard answers")
-    acaExpect(acaSource(acaViews + "SettingsDirectoryView.swift").contains("{ services.openDashboardInBrowser() }"),
+    acaExpect(acaSource(acaViews + "ConnectionsSettingsView.swift").contains("{ services.openDashboardInBrowser() }"),
               "the Settings button calls the same owner")
     acaExpect(router.contains("case \"dashboard.open\": return openDashboard()"), "the router sends dashboard open to it")
     acaExpect(VisualizerCommands.all.first { $0.id == "dashboard.open" }.map { !$0.destructive && !$0.sharesSecret } == true

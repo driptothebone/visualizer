@@ -2,7 +2,7 @@
 
 The [full user guide](docs/USER_GUIDE.md) covers visualizer 1.5.38: installation, sessions, phone access, access keys, provider setup, reports and backups.
 
-The menu-bar popover's wide rectangular gear opens the dashboard window on Settings; its small grey **Dashboard / Quit** links are in the footer. The desktop dashboard's Settings gear is a plain icon. Settings pages are **Appearance**, **Providers**, **Usage & reports**, **Notifications**, **Connections**, **Storage**, **Diagnostics**, in that order. Only one copy of visualizer runs at a time.
+The menu-bar popover's wide rectangular gear opens the dashboard window on Settings; its small grey **Dashboard / Quit** links are in the footer. The desktop dashboard's Settings gear is a plain icon. Settings pages are **Appearance**, **Providers**, **Projects**, **Notifications**, **Connections**, **Storage**, **Diagnostics**, in that order. Only one copy of visualizer runs at a time.
 
 ## Where Visualizer looks
 

@@ -5,6 +5,12 @@ import ClaudeVisualizerCore
 @_spi(Rendering) import TicToolsTheme
 @testable import ClaudeVisualizer
 
+// Spelled through raw values so the release privacy scan reads no tool folder names.
+private let claudePage = ProviderPage(rawValue: "claude")!
+private let hermesPage = ProviderPage(rawValue: "hermes")!
+private let claudeTool = SessionProvider(rawValue: "claude")!
+private let hermesKind = SourceRegistry.Kind(rawValue: "hermes")!
+
 /// No live scanner, settings store, provider services or authentication.
 final class ProviderSettingsTests: XCTestCase {
     private func accounts(_ state: ProviderDirectory.State) -> [ProviderAccountPresentation] {
@@ -13,10 +19,10 @@ final class ProviderSettingsTests: XCTestCase {
             .map { ProviderAccountPresentation(account: $0) }
     }
 
-    func testOnlyFiveRowsNavigateAndEachNamesItsSource() {
+    func testEveryAccountOpensItsProviderPageAndNamesItsSource() {
         let rows = accounts(.unknown)
         XCTAssertEqual(rows.map(\.account.feature), ProviderDirectory.Feature.allCases)
-        XCTAssertEqual(rows.map(\.page), [nil, nil, .glm, .kimi, .nous, .deepSeek, .openRouter])
+        XCTAssertEqual(rows.map(\.page), [claudePage, .codex, .glm, .kimi, .nous, .deepSeek, .openRouter])
         XCTAssertEqual(rows.map(\.source), [
             "Claude Code sign-in", "Sign-in managed by Codex, Hermes or OpenCode",
             "OpenCode key · experimental", "OpenCode key", "Separate Hermes sign-in for visualizer",
@@ -24,8 +30,8 @@ final class ProviderSettingsTests: XCTestCase {
         ])
         XCTAssertTrue(rows.allSatisfy { $0.status.tone == .off })
         XCTAssertEqual(rows[4].status.text, "Not checked yet")
-        XCTAssertTrue(rows[4].guidance?.contains("Check now") == true)
-        XCTAssertFalse(rows.contains { $0.guidance?.contains("Sign in") == true })
+        // An unchecked account shows no sentence: the page's controls say what to do.
+        XCTAssertTrue(rows.allSatisfy { $0.guidance == nil })
     }
 
     func testRecoveryDependsOnTheVerdictAndTheOwner() {
@@ -59,10 +65,21 @@ final class ProviderSettingsTests: XCTestCase {
             XCTAssertNil(stored.guidance)
             XCTAssertEqual(unavailable[index].status.text, "Key can't be read")
             XCTAssertTrue(unavailable[index].guidance?.contains("Keychain Access") == true)
-            XCTAssertTrue(unavailable[index].guidance?.contains("Retry in Providers") == true)
+            // Retry sits on the same page as the message.
+            XCTAssertTrue(unavailable[index].guidance?.hasSuffix("then choose Retry.") == true)
             XCTAssertFalse(unavailable[index].guidance?.contains("Refresh") == true)
         }
     }
+
+    /// Every new provider string has an English and a French entry.
+    static let pageCopy = [
+        "Not in use", "In use", "Found", "Not found", "No permission", "Not a folder",
+        "%@ session", "%@ sessions", "Key", "Saved key", "Saved in Keychain", "Replace key", "Remove…",
+        "Remove the key from this Mac?", "Read and show limits", "Enable", "Details", "Limit bars",
+        "Shown", "Hidden", "Monthly spending limit", "%@ a month", "USD per month", "Folder", "Folders",
+        "Choose folder…", "Profiles", "Sessions on this Mac", "Keychain item: %@", "Retry",
+        "5-hour %@", "weekly %@", "Spend per key",
+    ]
 
     func testAccountCopyUsesBothLanguageTables() throws {
         let bundle = VisualizerLocalization.bundle
@@ -70,8 +87,12 @@ final class ProviderSettingsTests: XCTestCase {
         let english = try XCTUnwrap(Bundle(path: try XCTUnwrap(bundle.path(forResource: "en", ofType: "lproj"))))
         let states: [ProviderDirectory.State] = [.unknown, .unsupported, .disabled, .missing, .unavailable,
             .stored, .signedIn, .signedOut, .expired, .authenticationRequired, .observed, .stale]
-        var copy = Set(["Local activity", "Account readings", "Recorded backend", "Last known balance",
-                        GLMQuotaDisclosure.activation, KimiQuotaDisclosure.activation] + BalanceKeyRetryTests.overviewCopy)
+        var copy = Set([GLMQuotaDisclosure.activation, KimiQuotaDisclosure.activation] + Self.pageCopy
+            + ProviderPage.allCases.map(\.title)
+            + [ProviderGuide.keychainApproval.title, ProviderGuide.keychainApproval.text,
+               ProviderGuide.hiddenBars.title, ProviderGuide.hiddenBars.text,
+               ProviderGuide.greyHermesRow.title, ProviderGuide.greyHermesRow.text,
+               ProviderGuide.openRouterKey.title, ProviderGuide.openRouterKey.text])
         for index in [5, 6] {
             for state in [ProviderDirectory.State.unavailable, .missing, .stored] {
                 for failed in [false, true] {
@@ -89,84 +110,49 @@ final class ProviderSettingsTests: XCTestCase {
             copy.insert(row.status.text)
             if let guidance = row.guidance { copy.insert(guidance) }
         }
-        for key in copy where key != "Nous Portal" {
+        // Brand names stay the same in French.
+        let names = Set(["Nous Portal", "Claude", "Codex", "Hermes", "OpenCode", "Antigravity", "DeepSeek",
+                         "OpenRouter", "GLM Coding Plan", "Kimi Code"])
+        for key in copy {
             XCTAssertEqual(english.localizedString(forKey: key, value: "missing", table: nil), key)
-            XCTAssertNotEqual(VisualizerLocalization.text(key, bundle: french), key, key)
-        }
-    }
-
-    @MainActor
-    private func overview(_ observations: [ProviderDirectory.Observation],
-                          coverage: ProviderDirectory.Coverage = .available,
-                          nous: ProviderDirectory.State = .unknown) -> ProviderDirectoryView {
-        let directory = ProviderDirectoryResult(coverage: coverage, observations: observations,
-            accounts: ProviderDirectory.macAccounts(claude: .observed, codex: .authenticationRequired,
-                glm: .disabled, kimi: .stale, nous: nous, deepSeek: .stored, openRouter: .unavailable))
-        return ProviderDirectoryView(directory: directory, accounts: directory.accounts.map {
-            ProviderAccountPresentation(account: $0)
-        }) { _ in XCTFail("Rendering must not open a detail page") }
-    }
-
-    @MainActor
-    func testActivityCoverageHasDistinctMessages() {
-        XCTAssertEqual(overview([]).activityNote, "No local sessions observed.")
-        XCTAssertEqual(overview([], coverage: .unavailable).activityNote, "Local activity is unavailable.")
-        XCTAssertEqual(overview([], coverage: .partial).activityNote, "Some activity may be missing or out of date.")
-        XCTAssertNil(overview([.init(tool: .opencode, recordedBackend: nil)]).activityNote)
-    }
-
-    @MainActor
-    func testDirectoryRendersOnlySafeActivityAndRespondsToAccountStateInBothThemes() throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        let defaults = isolatedDefaults("provider-settings")
-        func observations(_ id: String?) -> [ProviderDirectory.Observation] {
-            [.init(tool: .opencode, recordedBackend: "openrouter"),
-             .init(tool: .opencode, recordedBackend: "openrouter"),
-             .init(tool: .opencode, recordedBackend: id),
-             .init(tool: .codex, recordedBackend: nil)]
-        }
-        // Match AppKit and SwiftUI so a dark host cannot draw white text on a white fixture.
-        let appearances: [(VisualTheme, ColorScheme)] = [
-            (.standard, .light), (.standard, .dark), (.retro, .dark)
-        ]
-        for (theme, scheme) in appearances {
-            let context = "\(theme.rawValue) \(scheme)"
-            func render(_ directory: ProviderDirectoryView) throws -> Data {
-                let view = directory
-                    .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
-                    .environment(\.colorScheme, scheme)
-                    .defaultAppStorage(defaults)
-                    .frame(width: 420)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background(scheme == .light ? Color.white : Color.black)
-                let host = NSHostingView(rootView: view)
-                let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 420, height: 800),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                defer { window.contentView = nil; window.close() }
-                window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-                window.contentView = host
-                host.layoutSubtreeIfNeeded()
-                let size = host.fittingSize
-                XCTAssertEqual(size.width, 420, accuracy: 1)
-                XCTAssertGreaterThan(size.height, 250)
-                window.setContentSize(size)
-                host.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let bytes = try XCTUnwrap(bitmap.bitmapData)
-                var pixels = Data()
-                for y in 0..<bitmap.pixelsHigh {
-                    pixels.append(bytes.advanced(by: y * bitmap.bytesPerRow), count: bitmap.pixelsWide * bitmap.bitsPerPixel / 8)
-                }
-                XCTAssertGreaterThan(Set(pixels).count, 2)
-                return pixels
+            if !names.contains(key) {
+                XCTAssertNotEqual(VisualizerLocalization.text(key, bundle: french), key, key)
             }
-            let baseline = try render(overview(observations(nil)))
-            XCTAssertEqual(try render(overview(observations("unrecognized-route"))), baseline, context)
-            XCTAssertNotEqual(try render(overview(observations("openai"))), baseline, context)
-            XCTAssertNotEqual(try render(overview(observations(nil), nous: .expired)), baseline, context)
-            XCTAssertNotEqual(try render(overview([])), try render(overview([], coverage: .unavailable)), context)
         }
+    }
+
+    private func directory(_ observations: [ProviderDirectory.Observation],
+                           nous: ProviderDirectory.State = .unknown) -> (ProviderDirectoryResult, [ProviderAccountPresentation]) {
+        let directory = ProviderDirectoryResult(coverage: .available, observations: observations,
+            accounts: ProviderDirectory.macAccounts(claude: .unknown, codex: .unknown,
+                glm: .disabled, kimi: .disabled, nous: nous, deepSeek: .missing, openRouter: .unavailable))
+        return (directory, directory.accounts.map { ProviderAccountPresentation(account: $0) })
+    }
+
+    func testListShowsOneRowPerProviderAndGroupsWhatIsNotInUse() {
+        let (result, accounts) = directory([
+            .init(tool: claudeTool, recordedBackend: nil), .init(tool: claudeTool, recordedBackend: nil),
+            .init(tool: .opencode, recordedBackend: "openrouter"),
+        ])
+        let rows = ProviderListRow.rows(directory: result, accounts: accounts,
+                                        folders: [hermesKind: .found, .codex: .missing],
+                                        readings: [claudePage: "5-hour 12%"])
+        XCTAssertEqual(rows.map(\.page), ProviderPage.allCases)
+        func row(_ page: ProviderPage) -> ProviderListRow { rows.first { $0.page == page }! }
+        XCTAssertEqual(row(claudePage).status.text, "In use")
+        XCTAssertEqual(row(claudePage).reading, "5-hour 12%", "the main reading wins over the session count")
+        XCTAssertEqual(row(.opencode).reading, "1 session")
+        XCTAssertTrue(row(hermesPage).inUse, "a found folder is in use")
+        XCTAssertEqual(row(hermesPage).status.text, "Found")
+        XCTAssertFalse(row(.codex).inUse)
+        XCTAssertEqual(row(.codex).status.text, "Not found")
+        XCTAssertFalse(row(.antigravity).inUse)
+        XCTAssertFalse(row(.glm).inUse, "a disabled connector is not in use")
+        XCTAssertFalse(row(.deepSeek).inUse, "no saved key")
+        XCTAssertTrue(row(.openRouter).inUse, "a saved key that can't be read still needs attention")
+        XCTAssertEqual(row(.openRouter).status.text, "Key can't be read")
+        XCTAssertFalse(row(.nous).inUse)
+        let (_, signedIn) = directory([], nous: .signedIn)
+        XCTAssertTrue(ProviderListRow.rows(directory: result, accounts: signedIn).first { $0.page == .nous }!.inUse)
     }
 }

@@ -200,8 +200,9 @@ private func testPresenceWiring() {
         .components(separatedBy: ".zIndex(3)").first ?? ""
     presenceExpect(appearance.contains("SettingsSwitchRow(title: \"Show in Dock\", isOn: $presence.showInDock)")
                    && appearance.contains("SettingsSwitchRow(title: \"Show in menu bar\", isOn: $presence.showInMenuBar)")
-                   && appearance.contains("Text(AppPresence.visibilityDetail)"),
-                   "both switches and the detail line live in the Appearance group")
+                   && appearance.contains("if !presence.showInDock && !presence.showInMenuBar {")
+                   && appearance.contains("SettingsNote(AppPresence.visibilityDetail, tint: .orange)"),
+                   "both switches live in the Appearance group; the way back shows there when both are off")
 
     let app = presenceSource(presenceApp + "App.swift")
     presenceExpect(app.contains("MenuBarExtra(isInserted: Binding(")

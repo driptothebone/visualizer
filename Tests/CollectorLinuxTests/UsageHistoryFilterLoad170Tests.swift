@@ -233,7 +233,7 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
         XCTAssertTrue(listed.contains(String(format: "prof-%04d", profileCount - 6)), "the busiest live profile is listed")
         XCTAssertFalse(listed.contains("prof-0004"), "the quietest are cut")
         XCTAssertTrue(listed.contains("prof-0005"))
-        XCTAssertTrue(notice.hasSuffix("Archived profiles come last, so archiving unused ones in Settings → Usage & reports → Projects makes room."), notice)
+        XCTAssertTrue(notice.hasSuffix("Archived profiles come last, so archiving unused ones in Settings → Projects makes room."), notice)
         // A listed key always resolves when chosen, whatever its place.
         let quiet = try XCTUnwrap(analytics.filterOptions("profile", archivedProfiles: []).first { $0.label == "prof-0005" }?.key)
         let read = try XCTUnwrap(try UsageHistoryDocument.buildFiltered(

@@ -75,32 +75,37 @@ class ConnectionsClarityTests(unittest.TestCase):
     def test_self_hosted_labels_are_not_connection_setup(self):
         # Since the self-hosted page (d001b91) the Connections row is
         # "Self-hosted": local names and prices, never a server connection.
-        source = (VIEWS / "SettingsDirectoryView.swift").read_text()
-        self.assertIn('connectionPage(String(localized: "Self-hosted"', source)
-        self.assertIn("SelfHostedNamesSettingsView()", source)
+        source = (VIEWS / "ConnectionsSettingsView.swift").read_text()
+        self.assertIn('case .selfHostedNames: String(localized: "Self-hosted"', source)
+        self.assertIn("SelfHostedNamesSettingsView(loadsLedger:", source)
         names = (VIEWS / "SelfHostedNamesSettingsView.swift").read_text()
         self.assertIn("These settings do not connect to or configure a server.", names)
         self.assertIn("Names and prices are local to this Mac.", names)
         self.assertNotIn("URLSession", names, "the self-hosted page never dials a server")
 
     def test_directional_ui_wiring_and_collapsed_routine_details(self):
-        source = (VIEWS / "SettingsDirectoryView.swift").read_text()
-        other_mac = source[source.index("private var otherMacSection:"):source.index("private var webDashboardSection:")]
-        # #138 wording: "Other machines", each machine under its own name,
-        # receiving and sharing as separate groups.
-        for title in ["Other machines", "Receiving", "Let other machines view this Mac", "LAN IP", "Tailscale IP",
-                      "Not entered", "Allow LAN", "Allow Tailscale", "Connection details", "Older-version compatibility"]:
-            self.assertIn('"' + title + '"', other_mac)
-        self.assertIn("keyCreationContext = .otherMac", other_mac)
-        dashboard = source[source.index("private var webDashboardSection:"):source.index("private static let accessLogPageSize")]
+        source = (VIEWS / "ConnectionsSettingsView.swift").read_text()
+        # #138 wording, #209 layout: each machine one row with its own page,
+        # "Share this Mac" one page, routine details in the collapsed guide.
+        listing = declaration(source, "private var connectionList:")
+        for title in ["Other machines", "Add machine", "Guided setup", "Connection details", "Older-version compatibility"]:
+            self.assertIn('"' + title + '"', listing)
+        machine = declaration(source, "private var firstMachineSection:")
+        for title in ["Receiving", "LAN IP", "Tailscale IP", "Not entered", "Edit addresses…"]:
+            self.assertIn('"' + title + '"', machine)
+        self.assertIn("case .failed, .peerNeedsUpdate:", machine)
+        self.assertIn("PeerReadWarning(client: peer)", machine)
+        sharing = declaration(source, "private var sharingSection:")
+        for title in ["Allow LAN", "Allow Tailscale", "Key for a machine that views this Mac"]:
+            self.assertIn('"' + title + '"', sharing)
+        self.assertIn("keyCreationContext = .otherMac", sharing)
+        dashboard = declaration(source, "private var webDashboardSection:")
         self.assertIn("keyCreationContext = .webDashboard", dashboard)
         self.assertIn("ConnectionKeyNotes.sharingStatus", source)
-        self.assertIn("case .failed, .peerNeedsUpdate:", other_mac)
-        self.assertIn("PeerReadWarning(client: peer)", declaration(source, "private var firstMachineGroup:"))
         additional = (VIEWS / "AdditionalMachinesSettings.swift").read_text()
-        self.assertIn("PeerReadWarning(client: client)", declaration(additional, "private func machineGroup("))
+        self.assertIn("PeerReadWarning(client: client)", additional)
         self.assertIn("services.peerNetworkStatus(network).addresses", source)
-        self.assertIn("creationContext: accessKeysReturn == .otherMac ? .otherMac", source)
+        self.assertIn("creationContext: accessKeysReturn == .shareThisMac ? .otherMac", source)
         self.assertIn("Key capabilities (advanced)", (VIEWS / "AccessKeysSettingsView.swift").read_text())
 
     def test_address_saves_refuse_a_machine_already_listed(self):
@@ -108,7 +113,7 @@ class ConnectionsClarityTests(unittest.TestCase):
         # prompts, `peer address`, `settings set`) goes through the one
         # check, and both Settings rows show its note.
         views = {name: (VIEWS / name).read_text()
-                 for name in ["SettingsDirectoryView.swift", "AdditionalMachinesSettings.swift"]}
+                 for name in ["ConnectionsSettingsView.swift", "AdditionalMachinesSettings.swift"]}
         for name, text in views.items():
             with self.subTest(view=name):
                 self.assertIn("peers.saveAddresses(connectionID:", text)
