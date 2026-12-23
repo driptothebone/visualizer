@@ -11,12 +11,13 @@ import ClaudeVisualizerCore
 /// this page is retired: the CLI answers the same questions.
 struct CommandLineToolSettingsView: View {
     let coordinator: CommandLineToolCoordinator
+    /// Off only in tests, which render the page without reading this Mac.
+    var refreshesOnAppear = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             SettingsGroup {
                 SettingsControlRow(title: String(localized: "Command-line tool", bundle: VisualizerLocalization.bundle),
-                                   detail: String(localized: "The visualizer command, for you in Terminal and for agents on this Mac", bundle: VisualizerLocalization.bundle),
                                    icon: "terminal") {
                     HStack(spacing: 6) {
                         Button(String(localized: "Reinstall", bundle: VisualizerLocalization.bundle)) { coordinator.reinstall() }
@@ -48,9 +49,13 @@ struct CommandLineToolSettingsView: View {
             if let message = coordinator.message {
                 SettingsNote(message)
             }
-            SettingsNote(String(localized: "visualizer links it each time it starts, unless you removed it here. Commands that share a secret or grant access need --yes, so an agent asks you first.", bundle: VisualizerLocalization.bundle))
+            SettingsGuide(topics: [
+                (String(localized: "About the command-line tool", bundle: VisualizerLocalization.bundle),
+                 String(localized: "visualizer links it each time it starts, unless you removed it here. Commands that share a secret or grant access need --yes, so an agent asks you first.", bundle: VisualizerLocalization.bundle)),
+            ])
+            .padding(.top, 8)
         }
-        .onAppear { coordinator.refresh() }
+        .onAppear { if refreshesOnAppear { coordinator.refresh() } }
     }
 
     /// Remove only touches visualizer's own link.

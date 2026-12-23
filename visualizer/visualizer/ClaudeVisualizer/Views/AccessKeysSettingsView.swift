@@ -206,12 +206,9 @@ struct AccessKeysSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SettingsGroup(
-                title: String(localized: "Access keys", bundle: VisualizerLocalization.bundle),
-                note: String(localized: "Another device connects with a key. Each key opens only what you chose for it, and revoking one leaves the others working.", bundle: VisualizerLocalization.bundle)
-            ) {
+            SettingsGroup(title: String(localized: "Access keys", bundle: VisualizerLocalization.bundle)) {
                 if keys.isEmpty {
-                    SettingsNote(String(localized: "No keys yet. LAN dashboard access and Other machines sharing need a key. The dashboard trusts Tailscale devices without a key by default.", bundle: VisualizerLocalization.bundle))
+                    SettingsNote(String(localized: "No keys yet.", bundle: VisualizerLocalization.bundle))
                         .padding(.vertical, 8)
                 } else {
                     ForEach(Array(keys.enumerated()), id: \.element.name) { index, key in
@@ -222,7 +219,7 @@ struct AccessKeysSettingsView: View {
                     }
                 }
                 SettingsRowDivider()
-                SettingsControlRow(title: String(localized: "New key", bundle: VisualizerLocalization.bundle), detail: String(localized: "For a phone, another machine or a script", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "New key", bundle: VisualizerLocalization.bundle)) {
                     Button(String(localized: "Create key…", bundle: VisualizerLocalization.bundle)) { showCreate = true }
                         .settingsActionButton()
                 }
@@ -233,11 +230,11 @@ struct AccessKeysSettingsView: View {
             SettingsGroup(title: String(localized: "This Mac", bundle: VisualizerLocalization.bundle)) {
                 SettingsSwitchRow(
                     title: String(localized: "Require a key from this Mac too", bundle: VisualizerLocalization.bundle),
-                    detail: String(localized: "Apps and agents on this Mac must also send a key to the web dashboard and the Other machines listener.", bundle: VisualizerLocalization.bundle),
                     isOn: Binding(get: { requireKeyOnThisMac }, set: { actions.setRequireKeyOnThisMac($0) })
                 )
             }
-            SettingsNote(String(localized: "Off by default: this Mac needs no key to reach itself. This is not Other machines pairing, or a wall against software running as you. Blob World remains keyless on this Mac while it is on.", bundle: VisualizerLocalization.bundle))
+            // A real security limit (AGENTS.md): say what the switch is not.
+            SettingsNote(String(localized: "Not a wall against software running as you. Blob World stays keyless on this Mac while it is on.", bundle: VisualizerLocalization.bundle))
             if requireKeyOnThisMac {
                 let uncovered = AccessKeysWording.uncoveredScopes(keys, now: now)
                 if !uncovered.isEmpty {
@@ -447,13 +444,13 @@ struct AccessKeysCreateSheet: View {
                     ? String(localized: "Create an Other machines key", bundle: VisualizerLocalization.bundle)
                     : String(localized: "Create an access key", bundle: VisualizerLocalization.bundle))
                     .themedText(.heading)
-                SettingsNote(context == .otherMac
-                    ? String(localized: "Created on this Mac so another machine can view it. Copy the key to that machine; this does not enable sharing.", bundle: VisualizerLocalization.bundle)
-                    : String(localized: "Generate a random key, shown once with Copy. Paste it exactly on the device that will connect.", bundle: VisualizerLocalization.bundle))
+                if context == .otherMac {
+                    SettingsNote(String(localized: "Created on this Mac so another machine can view it. Copy the key to that machine; this does not enable sharing.", bundle: VisualizerLocalization.bundle))
+                }
             }
 
             SettingsGroup {
-                SettingsControlRow(title: String(localized: "Name", bundle: VisualizerLocalization.bundle), detail: String(localized: "Name the device that will use this key", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Name", bundle: VisualizerLocalization.bundle)) {
                     TextField(context == .otherMac ? "other-mac" : "phone", text: $name)
                         .textFieldStyle(.themed)
                         .frame(width: 170)
@@ -468,8 +465,6 @@ struct AccessKeysCreateSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                SettingsNote(String(localized: "A key grants access to the selected listeners. It does not turn on a feature or network, and cannot change settings.", bundle: VisualizerLocalization.bundle))
-                    .padding(.bottom, 8)
                 SettingsDisclosureRow(title: String(localized: "Key capabilities (advanced)", bundle: VisualizerLocalization.bundle)) {
                     scopeRow(.dashboard, detail: String(localized: "Sign in at /login from a phone or another computer's browser", bundle: VisualizerLocalization.bundle))
                     SettingsRowDivider()
@@ -562,7 +557,7 @@ struct AccessKeysCreateSheet: View {
                          tint: .orange)
 
             if let reach = key.reach {
-                SettingsGroup(title: String(localized: "Open on your phone", bundle: VisualizerLocalization.bundle), note: String(localized: "Sign in at the address below with this key.", bundle: VisualizerLocalization.bundle)) {
+                SettingsGroup(title: String(localized: "Open on your phone", bundle: VisualizerLocalization.bundle)) {
                     if reach.urls.isEmpty {
                         SettingsNote(String(localized: "Not reachable from other devices yet.", bundle: VisualizerLocalization.bundle))
                             .padding(.vertical, 8)

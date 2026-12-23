@@ -270,7 +270,9 @@ struct SettingsRowDivider: View {
 }
 
 /// A row that opens a detail page: label (and detail) on the left, the current
-/// state on the right, then a chevron. The whole row is the button.
+/// state on the right, then a chevron. The whole row is the button. When the
+/// state does not fit beside the label it moves under it, so the label never
+/// wraps to a word per line.
 struct SettingsNavigationRow: View {
     let title: String
     var detail: String? = nil
@@ -284,19 +286,21 @@ struct SettingsNavigationRow: View {
                 if let icon {
                     SettingsRowIcon(name: icon)
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(VisualizerLocalization.text(title))
-                        .themedText(.label)
-                        .foregroundStyle(.primary)
-                    if let detail, !detail.isEmpty {
-                        Text(VisualizerLocalization.text(detail))
-                            .themedText(.caption)
-                            .fixedSize(horizontal: false, vertical: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 8) {
+                        labels(fixed: true)
+                        Spacer(minLength: 8)
+                        if let status {
+                            SettingsStatusLine(status: status).fixedSize()
+                        }
                     }
-                }
-                Spacer(minLength: 8)
-                if let status {
-                    SettingsStatusLine(status: status)
+                    VStack(alignment: .leading, spacing: 3) {
+                        labels(fixed: false)
+                        if let status {
+                            SettingsStatusLine(status: status)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Image(systemName: "chevron.right")
                     .font(.caption)
@@ -311,6 +315,20 @@ struct SettingsNavigationRow: View {
         .accessibilityLabel(title)
         .accessibilityValue(status?.text ?? "")
         .accessibilityHint(detail ?? "")
+    }
+
+    private func labels(fixed: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(VisualizerLocalization.text(title))
+                .themedText(.label)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: fixed, vertical: true)
+            if let detail, !detail.isEmpty {
+                Text(VisualizerLocalization.text(detail))
+                    .themedText(.caption)
+                    .fixedSize(horizontal: fixed, vertical: true)
+            }
+        }
     }
 }
 
@@ -338,21 +356,25 @@ struct SettingsDisclosureRow<Content: View>: View {
                     if let icon {
                         SettingsRowIcon(name: icon)
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(VisualizerLocalization.text(title))
-                            .themedText(.label)
-                            .foregroundStyle(.primary)
-                        if let detail, !detail.isEmpty {
-                            Text(VisualizerLocalization.text(detail))
-                                .themedText(.caption)
-                                .fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: 8) {
+                            labels(fixed: true)
+                            Spacer(minLength: 8)
+                            if let summary {
+                                Text(VisualizerLocalization.text(summary))
+                                    .themedText(.caption)
+                                    .fixedSize()
+                            }
                         }
-                    }
-                    Spacer(minLength: 8)
-                    if let summary {
-                        Text(summary)
-                            .themedText(.caption)
-                            .multilineTextAlignment(.trailing)
+                        VStack(alignment: .leading, spacing: 2) {
+                            labels(fixed: false)
+                            if let summary {
+                                Text(VisualizerLocalization.text(summary))
+                                    .themedText(.caption)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Image(systemName: "chevron.right")
                         .font(.caption)
@@ -379,9 +401,26 @@ struct SettingsDisclosureRow<Content: View>: View {
             }
         }
     }
+
+    private func labels(fixed: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(VisualizerLocalization.text(title))
+                .themedText(.label)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: fixed, vertical: true)
+            if let detail, !detail.isEmpty {
+                Text(VisualizerLocalization.text(detail))
+                    .themedText(.caption)
+                    .fixedSize(horizontal: fixed, vertical: true)
+            }
+        }
+    }
 }
 
 /// Label (and detail) on the left, any control on the right: pickers, buttons.
+/// A control that does not fit beside the label at its natural width moves
+/// under the label instead, so a label never wraps to a word per line and a
+/// control is never squeezed (#209).
 struct SettingsControlRow<Control: View>: View {
     let title: String
     var detail: String? = nil
@@ -393,22 +432,83 @@ struct SettingsControlRow<Control: View>: View {
             if let icon {
                 SettingsRowIcon(name: icon)
             }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(VisualizerLocalization.text(title))
-                    .font(.callout)
-                    .foregroundStyle(.primary)
-                if let detail, !detail.isEmpty {
-                    Text(VisualizerLocalization.text(detail))
-                        .themedText(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 10) {
+                    labels(fixed: true)
+                    Spacer(minLength: 8)
+                    control()
+                        .fixedSize(horizontal: true, vertical: false)
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    labels(fixed: false)
+                    control()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 8)
-            control()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 7)
     }
+
+    private func labels(fixed: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(VisualizerLocalization.text(title))
+                .font(.callout)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: fixed, vertical: true)
+            if let detail, !detail.isEmpty {
+                Text(VisualizerLocalization.text(detail))
+                    .themedText(.caption)
+                    .fixedSize(horizontal: fixed, vertical: true)
+            }
+        }
+    }
+}
+
+/// A value under its label, full width: addresses, paths and other values
+/// too long to share a line with their label.
+struct SettingsValueRow: View {
+    let title: String
+    let value: String
+    var tint: Color? = nil
+
+    var body: some View {
+        SettingsControlRow(title: title) {
+            Text(value)
+                .font(.callout)
+                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                .textSelection(.enabled)
+                .multilineTextAlignment(.leading)
+        }
+    }
+}
+
+/// The collapsed guide at the bottom of a page (#209): longer help, one
+/// disclosure row per topic, closed until opened.
+struct SettingsGuide: View {
+    let topics: [(title: String, text: String)]
+
+    var body: some View {
+        SettingsGroup {
+            ForEach(Array(topics.enumerated()), id: \.offset) { index, topic in
+                if index > 0 { SettingsRowDivider() }
+                SettingsDisclosureRow(title: topic.title, icon: index == 0 ? "questionmark.circle" : nil) {
+                    SettingsNote(topic.text)
+                        .padding(.vertical, 4)
+                }
+            }
+        }
+    }
+}
+
+/// The settings window's fixed geometry. The window is 520 points wide
+/// (`DetailWindowView`); a page gets what the sidebar leaves.
+enum SettingsLayout {
+    static let windowWidth: CGFloat = 520
+    static let sidebarWidth: CGFloat = 166
+    static let pagePadding: CGFloat = 14
+    /// The width a page lays out in: window, minus sidebar, divider and padding.
+    static var pageWidth: CGFloat { windowWidth - sidebarWidth - 1 - 2 * pagePadding }
 }
 
 /// The way back from a detail page to its list: the whole row is the button.

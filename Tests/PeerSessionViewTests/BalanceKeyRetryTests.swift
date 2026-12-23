@@ -9,14 +9,6 @@ import ClaudeVisualizerCore
 /// service, no settings store, no installed app.
 @MainActor
 final class BalanceKeyRetryTests: XCTestCase {
-    /// Every new string the overview's retry group shows.
-    nonisolated static let overviewCopy = [
-        "Saved key access",
-        "After an update, macOS can stop visualizer from reading a saved balance key until you approve it on this Mac.",
-        "In Keychain Access, search for the item named below and open it. Under Access Control, add only visualizer; don't allow all applications. Save the change, then choose Retry. Retry only reads the saved key again: it doesn't grant access or change the key.",
-        "Keychain item: %@", "Retry", "Retry both", "Retry both saved keys",
-    ]
-
     /// Counts calls; a refresh marks itself running like the real readers do.
     final class FakeReader: BalanceKeyRereading {
         var keyNeedsApproval: Bool
@@ -114,100 +106,19 @@ final class BalanceKeyRetryTests: XCTestCase {
         let rows = accounts(deepSeek: .unavailable, openRouter: .unavailable)
         XCTAssertEqual(rows[5].keychainItem, DeepSeekCredentialStore.service)
         XCTAssertEqual(rows[6].keychainItem, OpenRouterManagementKeyStore.service)
-        let all = Self.overviewCopy + rows.compactMap(\.guidance)
+        let guide = ProviderGuide.keychainApproval.text
+        let all = [guide] + rows.compactMap(\.guidance)
         for text in all {
             for claim in ["grants access", "will grant", "gives access", "fixes access"] {
                 XCTAssertFalse(text.lowercased().contains(claim), text)
             }
         }
-        XCTAssertTrue(Self.overviewCopy.contains { $0.contains("doesn't grant access") && $0.contains("add only visualizer") })
+        XCTAssertTrue(guide.contains("doesn't grant access") && guide.contains("add only visualizer"))
         // The refused-read error names the same recovery for both balance keys.
         for store in [DeepSeekCredentialStore.item(), OpenRouterManagementKeyStore.item()] {
             let name = (store as? LoginKeychainSecretItem)?.keyName ?? ""
             XCTAssertTrue(SecretStoreError.providerBalanceKeyNames.contains(name), name)
             XCTAssertTrue(SecretStoreError.notAllowed(keyName: name).localizedDescription.contains("Retry in Settings → Providers"))
-        }
-    }
-
-    private func overview(deepSeek: ProviderDirectory.State, openRouter: ProviderDirectory.State,
-                          adjust: (inout [ProviderAccountPresentation]) -> Void = { _ in },
-                          retry: @escaping ([ProviderPage]) -> Void = { _ in XCTFail("Rendering must not retry") })
-        -> ProviderDirectoryView {
-        let directory = ProviderDirectoryResult(coverage: .available, observations: [],
-            accounts: ProviderDirectory.macAccounts(claude: .observed, codex: .signedIn, glm: .disabled,
-                kimi: .disabled, nous: .signedIn, deepSeek: deepSeek, openRouter: openRouter))
-        var rows = directory.accounts.map { ProviderAccountPresentation(account: $0) }
-        adjust(&rows)
-        return ProviderDirectoryView(directory: directory, accounts: rows, retry: retry) { _ in
-            XCTFail("Rendering must not open a detail page")
-        }
-    }
-
-    func testGroupAppearsOnlyForBlockedOrRetriedKeys() {
-        XCTAssertTrue(overview(deepSeek: .stored, openRouter: .missing).keyRetryItems.isEmpty)
-        XCTAssertEqual(overview(deepSeek: .unavailable, openRouter: .stored).keyRetryItems.map(\.page), [.deepSeek])
-        let recovered = overview(deepSeek: .stored, openRouter: .stored) { $0[5].retried = true }
-        XCTAssertEqual(recovered.keyRetryItems.map(\.retryOutcome), [.recovered])
-    }
-
-    /// Renders the overview with blocked, partly recovered and healthy keys in
-    /// Standard light, Standard dark and Retro. Set
-    /// VISUALIZER_RENDER_OUTPUT to a folder to keep the PNGs for review. For
-    /// French, run the bundle with the language as a process argument:
-    /// `xcrun xctest -AppleLanguages '(fr)' -XCTest <this test> <bundle>`.
-    func testRetryGroupRendersInBothThemes() throws {
-        NSApplication.shared.setActivationPolicy(.prohibited)
-        let defaults = isolatedDefaults("balance-key-retry")
-        let output = ProcessInfo.processInfo.environment["VISUALIZER_RENDER_OUTPUT"].map(URL.init(fileURLWithPath:))
-        let language = Bundle.preferredLocalizations(from: VisualizerLocalization.bundle.localizations).first ?? "en"
-        let appearances: [(VisualTheme, ColorScheme)] = [(.standard, .light), (.standard, .dark), (.retro, .dark)]
-        let fixtures: [(String, ProviderDirectoryView)] = [
-            ("healthy", overview(deepSeek: .stored, openRouter: .missing)),
-            ("both-blocked", overview(deepSeek: .unavailable, openRouter: .unavailable)),
-            ("outcomes", overview(deepSeek: .stored, openRouter: .unavailable) {
-                $0[5].retried = true
-                $0[6].retried = true
-            }),
-        ]
-        for (theme, scheme) in appearances {
-            var renders: [String: Data] = [:]
-            for (name, fixture) in fixtures {
-                let view = fixture
-                    .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
-                    .environment(\.colorScheme, scheme)
-                    .defaultAppStorage(defaults)
-                    .frame(width: 460)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .background(scheme == .light ? Color.white : Color.black)
-                let host = NSHostingView(rootView: view)
-                let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 460, height: 900),
-                                      styleMask: [.borderless], backing: .buffered, defer: false)
-                window.isReleasedWhenClosed = false
-                defer { window.contentView = nil; window.close() }
-                window.appearance = NSAppearance(named: scheme == .light ? .aqua : .darkAqua)
-                window.contentView = host
-                host.layoutSubtreeIfNeeded()
-                let size = host.fittingSize
-                XCTAssertEqual(size.width, 460, accuracy: 1)
-                window.setContentSize(size)
-                host.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
-                let bytes = try XCTUnwrap(bitmap.bitmapData)
-                var pixels = Data()
-                for y in 0..<bitmap.pixelsHigh {
-                    pixels.append(bytes.advanced(by: y * bitmap.bytesPerRow), count: bitmap.pixelsWide * bitmap.bitsPerPixel / 8)
-                }
-                XCTAssertGreaterThan(Set(pixels).count, 2)
-                renders[name] = pixels
-                if let output {
-                    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
-                    try png.write(to: output.appendingPathComponent("\(language)-\(theme.rawValue)-\(scheme)-\(name).png"))
-                }
-            }
-            let context = "\(theme.rawValue) \(scheme)"
-            XCTAssertNotEqual(renders["healthy"], renders["both-blocked"], context)
-            XCTAssertNotEqual(renders["both-blocked"], renders["outcomes"], context)
         }
     }
 }

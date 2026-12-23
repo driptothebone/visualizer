@@ -100,7 +100,7 @@ final class ProjectsNativeLayoutTests: XCTestCase {
                     .defaultAppStorage(defaults)
             }
             for width in [CGFloat(360), CGFloat(520)] {
-                _ = try render(themed(ProjectSettingsEditor(profiles: ["fixture-builder-with-a-long-profile-name", "fixture-missing-profile", "fixture-old-profile"], repositories: ["fixture-repository-with-a-long-development-name"], foundProfiles: ["fixture-builder-with-a-long-profile-name"])), width: width, name: "settings-\(theme.rawValue)-\(Int(width))")
+                _ = try render(themed(ProjectSettingsEditor(profiles: ["fixture-builder-with-a-long-profile-name", "fixture-missing-profile", "fixture-old-profile"], repositories: ["fixture-repository-with-a-long-development-name"], foundProfiles: ["fixture-builder-with-a-long-profile-name"], defaults: defaults)), width: width, name: "settings-\(theme.rawValue)-\(Int(width))")
             }
             let entries = (0..<12).map { index in
                 UsageReportDetails.Subagent(id: "session-fixture-\(index)", startedAtMs: 1_793_000_000_000 - Int64(index) * 60_000,

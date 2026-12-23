@@ -2,10 +2,76 @@ import SwiftUI
 import ClaudeVisualizerCore
 import TicToolsTheme
 
-/// Only these five features have settings here. A tool's own sign-in never
-/// opens a key field or a second authentication flow.
-enum ProviderPage {
-    case deepSeek, openRouter, nous, glm, kimi
+/// Settings › Providers (#209): one page per provider or tool, holding
+/// everything about it. A tool's own sign-in never opens a key field or a
+/// second authentication flow.
+enum ProviderPage: String, CaseIterable, Hashable, Identifiable {
+    case claude, codex, hermes, opencode, antigravity
+    case glm, kimi, nous, deepSeek, openRouter
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .hermes: "Hermes"
+        case .opencode: "OpenCode"
+        case .antigravity: "Antigravity"
+        case .glm: "GLM Coding Plan"
+        case .kimi: "Kimi Code"
+        case .nous: "Nous Portal"
+        case .deepSeek: "DeepSeek"
+        case .openRouter: "OpenRouter"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .claude, .codex, .opencode, .antigravity: "terminal"
+        case .hermes: "person.2"
+        case .glm, .kimi: "gauge.with.dots.needle.33percent"
+        case .nous: "person.badge.key"
+        case .deepSeek, .openRouter: "creditcard"
+        }
+    }
+
+    /// The coding tool whose sessions this page counts, if any.
+    var tool: SessionProvider? {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .hermes: .hermes
+        case .opencode: .opencode
+        case .antigravity: .antigravity
+        default: nil
+        }
+    }
+
+    /// The folder kind a person can choose for this tool, if any.
+    var folderKind: SourceRegistry.Kind? {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .hermes: .hermes
+        case .opencode: .opencode
+        default: nil
+        }
+    }
+
+    /// The account reader behind this page, if any.
+    var feature: ProviderDirectory.Feature? {
+        switch self {
+        case .claude: .claudeLimits
+        case .codex: .codexLimits
+        case .glm: .glmLimits
+        case .kimi: .kimiLimits
+        case .nous: .nousPortal
+        case .deepSeek: .deepSeekBalance
+        case .openRouter: .openRouterBalance
+        case .hermes, .opencode, .antigravity: nil
+        }
+    }
 }
 
 /// Display copy comes from closed enums. The optional readers can keep an
@@ -21,7 +87,8 @@ struct ProviderAccountPresentation {
 
     var page: ProviderPage? {
         switch account.feature {
-        case .claudeLimits, .codexLimits: nil
+        case .claudeLimits: .claude
+        case .codexLimits: .codex
         case .glmLimits: .glm
         case .kimiLimits: .kimi
         case .nousPortal: .nous
@@ -131,7 +198,7 @@ struct ProviderAccountPresentation {
         case .recovered: return "The saved key can be read again and the balance was updated."
         case .stillUnavailable:
             return "visualizer still can't read this key. In Keychain Access, check that visualizer is listed under Access Control for this item, then retry."
-        case .missing: return "No saved key was found. Add one in this provider's details."
+        case .missing: return "No saved key was found. Add one below."
         default: break
         }
         if readFailed {
@@ -139,13 +206,7 @@ struct ProviderAccountPresentation {
                 : "Check that Hermes is available, then choose Check now."
         }
         switch account.state {
-        case .unknown:
-            switch account.source {
-            case .dedicatedHermesSignIn: return "Choose Check now to verify the sign-in."
-            case .toolSignIn: return "No clear result yet. Check Diagnostics if this persists."
-            case .openCodeKey: return "Waiting for a limit reading."
-            default: return nil
-            }
+        case .unknown: return nil
         case .expired, .authenticationRequired, .signedOut, .missing:
             switch account.source {
             case .toolSignIn:
@@ -157,12 +218,12 @@ struct ProviderAccountPresentation {
             default: return nil
             }
         case .unavailable where balanceKey:
-            return "Approve only visualizer for this item in Keychain Access, then choose Retry in Providers."
+            return "Approve only visualizer for this item in Keychain Access, then choose Retry."
         case .stale, .unavailable:
             return account.source == .openCodeKey
                 ? "Wait for the next check. If this persists, check your plan in OpenCode."
                 : "The reader retries automatically. Check Diagnostics if this persists."
-        case .disabled: return "Review Details before enabling limits."
+        case .disabled: return nil
         case .unsupported, .observed, .stored, .signedIn: return nil
         }
     }
@@ -172,96 +233,102 @@ struct ProviderAccountPresentation {
     }
 }
 
-/// Receives only the privacy-bounded directory and presentation flags. The
-/// same view can be rendered with synthetic data without creating a reader.
+/// One row of the Providers list: a status word and, where useful, the main
+/// reading. Built from plain values, so the list renders with synthetic data
+/// without creating a reader.
+struct ProviderListRow: Identifiable, Equatable {
+    let page: ProviderPage
+    let status: SettingsStatus
+    var reading: String? = nil
+    var inUse = true
+
+    var id: ProviderPage { page }
+
+    /// One row per page, in list order. `folders` is each tool folder's
+    /// health; `readings` the main reading per page (limits, balance).
+    static func rows(directory: ProviderDirectoryResult,
+                     accounts: [ProviderAccountPresentation],
+                     folders: [SourceRegistry.Kind: SourceRegistry.Health] = [:],
+                     readings: [ProviderPage: String] = [:]) -> [ProviderListRow] {
+        ProviderPage.allCases.map { page in
+            let account = accounts.first { $0.page == page }
+            let sessions = page.tool.map { tool in
+                directory.activity.filter { $0.tool == tool }.reduce(0) { $0 + $1.sessions }
+            } ?? 0
+            let folderFound = page.folderKind.flatMap { folders[$0] } == .found
+            let sessionText = sessions > 0 ? sessionCount(sessions) : nil
+            let status: SettingsStatus
+            if let account, page.tool == nil || account.account.state != .unknown {
+                status = account.status
+            } else if sessions > 0 {
+                status = SettingsStatus(text: "In use", tone: .good)
+            } else if folderFound {
+                status = SettingsStatus(text: "Found", tone: .off)
+            } else {
+                status = SettingsStatus(text: "Not found", tone: .off)
+            }
+            let accountInUse: Bool = {
+                guard let account else { return false }
+                switch account.account.state {
+                case .unknown, .unsupported, .disabled, .missing, .signedOut: return account.readFailed
+                default: return true
+                }
+            }()
+            return ProviderListRow(page: page, status: status,
+                                   reading: readings[page] ?? sessionText,
+                                   inUse: sessions > 0 || folderFound || accountInUse)
+        }
+    }
+
+    static func sessionCount(_ count: Int) -> String {
+        VisualizerLocalization.format(count == 1 ? "%@ session" : "%@ sessions",
+                                      VisualizerLocalization.argument(count.formatted()))
+    }
+}
+
+/// Settings › Providers: every provider and tool, one row each; a click opens
+/// its page. Providers with nothing to show sit in a collapsed group.
 struct ProviderDirectoryView: View {
-    let directory: ProviderDirectoryResult
-    let accounts: [ProviderAccountPresentation]
-    /// Person-initiated only: the overview never calls it on its own.
-    var retry: ([ProviderPage]) -> Void = { _ in }
+    let rows: [ProviderListRow]
     let select: (ProviderPage) -> Void
 
-    /// Blocked keys, plus keys a person retried so the result stays visible.
-    var keyRetryItems: [ProviderAccountPresentation] {
-        accounts.filter { $0.keyNeedsApproval || $0.retryOutcome != nil }
-    }
-
     var body: some View {
+        let used = rows.filter(\.inUse)
+        let unused = rows.filter { !$0.inUse }
         VStack(alignment: .leading, spacing: 14) {
-            keyRetryGroup
-            SettingsGroup(title: "Local activity", note: "Sessions on this Mac do not confirm a sign-in.") {
-                if let note = activityNote {
-                    SettingsNote(note).padding(.vertical, 6)
-                }
-                if !directory.activity.isEmpty {
-                    activityTable
+            if !used.isEmpty {
+                SettingsGroup {
+                    ForEach(used) { row in
+                        if row.page != used.first?.page { SettingsRowDivider() }
+                        providerRow(row)
+                    }
                 }
             }
-            SettingsGroup(title: "Account readings", note: "Last known status. Opening this page does not refresh accounts.") {
-                ForEach(accounts, id: \.account.feature) { item in
-                    if item.account.feature != accounts.first?.account.feature { SettingsRowDivider() }
-                    let title = VisualizerLocalization.text(item.title)
-                    if let page = item.page {
-                        SettingsNavigationRow(title: title, detail: item.detail, icon: item.icon, status: item.status) {
-                            select(page)
+            if !unused.isEmpty {
+                SettingsGroup {
+                    SettingsDisclosureRow(title: "Not in use", summary: unused.count.formatted(),
+                                          initiallyExpanded: used.isEmpty) {
+                        ForEach(unused) { row in
+                            if row.page != unused.first?.page { SettingsRowDivider() }
+                            providerRow(row)
                         }
-                        .accessibilityValue(VisualizerLocalization.text(item.status.text))
-                    } else {
-                        SettingsControlRow(title: title, detail: item.detail, icon: item.icon) {
-                            SettingsStatusLine(status: item.status)
-                        }
-                        .accessibilityElement(children: .combine)
                     }
                 }
             }
         }
     }
 
-    @ViewBuilder private var keyRetryGroup: some View {
-        let items = keyRetryItems
-        if !items.isEmpty {
-            let targets = BalanceKeyRetry.targets(accounts)
-            SettingsGroup(title: "Saved key access",
-                          note: "After an update, macOS can stop visualizer from reading a saved balance key until you approve it on this Mac.") {
-                SettingsNote("In Keychain Access, search for the item named below and open it. Under Access Control, add only visualizer; don't allow all applications. Save the change, then choose Retry. Retry only reads the saved key again: it doesn't grant access or change the key.")
-                    .padding(.vertical, 6)
-                ForEach(items, id: \.account.feature) { item in
-                    SettingsRowDivider()
-                    SettingsControlRow(
-                        title: item.title,
-                        detail: item.keychainItem.map { VisualizerLocalization.format("Keychain item: %@", $0) },
-                        icon: "key"
-                    ) {
-                        HStack(spacing: 8) {
-                            SettingsStatusLine(status: item.status)
-                            if item.keyNeedsApproval, let page = item.page {
-                                Button(VisualizerLocalization.text("Retry")) { retry([page]) }
-                                    .disabled(!item.canRetryKey)
-                                    .settingsActionButton()
-                            }
-                        }
-                    }
-                }
-                if targets.count > 1 {
-                    SettingsRowDivider()
-                    SettingsControlRow(title: "Retry both saved keys") {
-                        Button(VisualizerLocalization.text("Retry both")) { retry(targets) }
-                            .settingsActionButton()
-                    }
-                }
-            }
+    private func providerRow(_ row: ProviderListRow) -> some View {
+        SettingsNavigationRow(title: VisualizerLocalization.text(row.page.title), detail: row.reading,
+                              icon: row.page.icon, status: row.status) {
+            select(row.page)
         }
     }
+}
 
-    var activityNote: String? {
-        switch directory.coverage {
-        case .unavailable: "Local activity is unavailable."
-        case .partial: "Some activity may be missing or out of date."
-        case .available: directory.activity.isEmpty ? "No local sessions observed." : nil
-        }
-    }
-
-    private func backendName(_ backend: ProviderDirectory.Backend) -> String {
+/// The recorded backend of a session, as a readable name.
+enum ProviderBackendName {
+    static func name(_ backend: ProviderDirectory.Backend) -> String {
         switch backend {
         case .anthropic: "Anthropic"
         case .openai: "OpenAI"
@@ -277,28 +344,5 @@ struct ProviderDirectoryView: View {
         case .kimiCodePlan: "Kimi Code Plan Global"
         case .unknown: VisualizerLocalization.text("Unknown")
         }
-    }
-
-    private var activityTable: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 5) {
-            GridRow {
-                Text(VisualizerLocalization.text("Tool"))
-                Text(VisualizerLocalization.text("Recorded backend"))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(VisualizerLocalization.text("Sessions")).gridColumnAlignment(.trailing)
-            }
-            .themedText(.caption)
-            ForEach(Array(directory.activity.enumerated()), id: \.offset) { _, row in
-                GridRow {
-                    Text(ProviderOrderItem(rawValue: row.tool.rawValue)?.title ?? row.tool.rawValue)
-                    Text(backendName(row.backend))
-                        .foregroundStyle(.secondary)
-                    Text(row.sessions.formatted()).monospacedDigit()
-                }
-                .accessibilityElement(children: .combine)
-            }
-        }
-        .font(.callout)
-        .padding(.vertical, 4)
     }
 }

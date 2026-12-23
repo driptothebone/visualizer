@@ -16,7 +16,7 @@ struct NotificationSettingsView: View {
     var body: some View {
         // #65: one collapsed row per kind of alert; the summary says how many
         // are on, so the page reads at a glance and opens where needed.
-        SettingsGroup(title: String(localized: "Alerts", bundle: VisualizerLocalization.bundle), note: String(localized: "Native macOS notifications. Open a row to choose which ones you get.", bundle: VisualizerLocalization.bundle)) {
+        SettingsGroup {
             SettingsDisclosureRow(
                 title: String(localized: "Context & cache", bundle: VisualizerLocalization.bundle),
                 icon: "memorychip",
@@ -44,12 +44,12 @@ struct NotificationSettingsView: View {
                 summary: onSummary([settings.claudeTaskCompletion, settings.codexTaskCompletion, settings.hermesTaskCompletion,
                                     settings.accomplished, settings.hookBlocks, settings.sessionDeath])
             ) {
-                toggleRow(String(localized: "Claude task done", bundle: VisualizerLocalization.bundle), detail: String(localized: "When a Claude task finishes", bundle: VisualizerLocalization.bundle), on: \.claudeTaskCompletion)
-                toggleRow(String(localized: "Codex task done", bundle: VisualizerLocalization.bundle), detail: String(localized: "When a Codex task finishes", bundle: VisualizerLocalization.bundle), on: \.codexTaskCompletion)
-                toggleRow(String(localized: "Hermes task done", bundle: VisualizerLocalization.bundle), detail: String(localized: "When a Hermes task finishes", bundle: VisualizerLocalization.bundle), on: \.hermesTaskCompletion)
+                toggleRow(String(localized: "Claude task done", bundle: VisualizerLocalization.bundle), on: \.claudeTaskCompletion)
+                toggleRow(String(localized: "Codex task done", bundle: VisualizerLocalization.bundle), on: \.codexTaskCompletion)
+                toggleRow(String(localized: "Hermes task done", bundle: VisualizerLocalization.bundle), on: \.hermesTaskCompletion)
                 toggleRow(String(localized: "Accomplished", bundle: VisualizerLocalization.bundle), detail: String(localized: "A goal or task list is completed", bundle: VisualizerLocalization.bundle), on: \.accomplished)
-                toggleRow(String(localized: "Blocked by a safety hook", bundle: VisualizerLocalization.bundle), detail: String(localized: "A hook stopped a command", bundle: VisualizerLocalization.bundle), on: \.hookBlocks)
-                toggleRow(String(localized: "Session closed", bundle: VisualizerLocalization.bundle), detail: String(localized: "A session ends", bundle: VisualizerLocalization.bundle), on: \.sessionDeath)
+                toggleRow(String(localized: "Blocked by a safety hook", bundle: VisualizerLocalization.bundle), on: \.hookBlocks)
+                toggleRow(String(localized: "Session closed", bundle: VisualizerLocalization.bundle), on: \.sessionDeath)
             }
         }
         // The CLI changed a toggle: show it, and keep editing from it.
@@ -68,7 +68,7 @@ struct NotificationSettingsView: View {
 
     /// One switch. Flipping it changes only `field`, on the manager's current
     /// settings, then saves those and shows them.
-    private func toggleRow(_ label: String, detail: String, on field: WritableKeyPath<NotificationSettings, Bool>) -> some View {
+    private func toggleRow(_ label: String, detail: String? = nil, on field: WritableKeyPath<NotificationSettings, Bool>) -> some View {
         SettingsSwitchRow(title: label, detail: detail, isOn: Binding(
             get: { settings[keyPath: field] },
             set: { on in

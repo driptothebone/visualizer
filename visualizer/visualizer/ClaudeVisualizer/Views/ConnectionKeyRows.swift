@@ -114,7 +114,6 @@ struct OtherMacOutboundKeyRow: View {
     var body: some View {
         SettingsDisclosureRow(
             title: String(localized: "Key created on that machine", bundle: VisualizerLocalization.bundle),
-            detail: String(localized: "The key that machine created for this Mac. Sent when this Mac reads that machine.", bundle: VisualizerLocalization.bundle),
             icon: "key",
             summary: stored ? String(localized: "Saved", bundle: VisualizerLocalization.bundle) : String(localized: "None", bundle: VisualizerLocalization.bundle),
             initiallyExpanded: initiallyExpanded
@@ -135,9 +134,9 @@ struct OtherMacOutboundKeyRow: View {
                     }
                     Spacer(minLength: 0)
                 }
-                SettingsNote(stored
-                    ? String(localized: "Saved in this Mac's Keychain. Saving a new one replaces it.", bundle: VisualizerLocalization.bundle)
-                    : String(localized: "Create an Other machines key on the machine you want to view, then paste it here. This is not a key created on this Mac.", bundle: VisualizerLocalization.bundle))
+                if !stored {
+                    SettingsNote(String(localized: "Create an Other machines key on the machine you want to view, then paste it here. This is not a key created on this Mac.", bundle: VisualizerLocalization.bundle))
+                }
             }
             .padding(.vertical, 4)
         }

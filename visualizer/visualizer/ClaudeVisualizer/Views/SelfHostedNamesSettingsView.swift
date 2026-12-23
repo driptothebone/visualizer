@@ -17,9 +17,11 @@ struct SelfHostedNamesSettingsView: View {
     }
 
     var body: some View {
-        SettingsGroup(title: "Self-hosted", note: "Models reported by your coding tools, grouped by private host. These settings do not connect to or configure a server.") {
+        VStack(alignment: .leading, spacing: 14) {
+        SettingsGroup(title: "Self-hosted") {
             if detected.isEmpty && names.isEmpty {
-                SettingsNote("No self-hosted machines detected yet. A private endpoint must be recorded by your coding tool.")
+                SettingsNote("No self-hosted machines detected yet.")
+                    .padding(.vertical, 8)
             }
             ForEach(Array(Set(detected.map(\.host)).union(names.keys)).sorted(), id: \.self) { host in
                 SelfHostedMachineEditor(host: host, name: names[host] ?? "Self-hosted", save: { value in
@@ -30,8 +32,11 @@ struct SelfHostedNamesSettingsView: View {
                 }
                 SettingsRowDivider()
             }
-            SettingsNote("For per-model tracking, configure your inference server to report each model's real name.")
-            SettingsNote("One generic name (for example, default) is one usage bucket. Names and prices are local to this Mac. API equivalent / not a bill.")
+        }
+        SettingsGuide(topics: [
+            (VisualizerLocalization.text("About self-hosted models"),
+             VisualizerLocalization.text("Models reported by your coding tools, grouped by private host. These settings do not connect to or configure a server. For per-model tracking, configure your inference server to report each model's real name. One generic name (for example, default) is one usage bucket. Names and prices are local to this Mac. API equivalent / not a bill.")),
+        ])
         }
         .onReceive(NotificationCenter.default.publisher(for: SettingsChangeNotice.selfHostedNames)) { _ in
             names = Self.storedNames(defaults)
