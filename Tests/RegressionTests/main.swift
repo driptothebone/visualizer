@@ -14616,15 +14616,19 @@ private func testUsageLedgerPricingSnapshotIsContentAddressedAndOrderSensitive()
 private func testUsageLedgerPricingResolutionMatchesRegistryFirstMatchWins() {
     let snapshot = PricingProvenance.current
 
+    // Read the registry through its own public resolver. A substring scan
+    // here would incorrectly let gpt-5.6 claim gpt-5.6-codex, for example.
     func expectedClaudeOrdinal(for model: String) -> Int {
-        ModelPricingRegistry.claudeEntries.firstIndex { entry in
-            entry.modelMatchers.contains { model.lowercased().contains($0) }
-        } ?? (ModelPricingRegistry.claudeEntries.count - 1)
+        let matchers = ModelPricingRegistry.claudeEntry(forModel: model).modelMatchers
+        return ModelPricingRegistry.claudeEntries.firstIndex { $0.modelMatchers == matchers } ?? -1
     }
     func expectedCodexOrdinal(for model: String) -> Int {
-        ModelPricingRegistry.codexEntries.firstIndex { entry in
-            entry.modelMatchers.contains { model.lowercased().contains($0) }
-        } ?? (ModelPricingRegistry.codexEntries.count - 1)
+        let matchers = ModelPricingRegistry.codexEntry(forModel: model).modelMatchers
+        return ModelPricingRegistry.codexEntries.firstIndex { $0.modelMatchers == matchers } ?? -1
+    }
+    for exact in ["gpt-5.6-codex", "gpt-5.4-nano", "gpt-5.4-mini", "gpt-6.3-astra"] {
+        expect(snapshot.entry(provider: "openAI", model: exact)?.modelMatcher == exact,
+               "\(exact) has its own matcher even when a shorter model name appears first")
     }
 
     for model in ["claude-fable-5", "claude-opus-4-8", "claude-opus-4-1", "claude-haiku-3-5", "claude-sonnet-5-5",
