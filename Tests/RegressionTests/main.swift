@@ -7251,18 +7251,18 @@ private func testPeerSharedRateLimitsReconcileRatherThanSum() {
     )
     expect(PeerRules.rateLimits(from: legacyPeer) == nil,
            "a peer window without a raw percentage must not be merged")
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: legacyPeer, peerFreshness: .live)?
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: legacyPeer, peerFreshness: .live, now: newer)?
             .fiveHour?.usedPercentage == 40,
            "an unmergeable peer window leaves the local reading untouched")
 
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: nil, peer: peer, peerFreshness: .live)?
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: nil, peer: peer, peerFreshness: .live, now: newer)?
             .fiveHour?.usedPercentage == 71,
            "the only known identity can refine the unidentified local reading")
     let mismatchedPeer = PeerRateLimits(
         fiveHour: peer.fiveHour,
         weeklyAccountFingerprint: "account-b"
     )
-    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: mismatchedPeer, peerFreshness: .live)?
+    expect(PeerRules.sharedRateLimits(local: local, localAccountFingerprint: "account-a", peer: mismatchedPeer, peerFreshness: .live, now: newer)?
             .fiveHour?.usedPercentage == 40,
            "a peer from a different proved account cannot replace local quota")
 }
