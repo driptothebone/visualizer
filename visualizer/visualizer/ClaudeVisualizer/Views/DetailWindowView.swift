@@ -262,9 +262,7 @@ struct DetailWindowView: View {
         let layout = DashboardOverviewRules.layout(style: overviewStyle, isCompactMode: isCompactMode)
         return VStack(alignment: .leading, spacing: 0) {
             SessionDisplayClock(deadlines: dashboardAlertDeadlines(for: scanner)) { now in
-                let summary = DashboardOverviewActivity.format(activity.activeAgentCount == 1 ? "%@ tasks · %@ agent · %@ local alerts" : "%@ tasks · %@ agents · %@ local alerts",
-                    VisualizerLocalization.argument(activity.tasks.count), activity.agentCountText,
-                    VisualizerLocalization.argument(dashboardAlerts(for: scanner, now: now).count))
+                let summary = activity.summary(alertCount: dashboardAlerts(for: scanner, now: now).count)
                 providerHeaderRow(
                     title: String(localized: "Overview", bundle: VisualizerLocalization.bundle),
                     isExpanded: $showOverviewSection,
@@ -1834,7 +1832,7 @@ struct DetailWindowView: View {
                     compactDetailChip(
                         icon: "exclamationmark.triangle.fill",
                         value: "\(alerts.count)",
-                        label: DashboardOverviewActivity.text("Alerts · this Mac"),
+                        label: DashboardOverviewActivity.alertLabel(count: alerts.count),
                         tint: alerts.contains { $0.color == .red } ? .red : (alerts.isEmpty ? .secondary : .orange),
                         isEmpty: alerts.isEmpty,
                         emptyHelp: DashboardOverviewActivity.text("No alerts on this Mac"),

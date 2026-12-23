@@ -251,6 +251,38 @@ final class DashboardOverviewActivityTests: XCTestCase {
     }
 
     @MainActor
+    func testAlertWordingRendersForZeroOneAndMultipleAlerts() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let activity = plan([])
+        let rows = [0, 1, 2].map { count in
+            (summary: activity.summary(alertCount: count),
+             badge: "\(count) \(DashboardOverviewActivity.alertLabel(count: count))")
+        }
+        XCTAssertTrue(rows[0].summary.hasSuffix("0 local alerts"))
+        XCTAssertTrue(rows[1].summary.hasSuffix("1 local alert"))
+        XCTAssertTrue(rows[2].summary.hasSuffix("2 local alerts"))
+        XCTAssertEqual(rows.map(\.badge), ["0 Alerts · this Mac", "1 Alert · this Mac", "2 Alerts · this Mac"])
+        let peer = PeerSession(id: "alert-fixture", displayName: "Fixture task",
+                               operationalState: "working", children: [PeerChild(id: "worker", status: "working")])
+        XCTAssertTrue(plan([peer]).summary(alertCount: 1).contains(" agent · 1 local alert"))
+
+        let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 8) {
+            ForEach(rows.indices, id: \.self) { index in
+                Text(rows[index].summary)
+                Text(rows[index].badge)
+            }
+        }.padding(12))
+        host.setFrameSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: bitmap)
+        if let output = ProcessInfo.processInfo.environment["VISUALIZER_RENDER_DIR"] {
+            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: URL(fileURLWithPath: output).appendingPathComponent("overview-alert-counts.png"))
+        }
+    }
+
+    @MainActor
     func testNormalizedRowsRenderInBothThemesAtBothDensities() throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
         // Offscreen components only; no scanner, preferences, listener or app control.
