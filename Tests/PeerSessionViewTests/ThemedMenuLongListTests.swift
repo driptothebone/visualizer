@@ -310,7 +310,9 @@ final class ThemedMenuLongListTests: XCTestCase {
         for theme in VisualTheme.allCases {
             let defaults = isolatedDefaults("menu203-analytics")
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
-            let model = UsageAnalyticsModel(fixture: try analyticsFixture(), selection: .init(range: .all, metric: .tokens),
+            let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let model = UsageAnalyticsModel(historyURL: fixture.appendingPathComponent("usage-history.json"),
+                                            fixture: try analyticsFixture(), selection: .init(range: .all, metric: .tokens),
                                             clock: { Date(timeIntervalSince1970: 1_793_145_600) })
             XCTAssertEqual(model.filterMenus["project"]?.count, 301, "All projects plus 300")
             XCTAssertEqual(model.filterMenus["profile"]?.filter { $0.label == "Other machine" }.count, 1)
@@ -322,6 +324,7 @@ final class ThemedMenuLongListTests: XCTestCase {
             let frame = try XCTUnwrap(ThemedMenuInspector.buttonFrame(in: window, title: "Project"))
             // SwiftUI tracks presses with NSApp.currentEvent, including
             // the matching mouse-up. Direct window.sendEvent bypasses it.
+            XCTAssertTrue((10...48).contains(frame.height), "Expected one button, got \(frame)")
             let app = NSApplication.shared
             let point = NSPoint(x: frame.midX, y: frame.midY)
             window.makeKey()
@@ -347,8 +350,13 @@ final class ThemedMenuLongListTests: XCTestCase {
             XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 301)
             try checkGeometry(window, "analytics \(theme)")
             try picture(window, name: "menu203-analytics-\(theme.rawValue)-project")
-            ThemedMenuInspector.press(keyCode: 53)
+            ThemedMenuInspector.type("project-299")
+            pump(window, seconds: 0.15)
+            XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 1)
+            ThemedMenuInspector.press(keyCode: 36)
             pump(window, seconds: 0.2)
+            XCTAssertNil(ThemedMenuInspector.panel)
+            XCTAssertEqual(model.selection.project, "project-key-299")
         }
     }
 }

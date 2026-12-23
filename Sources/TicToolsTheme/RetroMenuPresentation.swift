@@ -655,8 +655,12 @@ public enum ThemedMenuInspector {
     public static func buttonFrame(in window: NSWindow, title: String) -> NSRect? {
         func find(_ view: NSView) -> NSRect? {
             if view is RetroMenuPresentation.Anchor, view.identifier?.rawValue == title,
-               !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty {
-                return view.convert(view.visibleRect, to: nil)
+               !view.isHiddenOrHasHiddenAncestor {
+                // On an unclipped NSView visibleRect may extend to the
+                // hosting window. Hit only the part of the actual button
+                // that is visible in the scroll view.
+                let button = view.bounds.intersection(view.visibleRect)
+                if !button.isEmpty { return view.convert(button, to: nil) }
             }
             for child in view.subviews {
                 if let frame = find(child) { return frame }
