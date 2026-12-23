@@ -12,6 +12,14 @@ BASE=${TMPDIR:-/tmp}; BASE=${BASE%/}
 case "$BASE" in "$ROOT"*) BASE=/tmp ;; esac
 LOG=$(mktemp -d "$BASE/visualizer-check.XXXXXX") || exit 2
 export TMPDIR="$LOG/tmp"; mkdir -p "$TMPDIR"
+# Render tests write only inside TMPDIR. A render folder asked for elsewhere (CI keeps it as
+# an artifact) is reached through a link in the new TMPDIR.
+for var in VISUALIZER_RENDER_DIR VISUALIZER_ANALYTICS_RENDER_DIR VISUALIZER_PEER_RENDER_DIR; do
+  dir=${!var:-}
+  [ -n "$dir" ] || continue
+  case "$dir" in "$TMPDIR"/*) continue ;; esac
+  mkdir -p "$dir" && link="$TMPDIR/renders-$var" && ln -sfn "$dir" "$link" && export "$var=$link"
+done
 # The SwiftUI fixture compiles with the Xcode macOS SDK, not the Command Line Tools default.
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 export PYTHONDONTWRITEBYTECODE=1

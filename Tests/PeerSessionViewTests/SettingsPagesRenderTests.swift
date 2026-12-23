@@ -88,13 +88,18 @@ final class SettingsPagesRenderTests: XCTestCase {
         let scale = CGFloat(bitmap.pixelsWide) / bitmap.size.width
         let inset = Int((Self.margin - 2) * scale)
         var offenders = 0
+        var rows: [Int] = []
         for y in stride(from: 0, to: bitmap.pixelsHigh, by: 2) {
             for x in Array(0..<inset) + Array((bitmap.pixelsWide - inset)..<bitmap.pixelsWide) {
                 guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                if color.redComponent < 0.97 || color.greenComponent < 0.97 || color.blueComponent < 0.97 { offenders += 1 }
+                if color.redComponent < 0.97 || color.greenComponent < 0.97 || color.blueComponent < 0.97 {
+                    offenders += 1
+                    if rows.last != y { rows.append(y) }
+                }
             }
         }
-        XCTAssertEqual(offenders, 0, "\(name): something is wider than the settings page")
+        let place = rows.isEmpty ? "" : " at y \(Int(CGFloat(rows[0]) / scale))-\(Int(CGFloat(rows[rows.count - 1]) / scale)) of \(Int(bitmap.size.height))"
+        XCTAssertEqual(offenders, 0, "\(name): something is wider than the settings page\(place)")
     }
 
     // MARK: Fixtures

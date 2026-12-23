@@ -33905,7 +33905,8 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
            "the three kinds of notification start collapsed behind summary rows")
 
     // Access log: one summary row, collapsed; the list only inside it.
-    let accessLog = directory.components(separatedBy: "private var accessLogSection").dropFirst().first?
+    let connections = text("ConnectionsSettingsView.swift")
+    let accessLog = connections.components(separatedBy: "private var accessLogSection").dropFirst().first?
         .components(separatedBy: "private var blobWorldSection").first ?? ""
     expect(accessLog.contains("SettingsDisclosureRow(")
             && accessLog.contains("summary: ServerAccessLogPresentation.summary(accessEvents, now: Date())")
@@ -33915,8 +33916,8 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
     let rowAt = accessLog.range(of: "SettingsDisclosureRow(")?.lowerBound
     expect(listAt != nil && rowAt != nil && rowAt! < listAt!, "the event list sits inside the disclosure")
     // Opened, it lists 10 at a time (Show more), never a 50-row wall.
-    expect(directory.contains("private static let accessLogPageSize = 10")
-            && directory.contains("private static let accessLogLimit = 50")
+    expect(connections.contains("private static let accessLogPageSize = 10")
+            && connections.contains("private static let accessLogLimit = 50")
             && accessLog.contains("Button(\"Show more\") { accessLogVisibleCount += Self.accessLogPageSize }"),
            "the opened access log lists a page of 10 with Show more, up to 50")
     // agent-cli: the row moved to `AccessLogEventRow` (ConnectionKeyRows.swift),

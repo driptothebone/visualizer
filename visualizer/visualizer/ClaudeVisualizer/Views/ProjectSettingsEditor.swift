@@ -320,23 +320,41 @@ struct ProjectSettingsEditor: View {
                         .settingsActionButton()
                     }
                 }
-                HStack(spacing: 6) {
-                    Menu(String(localized: "Add repository", bundle: VisualizerLocalization.bundle)) {
-                        ForEach(repositories.filter { !members.contains($0.lowercased()) }, id: \.self) { repository in
-                            Button(repository) { edit { try prefs.addRepository(repository, to: group, knownRepositories: repositories) } }
-                        }
+                // One line when it fits, otherwise the menu above the two buttons.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        addRepositoryMenu(group, members: members)
+                        Spacer(minLength: 8)
+                        groupButtons(group)
                     }
-                    .fixedSize()
-                    Spacer()
-                    Button(String(localized: "Rename…", bundle: VisualizerLocalization.bundle)) { renaming = group; renameDraft = group }
-                        .settingsActionButton()
-                    Button(String(localized: "Delete", bundle: VisualizerLocalization.bundle), role: .destructive) {
-                        edit { try prefs.deleteGroup(group) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        addRepositoryMenu(group, members: members)
+                        HStack(spacing: 6) { groupButtons(group) }
                     }
-                    .settingsActionButton()
                 }
             }
             .padding(.vertical, 6)
         }
+    }
+
+    private func addRepositoryMenu(_ group: String, members: [String]) -> some View {
+        Menu(String(localized: "Add repository", bundle: VisualizerLocalization.bundle)) {
+            ForEach(repositories.filter { !members.contains($0.lowercased()) }, id: \.self) { repository in
+                Button(repository) { edit { try prefs.addRepository(repository, to: group, knownRepositories: repositories) } }
+            }
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder
+    private func groupButtons(_ group: String) -> some View {
+        Button(String(localized: "Rename…", bundle: VisualizerLocalization.bundle)) { renaming = group; renameDraft = group }
+            .settingsActionButton()
+            .fixedSize()
+        Button(String(localized: "Delete", bundle: VisualizerLocalization.bundle), role: .destructive) {
+            edit { try prefs.deleteGroup(group) }
+        }
+        .settingsActionButton()
+        .fixedSize()
     }
 }
