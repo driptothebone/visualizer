@@ -626,21 +626,26 @@ class SessionScanner {
     }
 
     /// Same visible name on two live sessions (any provider) → the later one
-    /// reads "name 2". Written only when an ordinal changes, so an unchanged
-    /// refresh publishes nothing new.
+    /// reads "name 2", by the rule the Linux collector shares (#178). Written
+    /// only when an ordinal changes, so an unchanged refresh publishes nothing
+    /// new.
     private func applyLabelOrdinals() {
         let all = allSessions
-        let ordinals = SessionLabelDisambiguator.ordinals(all.map {
-            .init(key: $0.provider.rawValue + "\u{1F}" + $0.id, label: $0.baseDisplayName, startedAt: $0.startedAt)
+        let ordinals = SessionLabelDisambiguator.liveRowOrdinals(all.map {
+            .init(provider: $0.provider.rawValue, id: $0.id, name: $0.baseDisplayName,
+                  keepsExactName: $0.t3Title != nil || $0.hidesProviderTitle, startedAt: $0.startedAt)
         })
+        func ordinal(_ session: ClaudeSession) -> Int? {
+            ordinals[SessionLabelDisambiguator.liveRowKey(provider: session.provider.rawValue, id: session.id)]
+        }
         func update(_ list: inout [ClaudeSession]) {
             for index in list.indices {
-                let ordinal = ordinals[list[index].provider.rawValue + "\u{1F}" + list[index].id]
-                if list[index].labelOrdinal != ordinal { list[index].labelOrdinal = ordinal }
+                let assigned = ordinal(list[index])
+                if list[index].labelOrdinal != assigned { list[index].labelOrdinal = assigned }
             }
         }
         func changed(_ list: [ClaudeSession]) -> Bool {
-            list.contains { ordinals[$0.provider.rawValue + "\u{1F}" + $0.id] != $0.labelOrdinal }
+            list.contains { ordinal($0) != $0.labelOrdinal }
         }
         if changed(sessions) { update(&sessions) }
         if changed(codexSessions) { update(&codexSessions) }
@@ -3695,7 +3700,8 @@ class SessionScanner {
             activeTools: activeTools,
             startDate: agent.startDate,
             lastActiveDate: lastActiveDate,
-            didComplete: didComplete
+            didComplete: didComplete,
+            usageWasRead: agent.usageWasRead
         )
     }
 
@@ -3988,7 +3994,9 @@ class SessionScanner {
                     isActive: agentIsActive,
                     startDate: agent.spawnedAt,
                     lastActiveDate: agentIsActive ? Date() : (jsonlModDate ?? agent.spawnedAt),
-                    didComplete: !agentIsActive
+                    didComplete: !agentIsActive,
+                    // The parent's rollout records no usage for its agents.
+                    usageWasRead: false
                 )
             }
 
@@ -4037,6 +4045,7 @@ class SessionScanner {
             )
             session.lastEntryDate = stats.lastEntryDate
             session.gitBranch = state.gitBranch
+            session.recordedTokenTotal = state.recordedTokenTotal
             // Robots: background commands the live Codex process still owns.
             session.backgroundTasks = CodexBackgroundCommandRules.tasks(
                 open: state.openBackgroundCommands, ownerAlive: rolloutOwnerPid != nil)
@@ -4859,7 +4868,8 @@ class SessionScanner {
                     didComplete: !child.isAlive,
                     contextWindowUsed: child.usage?.contextWindowUsed,
                     contextWindowLimit: child.provider == .codex ? child.resolvedContextWindowLimit : child.usage?.contextWindowLimit,
-                    contextCapacitySource: child.contextCapacitySource
+                    contextCapacitySource: child.contextCapacitySource,
+                    usageWasRead: child.recordedTokenTotal
                 )
                 parent.subagents.removeAll { $0.id == child.id }
                 parent.subagents.append(childAgent)

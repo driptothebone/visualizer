@@ -196,7 +196,7 @@ final class CollectorParityMacTests: XCTestCase {
                                       status: ExternalStateRules.childStatus(isActive: child.isActive,
                                                                              didComplete: child.didComplete,
                                                                              subagentType: child.subagentType),
-                                      model: child.model, tokens: child.tokenCount)
+                                      model: child.model, tokens: child.readTokenCount)
                       })
         }
     }
