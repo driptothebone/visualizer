@@ -27191,8 +27191,8 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
            "withheld connector state must not become an everyday warning row")
     // Owner call (s120): the 5-hour window sits ABOVE weekly on every surface.
     // s120 readability pass: one vocabulary ("5-hour" / "Weekly") on every surface.
-    if let five = rateLimitsView.range(of: "rateLimitBar(label: \"5-hour\"")?.lowerBound,
-       let weekly = rateLimitsView.range(of: "rateLimitBar(label: \"Weekly\"")?.lowerBound {
+    if let five = rateLimitsView.range(of: #"visibility.showFiveHour ? ("fiveHour", "5-hour""#)?.lowerBound,
+       let weekly = rateLimitsView.range(of: #"visibility.showWeekly ? ("weekly", "Weekly""#)?.lowerBound {
         expect(five < weekly, "the 5-hour bar must render above the weekly bar")
     } else {
         expect(false, "the 5h and weekly bars must both exist")
@@ -27203,7 +27203,7 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
     let dashboard = source("dashboard/index.html")
     expect(dashboard.contains("function renderCapacity("),
            "the dashboard must define the shared capacity rows")
-    expect(dashboard.contains("Provider limits") && dashboard.contains("5-hour, weekly and model limits"),
+    expect(dashboard.contains("Provider limits") && dashboard.contains(#"id="limitsOverview""#),
            "the dashboard must lead with a concise provider-limit surface")
     expect(dashboard.contains("rendersPercent"),
            "the dashboard must honour the decided percentage-visibility answer")
