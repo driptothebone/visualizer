@@ -34,7 +34,7 @@ provenance = {}
 for name in ['HermesSessionRules.swift', 'HermesConversationRules.swift',
              # The lineage memo the two rule files answer from, and its counters (#150).
              'HermesLineageMemo.swift', 'SettledWork.swift',
-             'HermesConversationMetadata.swift', 'PeerState.swift', 'PeerRules.swift', 'NetworkStateProjection.swift',
+             'HermesConversationMetadata.swift', 'PeerState.swift', 'SessionFolderName.swift', 'PeerRules.swift', 'NetworkStateProjection.swift',
              'DashboardStateDTO.swift', 'DashboardReportDTO.swift']:
     source = ROOT / 'Sources/ClaudeVisualizerCore' / name
     if not source.exists():
