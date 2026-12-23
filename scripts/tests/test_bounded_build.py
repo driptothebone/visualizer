@@ -552,6 +552,29 @@ class BoundedBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(m.Refused, 'symlink'):
             self.manager.source_identity([])
 
+    def test_agent_links_use_only_the_tracked_instructions(self):
+        self.source_link_fixture()
+        instructions = self.repo / 'AGENTS.md'
+        instructions.write_text('one')
+        aliases = [self.repo / name for name in ('CLAUDE.md', 'claw.md')]
+        for alias in aliases:
+            alias.symlink_to('AGENTS.md')
+        self.git('add', '.')
+        first = self.manager.source_identity([])
+        instructions.write_text('two')
+        self.assertNotEqual(first, self.manager.source_identity([]))
+        for alias in aliases:
+            alias.unlink()
+            alias.symlink_to('./AGENTS.md')
+            with self.assertRaises(m.Refused):
+                self.manager.source_identity([])
+            alias.unlink()
+            alias.symlink_to('AGENTS.md')
+        instructions.unlink()
+        instructions.symlink_to('source')
+        with self.assertRaises(m.Refused):
+            self.manager.source_identity([])
+
     def test_legacy_no_manifest_link_remains_refused(self):
         (self.repo / 'arbitrary').symlink_to('source')
         with self.assertRaisesRegex(m.Refused, 'symlink'):

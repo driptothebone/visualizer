@@ -16,6 +16,8 @@ The manager fingerprints source, configuration, toolchain and declared inputs. M
 
 `scripts/source-links.json` explicitly maps reviewed Swift fixture links to tracked, allowlisted canonical sources. Only their exact relative spelling is accepted; fingerprints include the mapping and target bytes. Public exports materialize these pairs as regular files from the selected revision (or current bytes in `--worktree` mode); history-free re-exports and materialized public Git checkouts require fixture/source byte equality. A public clone can therefore be fingerprinted and re-exported without recreating symlinks; mismatched copies fail closed. Without a manifest, links remain forbidden. Output, artifact and cleanup link refusals are unchanged. This Visualizer-local companion-helper change needs intentional reconciliation before updating other vendored build managers; it does not authorize changes to other repositories.
 
+In a Git checkout, the tracked instruction links `CLAUDE.md` and `claw.md` point directly to `AGENTS.md`. The build checks their exact spelling and fingerprints the instructions. Only `AGENTS.md` enters the public source export.
+
 Worktrees share a registry based on their common Git directory. New checkouts use `.visualizer-builds/`; existing registry locations are retained. Do not change HOME or use `--store` to bypass a retained candidate. Keep one current artifact and one candidate; do not import unknown old outputs into the registry.
 
 The manager warns below 30 GiB free and refuses bulk work below 20 GiB, plus the configured operation reserve. Read the refusal instead of falling back to an unmanaged build.

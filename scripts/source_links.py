@@ -1,4 +1,4 @@
-"""Narrow, reviewed fixture-source links; never authorizes artifact links."""
+"""Reviewed fixture and instruction links. Never authorizes artifact links."""
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -7,7 +7,7 @@ import stat
 MANIFEST = 'scripts/source-links.json'
 PRIVATE_PARTS = {'.git', '.claude', '.agents', '.hermes', 'worktrees', '__pycache__',
                  '.build', '.bounded-output', '.bounded-cache'}
-PRIVATE_FILES = {'CLAUDE.md', 'IDEAS.md', 'SESSION.md', 'flags.md', 'watching.md', 'FEATURE-NOTES.md',
+PRIVATE_FILES = {'CLAUDE.md', 'claw.md', 'IDEAS.md', 'SESSION.md', 'flags.md', 'watching.md', 'FEATURE-NOTES.md',
                  'MAC_MINI_SETUP.md', 'ARMY_TEST_CHECKLIST.md', 'DISTRIBUTION_AND_MONETIZATION.md',
                  'productization-plan.md'}
 
@@ -110,6 +110,12 @@ def filesystem_links(root, tracked, materialized=False):
     allowlist = regular(root / 'scripts/release-allowlist.txt')
     paths = read_allowlist(allowlist.read_text())
     links = parse_manifest(manifest.read_bytes(), paths, tracked)
+    # Checkout-only agent aliases. They are excluded from the source export,
+    # and pass the same exact-spelling and regular-target checks as fixtures.
+    if not materialized and 'AGENTS.md' in tracked:
+        for name in ('CLAUDE.md', 'claw.md'):
+            if name in tracked and (root / name).is_symlink():
+                links[name] = 'AGENTS.md'
     for name, target in links.items():
         fixture = root / name
         production = regular(root / target)

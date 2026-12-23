@@ -8,7 +8,7 @@ Use GitHub issues for actionable work. Do not add session logs, flag files or pr
 
 One tracker for one person's AI coding: every session, token and estimated cost, from every tool (Claude Code, Codex, Hermes, OpenCode, Antigravity, T3 Code) on every machine they own, seen the same way from any of them. These basics come before everything else, and a change is not done until they hold on real data:
 
-- **Nothing crashes or freezes.** Every menu opens with the longest real list, in both themes.
+- **Nothing crashes or freezes.** Every menu opens with the longest real list, in both themes. Leave Blob World visible while using another app. Sleeping blobs should still breathe and drift. Measure the cost of idle motion as well as active animation.
 - **Sessions have their real names**: the T3 Code thread title or the tool's own title, never a hash, a dated folder or a worktree name.
 - **A project is a real project.** Worktrees, renamed or differently spelled folders and the same repository on another machine are one project. A folder that is no repository is not a project.
 - **One account is one limit**, whichever machine read it.
@@ -17,9 +17,10 @@ One tracker for one person's AI coding: every session, token and estimated cost,
 
 ## In every session
 
-- **Decide and carry on.** A request to fix or build something is the go-ahead. Pick the better solution yourself; do not hand the person lists of options. Ask only when the answer changes the result and cannot be found in the code, the issues or this file, and use the app's own question prompt, not a question in the text. The approvals in Part 1 (their system, keys, network) and for publishing still apply.
+- **Decide and carry on.** A request to fix or build something is the go-ahead. Make routine decisions yourself. Check the code, issues and earlier answers first. When a decision really belongs to the person, use the host's inline question prompt once and continue independent work. The approvals in Part 1 (their system, keys, network) and for publishing still apply.
 - **Basics before edge cases.** Use the app as the person would, on real data, before chasing a rare case. Fix a rare case when it is cheap; otherwise file it as an issue and move on.
 - **Report once, when the work is at a real stopping point**, in plain words: what now works, what does not, and what they can try. No status lines, no emoji, no running list of PR numbers and checks.
+- **Verify the whole task.** Start with a question a person would ask. For example, select a month and a model with a handful of calls. Find the tool, machine, project, profile and sessions behind them. Check that their tokens and estimated cost agree with the total, including any usage without a price. Repeat for a project used on more than one machine.
 - Read the issue, its comments and any linked PR first. Separate work you find becomes its own issue.
 - Check a doubt before you raise it. If CI ran the full suite on the pushed head, the suite passed.
 
