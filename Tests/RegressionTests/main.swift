@@ -8045,8 +8045,8 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
            "compact task count must use the same local-plus-visible-peer activity plan as the overview panel")
     // Named in full: the row has the space, and "risk" never said what it meant.
     // Sentence case since the s120 readability pass, same as the overview.
-    expect(dashboard.contains("label: VisualizerLocalization.text(\"Active tasks\")")
-            && dashboard.contains("label: VisualizerLocalization.text(\"Active agents\")")
+    expect(dashboard.contains("label: \"Active tasks\"")
+            && dashboard.contains("label: \"Active agents\"")
             && dashboard.contains("label: DashboardOverviewActivity.alertLabel(count: alerts.count)"),
            "compact metrics must carry the same names the detailed overview uses")
     let overview = (try? sourceText(contentsOf: repositoryRoot.appendingPathComponent(
@@ -8057,16 +8057,16 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     // Two columns, not a 2x2 grid: all four panels are short, so the grid left a
     // wide gap under the left column while squeezing the event feed — the only
     // panel whose rows actually want the width — into half of one row.
-    expect(overview.contains("overviewPanel(String(localized: \"Active tasks\"")
-            && overview.contains("overviewPanel(String(localized: \"Active agents\"")
+    expect(overview.contains("overviewPanel(\"Active tasks\"")
+            && overview.contains("overviewPanel(\"Active agents\"")
             && overview.contains("overviewPanel(DashboardOverviewActivity.text(\"Alerts · this Mac\")")
             && overview.contains("overviewPanel(DashboardOverviewActivity.text(\"Recent events · this Mac\")"),
            "the overview must build all four panels through one shared panel helper")
     // s121: the two STATUS panels always render with a quiet empty line — the
     // owner read s120's hidden-when-empty panels as missing features. Only the
     // Alerts feed yields its space when empty.
-    expect(overview.contains("emptyPanelLine(String(localized: \"Nothing running\", bundle: VisualizerLocalization.bundle))")
-            && overview.contains("emptyPanelLine(String(localized: \"No active agents\", bundle: VisualizerLocalization.bundle))")
+    expect(overview.contains("emptyPanelLine(\"Nothing running\")")
+            && overview.contains("emptyPanelLine(\"No active agents\")")
             && !overview.contains("if !activeSessions.isEmpty {")
             && !overview.contains("if !agentSessions.isEmpty {")
             && !overview.contains("Text(\"None\")"),
@@ -8077,10 +8077,10 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     // so every install emptied it and the overview collapsed into one
     // full-width stack — the owner read that as the overview being redesigned.
     expect(!overview.contains("if !events.isEmpty {")
-            && overview.contains("emptyPanelLine(String(localized: \"Nothing finished yet\", bundle: VisualizerLocalization.bundle))"),
+            && overview.contains("emptyPanelLine(\"Nothing finished yet\")"),
            "Recent events must always hold the right column, with a quiet empty line")
-    if let tasks = overview.range(of: "overviewPanel(String(localized: \"Active tasks\""),
-       let agents = overview.range(of: "overviewPanel(String(localized: \"Active agents\""),
+    if let tasks = overview.range(of: "overviewPanel(\"Active tasks\""),
+       let agents = overview.range(of: "overviewPanel(\"Active agents\""),
        let alertsPanel = overview.range(of: "overviewPanel(DashboardOverviewActivity.text(\"Alerts · this Mac\")"),
        let events = overview.range(of: "overviewPanel(DashboardOverviewActivity.text(\"Recent events · this Mac\")") {
         expect(tasks.lowerBound < agents.lowerBound
