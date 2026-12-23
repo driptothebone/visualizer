@@ -470,7 +470,8 @@ private func s127TestHeadlinePicksOnePricePerFactWhenProvidersMix() {
         s127Expect(false, "the detail source reads the mixed-provider ledger")
         return
     }
-    let metered = UsageReportDashboard.APIPrice(recordedMicroUSD: 70_000, estimatedMicroUSD: 25_000, reportedMicroUSD: 4_000)
+    let metered = UsageReportDashboard.APIPrice(recordedMicroUSD: 70_000, estimatedMicroUSD: 25_000,
+                                                   reportedMicroUSD: 4_000, unpricedTokens: 100)
     s127Expect(details.classAPIPrice[.meteredAPI] == metered,
                "each metered fact is priced once before summing, got \(String(describing: details.classAPIPrice[.meteredAPI]))")
     s127Expect(UsageReportDashboard.apiPrice(details.classTotals[.meteredAPI] ?? .zero) == metered,
