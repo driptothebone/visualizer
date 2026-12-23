@@ -62,12 +62,14 @@ public final class AntigravityLedgerIngestion {
         public var filesUnreadable = 0
         public var filesSkippedUnchanged = 0
         public var undatedCalls = 0
-        public var committed: Bool { factsWritten > 0 }
+        public var projectsFilled = 0
+        public var committed: Bool { factsWritten > 0 || projectsFilled > 0 }
     }
 
     private var ledger: T3ThreadTitles.FileState = .absent
     private var installation: String?
     private var settled: [String: [AntigravityRoots.File]] = [:]
+    private var projects = T3AntigravityProjects()
 
     public init() {}
 
@@ -76,6 +78,7 @@ public final class AntigravityLedgerIngestion {
         let current = T3ThreadTitles.FileState(store.path)
         if installation != installationID || !ledger.sameFile(as: current) {
             settled.removeAll()
+            projects = T3AntigravityProjects()
             installation = installationID
             ledger = current
         }
@@ -108,6 +111,8 @@ public final class AntigravityLedgerIngestion {
             }
             if store.isAutocommitting { settled[id] = files }
         }
+        outcome.projectsFilled = try projects.fill(home: home, store: store, installation: installationID,
+                                                    newFacts: outcome.factsWritten > 0, isCancelled: isCancelled)
         return outcome
     }
 
@@ -172,7 +177,8 @@ public final class AntigravityLedgerIngestion {
             cacheReadTokens: call.cacheReadTokens, cacheWriteTokens: call.cacheWriteTokens,
             outputTokens: call.outputTokens, reasoningTokens: call.reasoningTokens, apiCallCount: 1)
         var fact = UsageLedgerFact(installationID: installationID, measurementSource: origin, sourceEventID: event,
-            sourceRevision: stored?.revision ?? 0, harness: .antigravity, childSessionID: conversation,
+            sourceRevision: stored?.revision ?? 0, harness: .antigravity, projectID: stored?.projectID,
+            childSessionID: conversation,
             provider: google ? "google" : "unknown", model: model, billingClass: .unknown,
             quality: .exactSourceRecorded, periodGrain: .day, dayKey: day, counts: counts,
             money: stored?.money ?? [], pricingSnapshotID: stored?.pricingSnapshotID, sourceAtMs: at, observedAtMs: at)

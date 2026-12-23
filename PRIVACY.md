@@ -44,6 +44,10 @@ UUID-named conversation databases in the standalone CLI and T3 Code profiles.
 It checks conversation identity and extracts call times, model names, token
 counts and response identifiers for deduplication. The usage reader leaves
 step payloads, sign-in settings, credentials and prompt history alone.
+For T3 Code conversations it matches the conversation ID to a single
+provider thread and reads the session's working directory to identify a
+Git repository. The directory stays local. Sharing its project name follows
+the same opt-in setting as other tools.
 Shared usage includes the origin, model, time, counts and any list-price
 equivalent. Session and event identifiers are pseudonymized on the wire.
 
