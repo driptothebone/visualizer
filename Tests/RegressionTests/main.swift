@@ -27204,9 +27204,14 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
            "withheld connector state must not become an everyday warning row")
     // Owner call (s120): the 5-hour window sits ABOVE weekly on every surface.
     // s120 readability pass: one vocabulary ("5-hour" / "Weekly") on every surface.
-    if let five = rateLimitsView.range(of: "rateLimitBar(label: \"5-hour\"")?.lowerBound,
-       let weekly = rateLimitsView.range(of: "rateLimitBar(label: \"Weekly\"")?.lowerBound {
-        expect(five < weekly, "the 5-hour bar must render above the weekly bar")
+    if let rows = rateLimitsView.range(of: "let shownRows = [")?.upperBound,
+       let five = rateLimitsView.range(of: #"visibility.showFiveHour ? ("fiveHour", "5-hour", rateLimits?.fiveHour"#)?.lowerBound,
+       let weekly = rateLimitsView.range(of: #"visibility.showWeekly ? ("weekly", "Weekly", rateLimits?.sevenDay"#)?.lowerBound,
+       let barLoop = rateLimitsView.range(of: "ForEach(Array(shownRows.enumerated())")?.lowerBound {
+        expect(rows < five && five < weekly && weekly < barLoop, "the 5-hour bar must render above the weekly bar")
+        expect(rateLimitsView[barLoop...].contains("rateLimitBar(label: row.1, value: row.3, window: row.2, peerWindow: row.4)")
+                && rateLimitsView[barLoop...].contains("SharedQuotaLimitRow(label: row.1,"),
+               "live and saved windows must both use the ordered rows")
     } else {
         expect(false, "the 5h and weekly bars must both exist")
     }
@@ -27216,8 +27221,10 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
     let dashboard = source("dashboard/index.html")
     expect(dashboard.contains("function renderCapacity("),
            "the dashboard must define the shared capacity rows")
-    expect(dashboard.contains("Provider limits") && dashboard.contains("5-hour, weekly and model limits"),
-           "the dashboard must lead with a concise provider-limit surface")
+    expect(dashboard.contains("<h2>Provider limits</h2>")
+            && dashboard.contains(#"[["fiveHour","5-hour"],["weekly","Weekly"],["fableWeekly","Fable · weekly"]]"#)
+            && dashboard.contains("return renderQuotas({[provider]:"),
+           "the dashboard must render the short, weekly and model windows under Provider limits")
     expect(dashboard.contains("rendersPercent"),
            "the dashboard must honour the decided percentage-visibility answer")
     expect(!dashboard.contains("entry.usedPercent || 0"),
