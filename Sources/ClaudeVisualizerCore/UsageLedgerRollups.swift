@@ -45,7 +45,8 @@ enum UsageLedgerRollups {
     // v9 includes nominal API-price estimates and token coverage.
     // v10 excludes CLI folder hints and combines unassigned usage across tools (#205).
     // v11 applies verified checkout aliases to local and shared usage (#205).
-    static let liftVersion = 11
+    // v12 replaces partial early Codex prices with whole-day estimates (#207).
+    static let liftVersion = 12
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 

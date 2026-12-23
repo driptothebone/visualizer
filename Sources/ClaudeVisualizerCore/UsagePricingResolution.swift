@@ -117,7 +117,27 @@ public enum UsagePricingResolution {
     static let noPriceTokensSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND (\(gapSQL)) IS NOT NULL THEN coalesce(f.total_tokens,coalesce(f.input_tokens,0)+coalesce(f.output_tokens,0)+coalesce(f.cache_read_tokens,0)+coalesce(f.cache_write_tokens,0)) ELSE 0 END"
     static let argumentsSQL = "f.provider, f.billing_class, \(modelSQL), f.total_tokens, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_write_tokens, f.api_call_count, coalesce(f.day_key, f.week_key)"
     static let estimateSQL = "COALESCE(\(selfHostedSQL), vis_pricing_amount(\(argumentsSQL)))"
-    static let hasMoneySQL = "EXISTS (SELECT 1 FROM usage_money pm WHERE pm.fact_id = f.fact_id)"
+    /// Early GPT-6.3 rollouts could gain a rate partway through a day.
+    /// A CLI-generated amount below even the ordinary token rates cannot
+    /// cover the bucket. Allow a microdollar per call for rounding. Keep
+    /// measured long-context premiums, explicit zeroes, other sources and
+    /// mixed money intact. Peers omit the writer's pricing snapshot.
+    ///
+    /// Treat the demonstrably partial amount as absent for BOTH lookups.
+    /// The normal whole-fact estimator then also reports any missing tier.
+    private static let completeMoneySQL = """
+        CASE WHEN f.measurement_source = '\(CLILedgerLane.codexCLI.measurementSource)'
+          AND f.harness = 'codexCLI' AND f.provider = 'openai'
+          AND f.billing_class = 'subscriptionIncluded' AND f.period_grain = 'day'
+          AND f.model = 'gpt-6.3-astra' AND f.api_call_count > 1
+          AND ((f.pricing_snapshot_id IS NOT NULL AND f.source_event_id GLOB 'cli-day-v1-*')
+               OR f.source_event_id GLOB '\(UsageLedgerMachineImport.eventIDPrefix)*')
+          AND m.kind = 'subscriptionAPIEquivalent' AND m.amount_micro_usd > 0
+          AND m.amount_micro_usd < vis_pricing_equivalent(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) - f.api_call_count
+          AND NOT EXISTS (SELECT 1 FROM usage_money other WHERE other.fact_id = f.fact_id AND other.kind <> m.kind)
+          THEN 0 ELSE 1 END
+        """
+    static let hasMoneySQL = "EXISTS (SELECT 1 FROM usage_money m WHERE m.fact_id = f.fact_id AND \(completeMoneySQL))"
     static let gapSQL = "CASE WHEN f.billing_class = 'localSelfHosted' AND \(localProvenanceSQL) = 'no price' AND \(selfHostedSQL) IS NOT NULL THEN 'noAPIEquivalent' WHEN \(hasMoneySQL) OR \(equivalentSQL) IS NOT NULL THEN NULL ELSE vis_pricing_gap(\(argumentsSQL)) END"
     static let equivalentSQL = "COALESCE(\(selfHostedSQL), vis_pricing_equivalent(\(argumentsSQL)))"
     // Choose one price per fact. A source amount, including zero, blocks
@@ -169,7 +189,8 @@ public enum UsagePricingResolution {
 
     /// The fact's stored amount of one money kind (NULL when it has none).
     static func storedMoneySQL(_ kind: MoneyKind) -> String {
-        "(SELECT m.amount_micro_usd FROM usage_money m WHERE m.fact_id = f.fact_id AND m.kind = '\(kind.rawValue)')"
+        let condition = kind == .subscriptionAPIEquivalent ? " AND \(completeMoneySQL)" : ""
+        return "(SELECT m.amount_micro_usd FROM usage_money m WHERE m.fact_id = f.fact_id AND m.kind = '\(kind.rawValue)'\(condition))"
     }
 
     static func moneySQL(_ kind: MoneyKind) -> String {

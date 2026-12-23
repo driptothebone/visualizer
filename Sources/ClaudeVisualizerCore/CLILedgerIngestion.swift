@@ -997,8 +997,10 @@ public enum CLILedgerPlanner {
               let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date),
               PricingProvenance.hasNamedRate(row, for: model) else { return nil }
         var components: [UsageLedgerMoneyMath.Component] = []
+        var complete = true
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
-            guard tokens > 0, let rate else { return }
+            guard tokens > 0 else { return }
+            guard let rate else { complete = false; return }
             components.append((tokens: tokens, rate: rate))
         }
         switch lane {
@@ -1019,7 +1021,7 @@ public enum CLILedgerPlanner {
             add(delta.longCacheRead, row.cacheReadRate.flatMap { scaled($0, inputMultiplier) })
             add(delta.longOutput, scaled(row.outputRate, outputMultiplier))
         }
-        guard !components.isEmpty, let amount = try? UsageLedgerMoneyMath.amount(components: components),
+        guard complete, !components.isEmpty, let amount = try? UsageLedgerMoneyMath.amount(components: components),
               amount.value > 0 else { return nil }
         return amount
     }
@@ -1105,7 +1107,13 @@ public enum CLILedgerPlanner {
             let oldAmount = stored?.money.first { $0.kind == .subscriptionAPIEquivalent }?.amount.value ?? 0
             let newAmount = apiEquivalent(lane: lane, model: key.model, delta: delta, pricing: pricing,
                                           on: .day(key.dayKey))?.value ?? 0
-            if oldAmount + newAmount > 0 {
+            // The fact replaces the entire day. If the rate became available
+            // (or disappeared) between reads, a price for only one part would
+            // suppress the report's estimate from the full token counts.
+            // Tool-only reads have no token price to contribute.
+            let oldCovered = (old.totalTokens ?? 0) == 0 || oldAmount > 0
+            let newCovered = delta.totalTokens == 0 || newAmount > 0
+            if oldCovered && newCovered && oldAmount + newAmount > 0 {
                 money = [UsageLedgerMoneyAmount(kind: .subscriptionAPIEquivalent, amount: try MicroUSD(oldAmount + newAmount))]
             }
             let fact = UsageLedgerFact(

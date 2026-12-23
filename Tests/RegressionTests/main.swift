@@ -14399,12 +14399,12 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
     )
 
     // A silent drop must fail here, not merely move both derived sides together.
-    // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
-    // and Daybreak Blue (Codex).
-    expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 23,
-           "codexEntries holds 23 published entries including GPT-6.3 Astra and both dated GPT-5.6 Sol changes")
-    expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
+    // Include each fallback, both Opus 5.6 matchers, and the dated Codex rates.
+    expect(ModelPricingRegistry.claudeEntries.count == 20,
+           "the Claude lane holds 19 published entries including Opus 5.6, plus its fallback")
+    expect(ModelPricingRegistry.codexEntries.count == 24,
+           "the Codex lane holds 23 published entries including GPT-6.3 Astra, plus its fallback")
+    expect(claudeRows.count == 27, "the Claude lane materializes 27 matcher rows (\(claudeRows.count))")
     expect(codexRows.count == 27, "the Codex lane materializes 27 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
