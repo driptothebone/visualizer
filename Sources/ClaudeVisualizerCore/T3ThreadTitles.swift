@@ -102,9 +102,12 @@ public final class T3ThreadTitles: @unchecked Sendable {
             // SQLite hex() emits only ASCII 0–9 and A–F. Decode strictly so a
             // malformed UTF-8 title cannot become a different visible label.
             let bytes = stride(from: 0, to: hex.count, by: 2).map { digit(hex[$0]) * 16 + digit(hex[$0 + 1]) }
+            // #206: a title that is nothing but a hash, an ID or a dated or
+            // worktree folder name is no name; the row takes its next one.
+            // The text itself is never changed.
             guard let raw = String(bytes: bytes, encoding: .utf8),
                   !raw.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }),
-                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                  SessionFolderName.title(raw) != nil else { return nil }
             return raw
         }
     }

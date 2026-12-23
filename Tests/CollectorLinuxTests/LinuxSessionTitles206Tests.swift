@@ -133,9 +133,14 @@ final class LinuxSessionTitles206Tests: XCTestCase {
     func testAFolderAToolMadeIsNeverAName() {
         let hex = "962feb203ff1e5ff"
         for (path, label) in [
-            ("/srv/fixture/visualizer", "visualizer"), ("/srv/fixture/2026 plans", "2026 plans"), ("/srv/fixture/deadbeef", "deadbeef"),
+            ("/srv/fixture/visualizer", "visualizer"), ("/srv/fixture/2026 plans", "2026 plans"), ("/srv/fixture/facade", "facade"),
+            ("/srv/fixture/acceded", "acceded"), ("/srv/fixture/1234567", "1234567"),
+            ("/srv/fixture/deadbeef", nil), ("/srv/fixture/DEADBEEFCAFE", nil), ("/srv/fixture/9F2A6C1", nil),
             ("/srv/fixture/.t3/scratch/2026-09-22-fixture", nil), ("/srv/fixture/.t3/scratch/words", nil),
             ("/srv/fixture/2026-09-22", nil), ("/srv/fixture/2026-09-22T10-00-00-x", nil),
+            ("/srv/fixture/2026.12.21", nil), ("/srv/fixture/2026.12.21-fix", nil), ("/srv/fixture/2026_12_21", nil),
+            ("/srv/fixture/2026-12.21", "2026-12.21"),
+            ("/srv/worktrees/visualizer/fix-a-thing-\(hex.uppercased())", "visualizer"),
             ("/work/\(Self.folder)", nil), ("/work/\(Self.ids[0])", nil), ("/work/\(hex)", nil),
             ("/srv/fixture/.t3/worktrees/visualizer/48c34a79-\(hex)", "visualizer"),
             ("/srv/fixture/.t3/worktrees/visualizer/fix-a-thing", "visualizer"),
@@ -148,20 +153,75 @@ final class LinuxSessionTitles206Tests: XCTestCase {
         }
     }
 
-    func testTheToolsOwnTitleNamesASessionWhoseFolderIsNoName() throws {
+    func testAGeneratedNameIsNoTitleButWordsAre() {
+        for (title, kept) in [
+            ("Fix the parser", "Fix the parser"), ("  Padded title  ", "Padded title"), ("2026-12-21 notes", "2026-12-21 notes"),
+            ("visualizer", "visualizer"), ("facade", "facade"), ("1234567", "1234567"),
+            ("deadbeefcafe", nil), ("DEADBEEFCAFE", nil), ("0A1B2C3D4E5F", nil), ("9f2a6c1", nil), ("T3-0A1B2C3D", nil),
+            (Self.ids[0].uppercased(), nil), ("2026.12.21", nil), ("2026.12.21-fix", nil), ("2026-12-21", nil),
+            ("feature-0123456789ABCDEF", nil), ("   ", nil), ("", nil),
+        ] as [(String, String?)] {
+            XCTAssertEqual(SessionFolderName.title(title), kept, title.debugDescription)
+        }
+        XCTAssertNil(SessionFolderName.title(nil))
+        XCTAssertEqual(SessionFolderName.toolTitle("Look at \(Self.homes)/acme/private.md now"), "Look at…",
+                       "a tool's title is cut before a private path")
+    }
+
+    func testTheToolsOwnTitleComesBeforeTheFolder() throws {
         let titles = T3ThreadTitles(home: tools.home)
         let generated = #"{"type":"ai-title","aiTitle":"Generated title"}"#
         try claude(1, folder: "/work/2026-09-22-a", titles: [generated])
         try claude(2, folder: "/work/2026-09-22-b", titles: [#"{"type":"custom-title","customTitle":"Chosen title"}"#, generated])
         try claude(3, folder: "/work/2026-09-22-c")
         try claude(4, folder: "/work/visualizer", titles: [generated])
-        let rows = try claudeRows(titles, [1, 2, 3, 4])
-        XCTAssertEqual(rows.map(\.displayName), ["Generated title", "Chosen title", nil, "visualizer"])
+        // A title that is only a hash or a dated folder name is none.
+        try claude(5, folder: "/work/visualizer-two", titles: [#"{"type":"ai-title","aiTitle":"2026.12.21-fix"}"#])
+        try claude(6, folder: "/work/2026-09-22-f", titles: [#"{"type":"custom-title","customTitle":"DEADBEEFCAFE"}"#])
+        let rows = try claudeRows(titles, [1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(rows.map(\.displayName), ["Generated title", "Chosen title", nil, "Generated title", "visualizer-two", nil])
         // A row with no name reads as the tool's session, never as its id.
         let raw = try CollectorState(machineName: "Fixture", generatedAt: ToolHome.now, sessions: rows.filter { $0.displayName == nil }).encoded()
         let peer = try PeerState.decode(NetworkStateProjection.encode(raw, keepDisplayNames: true, platform: "linux")).sessions
-        XCTAssertEqual(peer.map(\.name), ["Claude session"])
+        XCTAssertEqual(peer.map(\.name), ["Claude session", "Claude session"])
         XCTAssertEqual(PeerSession(id: "opaque", provider: "codex", status: "working").name, "Codex session")
+    }
+
+    func testATitleT3HoldsThatIsOnlyAHashIsNoName() throws {
+        let titles = try database([
+            Self.thread("a", "0A1B2C3D4E5F"), Self.bound("a", Self.ids[0]),
+            Self.thread("b", "2026.12.21-fix"), Self.bound("b", Self.ids[1]),
+            Self.thread("c", "2026-12-21 notes"), Self.bound("c", Self.ids[2]),
+        ])
+        try claude(1, folder: "/work/visualizer", titles: [#"{"type":"ai-title","aiTitle":"Generated title"}"#])
+        try claude(2, folder: "/work/parser")
+        try claude(3, folder: "/work/notes")
+        let rows = try claudeRows(titles, [1, 2, 3])
+        XCTAssertEqual(rows.map(\.displayName), ["Generated title", "parser", "2026-12-21 notes"],
+                       "T3's title first, then the tool's, then the folder; T3's words are never changed")
+        XCTAssertEqual(rows.map(\.displayNameSource), [nil, nil, "t3"])
+    }
+
+    func testCodexNamesASessionBeforeItsFolder() throws {
+        let executable = try tools.installFakeCodexExecutable()
+        let stamp = "2026-09-22T10:10:00.000Z"
+        let named = tools.codexRollout("rollout-2026-09-22T10-10-00-\(Self.ids[0]).jsonl")
+        let hashed = tools.codexRollout("rollout-2026-09-22T10-11-00-\(Self.ids[1]).jsonl")
+        // Two folders: rollouts in one folder are one row.
+        for (rollout, id, folder) in [(named, Self.ids[0], "visualizer"), (hashed, Self.ids[1], "parser")] {
+            try tools.write(#"{"timestamp":"\#(stamp)","type":"session_meta","payload":{"id":"\#(id)","cwd":"/work/\#(folder)","timestamp":"\#(stamp)"}}"# + "\n",
+                            to: rollout, modified: ToolHome.date("2026-09-22T10:25:00Z"))
+        }
+        try tools.write(#"{"id":"\#(Self.ids[0])","thread_name":"Codex names it"}"# + "\n"
+                        + #"{"id":"\#(Self.ids[1])","thread_name":"9f2a6c1"}"# + "\n",
+                        to: tools.codexRoot.appendingPathComponent("session_index.jsonl"))
+        let codex = CodexCollector(homeDirectory: tools.home, codexRoot: tools.codexRoot, timeZone: ToolHome.utc)
+        let processes = FixedProcessTable([CollectorProcess(pid: 5001, executablePath: executable),
+                                           CollectorProcess(pid: 5002, executablePath: executable)],
+                                          openFiles: [5001: [named.path], 5002: [hashed.path]])
+        let names = try codex.collect(processes: processes, now: ToolHome.now).sessions
+            .sorted { $0.id < $1.id }.map(\.displayName)
+        XCTAssertEqual(names, ["Codex names it", "parser"])
     }
 
     func testCodexNamesASessionWhoseFolderIsNoName() throws {

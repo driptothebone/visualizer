@@ -44,30 +44,53 @@ public enum SessionFolderName {
 
     private static func named(_ name: String) -> String? { isGenerated(name) ? nil : name }
 
-    /// A name a tool generated: it starts with a full date, is made of hex
-    /// groups (a hash, a UUID, `t3-1a2b3c4d`), or ends in the fingerprint T3
-    /// Code gives its worktree folders.
+    /// #206: a title a row may show: T3 Code's thread title or the tool's own
+    /// (Claude Code's custom or generated title, Codex's thread name),
+    /// trimmed. nil when it is empty or nothing but one generated name (a
+    /// hash, an ID, a dated or worktree folder name), so the row falls back
+    /// to the next name. A title with words in it is the person's or the
+    /// tool's text and is kept as written: "2026-12-21 notes" is a title.
+    public static func title(_ candidate: String?) -> String? {
+        guard let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if !trimmed.contains(where: \.isWhitespace), isGenerated(trimmed) { return nil }
+        return trimmed
+    }
+
+    /// #206: a tool's own title as a live row shows it, on the Mac and the
+    /// Linux collector alike: `title`, then cut before a private path
+    /// (`T3DashboardTitles.shareable`). Worked out once when it is read.
+    public static func toolTitle(_ raw: String?) -> String? {
+        title(raw).flatMap(T3DashboardTitles.shareable)
+    }
+
+    /// A name a tool generated: it starts with a full date (`2026-12-21`,
+    /// `2026.12.21`, `2026_12_21`), is made of hex groups (a hash, a UUID,
+    /// `t3-1a2b3c4d`, in either case), or ends in the fingerprint T3 Code
+    /// gives its worktree folders.
     static func isGenerated(_ name: String) -> Bool {
-        if name.range(of: #"^(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?!\d)"#, options: .regularExpression) != nil {
+        if name.range(of: #"^(19|20)\d{2}([-._])(0[1-9]|1[0-2])\2(0[1-9]|[12]\d|3[01])(?!\d)"#, options: .regularExpression) != nil {
             return true
         }
         if hasWorktreeFingerprint(name) { return true }
         let bare = name.lowercased().hasPrefix("t3-") ? String(name.dropFirst(3)) : name
-        // At least one digit: "facade" and "deadbeef" can be real names.
-        return bare.range(of: #"^[0-9a-fA-F]{8,}(-[0-9a-fA-F]{4,})*$"#, options: .regularExpression) != nil
-            && bare.contains(where: \.isNumber)
+        guard bare.range(of: #"^[0-9a-fA-F]{7,}(-[0-9a-fA-F]{4,})*$"#, options: .regularExpression) != nil else { return false }
+        // Eight hex characters or more are a hash even without a digit
+        // ("deadbeefcafe"); a seven-character one (a short commit) mixes
+        // digits and letters, so a plain number or a word stays a name.
+        let first = bare.prefix { $0 != "-" }
+        return first.count >= 8 || (first.contains(where: \.isNumber) && first.contains(where: \.isLetter))
     }
 
     /// `<branch>-<16 hex digits>`, with `-2`, `-3` … when that folder existed
     /// (`T3WorktreeEvidence`).
     private static func hasWorktreeFingerprint(_ name: String) -> Bool {
-        name.range(of: #"-[0-9a-f]{16}(-\d+)?$"#, options: .regularExpression) != nil
+        name.range(of: #"-[0-9a-fA-F]{16}(-\d+)?$"#, options: .regularExpression) != nil
     }
 }
 
 /// #206: the names Codex itself gave its sessions (`thread_name` in
-/// `session_index.jsonl`), read again only when that file changed. Used for a
-/// live row whose folder is no name; nothing else of the file is kept.
+/// `session_index.jsonl`), read again only when that file changed. A live
+/// row shows it before its folder's name; nothing else of the file is kept.
 public final class CodexThreadNames: @unchecked Sendable {
     static let maximumBytes = 8 * 1024 * 1024
     private let lock = NSLock()
@@ -77,18 +100,34 @@ public final class CodexThreadNames: @unchecked Sendable {
 
     /// `codexFolder` is the folder that holds `session_index.jsonl`.
     public func name(sessionID: String, codexFolder: String) -> String? {
+        names(sessionIDs: [sessionID], codexFolder: codexFolder)[sessionID]
+    }
+
+    /// The names of `sessionIDs` in one Codex folder, with one `stat` of its
+    /// index on a warm scan. A session without a usable name
+    /// (`SessionFolderName.title`) is left out.
+    public func names(sessionIDs: [String], codexFolder: String) -> [String: String] {
+        guard !sessionIDs.isEmpty else { return [:] }
         let path = (codexFolder as NSString).appendingPathComponent("session_index.jsonl")
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
               attributes[.type] as? FileAttributeType == .typeRegular,
               let size = (attributes[.size] as? NSNumber)?.intValue,
-              let modified = attributes[.modificationDate] as? Date else { return nil }
+              let modified = attributes[.modificationDate] as? Date else { return [:] }
         lock.lock(); defer { lock.unlock() }
-        if let known = files[path], known.size == size, known.modified == modified { return known.names[sessionID] }
-        var names: [String: String] = [:]
-        for row in UsageSessionMetadata.objects(URL(fileURLWithPath: path), maximumBytes: Self.maximumBytes, tail: false) {
-            if let id = row["id"] as? String, let name = UsageSessionMetadata.cleanTitle(row["thread_name"]) { names[id] = name }
+        let names: [String: String]
+        if let known = files[path], known.size == size, known.modified == modified {
+            names = known.names
+        } else {
+            var read: [String: String] = [:]
+            for row in UsageSessionMetadata.objects(URL(fileURLWithPath: path), maximumBytes: Self.maximumBytes, tail: false) {
+                if let id = row["id"] as? String,
+                   let name = SessionFolderName.title(UsageSessionMetadata.cleanTitle(row["thread_name"])) { read[id] = name }
+            }
+            files[path] = (size, modified, read)
+            names = read
         }
-        files[path] = (size, modified, names)
-        return names[sessionID]
+        return sessionIDs.reduce(into: [String: String]()) { result, id in
+            if let name = names[id] { result[id] = name }
+        }
     }
 }

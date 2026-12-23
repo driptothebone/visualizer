@@ -60,8 +60,9 @@ struct ClaudeSession: Identifiable, Equatable {
     var displayNameOverride: String? = nil
     var t3Title: String? = nil
     var hidesProviderTitle = false
-    /// #206: the title the tool itself gave the session, for a row whose
-    /// folder is no name (`SessionFolderName`).
+    /// #206: the title the tool itself gave the session (Claude Code's
+    /// custom or generated title, Codex's thread name), as a row may show it
+    /// (`SessionFolderName.toolTitle`). It comes before the folder's name.
     var toolTitle: String? = nil
     /// The repository the session works in, as Usage names it. Shown here,
     /// never sent.
@@ -307,12 +308,14 @@ struct ClaudeSession: Identifiable, Equatable {
         labelOrdinal.map { "\(baseDisplayName) \($0)" } ?? baseDisplayName
     }
 
-    /// The name before cross-session disambiguation.
+    /// The name before cross-session disambiguation (#206): the tool's own
+    /// title, else the folder a person named, else the tool.
     var baseDisplayName: String {
         if let displayNameOverride, !displayNameOverride.isEmpty { return displayNameOverride }
+        if let toolTitle, !toolTitle.isEmpty { return toolTitle }
         // Codex rows without a recorded folder say "Unknown".
         return (cwd == "Unknown" ? nil : SessionFolderName.label(forWorkingDirectory: cwd))
-            ?? toolTitle ?? SessionFolderName.generic(provider: provider.rawValue)
+            ?? SessionFolderName.generic(provider: provider.rawValue)
     }
 
     /// How long the session has been running (wall clock)

@@ -1514,7 +1514,7 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
-            session.toolTitle = parserState.toolTitle
+            session.toolTitle = SessionFolderName.toolTitle(parserState.toolTitle)
             session.gitBranch = parserState.gitBranch
             session.goalActive = parserState.goalActive
             session.goalObjective = parserState.goalObjective
@@ -4092,21 +4092,26 @@ class SessionScanner {
             codexJsonlPaths.removeValue(forKey: id)
         }
 
-        // #206: Codex's own names, only for rows whose folder is no name.
-        let unnamed = newSessions.compactMap { session -> (id: String, folder: String)? in
-            guard session.cwd == "Unknown" || SessionFolderName.label(forWorkingDirectory: session.cwd) == nil,
-                  let path = codexJsonlPaths[session.id], let folder = codexRoots.root(of: path) else { return nil }
-            return (session.id, (folder as NSString).deletingLastPathComponent)
+        // #206: Codex's own names come before a row's folder. One look at
+        // each Codex folder's index per scan; it is read again only when it
+        // changed (`CodexThreadNames`).
+        var idsByCodexFolder: [String: [String]] = [:]
+        for session in newSessions {
+            guard let path = codexJsonlPaths[session.id], let folder = codexRoots.root(of: path) else { continue }
+            idsByCodexFolder[(folder as NSString).deletingLastPathComponent, default: []].append(session.id)
         }
-        if !unnamed.isEmpty {
+        if !idsByCodexFolder.isEmpty {
             let names = codexThreadNames
+            let folders = idsByCodexFolder
             let found = await Task.detached(priority: .utility) {
-                Dictionary(unnamed.compactMap { entry in
-                    names.name(sessionID: entry.id, codexFolder: entry.folder).map { (entry.id, $0) }
-                }, uniquingKeysWith: { first, _ in first })
+                folders.reduce(into: [String: String]()) { result, entry in
+                    result.merge(names.names(sessionIDs: entry.value, codexFolder: entry.key)) { first, _ in first }
+                }
             }.value
             guard permitsPublication(generation) else { return }
-            for index in newSessions.indices { newSessions[index].toolTitle = found[newSessions[index].id] }
+            for index in newSessions.indices {
+                newSessions[index].toolTitle = SessionFolderName.toolTitle(found[newSessions[index].id])
+            }
         }
         let conversations = await T3LocalSessionNaming.conversations(of: newSessions, titles: t3ThreadTitles)
         guard permitsPublication(generation) else { return }
