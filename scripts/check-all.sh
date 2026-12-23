@@ -25,6 +25,7 @@ step() {
 step swift-build swift build
 step regression swift run --disable-sandbox RegressionTests
 step swift-test env TZ=America/New_York swift test --filter 'PeerSessionViewTests|HermesIncrementalReadTests|AgentCLICoreTests'
+sed -n '/^Blob World inactive window:/p' "$LOG/swift-test.log"
 for f in scripts/tests/test_*.py; do
   m=$(basename "$f" .py)
   step "scripts.$m" python3 -B -m unittest "scripts.tests.$m"

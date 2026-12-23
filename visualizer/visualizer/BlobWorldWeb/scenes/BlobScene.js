@@ -1,11 +1,11 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-77";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-77";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-77";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-78";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-78";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-78";
 
-import { FrameGovernor } from "../idle.js?v=16bit-blob-77";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-77";
+import { FrameGovernor } from "../idle.js?v=16bit-blob-78";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-78";
 
-console.log("[BlobScene] v16bit-blob-77 loaded");
+console.log("[BlobScene] v16bit-blob-78 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
 // tweens; isMotionBusy() also keeps frames running until it finishes).
@@ -392,8 +392,8 @@ export class BlobScene extends Phaser.Scene {
 
   /// #127: nothing is busy once the last drag, despawn and celebration end.
   /// #135: a working blob is busy too. Its cruise, bob and work badge are
-  /// information (this agent is working right now), so they run for as long
-  /// as it works; only idle, settled fields stand still.
+  /// information (this agent is working right now), so they run at full
+  /// rate for as long as it works.
   isMotionBusy() {
     if (this.celebrating) return true;
     if (this.pendingDespawns?.size || this.despawningViews?.size) return true;
@@ -406,11 +406,15 @@ export class BlobScene extends Phaser.Scene {
 
   create() {
     this.idle?.dispose();
-    this.idle = new FrameGovernor({
+    const governor = this.idle = new FrameGovernor({
       getLoop: () => this.game?.loop,
       isBusy: () => this.isMotionBusy(),
     });
-    this.idle.install({ events: this.game?.events, resumeEvent: GAME_RESUME_EVENT });
+    // The first scene can be created during Phaser's READY event, just
+    // before its TimeStep starts. Hand over the clock after boot returns.
+    queueMicrotask(() => {
+      if (this.idle === governor) governor.install({ events: this.game.events, resumeEvent: GAME_RESUME_EVENT });
+    });
     this.idle.poke();
     this.cameras.main.setBackgroundColor("#08060f");
     this.drawBackdrop();
@@ -503,8 +507,8 @@ export class BlobScene extends Phaser.Scene {
   /// change (HOST_STATE_CHANGED_EVENT) or the page is resumed (shown, focused,
   /// the host's resume signal). The 1.5 s poll timer stays as the fallback
   /// (a browser tab has no host), but WebKit throttles it in an unfocused
-  /// window once the loop sleeps, so on its own a change could wait for a
-  /// click. A changed world reaches renderWorld(), which wakes the loop.
+  /// window, so on its own a change could wait for a click. A changed world
+  /// reaches renderWorld(), which briefly raises the frame rate.
   installStateWake(host = globalThis) {
     this.removeStateWake?.();
     const fetchNow = () => { this.client?.pollNow(); };
@@ -618,8 +622,6 @@ export class BlobScene extends Phaser.Scene {
         view.workBadgeSide = badgeSide;
       }
     });
-    // #127: once the world has been quiet for the settle window, stop the loop.
-    this.idle?.tick();
   }
 
   /// Keeps a name on the name layer under its body, following the body's bob,
@@ -903,8 +905,7 @@ export class BlobScene extends Phaser.Scene {
   }
 
   renderWorld(rawWorld, diff, options = {}) {
-    // #127: a new world (live change, resize, first draw) animates for a
-    // settle window, then the loop goes back to sleep.
+    // A changed world gets full-rate frames while its layout settles.
     this.idle?.poke();
     const world = this.awakeOnly ? awakeOnlyWorld(rawWorld) : rawWorld;
     this.world = world;

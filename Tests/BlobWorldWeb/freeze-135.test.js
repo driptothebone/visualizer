@@ -10,6 +10,7 @@ import {
   installMotionResumeLifecycle,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
 import { StateClient, toBlobWorld } from "../../visualizer/visualizer/BlobWorldWeb/state/Client.js";
+import { installTestClock } from "./frame-clock-fixture.js";
 
 // #135: Blob World froze in a visible window until it was clicked (1.5.20).
 // These tests count frames, the same way idle.test.js does, with the REAL
@@ -80,6 +81,8 @@ async function makeField(statuses) {
     return { ok: true, status: 200, json: async () => body };
   };
 
+  installTestClock(field);
+
   const nodes = new Map();
   const scene = {
     game: { loop: field.loop, events: field.events },
@@ -137,15 +140,14 @@ async function makeField(statuses) {
   // (no installStateWake) to show which cases fail there.
   scene.installStateWake?.(field.host);
   field.scene = scene;
-  field.frame = () => {
+  field.frame = (delta) => {
     field.frames += 1;
-    BlobScene.prototype.update.call(scene, 0, FRAME_MS);
+    BlobScene.prototype.update.call(scene, 0, delta);
   };
   field.advance = (ms) => {
     const steps = Math.round(ms / FRAME_MS);
     for (let i = 0; i < steps; i += 1) {
-      field.clock += FRAME_MS;
-      if (field.loop.running) field.frame();
+      field.tickClock();
     }
   };
   field.snapshot = () => ({ frames: field.frames, writes: field.positionWrites });
@@ -166,7 +168,7 @@ test("(a) unfocused visible window: a state change from the host resumes frames 
   const field = await makeField({ alpha: "available", beta: "available" });
   try {
     field.advance(SETTLE_MS + 1_000);
-    assert.equal(field.loop.running, false, "an idle, unchanged field is asleep");
+    assert.equal(field.scene.idle.frameRate(), 10);
     field.host.dispatchEvent(new Event("blur")); // another app is frontmost
     assert.equal(field.loop.inFocus, false);
     assert.equal(field.documentTarget.hidden, false, "the window is still visible");
@@ -174,14 +176,14 @@ test("(a) unfocused visible window: a state change from the host resumes frames 
     // Alpha starts working. The page's poll timer does not fire (throttled).
     field.statuses.alpha = "working";
     field.advance(30_000);
-    assert.equal(field.loop.running, false, "without the host signal the change waits (the 1.5.20 freeze)");
+    assert.equal(field.scene.idle.frameRate(), 10, "without a fetch the page still has the old state");
     const before = field.snapshot();
     const fetchesBefore = field.fetches;
 
     field.host.dispatchEvent(new Event(HOST_STATE_CHANGED_EVENT));
     await settle();
     assert.equal(field.fetches, fetchesBefore + 1, "the host signal fetches /state at once");
-    assert.equal(field.loop.running, true, "the changed world wakes the loop at once");
+    assert.equal(field.scene.idle.frameRate(), 60, "working status raises the frame rate");
     field.advance(1_000);
     assert.ok(field.frames - before.frames >= 55, `frames run (${field.frames - before.frames} in 1 s)`);
     assert.ok(field.positionWrites > before.writes, "blobs move to the new layout");
@@ -218,32 +220,32 @@ test("(b) a working agent keeps its working animation for as long as it works", 
   try {
     const start = field.snapshot();
     field.advance(60_000);
-    assert.equal(field.loop.running, true, "the loop never sleeps under a working agent");
+    assert.equal(field.scene.idle.frameRate(), 60);
     const perMinute = field.frames - start.frames;
     assert.ok(perMinute >= 3_590, `60 Hz for the whole minute (${perMinute} frames)`);
     const last = field.positions();
     field.advance(1_000);
     assert.notDeepEqual(field.positions(), last, "it is still moving a minute later");
 
-    // It stops working: the field settles and the loop sleeps again.
+    // When work ends, animation slows back to the idle rate.
     field.statuses.alpha = "available";
     field.host.dispatchEvent(new Event(HOST_STATE_CHANGED_EVENT));
     await settle();
     field.advance(SETTLE_MS + 1_000);
-    assert.equal(field.loop.running, false, "idle again: settles and sleeps");
+    assert.equal(field.scene.idle.frameRate(), 10);
     const settled = field.snapshot();
     field.advance(60_000);
-    assert.deepEqual(field.snapshot(), settled);
+    assert.equal(field.frames - settled.frames, 600);
   } finally {
     field.close();
   }
 });
 
-test("(c) all idle and unchanged: zero frames after the settle window, host signals included", async () => {
+test("(c) unchanged state signals keep the all-idle field at 10 fps", async () => {
   const field = await makeField({ a: "available", b: "available", c: "available" });
   try {
     field.advance(SETTLE_MS + 1_000);
-    assert.equal(field.loop.running, false);
+    assert.equal(field.scene.idle.frameRate(), 10);
     const before = field.snapshot();
     const resting = field.positions();
     for (let second = 0; second < 60; second += 1) {
@@ -252,8 +254,8 @@ test("(c) all idle and unchanged: zero frames after the settle window, host sign
       await settle();
       field.advance(1_000);
     }
-    assert.deepEqual(field.snapshot(), before, "zero frames and position writes per simulated minute");
-    assert.deepEqual(field.positions(), resting);
+    assert.equal(field.frames - before.frames, 600);
+    assert.notDeepEqual(field.positions(), resting);
     assert.ok(field.scene.client.skippedUnchanged >= 60, "the unchanged worlds were fetched and skipped");
   } finally {
     field.close();
@@ -265,7 +267,7 @@ test("(d) hidden: zero frames even with a working agent and state changes; visib
   try {
     field.hidden = true;
     field.documentTarget.dispatchEvent(new Event("visibilitychange"));
-    assert.equal(field.loop.running, false, "hiding stops the loop at once, working or not");
+    assert.equal(field.scene.idle.frameRate(), 0);
     const before = field.snapshot();
     field.statuses.beta = "working";
     field.host.dispatchEvent(new Event(HOST_STATE_CHANGED_EVENT));
@@ -276,26 +278,26 @@ test("(d) hidden: zero frames even with a working agent and state changes; visib
 
     field.hidden = false;
     field.documentTarget.dispatchEvent(new Event("visibilitychange"));
-    assert.equal(field.loop.running, true, "shown again: frames resume");
+    assert.equal(field.scene.idle.frameRate(), 60, "shown again: frames resume");
     field.advance(SETTLE_MS * 3);
-    assert.equal(field.loop.running, true, "and the working agents keep animating");
+    assert.equal(field.scene.idle.frameRate(), 60);
   } finally {
     field.close();
   }
 });
 
-test("(e) a click still resumes an idle, settled field, which then settles again", async () => {
+test("(e) clicking an idle field restores full-rate animation briefly", async () => {
   const field = await makeField({ a: "available", b: "available" });
   try {
     field.advance(SETTLE_MS + 1_000);
-    assert.equal(field.loop.running, false);
+    assert.equal(field.scene.idle.frameRate(), 10);
     const before = field.snapshot();
     field.host.dispatchEvent(new Event("pointerdown"));
-    assert.equal(field.loop.running, true);
+    assert.equal(field.scene.idle.frameRate(), 60);
     field.advance(1_000);
     assert.ok(field.snapshot().writes > before.writes, "blobs move after the click");
     field.advance(SETTLE_MS + 1_000);
-    assert.equal(field.loop.running, false, "and settle back to sleep");
+    assert.equal(field.scene.idle.frameRate(), 10);
   } finally {
     field.close();
   }
@@ -308,7 +310,7 @@ test("scene wiring: create() installs the state wake after the client, stopRunti
   assert.match(scene, /stopRuntime\(\) \{\s*this\.removeStateWake\?\.\(\);/);
   assert.match(scene, /if \(view\.node\?\.status === "working"\) return true;/);
   // #194 adds the energy-saver names to the same import.
-  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-77";/);
+  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-78";/);
 });
 
 test("Blob World preserves the full T3 label and hover title for local and peer rows", () => {

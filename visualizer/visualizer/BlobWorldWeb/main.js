@@ -1,5 +1,5 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-77";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-77";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-78";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-78";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
@@ -11,6 +11,7 @@ const config = {
   pixelArt: true,
   antialias: false,
   roundPixels: true,
+  fps: { smoothStep: false },
   scale: {
     mode: Phaser.Scale.RESIZE,
     width: "100%",

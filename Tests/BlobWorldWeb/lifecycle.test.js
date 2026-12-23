@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import vm from "node:vm";
 import {
+  GAME_RESUME_EVENT,
   HOST_MOTION_RESUME_EVENT,
   installMotionResumeLifecycle,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
@@ -36,101 +37,29 @@ test("loading text remains through font loading and is removed at the first rend
   assert.equal(removed, true);
 });
 
-function makePhaserLoop({ running }) {
-  const calls = { rafStart: 0, rafStop: 0 };
-  const loop = {
-    running,
-    inFocus: false,
-    raf: {
-      isRunning: running,
-      start() {
-        if (this.isRunning) return;
-        this.isRunning = true;
-        calls.rafStart += 1;
-      },
-      stop() {
-        this.isRunning = false;
-        calls.rafStop += 1;
-      },
-    },
-    focus() {
-      this.inFocus = true;
-    },
-    sleep() {
-      if (!this.running) return;
-      this.raf.stop();
-      this.running = false;
-    },
-    wake() {
-      if (this.running) return;
-      this.raf.start();
-      this.running = true;
-    },
-  };
-
-  return { loop, calls };
-}
-
-test("host resume signal restarts a lost running Phaser RAF chain without rebuilding scene state", () => {
+test("a resume signal refreshes the scene only while visible and unpaused", () => {
   const host = new EventTarget();
   const documentTarget = new EventTarget();
   documentTarget.visibilityState = "visible";
-  const positions = [{ id: "blob-a", x: 81, y: 144 }];
-  const { loop, calls } = makePhaserLoop({ running: true });
-  const game = { loop, positions };
-
+  const emitted = [];
   const uninstall = installMotionResumeLifecycle({
-    getGame: () => game,
+    getGame: () => ({ events: { emit: (event) => emitted.push(event) } }),
     host,
     documentTarget,
   });
 
   host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
-
-  assert.equal(calls.rafStop, 1,
-    "the stale running flag is cleared by stopping the lost RAF chain");
-  assert.equal(calls.rafStart, 1,
-    "the embedded host handshake starts a fresh RAF chain");
-  assert.equal(loop.running, true);
-  assert.equal(loop.inFocus, true,
-    "the resumed loop accepts frame deltas after WebKit focus returns");
-  assert.strictEqual(game.positions, positions,
-    "resuming motion must preserve the live node state object");
-  assert.deepEqual(positions, [{ id: "blob-a", x: 81, y: 144 }],
-    "resuming motion must not reset live node positions");
-
-  uninstall();
-  host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
+  assert.deepEqual(emitted, [GAME_RESUME_EVENT]);
+  documentTarget.visibilityState = "hidden";
   host.dispatchEvent(new Event("focus"));
-  host.dispatchEvent(new Event("pageshow"));
-  documentTarget.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(calls.rafStop, 1, "all lifecycle listeners are removed rather than accumulating");
-  assert.equal(calls.rafStart, 1, "removed listeners cannot create another RAF chain");
-});
-
-test("host resume signal starts an already-sleeping Phaser loop", () => {
-  const host = new EventTarget();
-  const documentTarget = new EventTarget();
+  assert.equal(emitted.length, 1);
   documentTarget.visibilityState = "visible";
-  const positions = [{ id: "blob-b", x: 233, y: 55 }];
-  const { loop, calls } = makePhaserLoop({ running: false });
-  const game = { loop, positions };
-
-  const uninstall = installMotionResumeLifecycle({
-    getGame: () => game,
-    host,
-    documentTarget,
-  });
-  host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
-
-  assert.equal(calls.rafStop, 0, "sleeping loops do not need a stale RAF cancellation");
-  assert.equal(calls.rafStart, 1, "sleeping loops still wake normally");
-  assert.equal(loop.running, true);
-  assert.equal(loop.inFocus, true);
-  assert.strictEqual(game.positions, positions);
-  assert.deepEqual(positions, [{ id: "blob-b", x: 233, y: 55 }]);
+  documentTarget.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(emitted, [GAME_RESUME_EVENT, GAME_RESUME_EVENT]);
 
   uninstall();
+  host.dispatchEvent(new Event("pageshow"));
+  assert.equal(emitted.length, 2);
 });
 
 test("scene lifecycle survives a frozen render loop and a scene restart", async () => {
@@ -173,25 +102,16 @@ test("embedded WKWebView forwards native visibility lifecycle without reloading"
     import.meta.url,
   ), "utf8");
 
-  assert.match(source, /viewDidMoveToWindow\(\)[\s\S]*requestMotionResume\?\(\)/,
-    "moving the embedded view into a visible window requests motion resume");
-  assert.match(source, /viewDidUnhide\(\)[\s\S]*requestMotionResume\?\(\)/,
-    "revealing an existing embedded view requests motion resume");
-  assert.match(source, /NSApplication\.didBecomeActiveNotification/,
-    "reactivating Visualizer requests motion resume");
-  assert.match(source, /NSWindow\.didBecomeKeyNotification/,
-    "making the Blob World window key requests motion resume");
-  assert.match(source, /NSWindow\.didDeminiaturizeNotification/,
-    "restoring the Blob World window requests motion resume");
-  assert.match(source, /didFinish navigation[\s\S]*signalMotionResume/,
-    "the handshake is repeated after WebKit finishes navigation");
-  assert.match(source, /window\.dispatchEvent\(new Event\('blob-world-resume'\)\)/,
-    "the native event name matches the tested page helper");
-  assert.match(source, /guard self\.webView !== webView else \{ return \}/,
-    "native lifecycle observers are installed at most once per web view");
-
-  const signalBody = source.match(/func signalMotionResume\(\) \{([\s\S]*?)\n        \}/)?.[1] ?? "";
-  assert.ok(signalBody, "native resume bridge remains inspectable");
-  assert.doesNotMatch(signalBody, /\.load\(/,
-    "resuming animation must never reload the page");
+  for (const name of ["viewDidMoveToWindow", "viewDidHide", "viewDidUnhide"]) {
+    assert.match(source, new RegExp(`${name}\\(\\)[\\s\\S]*?visibilityChanged\\?\\(\\)`));
+  }
+  assert.match(source, /NSWindow\.didChangeOcclusionStateNotification/);
+  assert.match(source, /NSWindow\.didMiniaturizeNotification/);
+  assert.match(source, /NSWindow\.didDeminiaturizeNotification/);
+  assert.match(source, /didFinish navigation[\s\S]*updateFrameClock/);
+  assert.match(source, /window\.dispatchEvent\(new Event\('blob-world-resume'\)\)/);
+  assert.match(source, /guard self\.webView !== webView else \{ return \}/);
+  const clock = source.match(/func updateFrameClock\(\) \{([\s\S]*?)\n        \}/)?.[1];
+  assert.ok(clock);
+  assert.doesNotMatch(clock, /\.load\(/);
 });

@@ -13,6 +13,7 @@ import {
   installMotionResumeLifecycle,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
 import { StateClient, toBlobWorld } from "../../visualizer/visualizer/BlobWorldWeb/state/Client.js";
+import { installTestClock } from "./frame-clock-fixture.js";
 
 // #194 Energy saver: while the app says nothing of visualizer is looked at,
 // Blob World runs no frames and does not poll, and keeps its last world on
@@ -74,6 +75,8 @@ async function makeField(statuses, { hostGlobal } = {}) {
     return { ok: true, status: 200, json: async () => body };
   };
 
+  installTestClock(field);
+
   const nodes = new Map();
   const scene = {
     game: { loop: field.loop, events: field.events },
@@ -129,17 +132,16 @@ async function makeField(statuses, { hostGlobal } = {}) {
   scene.installStateWake(field.host);
   scene.installEnergySaver(field.host);
   field.scene = scene;
-  field.frame = () => {
+  field.frame = (delta) => {
     field.frames += 1;
-    BlobScene.prototype.update.call(scene, 0, FRAME_MS);
+    BlobScene.prototype.update.call(scene, 0, delta);
   };
   /// Wall time passes: a frame at each 60-Hz tick while the loop runs, and
   /// every armed interval fires when it is due.
   field.advance = async (ms) => {
     const steps = Math.round(ms / FRAME_MS);
     for (let i = 0; i < steps; i += 1) {
-      field.clock += FRAME_MS;
-      if (field.loop.running) field.frame();
+      field.tickClock();
       for (const timer of [...field.intervals.values()]) {
         if (field.clock < timer.due) continue;
         timer.due += timer.ms;
@@ -169,11 +171,11 @@ test("saver on, nothing looked at: 0 frames, 0 polls, 0 position writes over a 1
   const field = await makeField({ alpha: "working", beta: "available" });
   try {
     await field.advance(2_000);
-    assert.equal(field.loop.running, true, "a working field animates while looked at");
+    assert.equal(field.scene.idle.frameRate(), 60, "a working field animates while looked at");
     assert.ok(field.intervals.size === 1, "the poll interval is armed");
 
     field.host.dispatchEvent(paused(true));
-    assert.equal(field.loop.running, false, "the pause stops the loop at once");
+    assert.equal(field.scene.idle.frameRate(), 0, "the pause stops the loop at once");
     assert.equal(field.intervals.size, 0, "and disarms the poll interval");
     const frames = field.frames;
     const writes = field.positionWrites;
@@ -215,7 +217,7 @@ test("the next look fetches at once, re-arms the poll and lets the field move ag
     await settle();
     assert.equal(field.fetches, fetches + 1, "resuming fetches /state at once");
     assert.equal(field.scene.nodes.get("alpha").node.status, "working", "and shows the change it missed");
-    assert.equal(field.loop.running, true, "the field moves again");
+    assert.equal(field.scene.idle.frameRate(), 60, "the field moves again");
     assert.equal(field.intervals.size, 1, "the poll interval is armed again");
     const frames = field.frames;
     await field.advance(1_000);
@@ -267,5 +269,5 @@ test("Swift and the page agree on the energy-saver event and global; the scene w
   assert.match(scene, /stopRuntime\(\) \{\s*this\.removeStateWake\?\.\(\);\s*this\.removeEnergySaver\?\.\(\);/);
   const host = await read("visualizer/visualizer/ClaudeVisualizer/Views/BlobWorldView.swift");
   assert.match(host, /name: EnergySaverRules\.displayPauseChangedNotification/);
-  assert.match(host, /BlobWorldRuntimePolicy\.hostEnergySaverScript\(paused: EnergySaver\.shared\.pausesDisplay\)/);
+  assert.match(host, /BlobWorldRuntimePolicy\.hostEnergySaverScript\(paused: pausesDisplay\(\)\)/);
 });
