@@ -23442,8 +23442,10 @@ private func testOpenCodeLedgerMoneyLabelsAreHonestInEverySurface() {
 
     let agentRow = source("visualizer/visualizer/ClaudeVisualizer/Views/DetailSessionRowView.swift")
     check(
-        agentRow.contains(".help(moneyHelp(session.provider))"),
-        "the agent cost cell attaches what its amount IS"
+        agentRow.contains(".help(complete ? moneyHelp(session.provider) : missing)")
+            && agentRow.contains("let missing = agent.usageWasRead ? unpriced")
+            && agentRow.contains("UsagePricingResolution.unpricedLabel(Int64(agent.unpricedTokens))"),
+        "the agent cell explains the source of a complete amount and gaps in incomplete readings"
     )
     check(
         agentRow.contains("OpenCodeSessionRules.Money.costCellLabel(provider: provider)"),
