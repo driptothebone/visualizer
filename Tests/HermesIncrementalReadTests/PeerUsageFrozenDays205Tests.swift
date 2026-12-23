@@ -122,6 +122,70 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
 
     // MARK: Reuse and byte identity
 
+    /// The receiver has no pricing snapshot and cannot tell a Hermes amount
+    /// from our own estimate. Only the sender has the evidence to correct it.
+    func testSharedHermesEstimatesMatchLocalFlatRatesWithoutChangingStoredMoney() throws {
+        let snapshot = PricingProvenance.current
+        try write([]) { try $0.recordPricingSnapshot(snapshot) }
+        func sample(_ number: Int64, _ model: String = "claude-opus-5-6", metered: Bool = false,
+                    ours: Bool = true, old: Int64 = 500_000) throws -> UsageLedgerFact {
+            var row = try fact("sample-\(number)", day: days[0], model: model, money: nil)
+            row.provider = "anthropic"
+            row.billingClass = metered ? .meteredAPI : .subscriptionIncluded
+            row.counts = .init(totalTokens: 1_000_000, inputTokens: 0, cacheReadTokens: 1_000_000,
+                               outputTokens: 0, apiCallCount: number)
+            row.money = [.init(kind: metered ? .estimatedAPI : .subscriptionAPIEquivalent, amount: try MicroUSD(old))]
+            row.pricingSnapshotID = ours ? snapshot.snapshotID : nil
+            return row
+        }
+        var mixed = try sample(6)
+        mixed.money.append(.init(kind: .sourceReportedUnknown, amount: try MicroUSD(123)))
+        var charge = try sample(7, metered: true)
+        charge.money = [.init(kind: .actualAPI, amount: try MicroUSD(47))]
+        try write([sample(1), sample(2, "claude-fable-5-2", metered: true, old: 1_000_000),
+                   sample(3, "claude-mythos-5-2", old: 1_000_000), sample(4, ours: false, old: 99),
+                   sample(5, old: 0), mixed, charge, sample(8, "claude-opus-5-6-custom"), sample(9, metered: true, ours: false)])
+        let store = try readOnly()
+        defer { store.close() }
+        let saved = try store.allFacts(installationID: local, limit: 20)
+        let receiver = try UsageLedgerStore(path: root.appendingPathComponent("viewer.db").path, selfHostedDefaults: defaults)
+        defer { receiver.close() }
+        // Before the fix these exact events arrived with their stored amounts.
+        let old = try PeerUsageExchange.encode(.init(installationID: local, machineID: "frozen-machine",
+            machineName: nil, ledgerSchema: try store.schemaVersion(), facts: saved, shareNames: false,
+            accountingZone: try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)))
+        func receive(_ data: Data, _ time: Int64) -> PeerUsageExchange.ImportResult {
+            PeerUsageExchange.importDocument(body: data, store: receiver, localMachineID: "viewer", nowMs: time, machineLabel: "Desk")
+        }
+        XCTAssertEqual(receive(old, 1), .imported(factCount: saved.count, label: "Desk"))
+        let frozen = PeerUsageFrozenDays(recheck: { .off })
+        for built in [1, 0] {
+            let wire = try assertSpliced(frozen, built: built, "shared Hermes estimates")
+            let document = try PeerUsageExchange.decode(wire.bytes)
+            XCTAssertEqual(document.skippedFacts, 0)
+            XCTAssertEqual(document.facts.count, saved.count)
+            XCTAssertTrue(document.facts.allSatisfy { $0.pricingSnapshotID == nil })
+            XCTAssertEqual(receive(wire.bytes, built == 1 ? 2 : 3),
+                           built == 1 ? .imported(factCount: saved.count, label: "Desk") : .unchanged(label: "Desk"))
+            let imported = try receiver.allFacts(installationID: PeerUsageExchange.pseudonym("installation", local), limit: 20)
+            XCTAssertEqual(imported.count, saved.count)
+            for original in saved {
+                let index = try XCTUnwrap(original.counts.apiCallCount)
+                let shared = try XCTUnwrap(document.facts.first { $0.counts.apiCallCount == index })
+                XCTAssertEqual(shared.counts, original.counts)
+                let received = try XCTUnwrap(imported.first { $0.counts.apiCallCount == index })
+                XCTAssertEqual(received.counts, original.counts)
+                XCTAssertEqual(received.money, shared.money)
+                if index <= 3 {
+                    XCTAssertEqual(shared.money, [.init(kind: original.money[0].kind, amount: try MicroUSD(200_000))])
+                } else {
+                    XCTAssertEqual(shared.money, original.money, "unmodified amount in sample \(index)")
+                }
+            }
+        }
+        XCTAssertEqual(try store.allFacts(installationID: local, limit: 20), saved)
+    }
+
     func testNoChangeReusesEveryPartAndStaysByteIdentical() throws {
         try seed()
         let frozen = PeerUsageFrozenDays(recheck: { .off })

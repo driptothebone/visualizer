@@ -229,6 +229,18 @@ public enum UsagePricingResolution {
 
     static let correctedFlatPriceSQL = "CASE WHEN (\(correctFlatRateSQL)) THEN vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))) END"
 
+    /// A Hermes amount can come from the tool or from visualizer. Apply
+    /// the report's correction while the sender still has the snapshot (#223).
+    /// Both publication paths read this projection. Backups keep the original.
+    static let peerMoneyAmountSQL = """
+        CASE WHEN f.harness = 'hermes' AND f.pricing_snapshot_id IS NOT NULL THEN
+            CASE m.kind
+            WHEN '\(MoneyKind.estimatedAPI.rawValue)' THEN \(correctedStoredMoneySQL(.estimatedAPI, source: "m.amount_micro_usd"))
+            WHEN '\(MoneyKind.subscriptionAPIEquivalent.rawValue)' THEN \(correctedStoredMoneySQL(.subscriptionAPIEquivalent, source: "m.amount_micro_usd"))
+            ELSE m.amount_micro_usd END
+        ELSE m.amount_micro_usd END
+        """
+
     private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
         guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
         let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded

@@ -1398,8 +1398,9 @@ extension UsageLedgerStore {
         }
         guard facts.count <= limit else { throw UsageLedgerError.limitTooLarge(facts.count) }
         var moneyByFact: [Int64: [UsageLedgerMoneyAmount]] = [:]
+        let amount = forPeer ? UsagePricingResolution.peerMoneyAmountSQL : "m.amount_micro_usd"
         try withStatement(
-            "SELECT m.fact_id, m.kind, m.amount_micro_usd FROM usage_money AS m "
+            "SELECT m.fact_id, m.kind, \(amount) FROM usage_money AS m "
                 + "JOIN usage_fact AS f ON f.fact_id = m.fact_id WHERE f.installation_id = ?\(periodSQL("f."));"
         ) { statement in
             try self.bind(statement, 1, installationID)
