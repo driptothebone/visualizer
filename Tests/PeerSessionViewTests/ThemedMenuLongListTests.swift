@@ -320,16 +320,29 @@ final class ThemedMenuLongListTests: XCTestCase {
             let window = window(view, theme: theme, size: NSSize(width: 520, height: 700))
             pump(window, seconds: 0.4)
             let frame = try XCTUnwrap(ThemedMenuInspector.buttonFrame(in: window, title: "Project"))
+            // SwiftUI tracks presses with NSApp.currentEvent, including
+            // the matching mouse-up. Direct window.sendEvent bypasses it.
+            let app = NSApplication.shared
             let point = NSPoint(x: frame.midX, y: frame.midY)
+            window.makeKey()
+            var events: [NSEvent] = []
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                                              timestamp: ProcessInfo.processInfo.systemUptime,
                                                              windowNumber: window.windowNumber, context: nil,
                                                              eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-                window.sendEvent(event)
+                events.append(event)
+            }
+            for event in events.reversed() { app.postEvent(event, atStart: true) }
+            for _ in 0..<2 {
+                guard let event = app.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
+                                                inMode: .default, dequeue: true) else { break }
+                app.sendEvent(event)
+                pump(window, seconds: 0.04)
             }
             pump(window, seconds: 0.6)
-            XCTAssertNotNil(ThemedMenuInspector.panel, "\(theme) clicking the Project button must open its menu")
+            XCTAssertNotNil(ThemedMenuInspector.panel,
+                            "\(theme) clicking Project at \(frame) must open its menu, key=\(window.isKeyWindow)")
             XCTAssertTrue(ThemedMenuInspector.isSearchable)
             XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 301)
             try checkGeometry(window, "analytics \(theme)")

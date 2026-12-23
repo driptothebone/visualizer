@@ -16,6 +16,20 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         XCTAssertTrue(app.setActivationPolicy(.accessory))
         defer { _ = app.setActivationPolicy(priorPolicy) }
         let screen = try XCTUnwrap(NSScreen.main)
+        // An XCTest process does not run NSApplication.run(). WindowServer
+        // posts visibility changes to AppKit's event queue, not directly to
+        // the run loop. Dispatch those events just as the app does.
+        let events = Task { @MainActor in
+            while !Task.isCancelled {
+                for _ in 0..<40 {
+                    guard let event = app.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) else { break }
+                    app.sendEvent(event)
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        defer { events.cancel() }
+        let previousWebKitPIDs = try webKitPIDs()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -83,8 +97,8 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         document.addSubview(view)
         window.contentView = scroll
         scroll.contentView.scroll(to: .zero)
-        window.orderFrontRegardless()
         app.deactivate()
+        window.orderFrontRegardless()
         defer { window.close(); coordinator.detach() }
 
         // Approve only the fixture URL in this test delegate. Production
@@ -106,19 +120,27 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         defer { view.navigationDelegate = nil }
         try await Task.sleep(for: .seconds(5))
         let initial = try await sample(view)
-        XCTAssertEqual(initial.sleepers, 6)
-        XCTAssertTrue(initial.polling)
         checkVisible(window, app: app)
+        guard initial.sleepers == 6, initial.polling else {
+            XCTFail("Scene did not start: sleepers=\(initial.sleepers) polling=\(initial.polling) "
+                    + "window=\(window.isVisible) occlusion=\(window.occlusionState.rawValue) "
+                    + "view=\(view.visibleRect) screen=\(window.screen != nil)")
+            return
+        }
+        // On a shared desktop a browser or an installed app can already
+        // have active WebKit processes. Do not charge those to the fixture.
+        let helpers = try webKitPIDs().subtracting(previousWebKitPIDs)
+        XCTAssertFalse(helpers.isEmpty, "A new nonpersistent web view must have a renderer")
 
         // Compare the same scene with the clock and polling suspended.
         coordinator.detach()
         try await Task.sleep(for: .seconds(2))
-        let baseline = try await measure(view, window: window, app: app)
+        let baseline = try await measure(view, window: window, app: app, helpers: helpers)
 
         coordinator.attach(to: view)
         coordinator.webView(view, didFinish: nil)
         try await Task.sleep(for: .seconds(3))
-        let animated = try await measure(view, window: window, app: app)
+        let animated = try await measure(view, window: window, app: app, helpers: helpers)
         print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU",
                      baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu))
         XCTAssertEqual(baseline.frames, 0)
@@ -209,10 +231,10 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     }
 
     @MainActor
-    private func measure(_ view: WKWebView, window: NSWindow, app: NSApplication) async throws
+    private func measure(_ view: WKWebView, window: NSWindow, app: NSApplication, helpers: Set<Int32>) async throws
         -> (frames: Int, seconds: Double, cpu: Double, changedSamples: Int) {
         let first = try await sample(view)
-        let startCPU = try cpuTimes()
+        let startCPU = try cpuTimes(helpers)
         let startTime = ProcessInfo.processInfo.systemUptime
         var previous = first
         var changedSamples = 0
@@ -227,7 +249,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             previous = current
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - startTime
-        let endCPU = try cpuTimes()
+        let endCPU = try cpuTimes(helpers)
         let cpuSeconds = endCPU.reduce(0.0) { total, entry in
             total + max(0, entry.value - (startCPU[entry.key] ?? 0))
         }
@@ -235,8 +257,8 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     }
 
     // WebKit helpers are launchd services, so host-only CPU would miss the
-    // renderer. This probe runs in a dedicated CI login without other WK views.
-    private func cpuTimes() throws -> [Int32: Double] {
+    // renderer. Take the difference around creation of the private web view.
+    private func webKitPIDs() throws -> Set<Int32> {
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
         ps.arguments = ["-ax", "-o", "pid=", "-o", "comm="]
@@ -251,11 +273,15 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             guard fields.count == 2, fields[1].contains("com.apple.WebKit.") else { return nil }
             return Int32(fields[0])
         }
+        return Set(webKitPIDs)
+    }
+
+    private func cpuTimes(_ helpers: Set<Int32>) throws -> [Int32: Double] {
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)
         let secondsPerTick = Double(timebase.numer) / Double(timebase.denom) / 1e9
         var times: [Int32: Double] = [:]
-        for pid in webKitPIDs + [getpid()] {
+        for pid in helpers.union([getpid()]) {
             var usage = rusage_info_v2()
             let status = withUnsafeMutablePointer(to: &usage) { pointer in
                 pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
@@ -267,7 +293,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             }
         }
         XCTAssertNotNil(times[getpid()])
-        XCTAssertFalse(webKitPIDs.isEmpty, "Include WebKit processes in the CPU sample")
+        XCTAssertGreaterThan(times.count, 1, "Include WebKit processes in the CPU sample")
         return times
     }
 }
