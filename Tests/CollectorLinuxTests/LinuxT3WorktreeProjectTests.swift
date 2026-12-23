@@ -94,8 +94,9 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             sql += "INSERT INTO orchestration_v2_projection_threads VALUES ('thread-\(index)', \(quoted(thread.project)), 'secret thread title', NULL, \(quoted(json)));"
             guard let worktree = thread.worktree else { continue }
             let scope = "thread-\(index)-scope"
-            sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', 'thread-\(index)', 'run-1', 'node', 'root_run', \(quoted("{\"cwd\":\"\(worktree)\",\"runId\":\"run-1\"}")));"
-            sql += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-1', 'thread-\(index)', '\(scope)', 'run-1', 'node', 1, 1, 'ready', '2026-12-01T10:00:00Z', '{}');"
+            let run = "thread-\(index)-run-1"
+            sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES ('\(scope)', 'thread-\(index)', '\(run)', 'node', 'root_run', \(quoted("{\"cwd\":\"\(worktree)\",\"runId\":\"\(run)\"}")));"
+            sql += "INSERT INTO orchestration_v2_projection_checkpoints VALUES ('\(scope)-1', 'thread-\(index)', '\(scope)', '\(run)', 'node', 1, 1, 'ready', '2026-12-01T10:00:50Z', '{}');"
             sql += "INSERT INTO orchestration_v2_projection_runs VALUES ('thread-\(index)-run-1', 'thread-\(index)', 1, 'claudeAgent', NULL, 'completed', '2026-12-01T10:00:00Z', NULL, '{}');"
             guard let repository = checkpointIn[thread.project] else { continue }
             // T3 Code's ref key: base64url (no padding) of the ASCII first 32
@@ -103,16 +104,40 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
             let hex = SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined().prefix(32)
             let key = Data(hex.utf8).base64EncodedString().replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-            // The run's baseline (0) and checkpoint (1).
-            for ordinal in [0, 1] {
+            // The run's baseline (0), written as it starts, and checkpoint (1),
+            // committed as it is captured.
+            for (ordinal, time) in [(0, Self.requested + 10), (1, Self.requested + 50)] {
                 let ref = repository.appendingPathComponent(".git/refs/t3/orchestration-v2/checkpoints/\(key)/ordinal/\(ordinal)")
                 try FileManager.default.createDirectory(at: ref.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try Data((String(repeating: "b", count: 40) + "\n").utf8).write(to: ref)
+                try Data((try looseCommit(at: time, in: repository) + "\n").utf8).write(to: ref)
             }
         }
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw NSError(domain: String(cString: sqlite3_errmsg(db)), code: 1)
         }
+    }
+
+    /// When each fixture run is requested: 2026-12-01T10:00:00Z.
+    private static let requested: Int64 = 1_796_119_200
+
+    /// A commit object written loose, as Git writes one (zlib, here in
+    /// stored blocks), with committer time `time`; its SHA-1 id.
+    private func looseCommit(at time: Int64, in repository: URL) throws -> String {
+        let body = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@example.invalid> \(time) +0000\n"
+            + "committer t <t@example.invalid> \(time) +0000\n\ncheckpoint\n"
+        let object = Data("commit \(body.utf8.count)\u{0}".utf8) + Data(body.utf8)
+        let id = Insecure.SHA1.hash(data: object).map { String(format: "%02x", $0) }.joined()
+        var a: UInt32 = 1, b: UInt32 = 0
+        for byte in object { a = (a + UInt32(byte)) % 65521; b = (b + a) % 65521 }
+        var stream = Data([0x78, 0x01, 0x01, UInt8(object.count & 0xff), UInt8(object.count >> 8),
+                           UInt8(~object.count & 0xff), UInt8((~object.count >> 8) & 0xff)])
+        stream += object
+        let adler = b << 16 | a
+        stream += Data([UInt8(adler >> 24), UInt8((adler >> 16) & 0xff), UInt8((adler >> 8) & 0xff), UInt8(adler & 0xff)])
+        let file = repository.appendingPathComponent(".git/objects/\(id.prefix(2))/\(id.dropFirst(2))")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try stream.write(to: file)
+        return id
     }
 
     private func resolver(clock: (() -> TimeInterval)? = nil) -> (UsageProjectResolver, T3WorktreeProjects) {
@@ -374,8 +399,13 @@ final class LinuxT3WorktreeProjectTests: XCTestCase {
         XCTAssertFalse(text.contains("AUTOMATIC"), text)
         let (resolver, _) = resolver()
         XCTAssertEqual(resolver.t3Snapshot().record(forFolder: scene.named)?.threads,
-                       [.init(id: "thread-0", runs: [1], overCap: false, root: .init(scope: "thread-0-scope", ordinal: 1)),
-                        .init(id: "thread-1", runs: [1], overCap: false, root: .init(scope: "thread-1-scope", ordinal: 1))],
+                       (0..<2).map { index -> T3WorktreeProjects.Thread in
+                           let run = "thread-\(index)-run-1"
+                           return .init(id: "thread-\(index)", runs: [.init(ordinal: 1, id: run, requestedAt: Self.requested * 1000)],
+                                        overCap: false,
+                                        root: .init(scope: "thread-\(index)-scope", ordinal: 1,
+                                                    captured: [1: .init(run: run, capturedAt: (Self.requested + 50) * 1000)]))
+                       },
                        "both threads in that folder")
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: scene.named, in: resolver.t3Snapshot()),
                        .repository(scene.repo.lastPathComponent))

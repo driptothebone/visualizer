@@ -18,6 +18,9 @@ import XCTest
 /// the repository do, of every run of every thread with a run naming the
 /// folder, and of each one's start; the folder's name must have T3 Code's
 /// fingerprint shape, and the session's own thread must be one of them.
+/// Review 5: each ref must have been written when its own run was captured
+/// (its commit time against the run's capture and the next run's request),
+/// read from the repository's files without a Git process.
 ///
 /// T3 Code's state is synthetic, built in this test's own home folder with
 /// only the tables and indexes the readers use. Repositories and (deleted)
@@ -68,6 +71,12 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         /// Its runs' ordinals (`run-<n>`); nil: 1 up to the first scope's own
         /// run's, or none without a scope or a run.
         var runs: [Int]? = nil
+        /// Ordinals whose run was requested at another time than
+        /// `requestedAt(_:)` (milliseconds since 1970).
+        var requested: [Int: Int64] = [:]
+        /// Ordinals whose ref (in `checkpointIn`) was committed at another time
+        /// than `checkpointTime(_:first:)`; a nil value: no ref.
+        var refTimes: [Int: Int64?] = [:]
     }
 
     /// A checkpoint scope as T3 Code keeps it, with its checkpoints.
@@ -83,11 +92,33 @@ final class LinuxT3SessionLinkTests: XCTestCase {
 
     private struct Checkpoint {
         var ordinal: Int
+        /// `run-<n>`: the thread's run of that ordinal.
         var run: String?
         var status = "ready"
         /// nil: the ordinal (a run's own checkpoint); a baseline has none.
         var appRunOrdinal: Int? = nil
         var baseline = false
+        /// nil: `capturedAt(_:)` of the ordinal (milliseconds since 1970).
+        var capturedAt: Int64? = nil
+    }
+
+    /// T3 Code's order of events, in these fixtures: run n is requested at
+    /// 10:00 plus n × 100 s, starts at once, and its checkpoint is captured
+    /// 50 s later and committed in the same second; the first run's baseline
+    /// (ref 0) is written 10 s after that run is requested.
+    private static let day: Int64 = 1_796_119_200   // 2026-12-01T10:00:00Z
+    private func requestedAt(_ ordinal: Int) -> Int64 { Self.day + Int64(ordinal) * 100 }
+    private func capturedAt(_ ordinal: Int) -> Int64 { requestedAt(ordinal) + 50 }
+    private func checkpointTime(_ ordinal: Int, first: Int = 1) -> Int64 {
+        ordinal == 0 ? requestedAt(first) + 10 : capturedAt(ordinal)
+    }
+    /// T3 Code's time stamps (`DateTime.formatIso`), UTC with milliseconds.
+    private func iso(milliseconds: Int64) -> String {
+        var time = time_t(milliseconds / 1000)
+        var parts = tm()
+        gmtime_r(&time, &parts)
+        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", Int(parts.tm_year) + 1900, Int(parts.tm_mon) + 1,
+                      Int(parts.tm_mday), Int(parts.tm_hour), Int(parts.tm_min), Int(parts.tm_sec), Int(milliseconds % 1000))
     }
 
     /// How a T3 database keeps checkpoints and runs: as T3 Code does, or not.
@@ -181,26 +212,33 @@ final class LinuxT3SessionLinkTests: XCTestCase {
             let runs = runOrdinals(thread)
             if scopes != .noRuns {
                 for ordinal in runs {
-                    sql += "INSERT INTO orchestration_v2_projection_runs VALUES (\(quoted("\(thread.id)-run-\(ordinal)")), \(quoted(thread.id)), \(ordinal), 'claudeAgent', NULL, 'completed', '2026-12-01T10:00:00Z', NULL, '{}');"
+                    let requested = iso(milliseconds: thread.requested[ordinal] ?? requestedAt(ordinal) * 1000)
+                    sql += "INSERT INTO orchestration_v2_projection_runs VALUES (\(quoted("\(thread.id)-run-\(ordinal)")), \(quoted(thread.id)), \(ordinal), 'claudeAgent', NULL, 'completed', '\(requested)', NULL, '{}');"
                 }
             }
             if let repository = thread.checkpointIn {
-                for ordinal in [0] + runs { try writeCheckpoint(scope: "\(thread.id)-scope-0", ordinal: ordinal, in: repository) }
+                for ordinal in [0] + runs {
+                    let time = thread.refTimes[ordinal] ?? checkpointTime(ordinal, first: runs.first ?? 1)
+                    if let time { try writeCheckpoint(scope: "\(thread.id)-scope-0", ordinal: ordinal, at: time, in: repository) }
+                }
             }
+            // Fixture run names (`run-<n>`) are the thread's own runs.
+            func run(_ name: String?) -> String? { name.map { $0.hasPrefix("run-") ? "\(thread.id)-\($0)" : $0 } }
             for (index, scope) in (thread.scopes ?? (thread.worktree == nil ? [] : [Scope()])).enumerated() {
                 let id = "\(thread.id)-scope-\(index)"
                 if scopes != .noTable {
                     var payload: [String: Any] = ["id": id, "threadId": thread.id, "kind": scope.kind]
                     if let cwd = scope.cwd ?? thread.worktree { payload["cwd"] = cwd }
-                    if let run = scope.run { payload["runId"] = run }
+                    if let run = run(scope.run) { payload["runId"] = run }
                     if let repositoryPath = scope.repositoryPath { payload["repositoryPath"] = repositoryPath }
                     let json = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
-                    sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES (\(quoted(id)), \(quoted(thread.id)), \(quoted(scope.run)), 'node', \(quoted(scope.kind))\(scopes == .noColumn ? "" : ", " + quoted(json)));"
+                    sql += "INSERT INTO orchestration_v2_projection_checkpoint_scopes VALUES (\(quoted(id)), \(quoted(thread.id)), \(quoted(run(scope.run))), 'node', \(quoted(scope.kind))\(scopes == .noColumn ? "" : ", " + quoted(json)));"
                 }
                 guard scopes != .noCheckpoints else { continue }
                 for checkpoint in scope.checkpoints {
                     let app = checkpoint.baseline ? "NULL" : String(checkpoint.appRunOrdinal ?? checkpoint.ordinal)
-                    sql += "INSERT INTO orchestration_v2_projection_checkpoints VALUES (\(quoted("\(id)-cp-\(checkpoint.ordinal)")), \(quoted(thread.id)), \(quoted(id)), \(quoted(checkpoint.run)), 'node', \(checkpoint.ordinal), \(app), \(quoted(checkpoint.status)), '2026-12-01T10:00:00Z', '{}');"
+                    let captured = iso(milliseconds: checkpoint.capturedAt ?? capturedAt(checkpoint.ordinal) * 1000)
+                    sql += "INSERT INTO orchestration_v2_projection_checkpoints VALUES (\(quoted("\(id)-cp-\(checkpoint.ordinal)")), \(quoted(thread.id)), \(quoted(id)), \(quoted(run(checkpoint.run))), 'node', \(checkpoint.ordinal), \(app), \(quoted(checkpoint.status)), '\(captured)', '{}');"
                 }
             }
         }
@@ -208,7 +246,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
             let payload = "{\"nativeThreadRef\":{\"driver\":\"\(link.driver)\",\"nativeId\":\"\(link.nativeID)\",\"strength\":\"\(link.strength)\"}}"
             sql += "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt-\(index)', \(quoted(link.thread)), \(quoted(link.owner)), '\(link.driver)', 'ps-\(index)', 'stopped', '2026-12-01T10:00:00Z', \(quoted(payload)), '\(link.driver)', '\(link.driver)');"
         }
-        guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+        guard sqlite3_exec(db, "BEGIN;" + sql + "COMMIT;", nil, nil, nil) == SQLITE_OK else {
             throw NSError(domain: String(cString: sqlite3_errmsg(db)), code: 1)
         }
     }
@@ -226,16 +264,35 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         "refs/t3/orchestration-v2/checkpoints/\(checkpointKey(scope))/ordinal/\(ordinal)"
     }
 
-    /// A loose checkpoint ref, as Git writes it, in a repository's Git folder.
-    private func writeCheckpoint(scope: String, ordinal: Int = 1, in repository: URL) throws {
+    /// A loose checkpoint ref, as Git writes it, in a repository's Git
+    /// folder: a commit of the empty tree, committed at `time`.
+    private func writeCheckpoint(scope: String, ordinal: Int = 1, at time: Int64? = nil, in repository: URL) throws {
+        let commit = try checkpointCommit(at: time ?? checkpointTime(ordinal), in: repository)
         let file = repository.appendingPathComponent(".git/" + checkpointRef(scope, ordinal: ordinal))
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data((String(repeating: "a", count: 40) + "\n").utf8).write(to: file)
+        try Data((commit + "\n").utf8).write(to: file)
+    }
+
+    /// A checkpoint ref through `git update-ref`, in the repository of
+    /// `directory` (a checkout or one of its worktrees), committed at `time`
+    /// (default: the ordinal's capture, or the first run's baseline for 0).
+    private func checkpoint(_ scope: String, ordinal: Int, first: Int = 1, at time: Int64? = nil, in directory: URL) throws {
+        let commit = try checkpointCommit(at: time ?? checkpointTime(ordinal, first: first), in: directory)
+        try git(["update-ref", checkpointRef(scope, ordinal: ordinal), commit], in: directory)
+    }
+
+    /// A commit of the empty tree, as T3 Code's checkpoint commits are
+    /// commits, with committer time `time`.
+    private func checkpointCommit(at time: Int64, in directory: URL) throws -> String {
+        let tree = try git(["mktree"], in: directory)
+        let date = "\(time) +0000"
+        return try git(["commit-tree", tree, "-m", "checkpoint"], in: directory,
+                       environment: ["GIT_COMMITTER_DATE": date, "GIT_AUTHOR_DATE": date])
     }
 
     /// Git itself, isolated from the machine's and user's configuration.
     @discardableResult
-    private func git(_ arguments: [String], in directory: URL) throws -> String {
+    private func git(_ arguments: [String], in directory: URL, environment: [String: String] = [:]) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["git", "-c", "user.name=visualizer-tests", "-c", "user.email=tests@example.invalid",
@@ -243,6 +300,8 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         process.currentDirectoryURL = directory
         process.environment = ["PATH": ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin",
                                "HOME": work.path, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "LC_ALL": "C"]
+            .merging(environment) { $1 }
+        process.standardInput = FileHandle.nullDevice
         let output = Pipe()
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -268,8 +327,8 @@ final class LinuxT3SessionLinkTests: XCTestCase {
     @discardableResult
     private func makeRepository(_ name: String) throws -> URL {
         let repo = work.appendingPathComponent(name, isDirectory: true)
-        try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
-        try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: repo)
         return repo
     }
 
@@ -973,10 +1032,10 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                                                     withIntermediateDirectories: true)
         }
         try git(["worktree", "add", "-q", "-b", "work-b", first], in: b)
-        try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: 1), "HEAD"], in: URL(fileURLWithPath: first))
+        try checkpoint("t-1-scope-0", ordinal: 1, in: URL(fileURLWithPath: first))
         try git(["worktree", "add", "-q", "-b", "work-a", second], in: a)
-        try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: 1), "HEAD"], in: URL(fileURLWithPath: second))
-        try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: 2), "HEAD"], in: URL(fileURLWithPath: second))
+        try checkpoint("t-1-scope-0", ordinal: 1, in: URL(fileURLWithPath: second))
+        try checkpoint("t-1-scope-0", ordinal: 2, in: URL(fileURLWithPath: second))
         try git(["worktree", "remove", "--force", first], in: b)
         try git(["worktree", "remove", "--force", second], in: a)
         let ledger = try openLedger()
@@ -993,7 +1052,8 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         XCTAssertEqual(try projects(ledger, claudeID), ["foo"])
         XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3FolderUnproven": 1])
         let snapshot = t3.snapshot()
-        XCTAssertEqual(snapshot.record(forFolder: second)?.threads?.map(\.root), [.init(scope: "t-1-scope-0", ordinal: 2)])
+        XCTAssertEqual(snapshot.record(forFolder: second)?.threads?.map { $0.root?.scope }, ["t-1-scope-0"])
+        XCTAssertEqual(snapshot.record(forFolder: second)?.threads?.map { $0.root?.ordinal }, [2])
         XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: second, in: snapshot, durable: true), .notEstablished,
                        "the run's own checkpoint is in A, but the name is plain")
     }
@@ -1088,7 +1148,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         // T3 Code's refs of the thread's scope in that folder ("t-1-scope-0"):
         // its first run's baseline (0) and checkpoint (1).
         for ordinal in [0, 1] {
-            try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder))
+            try checkpoint("t-1-scope-0", ordinal: ordinal, in: URL(fileURLWithPath: folder))
         }
         try git(["worktree", "remove", "--force", folder], in: monorepo)
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder))
@@ -1166,11 +1226,11 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                        worktree("wt-elsewhere-0123456789abcdef", under: "app-git"), worktree("wt-nameonly", under: "app-git")]
         for (id, folder) in zip(ids, folders) { try claudeRows(ledger, session: id, cwds: [folder]) }
         try writeFinishedRepair(ledger)
-        for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: repo) }
+        for ordinal in [0, 1] { try checkpoint("t-1-scope-0", ordinal: ordinal, in: repo) }
         try git(["pack-refs", "--all"], in: repo)
-        for ordinal in [0, 7] { try git(["update-ref", checkpointRef("t-2-scope-0", ordinal: ordinal), "HEAD"], in: repo) }
+        for ordinal in [0, 7] { try checkpoint("t-2-scope-0", ordinal: ordinal, first: 7, in: repo) }
         // The third thread's only scope ran in another folder; that one is checkpointed.
-        try git(["update-ref", checkpointRef("t-3-scope-0"), "HEAD"], in: repo)
+        try checkpoint("t-3-scope-0", ordinal: 1, in: repo)
         let packed = try String(contentsOf: repo.appendingPathComponent(".git/packed-refs"), encoding: .utf8)
         XCTAssertTrue(packed.contains(checkpointRef("t-1-scope-0")))
         XCTAssertFalse(FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git/" + checkpointRef("t-1-scope-0")).path))
@@ -1204,7 +1264,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         let a = try makeGitRepository(at: work.appendingPathComponent("repo-a", isDirectory: true))
         let b = try makeGitRepository(at: work.appendingPathComponent("repo-b", isDirectory: true))
         if fromB {
-            for ordinal in [0, 1] { try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: b) }
+            for ordinal in [0, 1] { try checkpoint("t-1-scope-0", ordinal: ordinal, in: b) }
         }
         let branch = "t3code/moved-195"
         let folder = worktree(fingerprinted(a, branch: branch), under: "repo-a")
@@ -1212,7 +1272,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                                                 withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branch, folder], in: a)
         for ordinal in fromB ? [1, 2] : [0, 1, 2] {
-            try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: folder))
+            try checkpoint("t-1-scope-0", ordinal: ordinal, in: URL(fileURLWithPath: folder))
         }
         try git(["worktree", "remove", "--force", folder], in: a)
         try claudeRows(ledger, session: claudeID, cwds: [folder])
@@ -1296,9 +1356,9 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         try FileManager.default.createDirectory(at: URL(fileURLWithPath: folder).deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         try git(["worktree", "add", "-q", "-b", branch, folder], in: a)
-        try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: 1), "HEAD"], in: URL(fileURLWithPath: folder))
+        try checkpoint("t-1-scope-0", ordinal: 1, in: URL(fileURLWithPath: folder))
         try git(["worktree", "remove", "--force", folder], in: a)
-        for ordinal in [1, 2] { try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: b) }
+        for ordinal in [1, 2] { try checkpoint("t-1-scope-0", ordinal: ordinal, in: b) }
         let ledger = try openLedger()
         defer { ledger.store.close() }
         try claudeRows(ledger, session: claudeID, cwds: [folder])
@@ -1670,7 +1730,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         let second = "c1950000-0000-4000-8000-000000001301"
         try git(["worktree", "add", "-q", "-b", session.branch, session.folder], in: session.monorepo)
         for ordinal in [0, 1] {
-            try git(["update-ref", checkpointRef("t-2-scope-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: session.folder))
+            try checkpoint("t-2-scope-0", ordinal: ordinal, in: URL(fileURLWithPath: session.folder))
         }
         XCTAssertTrue(try git(["worktree", "list", "--porcelain"], in: session.monorepo).contains(session.folder))
         try claudeRows(ledger, session: second, cwds: [session.folder])
@@ -1720,7 +1780,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         let (session, archived) = try replacedCheckout(ledger)
         try git(["worktree", "add", "-q", "-b", session.branch, session.folder], in: session.monorepo)
         for ordinal in [1, 2] {
-            try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), "HEAD"], in: URL(fileURLWithPath: session.folder))
+            try checkpoint("t-1-scope-0", ordinal: ordinal, in: URL(fileURLWithPath: session.folder))
         }
         try git(["worktree", "remove", "--force", session.folder], in: session.monorepo)
         for checkout in [session.monorepo, archived.appendingPathComponent("component")] {
@@ -1730,7 +1790,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                                                                                     Checkpoint(ordinal: 2, run: "run-2")])])],
                         links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
             let (resolver, t3) = resolver()
-            XCTAssertEqual(t3.snapshot().record(forFolder: session.folder)?.threads?.first?.runs, [1, 2])
+            XCTAssertEqual(t3.snapshot().record(forFolder: session.folder)?.threads?.first?.runs.map(\.ordinal), [1, 2])
             XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: session.folder, in: t3.snapshot(), durable: true),
                            .notEstablished, checkout.path)
         }
@@ -1834,7 +1894,7 @@ final class LinuxT3SessionLinkTests: XCTestCase {
                     links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID),
                             Link(thread: "t-2", driver: "claudeAgent", nativeID: idle)])
         let (resolver, t3) = resolver()
-        XCTAssertEqual(t3.snapshot().record(forFolder: worktree("wt-shared"))?.threads?.map(\.runs), [[1], []])
+        XCTAssertEqual(t3.snapshot().record(forFolder: worktree("wt-shared"))?.threads?.map { $0.runs.map(\.ordinal) }, [[1], []])
         XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
         XCTAssertEqual(try projects(ledger, claudeID), ["app-195"])
         XCTAssertEqual(try projects(ledger, idle), [label("wt-shared")])
@@ -1842,10 +1902,33 @@ final class LinuxT3SessionLinkTests: XCTestCase {
     }
 
     /// A packed-refs file listing these refs, as `git pack-refs` writes it.
-    private func writePackedRefs(_ refs: [String], in repository: URL) throws {
+    /// `packed-refs` naming each ref's commit.
+    private func writePackedRefs(_ refs: [(ref: String, commit: String)], in repository: URL) throws {
         let lines = ["# pack-refs with: peeled fully-peeled sorted "]
-            + refs.sorted().map { String(repeating: "a", count: 40) + " " + $0 }
+            + refs.sorted { $0.ref < $1.ref }.map { $0.commit + " " + $0.ref }
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: repository.appendingPathComponent(".git/packed-refs"))
+    }
+
+    /// A commit object of the empty tree with committer time `time`, written
+    /// loose as Git writes one (zlib, here in stored blocks), without a Git
+    /// process (thousands of refs); its SHA-1 id.
+    private func looseCommit(at time: Int64, in repository: URL) throws -> String {
+        let body = "tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@example.invalid> \(time) +0000\n"
+            + "committer t <t@example.invalid> \(time) +0000\n\ncheckpoint\n"
+        let object = Data("commit \(body.utf8.count)\u{0}".utf8) + Data(body.utf8)
+        let id = Insecure.SHA1.hash(data: object).map { String(format: "%02x", $0) }.joined()
+        let file = repository.appendingPathComponent(".git/objects/\(id.prefix(2))/\(id.dropFirst(2))")
+        if FileManager.default.fileExists(atPath: file.path) { return id }
+        var a: UInt32 = 1, b: UInt32 = 0
+        for byte in object { a = (a + UInt32(byte)) % 65521; b = (b + a) % 65521 }
+        var stream = Data([0x78, 0x01, 0x01, UInt8(object.count & 0xff), UInt8(object.count >> 8),
+                           UInt8(~object.count & 0xff), UInt8((~object.count >> 8) & 0xff)])
+        stream += object
+        let adler = b << 16 | a
+        stream += Data([UInt8(adler >> 24), UInt8((adler >> 16) & 0xff), UInt8((adler >> 8) & 0xff), UInt8(adler & 0xff)])
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try stream.write(to: file)
+        return id
     }
 
     /// Over a cap is not proven, never "the rest is fine": more runs in one
@@ -1858,16 +1941,20 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         let runCap = T3WorktreeProjects.maximumRuns
         let perThread = T3WorktreeEvidence.maximumRefs / 5 + 1
         var threads: [Thread] = []
-        var refs: [String] = []
-        func add(_ id: String, folder: String, runs: Int) {
+        var refs: [(ref: String, commit: String)] = []
+        var commits: [Int: String] = [:]
+        func add(_ id: String, folder: String, runs: Int) throws {
             threads.append(Thread(id: id, project: "p-app", worktree: worktree(folder),
-                                  scopes: [Scope(run: "run-\(runs)", checkpoints: [Checkpoint(ordinal: runs, run: "run-\(runs)")])]))
-            refs += (0...runs).map { checkpointRef("\(id)-scope-0", ordinal: $0) }
+                                  scopes: [Scope(run: "run-\(runs)", checkpoints: (1...runs).map { Checkpoint(ordinal: $0, run: "run-\($0)") })]))
+            for ordinal in 0...runs {
+                if commits[ordinal] == nil { commits[ordinal] = try looseCommit(at: checkpointTime(ordinal), in: repo) }
+                refs.append((checkpointRef("\(id)-scope-0", ordinal: ordinal), commits[ordinal]!))
+            }
         }
-        add("t-at-cap", folder: "wt-at-cap", runs: runCap)
-        add("t-over-cap", folder: "wt-over-cap", runs: runCap + 1)
-        for index in 0...T3WorktreeEvidence.maximumThreads { add("t-many-\(index)", folder: "wt-many", runs: 1) }
-        for index in 0..<5 { add("t-refs-\(index)", folder: "wt-refs", runs: perThread) }
+        try add("t-at-cap", folder: "wt-at-cap", runs: runCap)
+        try add("t-over-cap", folder: "wt-over-cap", runs: runCap + 1)
+        for index in 0...T3WorktreeEvidence.maximumThreads { try add("t-many-\(index)", folder: "wt-many", runs: 1) }
+        for index in 0..<5 { try add("t-refs-\(index)", folder: "wt-refs", runs: perThread) }
         try writePackedRefs(refs, in: repo)
         try writeT3(projects: [("p-app", repo.path)], threads: threads, links: [])
         let (resolver, t3) = resolver()
@@ -1878,5 +1965,309 @@ final class LinuxT3SessionLinkTests: XCTestCase {
         for folder in ["wt-over-cap", "wt-many", "wt-refs"] {
             XCTAssertEqual(resolver.t3WorktreeAnswer(forGoneDirectory: worktree(folder), in: snapshot, durable: true), .notEstablished, folder)
         }
+    }
+
+    // MARK: #195 review 5: each ref written when its own run was captured
+
+    /// A fresh repository named `app-195` (in a folder of its own).
+    private func freshRepository() throws -> URL {
+        let repo = work.appendingPathComponent("scene-\(UUID().uuidString.prefix(8))/app-195", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q"], in: repo)
+        return repo
+    }
+
+    /// T3 Code's answer for thread `t-1` alone in the gone folder `wt-timed`,
+    /// its project's checkout being `repo`.
+    private func answer(_ thread: Thread, in repo: URL) throws -> UsageProjectResolver.T3WorktreeAnswer {
+        var thread = thread
+        thread.id = "t-1"
+        thread.project = "p-app"
+        thread.worktree = worktree("wt-timed")
+        try writeT3(projects: [("p-app", repo.path)], threads: [thread], links: [])
+        let (resolver, t3) = resolver()
+        return resolver.t3WorktreeAnswer(forGoneDirectory: worktree("wt-timed"), in: t3.snapshot(), durable: true, thread: "t-1")
+    }
+
+    /// Thread `t-1` with runs 1 to `runs`, each one's own checkpoint ready.
+    private func timedThread(runs: Int, requested: [Int: Int64] = [:], captured: [Int: Int64] = [:],
+                             checkpointIn repo: URL? = nil, refTimes: [Int: Int64?] = [:]) -> Thread {
+        Thread(id: "t-1", project: "p-app", worktree: nil,
+               scopes: [Scope(run: "run-\(runs)", checkpoints: (1...runs).map {
+                   Checkpoint(ordinal: $0, run: "run-\($0)", capturedAt: captured[$0])
+               })],
+               checkpointIn: repo, runs: Array(1...runs), requested: requested, refTimes: refTimes)
+    }
+
+    /// Review 5: a thread ran in A, then in B, then in A again, all in
+    /// folders of the same name. T3 Code's real order: run 3 is requested,
+    /// and while it is starting (before its `startedAt`) it writes the
+    /// missing ref 2 into A as its baseline, then is captured. A then holds
+    /// a ref of every run and of 0, but ref 2 was written after run 3 was
+    /// requested: it is a baseline, not run 2's own checkpoint, and the row
+    /// stays. The same without the return to A, and B, are not proven
+    /// either; the thread that ran only in A is.
+    func testARunInAnotherRepositoryBetweenTwoRunsHereLeavesTheRow() throws {
+        let a = try makeGitRepository(at: work.appendingPathComponent("a/app-195", isDirectory: true))
+        let b = try makeGitRepository(at: work.appendingPathComponent("b/app-195", isDirectory: true))
+        let scope = "t-1-scope-0"
+        // Run 1 in A: its baseline (0) as it starts, its checkpoint (1).
+        try checkpoint(scope, ordinal: 0, in: a)
+        try checkpoint(scope, ordinal: 1, in: a)
+        // Run 2 in B: the previous ordinal as its baseline there, then its checkpoint.
+        try checkpoint(scope, ordinal: 1, at: requestedAt(2) + 5, in: b)
+        try checkpoint(scope, ordinal: 2, in: b)
+        let ledger = try openLedger()
+        defer { ledger.store.close() }
+        try claudeRows(ledger, session: claudeID, cwds: [worktree("wt-timed")])
+        try writeFinishedRepair(ledger)
+        XCTAssertEqual(try answer(timedThread(runs: 2), in: a), .notEstablished, "A to B: A lacks run 2")
+        // Run 3 back in A: the baseline 2, after run 3 was requested and
+        // before it started (startedAt would be 20 s after the request).
+        try checkpoint(scope, ordinal: 2, at: requestedAt(3) + 5, in: a)
+        try checkpoint(scope, ordinal: 3, in: a)
+        XCTAssertEqual(try answer(timedThread(runs: 3), in: a), .notEstablished, "ref 2 in A is run 3's baseline")
+        XCTAssertEqual(try answer(timedThread(runs: 3), in: b), .notEstablished, "B lacks runs 1 and 3")
+        // The same order with every run in A: proven.
+        let only = try freshRepository()
+        XCTAssertEqual(try answer(timedThread(runs: 3, checkpointIn: only), in: only), .repository("app-195"))
+        // End to end: the session's row stays.
+        try writeT3(projects: [("p-app", a.path)],
+                    threads: [{ var thread = timedThread(runs: 3); thread.worktree = worktree("wt-timed"); return thread }()],
+                    links: [Link(thread: "t-1", driver: "claudeAgent", nativeID: claudeID)])
+        let (resolver, _) = resolver()
+        XCTAssertEqual(try repair(ledger, resolver).last?.finished, true)
+        XCTAssertEqual(try projects(ledger, claudeID), [label("wt-timed")])
+        XCTAssertEqual(try left(ledger, CLILedgerProjectRepair.linksProgressKey), ["t3RepositoryUnproven": 1])
+    }
+
+    /// A run without its own ready checkpoint (a baseline T3 Code
+    /// materialized at its ordinal, a stale one, or none at all) is not
+    /// proven, even with every ref present at a fitting time.
+    func testARunWithoutItsOwnReadyCheckpointIsNotProven() throws {
+        let repo = try freshRepository()
+        XCTAssertEqual(try answer(timedThread(runs: 3, checkpointIn: repo), in: repo), .repository("app-195"))
+        let own = (1...3).map { Checkpoint(ordinal: $0, run: "run-\($0)") }
+        let variants: [(String, Checkpoint?)] = [
+            ("a materialized baseline", Checkpoint(ordinal: 2, run: nil, baseline: true)),
+            ("a baseline of another run", Checkpoint(ordinal: 2, run: "run-3", baseline: true)),
+            ("another run's checkpoint", Checkpoint(ordinal: 2, run: "run-3")),
+            ("a stale checkpoint", Checkpoint(ordinal: 2, run: "run-2", status: "stale")),
+            ("none", nil),
+        ]
+        for (name, second) in variants {
+            var thread = timedThread(runs: 3, checkpointIn: try freshRepository())
+            thread.scopes = [Scope(run: "run-3", checkpoints: [own[0]] + (second.map { [$0] } ?? []) + [own[2]])]
+            let repo = thread.checkpointIn!
+            XCTAssertEqual(try answer(thread, in: repo), .notEstablished, name)
+        }
+    }
+
+    /// Ref 0 is the first run's baseline: committed between that run's
+    /// request and its capture (both included), in whole seconds.
+    func testRefZeroIsWrittenBetweenTheFirstRunsRequestAndCapture() throws {
+        for (time, proven) in [(requestedAt(1) - 1, false), (requestedAt(1), true), (capturedAt(1), true), (capturedAt(1) + 1, false)] {
+            let repo = try freshRepository()
+            XCTAssertEqual(try answer(timedThread(runs: 2, checkpointIn: repo, refTimes: [0: time]), in: repo),
+                           proven ? .repository("app-195") : .notEstablished, "ref 0 at \(time - requestedAt(1)) s")
+        }
+        // A capture 900 ms into its second: the ref may be committed in that second.
+        let repo = try freshRepository()
+        XCTAssertEqual(try answer(timedThread(runs: 1, captured: [1: capturedAt(1) * 1000 + 900], checkpointIn: repo,
+                                              refTimes: [0: capturedAt(1)]), in: repo), .repository("app-195"))
+    }
+
+    /// The last run's ref needs only to be committed at or after its
+    /// capture (nothing writes it later as a baseline); every other run's
+    /// before the next run's request.
+    func testTheLastRunNeedsOnlyItsCaptureAndTheOthersAreBeforeTheNextRequest() throws {
+        let cases: [(String, [Int: Int64?], Bool)] = [
+            ("the last ref a day later", [3: capturedAt(3) + 86_400], true),
+            ("the last ref a second before its capture", [3: capturedAt(3) - 1], false),
+            ("a middle ref a second before its capture", [2: capturedAt(2) - 1], false),
+            ("a middle ref a second before the next request", [2: requestedAt(3) - 1], true),
+            ("a middle ref at the next request", [2: requestedAt(3)], false),
+            ("a middle ref missing", [2: nil], false),
+            ("the last ref missing", [3: nil], false),
+            ("ref 0 missing", [0: nil], false),
+        ]
+        for (name, times, proven) in cases {
+            let repo = try freshRepository()
+            XCTAssertEqual(try answer(timedThread(runs: 3, checkpointIn: repo, refTimes: times), in: repo),
+                           proven ? .repository("app-195") : .notEstablished, name)
+        }
+    }
+
+    /// The one-second allowance: a ref committed in the second after its
+    /// capture counts only when the next run was requested before that
+    /// capture (queued: the folder could not change meanwhile). Two seconds
+    /// later is refused, and so is a next run requested after the capture,
+    /// even in the same second as the commit. (Accepted as theoretical: a
+    /// queued run, the folder removed, the project pointed at another
+    /// checkout and the folder recreated from it, all within that second.)
+    func testTheOneSecondAllowanceIsOnlyForAQueuedNextRun() throws {
+        let c = capturedAt(1)
+        let queued = (c - 30) * 1000   // run 2 requested while run 1 ran
+        let cases: [(String, [Int: Int64], Int64, Bool)] = [
+            ("queued, committed in the capture's second", [2: queued], c, true),
+            ("queued, committed one second later", [2: queued], c + 1, true),
+            ("queued, committed two seconds later", [2: queued], c + 2, false),
+            ("requested 500 ms after the capture, committed in that second", [2: c * 1000 + 500], c, false),
+            ("requested in the next second, committed in the capture's second", [2: (c + 1) * 1000], c, true),
+            ("requested in the next second, committed then", [2: (c + 1) * 1000], c + 1, false),
+            ("requested in the same millisecond as the capture", [2: c * 1000], c + 1, true),
+        ]
+        for (name, requested, time, proven) in cases {
+            let repo = try freshRepository()
+            XCTAssertEqual(try answer(timedThread(runs: 2, requested: requested, checkpointIn: repo, refTimes: [1: time]), in: repo),
+                           proven ? .repository("app-195") : .notEstablished, name)
+        }
+    }
+
+    /// T3 Code can skip an ordinal (a queued run moves past newer ones when
+    /// it starts): the next run is the next existing ordinal.
+    func testASkippedOrdinalIsNotAGap() throws {
+        let repo = try freshRepository()
+        var thread = timedThread(runs: 3, checkpointIn: repo)
+        thread.runs = [1, 3]
+        thread.scopes = [Scope(run: "run-3", checkpoints: [Checkpoint(ordinal: 1, run: "run-1"), Checkpoint(ordinal: 3, run: "run-3")])]
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"))
+    }
+
+    /// The same repository read three ways: refs and objects loose, after
+    /// `git pack-refs --all`, and after `git gc` (commits in a pack, some
+    /// stored as deltas, offset deltas or, repacked so, ref deltas).
+    func testLooseAndPackedRefsAndObjectsAllProve() throws {
+        let repo = try makeGitRepository(at: work.appendingPathComponent("packed/app-195", isDirectory: true))
+        // Long, shared messages, so that Git stores later commits as deltas.
+        let message = String(repeating: "checkpoint of the worktree state as T3 Code keeps it\n", count: 40)
+        let thread = timedThread(runs: 6)
+        for ordinal in 0...6 {
+            let time = checkpointTime(ordinal)
+            let tree = try git(["mktree"], in: repo)
+            let commit = try git(["commit-tree", tree, "-m", message + "\(ordinal)"], in: repo,
+                                 environment: ["GIT_COMMITTER_DATE": "\(time) +0000", "GIT_AUTHOR_DATE": "\(time) +0000"])
+            try git(["update-ref", checkpointRef("t-1-scope-0", ordinal: ordinal), commit], in: repo)
+        }
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"), "loose")
+        try git(["pack-refs", "--all"], in: repo)
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"), "packed refs")
+        try git(["gc", "-q", "--aggressive", "--prune=now"], in: repo)
+        XCTAssertTrue(try deltaCommits(in: repo) > 0, "some commits are stored as deltas")
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"), "after gc")
+        try git(["-c", "repack.useDeltaBaseOffset=false", "repack", "-a", "-d", "-f", "-q", "--depth=50", "--window=50"], in: repo)
+        XCTAssertTrue(try deltaCommits(in: repo) > 0)
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"), "ref deltas")
+        try checkReaderAgreesWithGit(in: repo)
+    }
+
+    /// How many commits in the repository's packs are stored as deltas.
+    private func deltaCommits(in repo: URL) throws -> Int {
+        let packs = try FileManager.default.contentsOfDirectory(atPath: repo.appendingPathComponent(".git/objects/pack").path)
+        var count = 0
+        for index in packs where index.hasSuffix(".idx") {
+            let listing = try git(["verify-pack", "-v", ".git/objects/pack/" + index], in: repo)
+            count += listing.split(separator: "\n").filter {
+                let fields = $0.split(separator: " ", omittingEmptySubsequences: true)
+                return fields.count >= 7 && fields[1] == "commit"
+            }.count
+        }
+        return count
+    }
+
+    /// The native reader gives Git's committer time for every commit.
+    private func checkReaderAgreesWithGit(in repo: URL, file: StaticString = #filePath, line: UInt = #line) throws {
+        let reader = GitCommitTime.Reader(commonDirectory: realPath(repo.appendingPathComponent(".git").path))
+        let listing = try git(["log", "--all", "--format=%H %ct"], in: repo)
+        var checked = 0
+        for row in listing.split(separator: "\n") {
+            let fields = row.split(separator: " ")
+            XCTAssertEqual(reader.committerTime(String(fields[0])), Int64(fields[1]), String(fields[0]), file: file, line: line)
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 1, file: file, line: line)
+    }
+
+    /// Objects found through `objects/info/alternates` count; without it the
+    /// same refs name commits that cannot be read, and are not proven.
+    func testCommitsInAnAlternateObjectFolderAreRead() throws {
+        let shared = try freshRepository()
+        let repo = try freshRepository()
+        for ordinal in 0...2 {
+            let commit = try checkpointCommit(at: checkpointTime(ordinal), in: shared)
+            try git(["update-ref", "--no-deref", checkpointRef("t-1-scope-0", ordinal: ordinal), commit], in: shared)
+            let file = repo.appendingPathComponent(".git/" + checkpointRef("t-1-scope-0", ordinal: ordinal))
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data((commit + "\n").utf8).write(to: file)
+        }
+        XCTAssertEqual(try answer(timedThread(runs: 2), in: repo), .notEstablished, "the commits are elsewhere")
+        let alternates = repo.appendingPathComponent(".git/objects/info/alternates")
+        try FileManager.default.createDirectory(at: alternates.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data((shared.appendingPathComponent(".git/objects").path + "\n").utf8).write(to: alternates)
+        XCTAssertEqual(try answer(timedThread(runs: 2), in: repo), .repository("app-195"), "through alternates")
+    }
+
+    /// Damaged repository files are missing evidence, never a crash: a
+    /// truncated or corrupt loose object, an object that is not a commit, a
+    /// truncated pack, a corrupt pack index.
+    func testDamagedObjectsArePassedOverAsMissingEvidence() throws {
+        func scene(_ damage: (URL, String) throws -> Void) throws -> UsageProjectResolver.T3WorktreeAnswer {
+            let repo = try freshRepository()
+            let thread = timedThread(runs: 1, checkpointIn: repo)
+            XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"))
+            let commit = try String(contentsOf: repo.appendingPathComponent(".git/" + checkpointRef("t-1-scope-0", ordinal: 1)),
+                                    encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            try damage(repo, commit)
+            var unchanged = thread
+            unchanged.checkpointIn = nil   // the same records, without writing the refs again
+            return try answer(unchanged, in: repo)
+        }
+        func object(_ repo: URL, _ id: String) -> URL { repo.appendingPathComponent(".git/objects/\(id.prefix(2))/\(id.dropFirst(2))") }
+        func rewrite(_ file: URL, _ change: (inout Data) -> Void) throws {
+            try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+            var data = try Data(contentsOf: file)
+            change(&data)
+            try data.write(to: file)
+        }
+        XCTAssertEqual(try scene { repo, id in try rewrite(object(repo, id)) { $0 = $0.prefix($0.count / 2) } }, .notEstablished, "truncated")
+        XCTAssertEqual(try scene { repo, id in try rewrite(object(repo, id)) { $0[$0.count / 2] ^= 0xff } }, .notEstablished, "corrupt")
+        XCTAssertEqual(try scene { repo, _ in
+            let blob = try git(["hash-object", "-w", "--stdin"], in: repo)
+            let file = repo.appendingPathComponent(".git/" + checkpointRef("t-1-scope-0", ordinal: 1))
+            try Data((blob + "\n").utf8).write(to: file)
+        }, .notEstablished, "not a commit")
+        for (name, change) in [("truncated pack", { (pack: inout Data, _: inout Data) in pack = pack.prefix(pack.count / 2) }),
+                               ("corrupt index", { (_: inout Data, index: inout Data) in index.replaceSubrange(8..<1032, with: Data(count: 1024)) }),
+                               ("corrupt pack", { (pack: inout Data, _: inout Data) in for i in 12..<min(pack.count - 20, 400) { pack[i] ^= 0x55 } })] {
+            XCTAssertEqual(try scene { repo, _ in
+                try git(["gc", "-q", "--prune=now"], in: repo)
+                let folder = repo.appendingPathComponent(".git/objects/pack")
+                let base = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.hasSuffix(".pack") }?.dropLast(5))
+                let packFile = folder.appendingPathComponent(base + ".pack"), indexFile = folder.appendingPathComponent(base + ".idx")
+                for file in [packFile, indexFile] { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+                var pack = try Data(contentsOf: packFile), index = try Data(contentsOf: indexFile)
+                change(&pack, &index)
+                try pack.write(to: packFile)
+                try index.write(to: indexFile)
+            }, .notEstablished, name)
+        }
+    }
+
+    /// A SHA-256 repository (when this Git supports one) is read the same way.
+    func testASHA256RepositoryIsRead() throws {
+        let repo = work.appendingPathComponent("sha256/app-195", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        guard (try? git(["init", "-q", "--object-format=sha256"], in: repo)) != nil else {
+            throw XCTSkip("this Git has no SHA-256 repositories")
+        }
+        let thread = timedThread(runs: 2, checkpointIn: repo)
+        XCTAssertEqual(try answer(thread, in: repo), .repository("app-195"), "loose")
+        let ref = try String(contentsOf: repo.appendingPathComponent(".git/" + checkpointRef("t-1-scope-0", ordinal: 1)), encoding: .utf8)
+        XCTAssertEqual(ref.trimmingCharacters(in: .whitespacesAndNewlines).count, 64)
+        try git(["gc", "-q", "--prune=now"], in: repo)
+        var packed = thread
+        packed.checkpointIn = nil
+        XCTAssertEqual(try answer(packed, in: repo), .repository("app-195"), "packed")
+        try checkReaderAgreesWithGit(in: repo)
     }
 }

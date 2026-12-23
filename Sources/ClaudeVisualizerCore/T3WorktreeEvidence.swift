@@ -38,6 +38,18 @@ import Glibc
 /// folder's repository: the first run writes 0, and a run in a new
 /// repository writes the previous run's ordinal there too. So only the
 /// repository the thread started in holds 0.
+///
+/// A ref's name cannot tell a run's own checkpoint from the next run's
+/// baseline: a thread that ran in A, then B, then A again finds ref 2
+/// missing in A at the start of run 3 and writes it there (review 5). What
+/// tells them apart is when the ref's commit was written. T3 Code stamps a
+/// run's `requestedAt` when it creates the run, stamps a checkpoint's
+/// `capturedAt` just before it commits the capture (so the commit is at or
+/// after it), and writes a run's baseline only after the run exists (while
+/// it is starting, before its `startedAt`). A thread's folder cannot change
+/// while a run of it is unfinished (queued included) or a capture is
+/// unsettled (`getWorkspaceMoveBlocker`). A copied ref keeps its older
+/// commit.
 enum T3WorktreeEvidence {
     /// Whether `folder` (T3 Code's recorded worktree folder) belongs to
     /// `repository`, the repository `checkout` resolves to on disk now (whose
@@ -53,7 +65,9 @@ enum T3WorktreeEvidence {
     ///    runs and of 0, the first run's baseline (the baseline a run writes
     ///    into a new repository has the previous run's ordinal). One missing
     ///    ref (a run in another repository, or a ref T3 Code deleted) is not
-    ///    proven.
+    ///    proven;
+    /// 4. each of those refs was written when its own run was captured
+    ///    (`capturedWhenItRan`).
     /// Threads with no run are left out. Read from files only: no Git
     /// process, nothing written. A file that cannot be read (or a reftable
     /// repository) is missing evidence.
@@ -68,10 +82,11 @@ enum T3WorktreeEvidence {
         let ran = threads.filter { !$0.runs.isEmpty }
         guard !ran.isEmpty else { return false }
         let packed = packedCheckpointRefs(commonDirectory: common)
+        let reader = GitCommitTime.Reader(commonDirectory: common)
         var checked = 0
         for thread in ran {
             checked += thread.runs.count + 1
-            guard checked <= maximumRefs, ranIn(thread, commonDirectory: common, packed: packed) else { return false }
+            guard checked <= maximumRefs, ranIn(thread, commonDirectory: common, packed: packed, reader: reader) else { return false }
         }
         return true
     }
@@ -80,19 +95,74 @@ enum T3WorktreeEvidence {
     static let maximumThreads = 256
     static let maximumRefs = 16_384
 
-    private static func ranIn(_ thread: T3WorktreeProjects.Thread, commonDirectory: String, packed: Set<String>) -> Bool {
-        guard let root = thread.root, let own = root.ordinal, !thread.runs.isEmpty, !thread.overCap,
-              thread.runs.allSatisfy({ $0 >= 0 }), thread.runs.contains(own) else { return false }
+    private static func ranIn(_ thread: T3WorktreeProjects.Thread, commonDirectory: String, packed: [String: String],
+                              reader: GitCommitTime.Reader) -> Bool {
+        let ordinals = thread.runs.map(\.ordinal)
+        guard let root = thread.root, let own = root.ordinal, !ordinals.isEmpty, !thread.overCap,
+              ordinals.allSatisfy({ $0 >= 0 }), zip(ordinals, ordinals.dropFirst()).allSatisfy({ $0 < $1 }),
+              ordinals.contains(own) else { return false }
         let key = checkpointKey(scope: root.scope)
-        let fm = FileManager.default
-        for ordinal in Set(thread.runs + [0]) {
-            let ref = key + "/ordinal/" + String(ordinal)
-            if packed.contains(ref) { continue }
-            var isDirectory: ObjCBool = false
-            let file = URL(fileURLWithPath: commonDirectory).appendingPathComponent(checkpointPrefix + ref).path
-            guard fm.fileExists(atPath: file, isDirectory: &isDirectory), !isDirectory.boolValue else { return false }
+        var times: [Int: Int64] = [:]
+        for ordinal in [0] + ordinals {
+            guard let oid = refObject(key + "/ordinal/" + String(ordinal), commonDirectory: commonDirectory, packed: packed),
+                  let time = reader.committerTime(oid) else { return false }
+            times[ordinal] = time
+        }
+        return capturedWhenItRan(runs: thread.runs, captured: root.captured, commitTimes: times)
+    }
+
+    /// Whether each ref was written when its own run was captured, and ref 0
+    /// at the thread's start. For every run n (in ordinal order; T3 Code can
+    /// skip an ordinal when a queued run moves past newer ones): its scope
+    /// holds n's own ready checkpoint (n's run id, app ordinal n), captured
+    /// at C; the ref's commit time t is at or after C; and, R being the next
+    /// run's `requestedAt` (whatever that run's status), either there is no
+    /// next run, or t is before R (the next run's baseline is written after
+    /// R), or the next run was requested before this capture (it was queued,
+    /// so the folder could not change in between) and t is at most one
+    /// second after C. Ref 0's commit time is between the first run's
+    /// `requestedAt` and its own capture. Commit times are whole seconds, so
+    /// C and R are compared to them in whole seconds; R and C with each
+    /// other in milliseconds. Anything missing or unreadable is not proven.
+    ///
+    /// Accepted as theoretical: a queued run, the folder removed, the
+    /// project pointed at another checkout and the folder recreated from it
+    /// (`restoreMissingWorktree`), all within the second after a capture in
+    /// that same folder, would pass the one-second allowance.
+    static func capturedWhenItRan(runs: [T3WorktreeProjects.Run], captured: [Int: T3WorktreeProjects.Captured],
+                                  commitTimes: [Int: Int64]) -> Bool {
+        guard let first = runs.first, let firstRequested = first.requestedAt,
+              let firstCaptured = captured[first.ordinal]?.capturedAt, let zero = commitTimes[0],
+              floorSeconds(firstRequested) <= zero, zero <= floorSeconds(firstCaptured) else { return false }
+        for (index, run) in runs.enumerated() {
+            guard !run.id.isEmpty, let own = captured[run.ordinal], own.run == run.id, let capturedAt = own.capturedAt,
+                  let time = commitTimes[run.ordinal] else { return false }
+            let c = floorSeconds(capturedAt)
+            guard c <= time else { return false }
+            guard index + 1 < runs.count else { continue }
+            guard let requested = runs[index + 1].requestedAt else { return false }
+            let r = floorSeconds(requested)
+            guard time < r || (requested <= capturedAt && time <= c + 1) else { return false }
         }
         return true
+    }
+
+    private static func floorSeconds(_ milliseconds: Int64) -> Int64 {
+        milliseconds >= 0 ? milliseconds / 1000 : (milliseconds - 999) / 1000
+    }
+
+    /// The object a checkpoint ref (`<K>/ordinal/<n>`) names: the loose ref
+    /// file first (as Git reads it), else `packed-refs`. A symbolic or
+    /// malformed ref is nil.
+    private static func refObject(_ ref: String, commonDirectory: String, packed: [String: String]) -> String? {
+        let file = commonDirectory + "/" + checkpointPrefix + ref
+        if let data = GitCommitTime.readFile(file, maximumBytes: 256) {
+            let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+            return GitCommitTime.objectID(text) == nil ? nil : text
+        }
+        var info = stat()
+        if lstat(file, &info) == 0 { return nil }   // there, but not a readable regular file
+        return packed[ref]
     }
 
     static let checkpointPrefix = "refs/t3/orchestration-v2/checkpoints/"
@@ -118,15 +188,16 @@ enum T3WorktreeEvidence {
         let inode: UInt64
     }
     private static let packedLock = NSLock()
-    nonisolated(unsafe) private static var packed: [String: (state: PackedState, refs: Set<String>)] = [:]
+    nonisolated(unsafe) private static var packed: [String: (state: PackedState, refs: [String: String])] = [:]
     static let maximumPackedRefsBytes: Int64 = 64 << 20
 
-    /// The checkpoint refs `packed-refs` lists, as `<K>/ordinal/<n>`.
-    static func packedCheckpointRefs(commonDirectory: String) -> Set<String> {
+    /// The checkpoint refs `packed-refs` lists, as `<K>/ordinal/<n>`, with
+    /// the object each names.
+    static func packedCheckpointRefs(commonDirectory: String) -> [String: String] {
         let path = URL(fileURLWithPath: commonDirectory).appendingPathComponent("packed-refs").path
         var info = stat()
         guard stat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int64(info.st_size) <= maximumPackedRefsBytes else {
-            return []
+            return [:]
         }
         #if canImport(Darwin)
         let state = PackedState(size: Int64(info.st_size), seconds: info.st_mtimespec.tv_sec,
@@ -138,15 +209,16 @@ enum T3WorktreeEvidence {
         packedLock.lock()
         if let known = packed[path], known.state == state { packedLock.unlock(); return known.refs }
         packedLock.unlock()
-        guard let data = FileManager.default.contents(atPath: path), Int64(data.count) == state.size else { return [] }
-        var refs: Set<String> = []
+        guard let data = FileManager.default.contents(atPath: path), Int64(data.count) == state.size else { return [:] }
+        var refs: [String: String] = [:]
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
             guard let space = line.firstIndex(of: " ") else { continue }
+            let object = String(line[..<space])
             let name = line[line.index(after: space)...]
-            guard name.hasPrefix(checkpointPrefix) else { continue }
+            guard name.hasPrefix(checkpointPrefix), GitCommitTime.objectID(object) != nil else { continue }
             let parts = name.dropFirst(checkpointPrefix.count).split(separator: "/", omittingEmptySubsequences: false)
             if parts.count == 3, parts[1] == "ordinal", isOrdinal(String(parts[2])), !parts[0].isEmpty {
-                refs.insert(parts.joined(separator: "/"))
+                refs[parts.joined(separator: "/")] = object
             }
         }
         packedLock.lock()
