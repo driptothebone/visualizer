@@ -24,9 +24,12 @@ import Glibc
 ///   profile home): it never counts, even when that folder's `projects` links
 ///   back to the primary one, since it can be signed in to another account;
 /// - its literal path is anywhere in T3 Code's own folder (`~/.t3`): never;
-/// - otherwise it counts when its home's real path, or the home of the
-///   transcript's real path, is the primary folder's real path (a linked
-///   `~/.claude` keeps working);
+/// - otherwise the home's real path decides the same way, before any link
+///   inside it is followed: the primary folder's counts (a linked `~/.claude`
+///   keeps working); another known folder's, or one inside `~/.t3`'s real
+///   path, never does, however it is spelled;
+/// - otherwise it counts when the home of the transcript's real path is the
+///   primary folder's real path;
 /// - otherwise its home is a Claude folder visualizer does not know, nested
 ///   in the primary one or beside it: it counts only while visualizer knows
 ///   no other Claude folder, as in 1.5.38 (`~/.claude`, when it is not the
@@ -52,6 +55,10 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
     /// the primary folder itself: T3 Code's own folder, which can hold Claude
     /// folders visualizer does not list (one whose `projects` is a link).
     public let excludedTrees: [String]
+    /// The real paths of `others` that are not the primary folder's.
+    let othersReal: [String]
+    /// The real paths of `excludedTrees`.
+    let excludedTreesReal: [String]
 
     public init(primary: String, others: [String], excludedTrees: [String] = [],
                 realPath: (String) -> String? = ClaudeCaptureOwnership.realPath) {
@@ -60,6 +67,9 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
         primaryReal = realPath(primary).map(Self.standardized)
         self.others = Array(Set(others.map(Self.standardized)).subtracting([primary])).sorted()
         self.excludedTrees = Array(Set(excludedTrees.map(Self.standardized))).sorted()
+        othersReal = Array(Set(self.others.compactMap { realPath($0).map(Self.standardized) })
+            .subtracting([primary, primaryReal].compactMap { $0 })).sorted()
+        excludedTreesReal = Array(Set(self.excludedTrees.compactMap { realPath($0).map(Self.standardized) })).sorted()
     }
 
     /// The primary Claude folder and every other Claude folder of `registry`
@@ -98,9 +108,9 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
             if home == primary { return true }
             if others.contains(home) { return false }
             if excludedTrees.contains(where: { Self.isInside(literal, $0) }) { return false }
-            if let primaryReal {
-                if realPath(home).map(Self.standardized) == primaryReal { return true }
-                if Self.resolved(literal, realPath: realPath).flatMap(Self.transcriptHome) == primaryReal { return true }
+            if let verdict = realVerdict(home, realPath: realPath) { return verdict }
+            if let primaryReal, Self.resolved(literal, realPath: realPath).flatMap(Self.transcriptHome) == primaryReal {
+                return true
             }
             // A Claude folder visualizer does not know: as in 1.5.38 only
             // while it knows no other one (another may be another account).
@@ -113,10 +123,25 @@ public struct ClaudeCaptureOwnership: Equatable, Sendable {
         }
         if let holder { return holder == primary }
         if excludedTrees.contains(where: { Self.isInside(literal, $0) }) { return false }
+        // The same by real path: the nearest folder above it that decides.
+        var folder = URL(fileURLWithPath: literal).deletingLastPathComponent()
+        while folder.path != "/", !folder.path.isEmpty {
+            if let verdict = realVerdict(folder.path, realPath: realPath) { return verdict }
+            folder.deleteLastPathComponent()
+        }
         if let primaryReal, let real = Self.resolved(literal, realPath: realPath), Self.isInside(real, primaryReal) {
             return true
         }
         return others.isEmpty
+    }
+
+    /// What a folder's real path says: true for the primary Claude folder,
+    /// false for another known one or a folder of T3 Code's, nil otherwise.
+    private func realVerdict(_ folder: String, realPath: (String) -> String?) -> Bool? {
+        guard let real = realPath(folder).map(Self.standardized) else { return nil }
+        if real == primaryReal { return true }
+        if othersReal.contains(real) || excludedTreesReal.contains(where: { Self.isInside(real, $0) }) { return false }
+        return nil
     }
 
     /// The Claude folder of a transcript spelled
