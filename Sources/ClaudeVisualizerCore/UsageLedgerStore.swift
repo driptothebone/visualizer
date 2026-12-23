@@ -51,6 +51,7 @@ public final class UsageLedgerStore {
     private var interrupt: Unmanaged<UsageLedgerInterrupt>?
     private let lock = NSLock()
     private var liveStatementCount = 0
+    private var repeatedStatements: [String: OpaquePointer]?
     private var savepointDepth = 0
     var weeklyMaterializationReady = false
     var weeklyPriceDefaults: UserDefaults = .standard
@@ -793,6 +794,19 @@ public final class UsageLedgerStore {
         lock.unlock()
     }
 
+    /// #220. Only for loops over a fixed set of parameterized statements.
+    /// Keep handles on this connection for the duration of that loop, never
+    /// across transactions, schema changes, or a return to the caller.
+    func withRepeatedStatements<T>(_ body: () throws -> T) rethrows -> T {
+        let outer = repeatedStatements
+        repeatedStatements = [:]
+        defer {
+            repeatedStatements?.values.forEach(finalize)
+            repeatedStatements = outer
+        }
+        return try body()
+    }
+
     func withStatement<T>(_ sql: String, _ body: (OpaquePointer) throws -> T) throws -> T {
         let timing = UsageLedgerRollupControl.phaseTiming
         let began = timing == nil ? 0 : DispatchTime.now().uptimeNanoseconds
@@ -806,8 +820,16 @@ public final class UsageLedgerStore {
                 }
             }
         }
-        let statement = try prepare(sql)
-        defer { finalize(statement) }
+        // An active statement cannot be reused by a nested query.
+        let statement = try repeatedStatements?.removeValue(forKey: sql) ?? prepare(sql)
+        defer {
+            if repeatedStatements != nil, repeatedStatements?[sql] == nil,
+               sqlite3_reset(statement) == SQLITE_OK, sqlite3_clear_bindings(statement) == SQLITE_OK {
+                repeatedStatements?[sql] = statement
+            } else {
+                finalize(statement)
+            }
+        }
         return try body(statement)
     }
 
@@ -1274,7 +1296,9 @@ extension UsageLedgerStore {
     /// `apply(facts:cursor:)` and the legacy importer, which must replace a whole
     /// fact set and rewrite its import receipt in ONE commit (a nested
     /// `BEGIN IMMEDIATE` would fail).
-    func applyFactsInOpenTransaction(_ facts: [UsageLedgerFact]) throws -> [UsageLedgerFactOutcome] {
+    func applyFactsInOpenTransaction(
+        _ facts: [UsageLedgerFact], newPeerRows: [String: UsageLedgerMachineImport.PeerRow]? = nil
+    ) throws -> [UsageLedgerFactOutcome] {
         let records = UsageProjectResolver.shared.recordedRepositories
         if Set(UsageProjectResolver.shared.gitProjectNames) != reconciledGitNames || Set(records.keys) != reconciledGitResolutions {
             try reconcileProjectNames()
@@ -1291,11 +1315,18 @@ extension UsageLedgerStore {
             }
             if aliasesChanged { try reconcileProjectAliases(using: savedGitResolutions) }
         }
-        var outcomes: [UsageLedgerFactOutcome] = []
-        for fact in facts {
-            outcomes.append(try upsert(fact))
+        return try withRepeatedStatements {
+            try facts.map { fact in
+                // A live plan already checked for identical rows and removed
+                // superseded ones under this lock. Its event IDs are unique.
+                // A conflicting INSERT must roll back the whole receipt.
+                if let row = newPeerRows?[fact.sourceEventID] {
+                    try insert(fact, digest: row.digest)
+                    return .inserted
+                }
+                return try upsert(fact)
+            }
         }
-        return outcomes
     }
 
     /// Reads one stored baseline. Plan 2 keeps this state in the ledger rather

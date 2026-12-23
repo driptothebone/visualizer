@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// Durable derived state. Dirty IDs, contributions and running sums live in
 /// SQLite, so savepoints, rollback, deletion and crash recovery share the facts'
@@ -132,47 +133,30 @@ extension UsageLedgerStore {
             return ids
         }
         guard !ids.isEmpty else { return }
-        var topologyScopes = Set<[String]>()
-        var topologyDeltas: [[String?]: Int64] = [:]
-        for id in ids {
-            let old = try withStatement("SELECT * FROM weekly_contribution WHERE fact_id=?") { s -> Contribution? in
-                try bindInt64(s, 1, id)
-                guard try stepRow(s) else { return nil }
-                return Contribution(id: id, installation: columnText(s,1)!, harness: columnText(s,2)!, week: columnText(s,3)!, grain: columnText(s,4)!, profile: columnText(s,5)!, parent: columnText(s,6), child: columnText(s,7), tokens: columnInt64(s,8)!, active: columnInt64(s,9)!, cost: columnInt64(s,10)!, unknown: columnInt64(s,11)!)
+        // #220. Preparing the price and coverage expressions costs more than
+        // looking up a row. Keep one statement for the whole dirty set. Only
+        // the fact ID changes, including when a deletion has no current row.
+        let sources = LedgerWeeklyTotals.measurementSources
+        let marks = Array(repeating: "?", count: sources.count).joined(separator: ",")
+        let sql = """
+            SELECT f.installation_id, f.harness, f.period_grain, f.day_key, f.week_key, coalesce(f.profile_id,''),
+                   f.parent_session_id, f.child_session_id, coalesce(f.total_tokens,0), coalesce(f.active_milliseconds,0),
+                   CASE WHEN f.harness='opencode' THEN coalesce(\(UsagePricingResolution.moneySQL(.sourceReportedUnknown)),0)
+                        ELSE \(UsagePricingResolution.apiPriceSQL) END, \(LedgerWeeklyTotals.unknownPriceSQL)
+            FROM usage_fact f WHERE f.fact_id=? AND f.measurement_source IN (\(marks))
+            """
+        let topologyDeltas = try withStatement(sql) { statement in
+            for (index, source) in sources.enumerated() {
+                try bind(statement, Int32(index + 2), source)
             }
-            let sources = LedgerWeeklyTotals.measurementSources
-            let marks = Array(repeating: "?", count: sources.count).joined(separator: ",")
-            let sql = "SELECT f.installation_id,f.harness,f.period_grain,f.day_key,f.week_key,coalesce(f.profile_id,''),f.parent_session_id,f.child_session_id,coalesce(f.total_tokens,0),coalesce(f.active_milliseconds,0),CASE WHEN f.harness='opencode' THEN coalesce(\(UsagePricingResolution.moneySQL(.sourceReportedUnknown)),0) ELSE \(UsagePricingResolution.apiPriceSQL) END, \(LedgerWeeklyTotals.unknownPriceSQL) FROM usage_fact f WHERE f.fact_id=? AND f.measurement_source IN (\(marks))"
-            let fresh = try withStatement(sql) { s -> Contribution? in
-                try bindAll(s, [.int64(id)] + sources.map { .text($0) })
-                guard try stepRow(s) else { return nil }
-                let grain = columnText(s,2)!
-                let week: String
-                if grain == "day", let day = columnText(s,3), let date = AccountingCalendar.date(fromDayKey: day) {
-                    week = AccountingCalendar.weekKey(for: date)
-                } else if let key = columnText(s,4) { week = key }
-                else { return nil }
-                return Contribution(id: id, installation: columnText(s,0)!, harness: columnText(s,1)!, week: week, grain: grain, profile: columnText(s,5)!, parent: columnText(s,6), child: columnText(s,7), tokens: columnInt64(s,8)!, active: columnInt64(s,9)!, cost: columnInt64(s,10)!, unknown: columnInt64(s,11)!)
-            }
-            guard old != fresh else { continue }
-            SettledWork.shared.add(.weeklyDeltaFacts)
-            for (value, sign) in [(old, Int64(-1)), (fresh, Int64(1))] {
-                guard let value else { continue }
-                try withStatement("INSERT INTO weekly_running VALUES(?,?,?,?,?,?,?,?,?,0) ON CONFLICT(installation,harness,week,grain) DO UPDATE SET n=n+excluded.n,tokens=tokens+excluded.tokens,active=active+excluded.active,cost=cost+excluded.cost,unknown=unknown+excluded.unknown") { s in
-                    try bindAll(s, value.scope.map { .text($0) } + [1,value.tokens,value.active,value.cost,value.unknown].map { .int64($0 * sign) })
-                    try stepToCompletion(s)
-                }
-                topologyDeltas[value.topology, default: 0] += sign
-            }
-            try withStatement("DELETE FROM weekly_contribution WHERE fact_id=?") { s in try bindInt64(s,1,id); try stepToCompletion(s) }
-            if let fresh {
-                try withStatement("INSERT INTO weekly_contribution VALUES(?,?,?,?,?,?,?,?,?,?,?,?)") { s in
-                    try bindAll(s, fresh.bindings); try stepToCompletion(s)
-                }
+            return try withRepeatedStatements {
+                try updateWeeklyContributions(ids: ids, statement: statement)
             }
         }
+        var topologyScopes = Set<[String]>()
         for (topology, delta) in topologyDeltas where delta != 0 {
             let scope = topology.prefix(4).map { $0! }
+            guard !topologyScopes.contains(scope) else { continue }
             let count = try withStatement("SELECT count(*) FROM weekly_contribution WHERE installation=? AND harness=? AND week=? AND grain=? AND profile=? AND parent IS ? AND child IS ?") { s -> Int64 in
                 try bindAll(s, topology.map { .text($0) }); _ = try stepRow(s); return columnInt64(s,0)!
             }
@@ -200,6 +184,82 @@ extension UsageLedgerStore {
             }
         }
         try execute("DELETE FROM weekly_dirty")
+    }
+
+    private func weeklyContribution(
+        id: Int64, statement s: OpaquePointer, weeks: inout [String: String]
+    ) throws -> Contribution? {
+        try bindInt64(s, 1, id)
+        defer { sqlite3_reset(s) }
+        guard try stepRow(s) else { return nil }
+        let grain = columnText(s, 2)!
+        let week: String
+        if grain == "day", let day = columnText(s, 3) {
+            if let known = weeks[day] {
+                week = known
+            } else {
+                guard let date = AccountingCalendar.date(fromDayKey: day) else { return nil }
+                week = AccountingCalendar.weekKey(for: date)
+                weeks[day] = week
+            }
+        } else if let key = columnText(s, 4) {
+            week = key
+        } else {
+            return nil
+        }
+        return Contribution(
+            id: id, installation: columnText(s, 0)!, harness: columnText(s, 1)!, week: week,
+            grain: grain, profile: columnText(s, 5)!, parent: columnText(s, 6), child: columnText(s, 7),
+            tokens: columnInt64(s, 8)!, active: columnInt64(s, 9)!, cost: columnInt64(s, 10)!, unknown: columnInt64(s, 11)!
+        )
+    }
+
+    private func updateWeeklyContributions(
+        ids: [Int64], statement: OpaquePointer
+    ) throws -> [[String?]: Int64] {
+        var topologyDeltas: [[String?]: Int64] = [:]
+        var weeks: [String: String] = [:]
+        for id in ids {
+            let old = try withStatement("SELECT * FROM weekly_contribution WHERE fact_id=?") { s -> Contribution? in
+                try bindInt64(s, 1, id)
+                guard try stepRow(s) else { return nil }
+                return Contribution(
+                    id: id, installation: columnText(s, 1)!, harness: columnText(s, 2)!, week: columnText(s, 3)!,
+                    grain: columnText(s, 4)!, profile: columnText(s, 5)!, parent: columnText(s, 6), child: columnText(s, 7),
+                    tokens: columnInt64(s, 8)!, active: columnInt64(s, 9)!, cost: columnInt64(s, 10)!, unknown: columnInt64(s, 11)!
+                )
+            }
+            let fresh = try weeklyContribution(id: id, statement: statement, weeks: &weeks)
+            guard old != fresh else { continue }
+            SettledWork.shared.add(.weeklyDeltaFacts)
+            for (value, sign) in [(old, Int64(-1)), (fresh, Int64(1))] {
+                guard let value else { continue }
+                try withStatement("""
+                    INSERT INTO weekly_running VALUES(?,?,?,?,?,?,?,?,?,0)
+                    ON CONFLICT(installation,harness,week,grain) DO UPDATE SET
+                      n=n+excluded.n, tokens=tokens+excluded.tokens, active=active+excluded.active,
+                      cost=cost+excluded.cost, unknown=unknown+excluded.unknown
+                    """) { s in
+                    let delta = [1, value.tokens, value.active, value.cost, value.unknown]
+                    try bindAll(s, value.scope.map { .text($0) } + delta.map { .int64($0 * sign) })
+                    try stepToCompletion(s)
+                }
+                topologyDeltas[value.topology, default: 0] += sign
+            }
+            if old != nil {
+                try withStatement("DELETE FROM weekly_contribution WHERE fact_id=?") { s in
+                    try bindInt64(s, 1, id)
+                    try stepToCompletion(s)
+                }
+            }
+            if let fresh {
+                try withStatement("INSERT INTO weekly_contribution VALUES(?,?,?,?,?,?,?,?,?,?,?,?)") { s in
+                    try bindAll(s, fresh.bindings)
+                    try stepToCompletion(s)
+                }
+            }
+        }
+        return topologyDeltas
     }
 
     func readWeeklyMaterialization(weekKey: String, installationID: String?) throws -> [SessionProvider: LedgerWeeklyTotals.Value] {

@@ -131,6 +131,14 @@ public enum UsageLedgerMachineImport {
         public init() {}
     }
 
+    /// On the wire each event has been rekeyed with its source and grain.
+    /// The digest covers the measurement and its money, but deliberately
+    /// excludes mutable project attribution. Compare both on a refresh.
+    struct PeerRow: Equatable, Sendable {
+        let digest: String
+        let project: String?
+    }
+
     public struct Plan: Equatable, Sendable {
         public let installationID: String
         public let machineID: String
@@ -142,6 +150,7 @@ public enum UsageLedgerMachineImport {
         /// their day/week labels. Nil: the source did not say (checked in
         /// this Mac's zone, as before).
         public let accountingZone: String?
+        fileprivate var peerRows: [String: PeerRow]?
         var t3Sessions: [String] = []
         var hermesProjects: [String: String] = [:]
 
@@ -457,8 +466,13 @@ public enum UsageLedgerMachineImport {
         facts.sort { ($0.measurementSource, $0.sourceEventID) < ($1.measurementSource, $1.sourceEventID) }
         let label = machineLabel.flatMap(cleanLabel) ?? document.machineName.flatMap(cleanLabel) ?? liveDefaultLabel
         let t3Sessions = document.t3Sessions.intersection(CLISessionLauncher.sessions(in: facts)).sorted()
+        var rows: [String: PeerRow] = [:]
         var digestParts = [liveVersion, "label:\(label)", "installation:\(document.installationID)"]
-            + facts.map { $0.contentDigest + "|project:" + ($0.projectID ?? "-") }
+        for fact in facts {
+            let row = PeerRow(digest: fact.contentDigest, project: fact.projectID)
+            rows[fact.sourceEventID] = row
+            digestParts.append(row.digest + "|project:" + (row.project ?? "-"))
+        }
         digestParts += t3Sessions.map { "t3:" + $0 }
         let groups = try PeerHermesProjects.metadata(document.hermesProjects, installation: installation, facts: facts)
         digestParts += groups.values.sorted().map { "hermes:" + $0 }
@@ -471,6 +485,8 @@ public enum UsageLedgerMachineImport {
             summary: summary,
             accountingZone: document.accountingZone
         )
+        // Ambiguous event IDs retain the original full replacement path.
+        if rows.count == facts.count { plan.peerRows = rows }
         plan.t3Sessions = t3Sessions
         plan.hermesProjects = groups
         return plan
@@ -926,9 +942,9 @@ public enum UsageLedgerMachineImport {
 
 extension UsageLedgerStore {
     /// Commits one machine import (see `UsageLedgerMachineImport`). ONE
-    /// transaction: the installation, every fact previously imported for it
-    /// (deleted), the new fact set, its name and the receipt. An unchanged
-    /// digest writes nothing.
+    /// transaction covers the installation, its complete replacement fact
+    /// set, its name and the receipt. Live refreshes retain identical rows
+    /// so only changes invalidate weekly totals and historical rollups.
     ///
     /// `live` (s128): the plan came over the Other Mac link. The installation
     /// is then marked live in the same transaction, and its dropped folder is
@@ -954,6 +970,7 @@ extension UsageLedgerStore {
             receiptSourceKind: UsageLedgerMachineImport.receiptSourceKind,
             receiptIdentity: UsageLedgerMachineImport.receiptIdentity(installationID: plan.installationID),
             labelIsAuthoritative: true,
+            peerRows: live ? plan.peerRows : nil,
             t3Sessions: plan.t3Sessions,
             hermesProjects: plan.hermesProjects,
             live: live,
@@ -1001,6 +1018,7 @@ extension UsageLedgerStore {
         receiptSourceKind kind: String,
         receiptIdentity identity: String,
         labelIsAuthoritative: Bool,
+        peerRows: [String: UsageLedgerMachineImport.PeerRow]? = nil,
         t3Sessions: [String]? = nil,
         hermesProjects: [String: String]? = nil,
         live: Bool,
@@ -1093,16 +1111,23 @@ extension UsageLedgerStore {
             }
             // The whole previous import of this namespace goes, at every grain
             // and in every source: one current fact set, never a union.
-            try withStatement(
-                "DELETE FROM usage_fact WHERE installation_id = ? AND source_event_id >= ? AND source_event_id < ?;"
-            ) { statement in
-                try self.bind(statement, 1, installationID)
-                try self.bind(statement, 2, eventIDPrefix)
-                try self.bind(statement, 3, upper)
-                try self.stepToCompletion(statement)
+            let changed: [UsageLedgerFact]
+            if let peerRows {
+                let kept = try retainPeerRows(peerRows, installation: installationID, prefix: eventIDPrefix, upper: upper)
+                changed = facts.filter { !kept.contains($0.sourceEventID) }
+            } else {
+                try withStatement(
+                    "DELETE FROM usage_fact WHERE installation_id = ? AND source_event_id >= ? AND source_event_id < ?;"
+                ) { statement in
+                    try bind(statement, 1, installationID)
+                    try bind(statement, 2, eventIDPrefix)
+                    try bind(statement, 3, upper)
+                    try stepToCompletion(statement)
+                }
+                changed = facts
             }
             if let hermesProjects { try replacePeerHermesProjects(installation: installationID, values: hermesProjects) }
-            _ = try applyFactsInOpenTransaction(facts)
+            _ = try applyFactsInOpenTransaction(changed, newPeerRows: peerRows)
             if let t3Sessions {
                 let key = CLISessionLauncher.peerPrefix + installationID
                 let value = t3Sessions.joined(separator: "\n")
@@ -1135,6 +1160,44 @@ extension UsageLedgerStore {
         }
         try ensurePrivateArtifacts()
         return outcome
+    }
+
+    /// #220. Under the receipt's write lock, remove obsolete events and the
+    /// previous versions of changed events. Import revisions are always zero,
+    /// so an ordinary upsert alone cannot replace a corrected event. Keep all
+    /// names and totals in the same transaction, including a return to an
+    /// earlier snapshot. Never delete while walking the source cursor.
+    private func retainPeerRows(
+        _ rows: [String: UsageLedgerMachineImport.PeerRow], installation: String, prefix: String, upper: String
+    ) throws -> Set<String> {
+        var kept = Set<String>()
+        var remove: [Int64] = []
+        try withStatement("""
+            SELECT fact_id, source_event_id, content_digest, project_id FROM usage_fact
+            WHERE installation_id = ? AND source_event_id >= ? AND source_event_id < ?
+            """) { s in
+            try bind(s, 1, installation)
+            try bind(s, 2, prefix)
+            try bind(s, 3, upper)
+            while try stepRow(s) {
+                if let event = columnText(s, 1), let incoming = rows[event],
+                   incoming.digest == columnText(s, 2), incoming.project == columnText(s, 3) {
+                    kept.insert(event)
+                } else if let id = columnInt64(s, 0) {
+                    remove.append(id)
+                }
+            }
+        }
+        if !remove.isEmpty {
+            try withStatement("DELETE FROM usage_fact WHERE fact_id = ?") { s in
+                for id in remove {
+                    try bindInt64(s, 1, id)
+                    try stepToCompletion(s)
+                    sqlite3_reset(s)
+                }
+            }
+        }
+        return kept
     }
 
     func installationMachineID(_ installationID: String) throws -> String? {
