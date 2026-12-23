@@ -154,7 +154,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         if initial.reduced {
             XCTAssertEqual(animated.frames, 0, "Reduce Motion redraws only on input or changed data")
         } else {
-            XCTAssertTrue((7.5...8.5).contains(Double(animated.frames) / animated.seconds))
+            XCTAssertTrue((4.75...5.25).contains(Double(animated.frames) / animated.seconds))
             XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
         }
         XCTAssertLessThanOrEqual(animated.cpu, 5, "Average host and WebKit CPU percentage of one core")

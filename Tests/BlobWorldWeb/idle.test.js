@@ -216,11 +216,11 @@ test("native frames work without browser callbacks or focus and respect Energy s
   world.hidden = true; // WebKit may mark the document hidden despite native visibility.
   world.advance(30_000);
   assert.equal(world.frames, 0);
-  for (let i = 0; i < 480; i += 1) {
-    world.advance(125);
-    assert.equal(world.host[NATIVE_FRAME](), 8);
+  for (let i = 0; i < 300; i += 1) {
+    world.advance(200);
+    assert.equal(world.host[NATIVE_FRAME](), 5);
   }
-  assert.equal(world.frames, 480);
+  assert.equal(world.frames, 300);
 
   world.host.dispatchEvent(new Event("pointerdown"));
   assert.equal(world.host[NATIVE_FRAME](), 60);
@@ -234,13 +234,33 @@ test("native frames work without browser callbacks or focus and respect Energy s
   assert.equal(world.host[NATIVE_FRAME], undefined);
 });
 
+test("the lower desktop cadence preserves resting travel and wakes immediately", () => {
+  const world = makeWorld({ native: true, bodies: 1 });
+  world.hidden = true;
+  world.clock += SETTLE_MS;
+  const pulse = world.host[NATIVE_FRAME];
+  assert.equal(pulse(), 5);
+  world.scene.nodes.get("b0").motion.targetSpeed = Math.hypot(20, 14);
+  const [[x, y]] = positions(world);
+  for (let i = 0; i < 5; i++) {
+    world.clock += 201;
+    pulse();
+  }
+  const [[endX, endY]] = positions(world);
+  assert.ok(Math.abs(endX - x - 20 * 1.005) < 1e-6);
+  assert.ok(Math.abs(endY - y - 14 * 1.005) < 1e-6);
+  world.host.dispatchEvent(new Event("pointerdown"));
+  assert.equal(pulse(), 60);
+  world.scene.idle.dispose();
+});
+
 test("an unfocused desktop can keep an all-asleep world moving overnight", () => {
   const world = makeWorld({ native: true });
   world.hidden = true;
   world.clock += SETTLE_MS;
   const pulse = world.host[NATIVE_FRAME];
   const rate = pulse();
-  assert.ok(rate > 0 && rate <= 8);
+  assert.ok(rate === 5);
   for (let hour = 1; hour <= 8; hour++) {
     const before = positions(world);
     const frames = world.frames;
@@ -270,16 +290,16 @@ test("native watchdog leaves a responsive page in charge without double drawing"
     world.advance(500);
     assert.equal(pulse(), 2);
   }
-  assert.equal(world.frames - before, 480);
+  assert.equal(world.frames - before, 300);
   world.scene.idle.setPaused(true);
   world.advance(2000);
   assert.equal(pulse(), 0);
-  assert.equal(world.frames - before, 480);
+  assert.equal(world.frames - before, 300);
   world.scene.idle.setPaused(false);
   assert.equal(pulse(), 2);
   world.advance(500);
   assert.equal(pulse(), 2);
-  assert.equal(world.frames - before, 511);
+  assert.equal(world.frames - before, 331);
 });
 
 test("a visible page losing its timers hands off and cancels the delayed frame", () => {
@@ -290,20 +310,20 @@ test("a visible page losing its timers hands off and cancels the delayed frame",
   world.advance(500);
   assert.equal(pulse(), 2);
   world.clock += 500; // No browser callbacks in this half second.
-  assert.equal(pulse(), 8);
+  assert.equal(pulse(), 5);
   const before = world.frames;
   for (let i = 0; i < 40; i++) {
-    world.advance(125);
-    assert.equal(pulse(), 8);
+    world.advance(200);
+    assert.equal(pulse(), 5);
   }
   assert.equal(world.frames - before, 40, "a late callback must not start another loop");
   world.hidden = true;
   world.documentTarget.dispatchEvent(new Event("visibilitychange"));
-  world.advance(125);
-  assert.equal(pulse(), 8);
+  world.advance(200);
+  assert.equal(pulse(), 5);
   world.hidden = false;
   world.documentTarget.dispatchEvent(new Event("visibilitychange"));
-  world.advance(125);
+  world.advance(200);
   assert.equal(pulse(), 2);
   world.advance(500);
   assert.equal(pulse(), 2);
@@ -326,5 +346,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-84/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-85/);
 });

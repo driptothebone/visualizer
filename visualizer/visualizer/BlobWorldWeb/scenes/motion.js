@@ -1,4 +1,4 @@
-import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-84";
+import { crowdLabelLength, crowdLabelSize, crowdScaleFor, crowdSleepSize, finiteNumber, nameShownFor, viewportSize } from "./layout.js?v=16bit-blob-85";
 
 const TAU = Math.PI * 2;
 const WALL_RESTITUTION = 0.92;
@@ -711,8 +711,21 @@ export function collisionCandidatePairs(bodies) {
 
 export function stepFloatBodies(bodies, bounds, deltaSeconds) {
   const { width, height } = viewportSize(bounds);
-  const delta = Math.max(0, Math.min(MAX_STEP_SECONDS, finiteNumber(deltaSeconds)));
+  // A 5 fps sleeper still travels the same distance per second. Split a
+  // longer frame so it cannot cross another body in a single large step.
+  const elapsed = Math.max(0, finiteNumber(deltaSeconds));
   const safeBounds = { width, height };
+  // A suspended clock resumes with a single bounded step.
+  if (elapsed > 2 * MAX_STEP_SECONDS) return advanceBodies(bodies, safeBounds, MAX_STEP_SECONDS);
+  if (elapsed > MAX_STEP_SECONDS) {
+    advanceBodies(bodies, safeBounds, elapsed / 2);
+    return advanceBodies(bodies, safeBounds, elapsed / 2);
+  }
+  return advanceBodies(bodies, safeBounds, elapsed);
+}
+
+function advanceBodies(bodies, safeBounds, delta) {
+  const { width, height } = safeBounds;
 
   for (const body of bodies) {
     body.x = finiteNumber(body.x, width / 2);

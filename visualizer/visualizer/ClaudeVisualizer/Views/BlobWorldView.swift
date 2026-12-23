@@ -137,7 +137,7 @@ struct BlobWorldView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         private static let resumeScript = "window.dispatchEvent(new Event('blob-world-resume'))"
         private static let frameScript = "window.blobWorldNativeFrame?.()"
-        private static let idleFPS = 8
+        private static let idleFPS = 5
 
         private var lastLoadedURL: URL?
         private var lastReloadToken: Int?

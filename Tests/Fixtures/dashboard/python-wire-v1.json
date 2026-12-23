@@ -324,7 +324,7 @@
     "GET /blobworld": {
       "body": {
         "bytes": 2032,
-        "sha256Base64": "iUFjJ0blHvLOnr4TK2SVuFBB\nx2Pk4d5SkUQWNrlNS40="
+        "sha256Base64": "uphsHP+l2Dzjvdu/e2TC0E09\nFxthtH3idPFvqjQzbiE="
       },
       "headers": {
         "Content-Length": "2032",
@@ -335,7 +335,7 @@
     "GET /blobworld/index.html": {
       "body": {
         "bytes": 2032,
-        "sha256Base64": "iUFjJ0blHvLOnr4TK2SVuFBB\nx2Pk4d5SkUQWNrlNS40="
+        "sha256Base64": "uphsHP+l2Dzjvdu/e2TC0E09\nFxthtH3idPFvqjQzbiE="
       },
       "headers": {
         "Content-Length": "2032",

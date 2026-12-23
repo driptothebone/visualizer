@@ -2,6 +2,8 @@
 // boundary every frame. AppKit still owns visibility and supplies frames
 // whenever WebKit throttles browser timers in a visible window.
 export const IDLE_FPS = 8;
+// Pace the Mac's compositor more gently when the whole scene is asleep.
+const NATIVE_IDLE_FPS = 5;
 export const WORK_FPS = 30;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
@@ -48,7 +50,9 @@ export class FrameGovernor {
   frameRate() {
     if (this.paused || this.isHidden()) return 0;
     if (this.onDemand) return this.repaint ? FULL_FPS : 0;
-    return this.now() < this.deadline ? FULL_FPS : this.sceneRate();
+    if (this.now() < this.deadline) return FULL_FPS;
+    const rate = this.sceneRate();
+    return this.native && rate === IDLE_FPS ? NATIVE_IDLE_FPS : rate;
   }
 
   poke({ holdMs = SETTLE_MS } = {}) {
@@ -77,14 +81,14 @@ export class FrameGovernor {
     const loop = this.getLoop();
     const now = this.now();
     // Do not simulate the time spent behind another window or asleep.
-    if (now - this.lastFrame > 200) loop.resetDelta();
+    if (now - this.lastFrame > 350) loop.resetDelta();
     this.lastFrame = now;
     loop.tick();
     return this.frameRate();
   }
 
   // A live page asks the host for only two checks per second. Count the
-  // time its actual frames cover, allowing for a switch between 8/30/60
+  // time its actual frames cover, allowing for a switch between 5/30/60
   // fps. A timer that fires just once per second is still a stalled page.
   nativeFrame() {
     if (this.onDemand || this.paused) return this.step();
@@ -92,7 +96,7 @@ export class FrameGovernor {
     const hidden = this.documentTarget?.hidden || this.documentTarget?.visibilityState === "hidden";
     if (this.pageClock) {
       const elapsed = now - this.checkAt;
-      const healthy = !hidden && this.renderedMs >= elapsed * 0.6 && now - this.lastFrame < 250;
+      const healthy = !hidden && this.renderedMs >= elapsed * 0.6 && now - this.lastFrame < 300;
       this.checkAt = now;
       this.renderedMs = 0;
       if (healthy) return 2;
