@@ -100,6 +100,13 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let navigation = FixtureNavigation(coordinator: coordinator, loaded: loaded)
         view.navigationDelegate = navigation
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/?compact=auto"))
+        let fixtureSession = URLSession(configuration: .ephemeral)
+        defer { fixtureSession.invalidateAndCancel() }
+        let (_, response) = try await fixtureSession.data(from: url)
+        let status = try XCTUnwrap((response as? HTTPURLResponse)?.statusCode)
+        XCTAssertEqual(status, 200, "The fixture server must accept its bound Host header")
+        guard status == 200 else { return }
+
         view.load(URLRequest(url: url))
         await fulfillment(of: [loaded], timeout: 20)
         defer { view.navigationDelegate = nil }

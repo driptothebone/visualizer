@@ -258,7 +258,10 @@ final class BlobWorldHTTPServer {
     }
 
     private func isAllowedHost(_ host: String) -> Bool {
-        NetworkStateProjection.allowsBlobHost(host, port: port)
+        // A listener requested on port zero is assigned its port at bind time.
+        // Use the bound port so isolated listeners enforce the same Host rule.
+        guard let boundPort = listener.port?.rawValue else { return false }
+        return NetworkStateProjection.allowsBlobHost(host, port: boundPort)
     }
 
     // MARK: - Routing
