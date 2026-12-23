@@ -17,7 +17,7 @@ test("loading text remains through font loading and is removed at the first rend
   let finishFonts, firstRender, removed = false, constructed = false;
   const fonts = new Promise(resolve => { finishFonts = resolve; });
   vm.runInNewContext(source, {
-    BlobScene: class {}, installMotionResumeLifecycle() {},
+    BlobScene: class {}, NATIVE_CLOCK: "blobWorldNativeClock", installMotionResumeLifecycle() {},
     document: {fonts: {load: () => fonts}, getElementById(id) {
       assert.equal(id, "blob-loading"); return {remove() { removed = true; }};
     }},

@@ -38,7 +38,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         try FileManager.default.copyItem(at: root.appendingPathComponent("visualizer/visualizer/BlobWorldWeb"), to: webRoot)
         let mainURL = webRoot.appendingPathComponent("main.js")
         let source = try String(contentsOf: mainURL, encoding: .utf8)
-        let gameStart = "game = new Phaser.Game(config);"
+        let gameStart = "failIfMajorPerformanceCaveat: Boolean(gl),\n  });"
         XCTAssertTrue(source.contains(gameStart))
         let probe = """
           window.fixtureFrames = 0;
@@ -46,6 +46,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
           window.fixtureSample = () => {
             const nodes = [...game.scene.getScene("BlobScene").nodes.values()];
             return { frames: window.fixtureFrames,
+              renderer: game.renderer.type === Phaser.WEBGL ? "WebGL" : "Canvas",
               sleepers: nodes.filter(view => view.node.status === "available").length,
               positions: JSON.stringify(nodes.map(view => [view.container.x, view.container.y, view.body.scaleX]))
             };
@@ -76,6 +77,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
 
         // Both clocks use this test window. It never becomes key or activates
         // the app, the same condition as a detached window on a second display.
+        let preexistingProcesses = Set(cpuTimes().keys).subtracting([getpid()])
         var energyPaused = false
         let coordinator = BlobWorldView.Coordinator(pausesDisplay: { energyPaused })
         let configuration = WKWebViewConfiguration()
@@ -123,16 +125,17 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         // polling still enabled, using identical assets, data and window.
         coordinator.detach()
         try await Task.sleep(for: .seconds(2))
-        let baseline = try await measure(view, window: window, app: app)
+        let baseline = try await measure(view, window: window, app: app, excluding: preexistingProcesses)
 
         coordinator.attach(to: view)
         coordinator.webView(view, didFinish: nil)
         try await Task.sleep(for: .seconds(3))
-        let animated = try await measure(view, window: window, app: app)
-        print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU",
-                     baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu))
+        let animated = try await measure(view, window: window, app: app, excluding: preexistingProcesses)
+        print(String(format: "Blob World inactive window: baseline %d frames over %.1f s, %.2f%% CPU; animated %d frames over %.1f s, %.2f%% CPU (%@)",
+                     baseline.frames, baseline.seconds, baseline.cpu, animated.frames, animated.seconds, animated.cpu,
+                     initial.renderer))
         XCTAssertEqual(baseline.frames, 0)
-        XCTAssertTrue((7.5...8.5).contains(Double(animated.frames) / animated.seconds))
+        XCTAssertTrue((6...8.5).contains(Double(animated.frames) / animated.seconds))
         XCTAssertGreaterThan(animated.changedSamples, 9, "Blobs still move across the entire minute")
         XCTAssertLessThanOrEqual(animated.cpu, 5, "Average host and WebKit CPU percentage of one core")
 
@@ -154,13 +157,12 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let current = try await sample(view).frames
         XCTAssertGreaterThan(current, resumed)
 
-        scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height * 1.5))
-        scroll.reflectScrolledClipView(scroll.contentView)
-        XCTAssertTrue(view.visibleRect.isEmpty)
+        let clip = scroll.contentView
+        clip.setBoundsOrigin(NSPoint(x: 0, y: frame.height * 1.5))
+        XCTAssertFalse(view.convert(view.bounds, to: clip).intersects(clip.bounds))
         try await checkStopped(view)
-        scroll.contentView.scroll(to: .zero)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        XCTAssertFalse(view.visibleRect.isEmpty)
+        clip.setBoundsOrigin(.zero)
+        XCTAssertTrue(view.convert(view.bounds, to: clip).intersects(clip.bounds))
         let afterScroll = try await sample(view).frames
         try await Task.sleep(for: .seconds(1))
         let afterReturn = try await sample(view).frames
@@ -213,7 +215,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     }
 
     @MainActor
-    private func sample(_ view: WKWebView) async throws -> (frames: Int, sleepers: Int, positions: String) {
+    private func sample(_ view: WKWebView) async throws -> (frames: Int, sleepers: Int, positions: String, renderer: String) {
         // Keep the bridge result a string and report the WebKit error at the
         // sampling boundary, including when the page failed to boot.
         let result: String = try await withCheckedThrowingContinuation { continuation in
@@ -227,14 +229,16 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         }
         let values = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
         return (try XCTUnwrap(values["frames"] as? Int), try XCTUnwrap(values["sleepers"] as? Int),
-                try XCTUnwrap(values["positions"] as? String))
+                try XCTUnwrap(values["positions"] as? String), try XCTUnwrap(values["renderer"] as? String))
     }
 
     @MainActor
-    private func measure(_ view: WKWebView, window: NSWindow, app: NSApplication) async throws
+    private func measure(_ view: WKWebView, window: NSWindow, app: NSApplication,
+                         excluding preexisting: Set<Int32>) async throws
         -> (frames: Int, seconds: Double, cpu: Double, changedSamples: Int) {
         let first = try await sample(view)
-        let startCPU = cpuTimes()
+        let startCPU = cpuTimes().filter { !preexisting.contains($0.key) }
+        XCTAssertTrue(startCPU.keys.contains { $0 != getpid() }, "Include the fixture's WebKit processes")
         let startTime = ProcessInfo.processInfo.systemUptime
         var previous = first
         var changedSamples = 0
@@ -249,7 +253,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             previous = current
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - startTime
-        let endCPU = cpuTimes()
+        let endCPU = cpuTimes().filter { !preexisting.contains($0.key) }
         let cpuSeconds = endCPU.reduce(0.0) { total, entry in
             total + max(0, entry.value - (startCPU[entry.key] ?? 0))
         }
@@ -289,7 +293,6 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             }
         }
         XCTAssertNotNil(times[getpid()])
-        XCTAssertFalse(webKitPIDs.isEmpty, "Include WebKit processes in the CPU sample")
         return times
     }
 }

@@ -212,10 +212,17 @@ struct BlobWorldView: NSViewRepresentable {
             stopFrameClock()
         }
 
+        private func isViewExposed(_ view: MotionResumingWebView) -> Bool {
+            guard !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty else { return false }
+            guard let clip = view.enclosingScrollView?.contentView else { return true }
+            // NSView.visibleRect can include the document's offscreen area.
+            return view.convert(view.bounds, to: clip).intersects(clip.bounds)
+        }
+
         private var canDraw: Bool {
             guard pageReady, let webView, let window = webView.window else { return false }
             return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-                && !webView.isHiddenOrHasHiddenAncestor && !webView.visibleRect.isEmpty && !pausesDisplay()
+                && isViewExposed(webView) && !pausesDisplay()
         }
 
         func updateFrameClock() {
@@ -278,7 +285,7 @@ struct BlobWorldView: NSViewRepresentable {
         /// resume event, so the scene always picks up the latest state.
         func signalStateChanged() {
             guard let webView,
-                  !webView.visibleRect.isEmpty,
+                  isViewExposed(webView),
                   BlobWorldRuntimePolicy.hostSignalsStateChange(
                       windowVisible: webView.window?.isVisible == true,
                       windowOccluded: webView.window?.occlusionState.contains(.visible) != true,
