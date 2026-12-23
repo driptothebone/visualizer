@@ -87,7 +87,7 @@ struct DisplaySettingsView: View {
                         ) {
                             toggleRow(String(localized: "5-hour limit", bundle: VisualizerLocalization.bundle), on: $prefs.showClaudeFiveHourRow)
                             toggleRow(String(localized: "Weekly limit", bundle: VisualizerLocalization.bundle), on: $prefs.showClaudeWeeklyRow)
-                            toggleRow(String(localized: "Fable 5 weekly limit", bundle: VisualizerLocalization.bundle), on: $prefs.showClaudeFableRow)
+                            toggleRow(String(localized: "Fable · weekly", bundle: VisualizerLocalization.bundle), on: $prefs.showClaudeFableRow)
                         }
                     } else {
                         SettingsDisclosureRow(

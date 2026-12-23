@@ -75,14 +75,13 @@ final class LimitsAccountBadgeTests: XCTestCase {
         XCTAssertNotNil(unproven.peerAccountRateLimits, "an unknown peer account is never claimed as this Mac's")
     }
 
-    /// Unchanged: a different or unproven account never overrides local
-    /// limits, and nothing then claims a machine badge on this Mac's value.
+    /// Missing peer identity can refine the only known account.
     func testDifferentOrUnknownAccountLeavesLocalLimitsUnbadged() {
         for account in ["account-b", nil] as [String?] {
             let selection = PeerRules.sharedQuotaSelection(local: local(weekly: 30, observedAgo: 60), localAccountFingerprint: "account-a",
                 peer: peer(weekly: 70, observedAgo: 0, account: account), peerFreshness: .live, now: now)
-            XCTAssertEqual(selection.rateLimits?.sevenDay?.usedPercentage, 30, "\(account ?? "unknown"): local limits stay")
-            XCTAssertNil(selection.peerRateLimits)
+            XCTAssertEqual(selection.rateLimits?.sevenDay?.usedPercentage, account == nil ? 70 : 30)
+            XCTAssertEqual(selection.peerRateLimits?.sevenDay?.usedPercentage, account == nil ? 70 : nil)
             XCTAssertNil(selection.peerAccountRateLimits)
         }
     }

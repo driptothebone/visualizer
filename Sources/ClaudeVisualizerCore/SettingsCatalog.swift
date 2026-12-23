@@ -151,7 +151,7 @@ public enum SettingsCatalog {
         specs += [
             display("limit-bar-claude-five-hour", "Claude 5-hour bar", "Show Claude's 5-hour limit bar (always shown from 80%).", .bool, .bool(true)),
             display("limit-bar-claude-weekly", "Claude weekly bar", "Show Claude's weekly limit bar (always shown from 80%).", .bool, .bool(true)),
-            display("limit-bar-claude-fable", "Claude Fable 5 weekly bar", "Show the Fable 5 weekly limit bar (always shown from 80%).", .bool, .bool(true)),
+            display("limit-bar-claude-fable", "Claude Fable · weekly bar", "Show the Fable · weekly bar (always shown from 80%).", .bool, .bool(true)),
             display("limit-bar-codex-five-hour", "Codex 5-hour bar", "Show Codex's 5-hour limit bar (always shown from 80%).", .bool, .bool(false)),
             display("limit-bar-codex-weekly", "Codex weekly bar", "Show Codex's weekly limit bar (always shown from 80%).", .bool, .bool(true)),
             display("limit-bar-nous", "Nous Portal usage-window bars", "Show Nous Portal's usage-window limit bars.", .bool, .bool(true)),
@@ -172,7 +172,7 @@ public enum SettingsCatalog {
             notification("cache-velocity", "Cache growing fast"),
             notification("limit-five-hour", "5-hour limit"),
             notification("limit-weekly", "Weekly limit"),
-            notification("limit-fable", "Fable 5 weekly limit"),
+            notification("limit-fable", "Fable · weekly"),
             notification("done-claude", "Claude task done"),
             notification("done-codex", "Codex task done"),
             notification("done-hermes", "Hermes task done"),

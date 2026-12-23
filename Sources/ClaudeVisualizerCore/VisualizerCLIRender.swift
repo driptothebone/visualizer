@@ -179,7 +179,7 @@ public enum VisualizerCLIRender {
         switch window {
         case "five_hour": return "5-hour"
         case "weekly": return "weekly"
-        case "fable_weekly": return "Fable 5 weekly"
+        case "fable_weekly": return "Fable · weekly"
         default: return window.replacingOccurrences(of: "_", with: " ")
         }
     }

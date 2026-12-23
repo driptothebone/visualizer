@@ -44,7 +44,10 @@ public enum QuotaAccountProjection {
             // A known newer window supersedes the old one even when an old
             // peer snapshot was fetched again recently. No synthetic zero.
             let knownStart = rows.map { $0.resetsAt.addingTimeInterval(-$0.duration) }.max() ?? .distantPast
-            let eligible = rows.filter { $0.resetsAt.addingTimeInterval(-$0.duration) == knownStart }
+            let eligible = rows.filter {
+                knownStart.timeIntervalSince($0.resetsAt.addingTimeInterval(-$0.duration))
+                    <= DomainTiming.RateWindow.sameWindowResetTolerance
+            }
             guard let chosen = eligible.sorted(by: {
                 let lhs = $0.observedAt <= now && ($0.duration >= 86400 || ($0.currentReadSucceeded && $0.resetsAt > now && $0.observedAt.addingTimeInterval($0.maximumAge) >= now))
                 let rhs = $1.observedAt <= now && ($1.duration >= 86400 || ($1.currentReadSucceeded && $1.resetsAt > now && $1.observedAt.addingTimeInterval($1.maximumAge) >= now))

@@ -172,7 +172,7 @@
 "%@-minute window" = "%@-minute window";
 "%@: %@ tokens (%@%% of all usage) · " = "%@: %@ tokens (%@%% of all usage) · ";
 "%@: %@%% of 5-hour limit used" = "%@: %@%% of 5-hour limit used";
-"%@: %@%% of Fable 5 weekly limit used" = "%@: %@%% of Fable 5 weekly limit used";
+"%@: %@%% of Fable · weekly used" = "%@: %@%% of Fable · weekly used";
 "%@: %@%% of weekly limit used" = "%@: %@%% of weekly limit used";
 "%@: conversation getting long" = "%@: conversation getting long";
 "%@: imported from its own usage ledger (a copy of that Mac's data)." = "%@: imported from its own usage ledger (a copy of that Mac's data).";
@@ -509,7 +509,7 @@
 "Expires %@" = "Expires %@";
 "Explicit opt-in. A role is never chosen for the owner." = "Explicit opt-in. A role is never chosen for the owner.";
 "Exposure" = "Exposure";
-"Fable 5 weekly limit" = "Fable 5 weekly limit";
+"Fable · weekly" = "Fable · weekly";
 "Failed" = "Failed";
 "Failed (%@)" = "Failed (%@)";
 "Fallback" = "Fallback";

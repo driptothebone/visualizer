@@ -1776,10 +1776,12 @@ function timeAgo(value) {
   if (sec < 86400) return `${Math.floor(sec / 3600)}h ago`;
   return `${Math.floor(sec / 86400)}d ago`;
 }
-function resetIn(value) {
+function resetIn(value, showPassed = false) {
   const at = Date.parse(String(value || ""));
   if (!Number.isFinite(at)) return "";
   const sec = Math.max(0, (at - Date.now()) / 1000);
+  if (showPassed && at <= Date.now()) return "reset passed";
+  if (showPassed && sec < 60) return "resets in <1m";
   return `resets in ${formatDuration(sec)}`;
 }
 // A run timer belongs to this row's own turn, never to its delegated children.
@@ -1920,57 +1922,91 @@ function render() {
 }
 
 /* limits-contract:start */
-/* s131 (owner): one subscription used on two Macs is ONE account, so "All
-   machines" shows its limits once. Two Macs' windows are the same account only
-   when both export the same `weeklyAccountCorrelator` for that provider (an
-   installation-keyed HMAC of the source fingerprint, never the fingerprint itself);
-   anything unproven — a missing correlator or a second subscription — stays
-   on its own Mac's card. The shared card shows the reading observed most recently.
-   Capacity (GLM/Kimi) carries no account proof and stays per Mac. */
+/* One account per compatible set of provider observations. */
 function limitCards(machines, accountMachines = machines) {
   const obj = value => (value && typeof value === "object" && !Array.isArray(value)) ? value : {};
-  const newest = limits => Math.max(0, ...Object.values(obj(limits))
-    .map(window => Date.parse(obj(window).observedAt)).filter(Number.isFinite));
+  const windows = ["fiveHour", "weekly", "fableWeekly"];
   const accountKey = limits => {
     const correlator = typeof limits.weeklyAccountCorrelator === "string" && limits.weeklyAccountCorrelator.trim();
     const legacy = typeof limits.weeklyAccountFingerprint === "string" && limits.weeklyAccountFingerprint.trim();
     return correlator ? `correlator:${correlator}` : legacy ? `legacy:${legacy}` : null;
   };
-  const isCurrent = (machine, limits) => machine.status === "live" && ["fiveHour", "weekly", "fableWeekly"].some(key => {
-    const window = obj(limits[key]);
-    return window.isStale === false && window.usagePercent != null && Number.isFinite(Number(window.usagePercent));
-  });
-  // Reader health belongs to a machine, not the subscription. Keep failures on
-  // the wire/Diagnostics, but do not turn them into an account outage when a
-  // proven same-account source is current, even on an individual machine tab.
-  const currentClaudeAccounts = new Set(accountMachines.flatMap(machine => {
-    const limits = obj(obj(obj(machine.state).rateLimits)["claude"]);
-    const key = accountKey(limits);
-    return key && isCurrent(machine, limits) ? [key] : [];
-  }));
+  const current = (machine, window, key, proof) => {
+    const observed = Date.parse(window.observedAt);
+    if (observed > Date.now()) return 0;
+    if (key === "fiveHour" && (Date.parse(window.resetsAt) <= Date.now()
+      || Date.parse(window.validUntil) <= Date.now())) return 0;
+    if (machine.status === "live" && window.isStale === false && Number.isFinite(window.usagePercent)) return 2;
+    return key !== "fiveHour" && !!proof && Number.isFinite(observed)
+      && Number.isFinite(Date.parse(window.resetsAt)) && Number.isInteger(window.reportedPercent) ? 1 : 0;
+  };
+  const sources = [...new Set([...accountMachines, ...machines])].flatMap(machine =>
+    Object.entries(obj(obj(machine.state).rateLimits)).map(([provider, raw]) => {
+      const limits = obj(raw);
+      return {machine, provider, limits, proof: accountKey(limits)};
+    }));
+  const proofs = new Map();
+  for (const {provider, proof} of sources) {
+    if (proof) {
+      if (!proofs.has(provider)) proofs.set(provider, new Set());
+      proofs.get(provider).add(proof);
+    }
+  }
+  // Different encodings are incomparable. Use the namespace that establishes
+  // the most distinct accounts and treat other encodings as missing there.
+  for (const [provider, known] of proofs) {
+    const modern = [...known].filter(key => key.startsWith("correlator:"));
+    const legacy = [...known].filter(key => key.startsWith("legacy:"));
+    proofs.set(provider, new Set(modern.length >= legacy.length ? modern : legacy));
+  }
   const accounts = new Map();
-  machines.forEach((machine, index) => {
-    const rateLimits = obj(obj(machine.state).rateLimits);
-    for (const provider of Object.keys(rateLimits)) {
-      const limits = obj(rateLimits[provider]);
-      // The in-app route uses a private correlator; the retained Python
-      // route still publishes the legacy fingerprint. Compare only within the
-      // same namespace, never render either value or guess across versions.
-      const fingerprint = accountKey(limits);
-      const key = typeof fingerprint === "string" && fingerprint
-        ? `${provider}|${fingerprint}` : `${provider}|machine:${index}`;
-      const entry = accounts.get(key) || {provider, machines: [], limits: null, status: "", observed: -1, hasCurrent: false};
-      entry.machines.push(index);
-      const observed = newest(limits);
-      // A newer withheld observation is history, not a reason to blank usable
-      // same-account data from the other Mac. Match renderQuotas' live gate;
-      // neither the failure attempt time nor history can make a reading fresh.
-      const hasCurrent = isCurrent(machine, limits);
-      if ((hasCurrent && !entry.hasCurrent) || (hasCurrent === entry.hasCurrent && observed > entry.observed)) {
-        entry.limits = {...limits, readHealth: undefined}; entry.status = String(machine.status || "");
-        entry.observed = observed; entry.hasCurrent = hasCurrent;
+  for (const source of sources) {
+    const {provider} = source;
+    const known = proofs.get(provider);
+    const proof = known?.has(source.proof) ? source.proof : null;
+    // An anonymous reading can refine a single account. With two proven
+    // accounts there is no safe way to assign it to either.
+    if (!proof && known?.size > 1) continue;
+    const key = `${provider}|${proof || (known?.size === 1 ? [...known][0] : "")}`;
+    const entry = accounts.get(key) || {provider, machines: [], sources: [], winners: {}};
+    const index = machines.indexOf(source.machine);
+    if (index >= 0) entry.machines.push(index);
+    entry.sources.push(source);
+    for (const windowID of windows) {
+      const window = obj(source.limits[windowID]);
+      if (!Object.keys(window).length) continue;
+      const authority = current(source.machine, window, windowID, proof);
+      const observed = Date.parse(window.observedAt) || 0;
+      const winner = entry.winners[windowID];
+      const percentage = window.reportedPercent ?? window.usagePercent ?? -1;
+      if (!winner || authority > winner.authority || (authority === winner.authority
+        && (observed > winner.observed || (observed === winner.observed && percentage > winner.percentage)))) {
+        entry.winners[windowID] = {window, source, authority, observed, percentage};
       }
-      accounts.set(key, entry);
+    }
+    accounts.set(key, entry);
+  }
+  const currentProviders = new Set([...accounts.values()].filter(entry =>
+    Object.values(entry.winners).some(winner => winner.authority > 0)).map(entry => entry.provider));
+  for (const machine of new Set([...accountMachines, ...machines])) {
+    for (const [provider, capacity] of Object.entries(obj(obj(machine.state).capacity))) {
+      const entries = obj(capacity).windows;
+      if (Array.isArray(entries) && entries.some(raw => {
+        const window = obj(raw);
+        return window.rendersPercent === true && window.isStale !== true && Number.isFinite(window.usedPercent);
+      })) currentProviders.add(provider);
+    }
+  }
+  const history = new Map();
+  machines.forEach((machine, index) => {
+    for (const row of Array.isArray(obj(machine.state).quotaHistory) ? obj(machine.state).quotaHistory : []) {
+      if (!row || currentProviders.has(row.provider)) continue;
+      const id = row.provider === "codex" && row.limitID === "codex"
+        ? ({300: "fiveHour", 10080: "weekly"}[row.durationMinutes] || row.limitID) : row.limitID;
+      const observed = Date.parse(row.observedAt);
+      if (!Number.isFinite(observed) || observed > Date.now()) continue;
+      const key = `${row.provider}|${id}`;
+      if (!history.has(key) || observed > history.get(key).observed) history.set(key, {index, row, observed});
     }
   });
   const cards = new Map();
@@ -1986,29 +2022,51 @@ function limitCards(machines, accountMachines = machines) {
     return cards.get(key);
   };
   for (const entry of accounts.values()) {
+    if (!entry.machines.length) continue;
     const card = cardFor(entry.machines);
-    card.rateLimits[entry.provider] = entry.limits;
-    card.status[entry.provider] = entry.status;
+    const first = entry.sources[0];
+    const usable = Object.values(entry.winners).some(winner => winner.authority > 0);
+    const selected = entry.winners.weekly?.source ?? first;
+    const limits = {...selected.limits, readHealth: undefined, signedOut: usable ? false : selected.limits.signedOut};
+    for (const id of windows) {
+      const winner = entry.winners[id];
+      delete limits[id];
+      if (winner && (winner.authority > 0 || !currentProviders.has(entry.provider))) {
+        limits[id] = {...winner.window, isStale: winner.authority === 0};
+      }
+    }
+    card.rateLimits[entry.provider] = limits;
+    card.status[entry.provider] = usable ? "live" : selected.machine.status;
+    if (!usable && entry.provider === "claude") {
+      const failed = entry.sources.find(source => source.limits.readHealth && source.machine.status === "live");
+      if (failed) {
+        card.readHealth = failed.limits.readHealth;
+        card.healthStatus = failed.machine.status;
+      }
+    }
   }
+  for (const {index, row} of history.values()) cardFor([index]).quotaHistory.push(row);
   machines.forEach((machine, index) => {
     const capacity = obj(obj(machine.state).capacity);
     if (Object.keys(capacity).length) cardFor([index]).capacity = capacity;
-    // History has no exported account proof: always keep it on its own Mac,
-    // never merge it into a shared current-account card.
-    const history = Array.isArray(obj(machine.state).quotaHistory) ? obj(machine.state).quotaHistory : [];
-    if (history.length) cardFor([index]).quotaHistory = history;
-    const nous = obj(obj(machine.state).nousUsageWindow);
-    if (Array.isArray(nous.gauges) || nous.pausedReason) {
-      cardFor([index]).nousUsageWindow = nous;
-      cardFor([index]).nousStatus = machine.status;
-    }
-    const health = obj(obj(obj(machine.state).rateLimits)["claude"]).readHealth;
-    const claude = obj(obj(obj(machine.state).rateLimits)["claude"]);
-    if (health && !currentClaudeAccounts.has(accountKey(claude))) {
-      cardFor([index]).readHealth = health;
-      cardFor([index]).healthStatus = machine.status;
-    }
   });
+  // Nous usage windows carry no account identity. Keep the latest coherent
+  // provider snapshot, preferring a usable read while one exists.
+  const nous = [...new Set([...accountMachines, ...machines])].flatMap(machine => {
+    const observation = obj(obj(machine.state).nousUsageWindow);
+    const observed = Date.parse(observation.observedAt);
+    if (!observation.gauges?.length || !Number.isFinite(observed) || observed > Date.now()) return [];
+    const current = machine.status === "live" && observation.currentUnknown === false && Date.now() - observed < 900000;
+    return [{machine, observation, observed, current}];
+  });
+  const indices = machines.flatMap((machine, index) => nous.some(read => read.machine === machine) ? [index] : []);
+  if (indices.length) {
+    const selected = nous.reduce((best, read) =>
+      (read.current && !best.current) || (read.current === best.current && read.observed > best.observed) ? read : best);
+    const card = cardFor(indices);
+    card.nousUsageWindow = selected.observation;
+    card.nousStatus = selected.machine.status;
+  }
   // Shared accounts first, then each Mac in the page's order.
   return [...cards.values()].sort((a, b) =>
     (b.machines.length - a.machines.length) || (a.machines[0] - b.machines[0]));
@@ -2017,13 +2075,13 @@ function limitCards(machines, accountMachines = machines) {
 function renderLimitsOverview() {
   const container = $("limitsOverview");
   const machines = visibleMachines();
-  const cards = limitCards(machines, typeof payload !== "undefined" ? array(payload?.machines) : machines).map(card => {
+  const plan = limitCards(machines, typeof payload !== "undefined" ? array(payload?.machines) : machines);
+  const cardsHistory = plan.flatMap(card => card.quotaHistory);
+  const cards = plan.map(card => {
     const quotaHTML = provider => {
       const limits = object(card.rateLimits[provider]);
-      const hasHistory = card.machines.some(index => array(object(machines[index].state).quotaHistory)
-        .some(row => object(row).provider === provider));
-      const history = card.machines.flatMap(index => array(object(machines[index].state).quotaHistory));
-      return renderQuotas({[provider]: hasHistory ? {...limits, signedOut: false} : limits}, card.status[provider], history);
+      const history = cardsHistory.filter(row => row.provider === provider);
+      return renderQuotas({[provider]: history.length ? {...limits, signedOut: false} : limits}, card.status[provider], history);
     };
     const listed = quotaProviders().filter(provider => provider in card.rateLimits);
     // GLM and Kimi (capacity) sit where "Other plans" is in the saved order;
@@ -2035,10 +2093,10 @@ function renderLimitsOverview() {
     const origin = card.shared ? `<span class="origin">same account</span>` : "";
     return `<article class="limit-machine"><div class="limit-machine-title">${escapeHTML(card.title)}${origin}</div>${body}</article>`;
   }).filter(Boolean).join("");
-  container.innerHTML = `<div class="limits-heading"><h2>Provider limits</h2><span>5-hour, weekly and model limits</span></div>`
+  container.innerHTML = `<div class="limits-heading"><h2>Provider limits</h2></div>`
     + (cards ? `<div class="limits-grid">${cards}</div>` : `<div class="empty">No fresh provider limits yet.</div>`);
 }
-// One machine/account observation, never merged using a runtime or model name.
+// A complete usage-window observation from Nous Portal.
 function renderNousUsageWindow(raw, machineStatus = "live") {
   const value = object(raw);
   const observed = Date.parse(value.observedAt);
@@ -2247,7 +2305,7 @@ function renderQuotas(rateLimits, machineStatus, knownHistory = []) {
   for (const provider of quotaProviders()) {
     const limits = object(rateLimits[provider]);
     const windows = provider === "claude"
-      ? [["fiveHour","5-hour"],["weekly","Weekly"],["fableWeekly","Fable 5"]]
+      ? [["fiveHour","5-hour"],["weekly","Weekly"],["fableWeekly","Fable · weekly"]]
       : [["fiveHour","5-hour"],["weekly","Weekly"]];
     let shown = false;
     let hadStale = false;
@@ -2257,9 +2315,10 @@ function renderQuotas(rateLimits, machineStatus, knownHistory = []) {
       if (!Object.keys(window).length) continue;
       const weekly = ["weekly", "fableWeekly"].includes(key) && limits.signedOut !== true
         ? weeklyQuotaPercent(window, window.isStale === false || !!(limits.weeklyAccountCorrelator || limits.weeklyAccountFingerprint)) : null;
-      const currentPercent = weekly ?? (machineStatus === "live" && window.isStale === false ? window.usagePercent : null);
+      const shortExpired = key === "fiveHour" && (Date.parse(window.resetsAt) <= Date.now() || Date.parse(window.validUntil) <= Date.now());
+      const currentPercent = weekly ?? (machineStatus === "live" && window.isStale === false && !shortExpired ? window.usagePercent : null);
       if (!quotaRowVisible(provider, key, currentPercent)) continue;
-      const rawPercent = weekly ?? window.usagePercent;
+      const rawPercent = currentPercent;
       const freshnessUnknown = weekly === null && window.isStale !== false;
       const definitelyStale = weekly === null && (machineStatus !== "live" || window.isStale === true);
       if (definitelyStale || freshnessUnknown || rawPercent == null || !Number.isFinite(Number(rawPercent))) {
@@ -2276,7 +2335,9 @@ function renderQuotas(rateLimits, machineStatus, knownHistory = []) {
       }
       const percent = clamp(rawPercent);
       const level = percent >= 90 ? "critical" : percent >= 80 ? "high" : percent >= 60 ? "mid" : "";
-      rows.push(`<div class="quota"><div class="quota-head"><strong>${escapeHTML(provider)} · ${label}</strong><span>${Math.round(percent)}% · ${escapeHTML(resetIn(window.resetsAt))}</span></div><div class="track"><div class="fill ${level}" style="width:${percent}%"></div></div></div>`);
+      const age = Date.now() - Date.parse(window.observedAt) >= 900000 ? timeAgo(window.observedAt) : "";
+      const details = [`${Math.round(percent)}%`, resetIn(window.resetsAt, true), age].filter(Boolean).join(" · ");
+      rows.push(`<div class="quota"><div class="quota-head"><strong>${escapeHTML(provider)} · ${label}</strong><span>${escapeHTML(details)}</span></div><div class="track"><div class="fill ${level}" style="width:${percent}%"></div></div></div>`);
       shown = true;
     }
     if (provider === "codex") {
@@ -2360,7 +2421,6 @@ function renderQuotaHistory(history) {
   // One compact header per source ("Studio · last known 5m ago"), then a
   // grey bar per window. Grey keeps a retained reading from reading as live.
   const groups = new Map();
-  const currentWeekly = [];
   const french = typeof navigator !== "undefined" && /^fr(?:-|$)/i.test(navigator.language || "");
   for (const raw of array(history)) {
     const row = object(raw);
@@ -2369,18 +2429,11 @@ function renderQuotaHistory(history) {
         || typeof row.percentage !== "number"
         || !Number.isInteger(row.percentage) || row.percentage < 0 || row.percentage > 100
         || !Number.isFinite(observed) || observed <= 0 || observed > Date.now()) continue;
-    const names = {fiveHour: "5-hour", weekly: "Weekly", fableWeekly: "Fable 5"};
+    const names = {fiveHour: "5-hour", weekly: "Weekly", fableWeekly: "Fable · weekly"};
     const id = row.provider === "codex" && row.limitID === "codex"
       ? ({300: "fiveHour", 10080: "weekly"}[row.durationMinutes] || row.limitID) : row.limitID;
-    const weekly = ["claude", "codex"].includes(row.provider) && ["weekly", "fableWeekly"].includes(id)
-      ? weeklyQuotaPercent({...row, reportedPercent: row.percentage}, row.ownershipVerified === true) : null;
-    if (!quotaRowVisible(row.provider, id, weekly)) continue;
-    if (weekly !== null) {
-      const level = weekly >= 90 ? "critical" : weekly >= 80 ? "high" : weekly >= 60 ? "mid" : "";
-      currentWeekly.push(`<div class="quota"><div class="quota-head"><strong>${escapeHTML(names[id])}</strong><span>${weekly}%</span></div><div class="track"><div class="fill ${level}" style="width:${weekly}%"></div></div></div>`);
-      continue;
-    }
-    if (row.currentUnknown !== true) continue;
+    if (!quotaRowVisible(row.provider, id)) continue;
+    if (typeof row.currentUnknown !== "boolean") continue;
     // Never show a stale 5-hour reading; only weekly keeps a last-known value.
     if (["claude", "codex"].includes(row.provider) && id === "fiveHour") continue;
     const key = `${row.provider}\u001f${row.source === "peer" ? "peer" : "local"}`;
@@ -2390,7 +2443,7 @@ function renderQuotaHistory(history) {
     const reset = Date.parse(row.resetsAt);
     group.resetPassed ||= Number.isFinite(reset) && reset <= Date.now();
     const ownership = row.ownershipVerified === true ? "" : (french ? " · Compte non vérifié" : " · Account unverified");
-    group.rows.push(`<div class="quota quota-history" title="${french ? "Dernière valeur" : "Last known"} ${row.percentage}% · ${french ? "observée" : "observed"} ${escapeHTML(timeAgo(row.observedAt))} · ${french ? "Valeur actuelle inconnue" : "Current unknown"}"><div class="quota-head"><strong>${escapeHTML(names[id] || String(id || "window"))}${ownership}</strong><span>${row.percentage}%</span></div><div class="track"><div class="history-meter" style="width:${row.percentage}%"></div></div></div>`);
+    group.rows.push(`<div class="quota quota-history" title="${french ? "Dernière valeur" : "Last known"} ${row.percentage}% · ${french ? "observée" : "observed"} ${escapeHTML(timeAgo(row.observedAt))} · ${french ? "Valeur actuelle inconnue" : "Current unknown"}"><div class="quota-head"><strong>${escapeHTML(row.provider)} · ${escapeHTML(names[id] || String(id || "window"))}${ownership}</strong><span>${escapeHTML([`${row.percentage}%`, resetIn(row.resetsAt, true), timeAgo(row.observedAt)].filter(Boolean).join(" · "))}</span></div><div class="track"><div class="history-meter" style="width:${row.percentage}%"></div></div></div>`);
   }
   const out = [];
   // #138: peer limits come from the FIRST machine this Mac views, shown by
@@ -2410,7 +2463,7 @@ function renderQuotaHistory(history) {
     const source = group.peer ? peerLabel : (french ? "Ce Mac" : "This Mac");
     out.push(`<div class="quota-history-head">${escapeHTML(group.provider)} · ${escapeHTML(source)} · ${french ? "dernière valeur" : "last known"} ${escapeHTML(timeAgo(new Date(group.oldest).toISOString()))}${group.resetPassed ? (french ? " · réinitialisation passée · valeur actuelle inconnue" : " · reset passed · current unknown") : ""}</div>${group.rows.join("")}`);
   }
-  return currentWeekly.join("") + out.join("");
+  return out.join("");
 }
 // Capacity-connector observations. `rendersPercent` is decided by the app, not
 // here. A withheld or stale result stays out of the primary surface instead of

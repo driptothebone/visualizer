@@ -21,6 +21,27 @@ final class ClaudeCodeCollectorTests: XCTestCase {
         ClaudeCodeCollector(claudeRoot: home.claudeRoot, timeZone: ToolHome.utc)
     }
 
+    func testReadsSavedStatusLineQuotaWithoutRenewingUnchangedCapture() throws {
+        let processes = try home.buildClaudeHome()
+        let now = ToolHome.now
+        let reset = now.addingTimeInterval(86_400)
+        let capture = home.claudeRoot.appendingPathComponent("rate-limits-fixture.json")
+        let data = try JSONSerialization.data(withJSONObject: [
+            "rate_limits": ["seven_day": ["used_percentage": 37, "resets_at": reset.timeIntervalSince1970]]
+        ])
+        try data.write(to: capture)
+        let fm = FileManager.default
+        try fm.setAttributes([.modificationDate: now], ofItemAtPath: capture.path)
+        let reader = collector()
+        let first = try reader.collect(processes: processes, now: now)
+        XCTAssertEqual(first.rateLimits?.weekly?.usagePercent, 37)
+        XCTAssertEqual(first.rateLimits?.weekly?.observedAt, now)
+        let later = now.addingTimeInterval(120)
+        try fm.setAttributes([.modificationDate: later], ofItemAtPath: capture.path)
+        let repeated = try reader.collect(processes: processes, now: later)
+        XCTAssertEqual(repeated.rateLimits?.weekly?.observedAt, now)
+    }
+
     func testGoldenRows() throws {
         let processes = try home.buildClaudeHome()
         let reading = try collector().collect(processes: processes, now: ToolHome.now)

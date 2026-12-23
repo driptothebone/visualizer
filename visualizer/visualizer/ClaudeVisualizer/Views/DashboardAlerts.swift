@@ -316,7 +316,7 @@ func dashboardAlerts(for scanner: SessionScanner, now: Date = Date()) -> [Dashbo
         // Rate limit alerts. Thresholds come from the shared severity ramp
         // (>=80 orange, >=90 red) so the alert row can never disagree with the
         // bar beside it — the old `> 80`/`> 90` left exactly-90% bars red with
-        // an orange alert. The Fable 5 pool alerts like any other window; it
+        // an orange alert. The Fable · weekly pool alerts like any other window; it
         // rendered as a bar and had a notification toggle but no alert path.
         func appendRateAlert(provider: String, label: String, window: RateLimits.RateWindow?) {
             guard let window else { return }
@@ -337,7 +337,7 @@ func dashboardAlerts(for scanner: SessionScanner, now: Date = Date()) -> [Dashbo
         if let rl = scanner.sharedRateLimits {
             appendRateAlert(provider: "Claude", label: VisualizerLocalization.text("5-hour"), window: rl.fiveHour)
             appendRateAlert(provider: "Claude", label: VisualizerLocalization.text("weekly"), window: rl.sevenDay)
-            appendRateAlert(provider: "Claude", label: "Fable 5", window: rl.fableWeekly)
+            appendRateAlert(provider: "Claude", label: "Fable · weekly", window: rl.fableWeekly)
         }
 
         if let rl = scanner.sharedCodexRateLimits {

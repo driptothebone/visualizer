@@ -267,6 +267,7 @@ public struct CollectorTimestamps: Encodable, Equatable, Sendable {
 public struct CollectorRateLimits: Encodable, Equatable, Sendable {
     public var fiveHour: CollectorRateWindow?
     public var weekly: CollectorRateWindow?
+    public var fableWeekly: CollectorRateWindow?
     /// Where the weekly window came from (e.g. `Codex CLI rollout`).
     public var weeklySource: String?
     public var weeklyFetchedAt: Date?
@@ -275,10 +276,12 @@ public struct CollectorRateLimits: Encodable, Equatable, Sendable {
     public var weeklyAccountFingerprint: String?
 
     public init(fiveHour: CollectorRateWindow? = nil, weekly: CollectorRateWindow? = nil,
+                fableWeekly: CollectorRateWindow? = nil,
                 weeklySource: String? = nil, weeklyFetchedAt: Date? = nil,
                 weeklyAccountFingerprint: String? = nil) {
         self.fiveHour = fiveHour
         self.weekly = weekly
+        self.fableWeekly = fableWeekly
         self.weeklySource = weeklySource
         self.weeklyFetchedAt = weeklyFetchedAt
         self.weeklyAccountFingerprint = weeklyAccountFingerprint
@@ -297,6 +300,13 @@ public struct CollectorRateWindow: Encodable, Equatable, Sendable {
     public var validUntil: Date?
     public var source: String
     public var reasonCode: QuotaAccountProjection.Reason?
+
+    init(_ window: RateLimits.RateWindow, source: String, now: Date) {
+        let validity = QuotaWindowValidity(window: window, source: source, now: now)
+        self.init(usagePercent: validity.isCurrent ? window.effectivePercentage(now: now) : nil,
+                  reportedPercent: window.usedPercentage, resetsAt: window.resetsAt, observedAt: window.observedAt,
+                  isStale: !validity.isCurrent, validUntil: validity.validUntil, source: source, reasonCode: validity.reason)
+    }
 
     public init(usagePercent: Int?, reportedPercent: Int, resetsAt: Date, observedAt: Date?, isStale: Bool,
                 validUntil: Date? = nil, source: String, reasonCode: QuotaAccountProjection.Reason? = nil) {

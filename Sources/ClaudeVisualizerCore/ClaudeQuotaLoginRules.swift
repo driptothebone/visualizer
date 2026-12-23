@@ -80,7 +80,7 @@ public enum ClaudeQuotaLoginRules {
     }
 
     /// When EVERY shown row is waiting, the surface says it once, on one row
-    /// naming the rows it stands for ("5-hour · Weekly · Fable 5"), instead of
+    /// naming the rows it stands for ("5-hour · Weekly · Fable · weekly"), instead of
     /// repeating the same sentence under each label. Nil when any row has a
     /// reading of its own (each waiting row then says it itself) or none shows.
     public static func combinedWaitingLabel(signedOut: Bool, rows: [(label: String, value: RateLimitDisplayValue)]) -> String? {
