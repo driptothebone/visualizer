@@ -61,11 +61,37 @@ final class T3LocalSessionNamingTests: XCTestCase {
             ]))
         session.provider = provider
         session.usage = .init(inputTokens: 125, cacheCreationInputTokens: 0, cacheReadInputTokens: 0,
-            outputTokens: 0, model: "gpt-5.2", contextWindowUsedOverride: 125, contextWindowLimitOverride: 1000)
+            outputTokens: 0, model: provider == .claude ? "claude-sonnet-4-5" : "gpt-5.2",
+            contextWindowUsedOverride: 125, contextWindowLimitOverride: 1000)
         session.labelOrdinal = 2
         session.totalTokensConsumed = 427
         session.estimatedCostUSD = 0.125
         return session
+    }
+
+    @MainActor
+    func testMixedPricesDoNotExposeAPartialAmountAsTheWholeSession() throws {
+        let fixture = try Fixture()
+        let output = fixture.home.appendingPathComponent("fixture.json")
+        let exporter = ExternalStateExporter(outputURL: output, blobWorldOutputURL: fixture.home.appendingPathComponent("blob.json"))
+        let weekly = ExternalStateExporter.WeeklyAggregate(tokens: 0, costUSD: 0, activeSeconds: 0)
+        for provider in [SessionProvider.claude, .codex] {
+            var row = session(exact, provider: provider)
+            row.unpricedTokens = 100
+            row.weeklyTokensConsumed = 50
+            row.weeklyCostUSD = 0.0625
+            XCTAssertFalse(row.hasCompleteCost)
+            XCTAssertTrue(row.hasCompleteWeeklyCost)
+            XCTAssertFalse(row.rowFacts(shownName: row.displayName, rowShowsUsage: false).contains("$0."))
+            exporter.export(claudeSessions: provider == .claude ? [row] : [],
+                            codexSessions: provider == .codex ? [row] : [], claudeRateLimits: nil, codexRateLimits: nil,
+                            claudeWeekly: weekly, codexWeekly: weekly)
+            let dashboard = try DashboardStateDTO(legacyExport: Data(contentsOf: output))
+            let published = try XCTUnwrap(dashboard.sessions.first)
+            XCTAssertNil(published.costs.totalUSD)
+            XCTAssertNotNil(published.costs.weeklyUSD)
+            XCTAssertEqual(published.tokens.total, 427)
+        }
     }
 
     @MainActor

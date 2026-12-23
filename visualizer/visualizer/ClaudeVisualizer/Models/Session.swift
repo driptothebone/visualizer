@@ -86,6 +86,23 @@ struct ClaudeSession: Identifiable, Equatable {
     /// Codex: `estimatedCostUSD` by line at each event's own dated rate, for
     /// the cache breakdown (#22). Zero for other providers.
     var codexCostParts = CodexCostParts()
+    var claudeCacheCosts = ClaudeCacheCosts()
+    var unpricedTokens = 0
+    var weeklyUnpricedTokens = 0
+
+    private var hasModelRate: Bool {
+        switch provider {
+        case .claude, .codex:
+            return ModelPricingRegistry.isPriced(provider: provider.rawValue, model: usage?.model ?? runtimeModel)
+        default:
+            return true
+        }
+    }
+
+    var hasCompleteCost: Bool { unpricedTokens == 0 && hasModelRate }
+    var hasCompleteWeeklyCost: Bool { weeklyUnpricedTokens == 0 && hasModelRate }
+
+
     var weeklyTokensConsumed: Int     // tokens since week start
     var weeklyActiveTime: TimeInterval // active time since week start
     var weeklyCostUSD: Double         // API cost since week start

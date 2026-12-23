@@ -683,9 +683,9 @@ final class ExternalStateExporter {
                 cacheRead: exportsUsageTelemetry ? session.totalCacheRead : nil
             ),
             costs: CostTotals(
-                unpricedReason: session.provider == .codex && ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") == nil ? "No verified price for this model" : nil,
-                totalUSD: exportsUsageTelemetry && (session.provider != .codex || ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") != nil) ? roundedCost(session.estimatedCostUSD) : nil,
-                weeklyUSD: exportsWeeklyTelemetry && (session.provider != .codex || ModelPricingRegistry.knownCodexPricing(forModel: session.usage?.model ?? "") != nil) ? roundedCost(session.weeklyCostUSD) : nil
+                unpricedReason: exportsUsageTelemetry && !session.hasCompleteCost ? "Incomplete price coverage" : nil,
+                totalUSD: exportsUsageTelemetry && session.hasCompleteCost ? roundedCost(session.estimatedCostUSD) : nil,
+                weeklyUSD: exportsWeeklyTelemetry && session.hasCompleteWeeklyCost ? roundedCost(session.weeklyCostUSD) : nil
             ),
             toolCounts: exportsUsageTelemetry ? session.toolCounts : [:],
             toolCallCount: exportsUsageTelemetry ? HermesSessionRules.displayedToolCallCount(
@@ -764,8 +764,8 @@ final class ExternalStateExporter {
                 cacheRead: nil
             ),
             costs: CostTotals(
-                unpricedReason: provider == "codex" && ModelPricingRegistry.knownCodexPricing(forModel: child.model ?? "") == nil ? "No verified price for this model" : nil,
-                totalUSD: provider != "codex" || ModelPricingRegistry.knownCodexPricing(forModel: child.model ?? "") != nil ? roundedCost(child.estimatedCostUSD) : nil,
+                unpricedReason: child.hasCompleteCost(provider: provider) ? nil : "Incomplete price coverage",
+                totalUSD: child.hasCompleteCost(provider: provider) ? roundedCost(child.estimatedCostUSD) : nil,
                 weeklyUSD: nil
             ),
             toolCounts: PeerToolSummary.counts(child.toolCounts),

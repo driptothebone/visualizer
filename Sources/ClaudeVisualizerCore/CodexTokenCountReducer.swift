@@ -44,6 +44,8 @@ public struct CodexTokenCountReduction {
     /// `deltaCostUSD` split into uncached input, cached input and output,
     /// priced at the same model and day (#22). Zero when unpriced.
     public let deltaCostParts: CodexCostParts
+    public var deltaUnpricedTokens: Int = 0
+    public var recordedTokenTotal: Bool = false
     /// Latest per-call usage for the context bar, if the payload contained it.
     public let latestUsage: TokenUsage?
     /// Last known context-window limit, carried forward when the payload omits it.
@@ -98,14 +100,20 @@ public enum CodexTokenCountReducer {
         let deltaTotal = max(totals.totalTokens - previousTotals.totalTokens, 0)
         // The event's own accounting day picks a dated change's rate (#6);
         // without a timestamp it is today's published rate.
-        let deltaCostParts = ModelPricingRegistry.knownCodexPricing(
+        let rate = ModelPricingRegistry.knownCodexPricing(
             forModel: model, onDay: observedAt.map { AccountingCalendar.dayKey(for: $0) }
-        )?.costParts(
+        )
+        let deltaCostParts = rate?.costParts(
             inputTokens: deltaInput,
             cachedInputTokens: deltaCached,
             outputTokens: deltaOutput
         ) ?? CodexCostParts()
         let deltaCost = deltaCostParts.totalUSD
+        // The total includes cached input. Changes to only the component
+        // counters still establish usage when the event lacks a total.
+        let components = UsageHistoryMetrics.add(Int64(max(deltaInput, deltaCached)), Int64(deltaOutput))
+        let uncovered = rate == nil ? max(deltaTotal, Int(clamping: components)) : max(0, deltaTotal - Int(clamping: components))
+        let totalWasRecorded = (info["total_token_usage"] as? [String: Any])?["total_tokens"] is NSNumber
 
         // Omission retains a real observation; explicit invalid/unknown values
         // revoke the observation. Exact-model estimates are resolved by TokenUsage.
@@ -125,6 +133,8 @@ public enum CodexTokenCountReducer {
             deltaCachedInputTokens: deltaCached,
             deltaCostUSD: deltaCost,
             deltaCostParts: deltaCostParts,
+            deltaUnpricedTokens: uncovered,
+            recordedTokenTotal: totalWasRecorded,
             latestUsage: latestUsage,
             contextWindowLimit: contextWindowLimit,
             rateLimits: rateLimits

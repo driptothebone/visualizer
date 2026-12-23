@@ -10,7 +10,7 @@ extension ClaudeSession {
         let tokens = hasAuthoritativeUsageTelemetry && totalTokensConsumed > 0 ? totalTokensConsumed : nil
         var cost: SessionRowFacts.Cost?
         if tokens != nil, !(rowShowsUsage && provider.rawValue == "claude" && usage?.contextUsageFraction != nil) {
-            if !ModelPricingRegistry.isPriced(provider: provider.rawValue, model: usage?.model ?? runtimeModel) {
+            if !hasCompleteCost {
                 cost = ["claude", "codex"].contains(provider.rawValue) ? .notFullyPriced : nil
             } else if estimatedCostUSD > 0 {
                 cost = .amount(SessionRowFactsFormat.cost(estimatedCostUSD))

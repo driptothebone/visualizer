@@ -121,13 +121,16 @@ public enum ClaudeResponseUsage {
 public struct ClaudeUsageTotals: Equatable, Sendable {
     public var tokens: Int
     public var cost: Double
+    public var unpricedTokens: Int
     public var cacheCreation: Int
     public var cacheRead: Int
     public var inputTokens: Int
 
-    public init(tokens: Int = 0, cost: Double = 0, cacheCreation: Int = 0, cacheRead: Int = 0, inputTokens: Int = 0) {
+    public init(tokens: Int = 0, cost: Double = 0, cacheCreation: Int = 0, cacheRead: Int = 0, inputTokens: Int = 0,
+                unpricedTokens: Int = 0) {
         self.tokens = tokens
         self.cost = cost
+        self.unpricedTokens = unpricedTokens
         self.cacheCreation = cacheCreation
         self.cacheRead = cacheRead
         self.inputTokens = inputTokens
@@ -141,7 +144,8 @@ public struct ClaudeUsageTotals: Equatable, Sendable {
             cost: lhs.cost + rhs.cost,
             cacheCreation: lhs.cacheCreation + rhs.cacheCreation,
             cacheRead: lhs.cacheRead + rhs.cacheRead,
-            inputTokens: lhs.inputTokens + rhs.inputTokens
+            inputTokens: lhs.inputTokens + rhs.inputTokens,
+            unpricedTokens: lhs.unpricedTokens + rhs.unpricedTokens
         )
     }
 

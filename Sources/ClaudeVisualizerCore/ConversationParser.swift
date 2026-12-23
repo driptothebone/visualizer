@@ -34,6 +34,11 @@ public struct ConversationStats {
     /// Codex only: `estimatedCostUSD` by line, each event priced at its own
     /// model and day (#22). Zero for Claude.
     public var codexCostParts = CodexCostParts()
+    public var claudeCacheCosts = ClaudeCacheCosts()
+    /// The contribution without a verified rate, even after another model
+    /// takes over. The covered share is still useful for aggregation.
+    public var unpricedTokens = 0
+    public var weeklyUnpricedTokens = 0
 
     /// Claude only: the session the transcript's `derived-from` record names
     /// as having started it as a subprocess (#15, #26).
@@ -200,6 +205,9 @@ public enum ConversationParser {
             weeklyToolCounts: state.weeklyToolCounts,
             weeklyCompactionCount: state.weeklyCompactionCount,
             weeklySubagentsSpawned: state.weeklySubagentsSpawned,
+            claudeCacheCosts: state.cacheCosts,
+            unpricedTokens: state.unpricedTokens,
+            weeklyUnpricedTokens: state.weeklyUnpricedTokens,
             subprocessParentSessionId: state.subprocessParentSessionId
         )
     }
@@ -573,19 +581,25 @@ public enum ConversationParser {
             state.cumulativeCacheRead += addedCacheRead
             state.cumulativeInputTokens += addedInput
 
-            let pricing = ModelPricing.forModel(model)
-            let lineCost = pricing.cost(
+            let priced = ModelPricingRegistry.isPriced(provider: "claude", model: model)
+            let rate = priced ? ModelPricing.forModel(model) : nil
+            if let rate {
+                state.cacheCosts.record(rate, input: addedInput, creation: addedCacheCreation, read: addedCacheRead)
+            }
+            let lineCost = rate?.cost(
                 inputTokens: addedInput,
                 cacheCreationTokens: addedCacheCreation,
                 cacheReadTokens: addedCacheRead,
                 outputTokens: Int(added.output)
-            )
+            ) ?? 0
 
             state.totalCost += lineCost
+            if !priced { state.unpricedTokens += tokenCount }
 
             if isInWeek(lineDate, weekStart: weekStart, weekEnd: weekEnd) {
                 state.weeklyTokens += tokenCount
                 state.weeklyCost += lineCost
+                if !priced { state.weeklyUnpricedTokens += tokenCount }
                 state.weeklyCacheCreation += addedCacheCreation
                 state.weeklyCacheRead += addedCacheRead
                 state.weeklyInputTokens += addedInput
@@ -729,6 +743,7 @@ public enum ConversationParser {
             model: state.model,
             tokenCount: state.cumulativeTokens,
             estimatedCostUSD: state.totalCost,
+            unpricedTokens: state.unpricedTokens,
             isActive: isActive,
             startDate: state.firstDate,
             lastActiveDate: state.lastDate,
@@ -833,18 +848,20 @@ public enum ConversationParser {
             let tokenCount = Int(added.total)
             state.cumulativeTokens += tokenCount
 
-            let pricing = ModelPricing.forModel(state.model)
-            let lineCost = pricing.cost(
+            let priced = ModelPricingRegistry.isPriced(provider: "claude", model: state.model)
+            let lineCost = priced ? ModelPricing.forModel(state.model).cost(
                 inputTokens: Int(added.input),
                 cacheCreationTokens: Int(added.cacheWrite),
                 cacheReadTokens: Int(added.cacheRead),
                 outputTokens: Int(added.output)
-            )
+            ) : 0
             state.totalCost += lineCost
+            if !priced { state.unpricedTokens += tokenCount }
 
             if isInWeek(lineDate, weekStart: weekStart, weekEnd: weekEnd) {
                 state.weeklyTokens += tokenCount
                 state.weeklyCost += lineCost
+                if !priced { state.weeklyUnpricedTokens += tokenCount }
                 state.weeklyCacheCreation += Int(added.cacheWrite)
                 state.weeklyCacheRead += Int(added.cacheRead)
                 state.weeklyInputTokens += Int(added.input)

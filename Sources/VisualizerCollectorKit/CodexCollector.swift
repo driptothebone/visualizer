@@ -33,11 +33,6 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     private let lock = NSLock()
     private var weekStart: Date?
     private let rollouts = IncrementalStateCache<CodexParserState>()
-    /// Per rollout, whether it recorded token totals at all (the Core state
-    /// starts at 0 and cannot tell "none yet" from "0").
-    private let observations = IncrementalStateCache<TokenTotalsObservation>()
-    /// Per rollout, whether any of its usage was in a model without a price.
-    private let coverages = IncrementalStateCache<CodexPricingCoverage>()
     /// The root whose active member was shown last pass, so the row does not
     /// flip between equally active lineage members.
     private var representativeByRoot: [String: String] = [:]
@@ -103,14 +98,10 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         let week = WeeklyCalendar.mondayWeekStart(containing: now, timeZone: timeZone)
         if weekStart != week {
             rollouts.removeAll()
-            observations.removeAll()
-            coverages.removeAll()
             weekStart = week
         }
         defer {
             rollouts.endPass()
-            observations.endPass()
-            coverages.endPass()
         }
 
         let roots = self.roots(now: now)
@@ -147,11 +138,11 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         for path in selection.visiblePaths {
             let sessionId = CodexRolloutVisibility.sessionId(fromRolloutPath: path)
             guard seen.insert(sessionId).inserted else { continue }
-            let (state, observation, coverage) = try parse(path, weekStart: week)
+            let state = try parse(path, weekStart: week)
             let row = CodexRow(path: path, sessionId: sessionId, state: state, ownerPid: owners[path],
-                               weekStart: week, now: now, tokensObserved: observation.observed,
-                               totalCostCovered: !coverage.unpricedTotal,
-                               weeklyCostCovered: !coverage.unpricedWeekly)
+                               weekStart: week, now: now, tokensObserved: state.recordedTokenTotal,
+                               totalCostCovered: state.unpricedTokens == 0,
+                               weeklyCostCovered: state.weeklyUnpricedTokens == 0)
             // #194: only the primary folder's rollouts are this account's.
             if roots.feedsAccount(path) {
                 quota.append(.init(isDisplayable: row.isDisplayable, rateLimits: state.latestRateLimits))
@@ -168,7 +159,7 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
             files: harvestFiles, now: now,
             window: DomainTiming.Codex.quotaHarvestWindow, limit: DomainTiming.Codex.quotaHarvestFileLimit)
         for file in harvest where !selection.visiblePaths.contains(file.path) {
-            quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).0.latestRateLimits))
+            quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).latestRateLimits))
         }
         let limits = ScannerDecisionRules.harvestCodexRateLimits(base: nil, observations: quota)
 
@@ -184,22 +175,12 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// A rollout through the cache. A rollout that is there but cannot be
     /// read in full makes the tool unread this pass (throws), also when an
     /// earlier pass read it; a rollout that vanished reads as empty.
-    private func parse(_ path: String, weekStart: Date) throws
-        -> (CodexParserState, TokenTotalsObservation, CodexPricingCoverage) {
+    private func parse(_ path: String, weekStart: Date) throws -> CodexParserState {
         let state = rollouts.state(for: path) { CodexParserState() }
-        let observation = observations.state(for: path) { TokenTotalsObservation() }
-        let coverage = coverages.state(for: path) { CodexPricingCoverage() }
-        guard let size = try TranscriptFiles.readableSize(path) else { return (state, observation, coverage) }
-        // Core keeps its cumulative totals across a truncation; so does this.
-        if size < state.byteOffset {
-            observation.rewind()
-            coverage.rewind()
-        }
+        guard let size = try TranscriptFiles.readableSize(path) else { return state }
         CodexParser.parseIncremental(from: path, into: state, weekStart: weekStart)
         try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
-        try observation.advance(path: path, to: state.byteOffset)
-        try coverage.advance(path: path, to: state.byteOffset, weekStart: weekStart)
-        return (state, observation, coverage)
+        return state
     }
 
     // MARK: - Processes
@@ -416,93 +397,6 @@ enum CodexNpmNativeExecutable {
               info.st_mode & 0o111 != 0, info.st_mode & 0o022 == 0,
               info.st_uid == 0 || info.st_uid == geteuid() else { return false }
         return true
-    }
-}
-
-/// Whether a rollout recorded Codex token totals (a `token_count` event with
-/// `total_token_usage.total_tokens`). A rollout that never did — a fresh
-/// session, one that has only metadata — has no token total yet, which is
-/// not the same as a total of 0. Re-reads the Core parser's own lines.
-final class TokenTotalsObservation {
-    private let scan = ConsumedLineScan()
-    private(set) var observed = false
-
-    /// The file was truncated. Core keeps the totals it had counted, so
-    /// `observed` stays; only the re-read starts over.
-    func rewind() { scan.rewind() }
-
-    func advance(path: String, to target: Int) throws {
-        if target < scan.offset { scan.rewind() }
-        guard !observed else { return }
-        try scan.advance(path: path, to: target) { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.contains("token_count"),
-                  let data = trimmed.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["type"] as? String == "event_msg",
-                  let payload = json["payload"] as? [String: Any],
-                  payload["type"] as? String == "token_count",
-                  let info = payload["info"] as? [String: Any],
-                  let totals = info["total_token_usage"] as? [String: Any],
-                  totals["total_tokens"] is NSNumber else { return }
-            observed = true
-        }
-    }
-}
-
-/// Which of a rollout's Codex usage has no price. Core prices each
-/// `token_count` delta at the model current at that line (an unlisted model
-/// adds 0) and keeps only the sum, so a rollout that switched from an
-/// unlisted model to a listed one would show the listed part as the whole
-/// cost. This re-reads the Core parser's own lines with the same model rule
-/// (the first identified `session_meta`, then each `turn_context`), the same
-/// reducer and the same week rule, and notes deltas whose model has no price.
-final class CodexPricingCoverage {
-    private let scan = ConsumedLineScan()
-    private var model: String?
-    private var identified = false
-    private var totals = CodexTokenCountTotals()
-    private(set) var unpricedTotal = false
-    private(set) var unpricedWeekly = false
-
-    /// The file was truncated. Core forgets the model and identity but keeps
-    /// its cumulative totals and the costs summed from them; so does this.
-    func rewind() {
-        scan.rewind()
-        model = nil
-        identified = false
-    }
-
-    func advance(path: String, to target: Int, weekStart: Date) throws {
-        if target < scan.offset { rewind() }
-        try scan.advance(path: path, to: target) { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, let data = trimmed.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let payload = json["payload"] as? [String: Any] else { return }
-            switch json["type"] as? String {
-            case "session_meta":
-                guard !identified else { return }
-                identified = payload["id"] is String
-                if let next = payload["model"] as? String { model = next }
-            case "turn_context":
-                if let next = payload["model"] as? String { model = next }
-            case "event_msg":
-                guard payload["type"] as? String == "token_count" else { return }
-                let previous = totals
-                let priced = model ?? "unknown"
-                let reduction = CodexTokenCountReducer.reduce(payload: payload, previousTotals: previous, model: priced)
-                totals = reduction.totals
-                let added = reduction.deltaTotalTokens > 0 || reduction.deltaInputTokens > 0
-                    || reduction.deltaCachedInputTokens > 0 || reduction.totals.outputTokens > previous.outputTokens
-                guard added, ModelPricingRegistry.knownCodexPricing(forModel: priced) == nil else { return }
-                unpricedTotal = true
-                if let stamp = json["timestamp"] as? String, let date = try? Date(stamp, strategy: .iso8601),
-                   date >= weekStart { unpricedWeekly = true }
-            default:
-                return
-            }
-        }
     }
 }
 

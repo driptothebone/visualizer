@@ -110,7 +110,7 @@ class NotificationManager {
             currentTaskStart: session.currentTaskStart,
             jsonlLastModifiedAt: session.jsonlLastModifiedAt,
             lastEntryDate: session.lastEntryDate,
-            estimatedCostUSD: session.estimatedCostUSD,
+            estimatedCostUSD: session.hasCompleteCost ? session.estimatedCostUSD : nil,
             turnCount: session.totalTurnCount,
             accomplishedAt: session.accomplishedAt,
             hasAuthoritativeOperationalStatus: session.hasAuthoritativeOperationalStatus

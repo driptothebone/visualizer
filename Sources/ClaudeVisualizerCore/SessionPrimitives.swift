@@ -109,6 +109,17 @@ public struct SubagentInfo: Identifiable, Equatable {
     public let model: String
     public let tokenCount: Int
     public let estimatedCostUSD: Double
+    public let unpricedTokens: Int
+
+    public func hasCompleteCost(provider: String) -> Bool {
+        switch provider {
+        case "claude", "codex":
+            return unpricedTokens == 0 && ModelPricingRegistry.isPriced(provider: provider, model: model)
+        default:
+            return true
+        }
+    }
+
     public var isActive: Bool
     public var activeTools: [String]
     public let startDate: Date?
@@ -136,6 +147,7 @@ public struct SubagentInfo: Identifiable, Equatable {
         model: String,
         tokenCount: Int,
         estimatedCostUSD: Double,
+        unpricedTokens: Int = 0,
         isActive: Bool,
         activeTools: [String] = [],
         startDate: Date?,
@@ -154,6 +166,7 @@ public struct SubagentInfo: Identifiable, Equatable {
         self.model = model
         self.tokenCount = tokenCount
         self.estimatedCostUSD = estimatedCostUSD
+        self.unpricedTokens = unpricedTokens
         self.isActive = isActive
         self.activeTools = activeTools
         self.startDate = startDate

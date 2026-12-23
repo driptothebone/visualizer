@@ -1488,6 +1488,9 @@ class SessionScanner {
                 activeTools: stats.activeTools,
                 totalTokensConsumed: stats.totalTokensConsumed,
                 estimatedCostUSD: stats.estimatedCostUSD,
+                claudeCacheCosts: stats.claudeCacheCosts,
+                unpricedTokens: stats.unpricedTokens,
+                weeklyUnpricedTokens: stats.weeklyUnpricedTokens + subagentWeekly.unpricedTokens,
                 weeklyTokensConsumed: stats.weeklyTokensConsumed + subagentWeekly.tokens,
                 weeklyActiveTime: stats.weeklyActiveTime,
                 weeklyCostUSD: stats.weeklyCostUSD + subagentWeekly.cost,
@@ -2147,7 +2150,7 @@ class SessionScanner {
         if child.turns.count > 0 { desc.append("\(child.turns.count) turns") }
         let toolTotal = child.toolCounts.values.reduce(0, +)
         if toolTotal > 0 { desc.append("\(toolTotal) tools") }
-        if child.estimatedCostUSD > 0.01 {
+        if child.hasCompleteCost && child.estimatedCostUSD > 0.01 {
             desc.append(String(format: "$%.2f", child.estimatedCostUSD))
         }
         desc.append(activity.turnIsWorking ? "working" : "idle")
@@ -2164,6 +2167,7 @@ class SessionScanner {
             model: child.usage?.model ?? "unknown",
             tokenCount: child.totalTokensConsumed,
             estimatedCostUSD: child.estimatedCostUSD,
+            unpricedTokens: child.unpricedTokens,
             isActive: isWorking,
             activeTools: child.activeTools,
             startDate: child.currentTaskStart ?? child.startedAt,
@@ -2329,7 +2333,7 @@ class SessionScanner {
         let isWorking = session.isAlive
         var desc: [String] = ["sdk-cli", "pid \(session.pid)"]
         if session.totalTokensConsumed > 0 { desc.append("\(session.totalTokensConsumed) tokens") }
-        if session.estimatedCostUSD > 0.01 {
+        if session.hasCompleteCost && session.estimatedCostUSD > 0.01 {
             desc.append(String(format: "$%.2f", session.estimatedCostUSD))
         }
         desc.append(isWorking ? "running" : "idle")
@@ -2342,6 +2346,7 @@ class SessionScanner {
             model: session.usage?.model ?? "unknown",
             tokenCount: session.totalTokensConsumed,
             estimatedCostUSD: session.estimatedCostUSD,
+            unpricedTokens: session.unpricedTokens,
             isActive: isWorking,
             activeTools: session.activeTools,
             startDate: session.currentTaskStart ?? session.startedAt,
@@ -2401,6 +2406,9 @@ class SessionScanner {
         parent.totalTokensConsumed += child.totalTokensConsumed
         parent.estimatedCostUSD += child.estimatedCostUSD
         parent.codexCostParts += child.codexCostParts
+        parent.claudeCacheCosts += child.claudeCacheCosts
+        parent.unpricedTokens += child.unpricedTokens
+        parent.weeklyUnpricedTokens += child.weeklyUnpricedTokens
         parent.weeklyTokensConsumed += child.weeklyTokensConsumed
         parent.weeklyActiveTime += child.weeklyActiveTime
         parent.weeklyCostUSD += child.weeklyCostUSD
@@ -3004,6 +3012,7 @@ class SessionScanner {
                         model: base.model,
                         tokenCount: base.tokenCount,
                         estimatedCostUSD: base.estimatedCostUSD,
+                        unpricedTokens: base.unpricedTokens,
                         isActive: isActive,
                         activeTools: base.activeTools,
                         startDate: base.startDate,
@@ -3681,6 +3690,7 @@ class SessionScanner {
             model: agent.model,
             tokenCount: agent.tokenCount,
             estimatedCostUSD: agent.estimatedCostUSD,
+            unpricedTokens: agent.unpricedTokens,
             isActive: isActive,
             activeTools: activeTools,
             startDate: agent.startDate,
@@ -3997,6 +4007,9 @@ class SessionScanner {
                 activeTools: activeTools,
                 totalTokensConsumed: stats.totalTokensConsumed,
                 estimatedCostUSD: stats.estimatedCostUSD,
+                codexCostParts: stats.codexCostParts,
+                unpricedTokens: stats.unpricedTokens,
+                weeklyUnpricedTokens: stats.weeklyUnpricedTokens,
                 weeklyTokensConsumed: stats.weeklyTokensConsumed,
                 weeklyActiveTime: stats.weeklyActiveTime,
                 weeklyCostUSD: stats.weeklyCostUSD,
@@ -4024,7 +4037,6 @@ class SessionScanner {
             )
             session.lastEntryDate = stats.lastEntryDate
             session.gitBranch = state.gitBranch
-            session.codexCostParts = stats.codexCostParts
             // Robots: background commands the live Codex process still owns.
             session.backgroundTasks = CodexBackgroundCommandRules.tasks(
                 open: state.openBackgroundCommands, ownerAlive: rolloutOwnerPid != nil)
@@ -4792,6 +4804,9 @@ class SessionScanner {
                 parent.totalTokensConsumed += child.totalTokensConsumed
                 parent.estimatedCostUSD += child.estimatedCostUSD
                 parent.codexCostParts += child.codexCostParts
+                parent.claudeCacheCosts += child.claudeCacheCosts
+                parent.unpricedTokens += child.unpricedTokens
+                parent.weeklyUnpricedTokens += child.weeklyUnpricedTokens
                 parent.weeklyTokensConsumed += child.weeklyTokensConsumed
                 parent.weeklyActiveTime += child.weeklyActiveTime
                 parent.weeklyCostUSD += child.weeklyCostUSD
@@ -4814,7 +4829,7 @@ class SessionScanner {
                 var desc: [String] = []
                 if !child.turns.isEmpty { desc.append("\(child.turns.count) turns") }
                 if toolTotal > 0 { desc.append("\(toolTotal) tools") }
-                if child.weeklyCostUSD > 0.01 {
+                if child.hasCompleteWeeklyCost && child.weeklyCostUSD > 0.01 {
                     desc.append(String(format: "$%.2f est.", child.weeklyCostUSD))
                 }
                 if desc.isEmpty { desc.append(child.currentTaskIsActive ? "working" : "idle") }
@@ -4827,6 +4842,7 @@ class SessionScanner {
                     model: child.usage?.model ?? "gpt-5.4",
                     tokenCount: child.totalTokensConsumed,
                     estimatedCostUSD: child.estimatedCostUSD,
+                    unpricedTokens: child.unpricedTokens,
                     isActive: child.currentTaskIsActive,
                     activeTools: child.activeTools,
                     startDate: child.startedAt,

@@ -66,6 +66,28 @@ public struct ModelPricing: Sendable {
     }
 }
 
+/// Native Claude cache detail, accumulated at each response's own rate.
+/// Re-pricing a whole conversation with its last model loses model switches.
+public struct ClaudeCacheCosts: Equatable, Sendable {
+    public private(set) var creationUSD = 0.0
+    public private(set) var readUSD = 0.0
+
+    public init() {}
+
+    mutating func record(_ rate: ModelPricing, input: Int, creation: Int, read: Int) {
+        let prompt = Double(input) + Double(creation) + Double(read)
+        let long = rate.longContextThreshold.map { prompt > Double($0) } ?? false
+        let scale = (long ? rate.longContextInputMultiplier : 1) / 1_000_000
+        creationUSD += Double(creation) * rate.cacheWritePerMTok * scale
+        readUSD += Double(read) * rate.cacheReadPerMTok * scale
+    }
+
+    public static func += (lhs: inout Self, rhs: Self) {
+        lhs.creationUSD += rhs.creationUSD
+        lhs.readUSD += rhs.readUSD
+    }
+}
+
 public struct CodexModelPricing: Sendable {
     public let inputPerMTok: Double
     public let cachedInputPerMTok: Double

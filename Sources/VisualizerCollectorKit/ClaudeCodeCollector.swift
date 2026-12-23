@@ -44,11 +44,6 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     private var weekStart: Date?
     private let transcripts = IncrementalStateCache<IncrementalParserState>()
     private let agents = IncrementalStateCache<SubagentParserState>()
-    /// Per transcript, which of its usage was in a model without a price (the
-    /// Core states only keep a cost that priced such usage at the registry's
-    /// fallback).
-    private let transcriptCoverage = IncrementalStateCache<PricingCoverage>()
-    private let agentCoverage = IncrementalStateCache<PricingCoverage>()
     private var entrypoints: [String: String] = [:]
     private var entrypointScannedSize: [String: Int] = [:]
     /// Per `sessions/<pid>.json` path, the last complete record read (#137).
@@ -168,15 +163,11 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         if weekStart != week {
             transcripts.removeAll()
             agents.removeAll()
-            transcriptCoverage.removeAll()
-            agentCoverage.removeAll()
             weekStart = week
         }
         defer {
             transcripts.endPass()
             agents.endPass()
-            transcriptCoverage.endPass()
-            agentCoverage.endPass()
         }
         let claudeRoots = roots(now: now)
         let limits = readCapturedLimits(roots: claudeRoots, now: now)
@@ -422,9 +413,9 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         let entrypoint = effective.entrypoint
             ?? transcriptEntrypoint(sessionId: effective.sessionId, cwd: effective.cwd, root: effective.root)
         let state = transcripts.state(for: path) { IncrementalParserState() }
-        let coverage = transcriptCoverage.state(for: path) { PricingCoverage(carriesModel: false) }
         if let size {
-            try parse(path, size: size, state: state, coverage: coverage, weekStart: weekStart)
+            ConversationParser.parseIncremental(from: path, into: state, weekStart: weekStart)
+            try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
         }
         let stats = ConversationParser.snapshot(from: state, jsonlPath: path, weekStart: weekStart)
         let isWorking = ScannerDecisionRules.claudeSessionIsWorking(
@@ -471,9 +462,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             turns: stats.turns.count,
             toolCount: stats.toolCounts.values.reduce(0, +),
             subagents: subagents.agents,
-            unpricedAgentIds: subagents.unpricedAgentIds,
-            totalCostCovered: !coverage.unpricedTotal,
-            weeklyCostCovered: !coverage.unpricedWeekly && !subagents.weeklyUnpriced,
+            totalCostCovered: stats.unpricedTokens == 0,
+            weeklyCostCovered: stats.weeklyUnpricedTokens == 0 && subagents.weekly.unpricedTokens == 0,
             backgroundTasks: backgroundTasks,
             // #148, #157: the one rule the Mac scanner uses too. A one-shot
             // run (SDK call or Hermes helper run) is never a root of its own:
@@ -493,15 +483,10 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     /// that exists but cannot be read makes the whole tool unread this pass.
     private func scanSubagents(cwd: String, root: String, sessionIds: [String], parentState: IncrementalParserState,
                                weekStart: Date)
-        throws -> (agents: [SubagentInfo], weekly: ClaudeUsageTotals, weeklyUnpriced: Bool,
-                   unpricedAgentIds: Set<String>) {
+        throws -> (agents: [SubagentInfo], weekly: ClaudeUsageTotals) {
         var regular: [SubagentInfo] = []
         var workflow: [SubagentInfo] = []
         var weekly = ClaudeUsageTotals.zero
-        // Whether any counted agent's week, or any listed agent's total, held
-        // usage in a model without a price.
-        var weeklyUnpriced = false
-        var unpricedAgentIds = Set<String>()
         var counted = Set<String>()
         var seenSessions = Set<String>()
         for sessionId in sessionIds where seenSessions.insert(sessionId).inserted {
@@ -511,12 +496,10 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             where name.hasPrefix("agent-") && name.hasSuffix(".jsonl") {
                 let path = "\(subagentsDir)/\(name)"
                 let agentId = String(name.dropFirst(6).dropLast(6))
-                guard let (state, coverage) = try agentState(path, weekStart: weekStart) else { continue }
+                guard let state = try agentState(path, weekStart: weekStart) else { continue }
                 if counted.insert(path).inserted {
                     weekly += state.weeklyUsage
-                    weeklyUnpriced = weeklyUnpriced || coverage.unpricedWeekly
                 }
-                if coverage.unpricedTotal { unpricedAgentIds.insert(agentId) }
                 guard var info = ConversationParser.subagentSnapshot(from: state, jsonlPath: path) else { continue }
                 let completed = parentState.completedAgentIds.contains(agentId)
                     && SubagentStatusRules.completionIsCurrent(completedAt: parentState.agentCompletionDates[agentId],
@@ -549,9 +532,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                     journal.split(whereSeparator: \.isNewline).map(String.init))
                 let transcripts = names.filter { $0.hasPrefix("agent-") && $0.hasSuffix(".jsonl") }
                 for name in transcripts where counted.insert("\(workflowDir)/\(name)").inserted {
-                    guard let (state, coverage) = try agentState("\(workflowDir)/\(name)", weekStart: weekStart) else { continue }
+                    guard let state = try agentState("\(workflowDir)/\(name)", weekStart: weekStart) else { continue }
                     weekly += state.weeklyUsage
-                    weeklyUnpriced = weeklyUnpriced || coverage.unpricedWeekly
                 }
                 let candidates = transcripts.map { name in
                     (name: name, modified: TranscriptFiles.modificationDate("\(workflowDir)/\(name)") ?? .distantPast)
@@ -565,8 +547,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                 for candidate in candidates {
                     let path = "\(workflowDir)/\(candidate.name)"
                     let agentId = String(candidate.name.dropFirst(6).dropLast(6))
-                    guard let (state, coverage) = try agentState(path, weekStart: weekStart) else { continue }
-                    if coverage.unpricedTotal { unpricedAgentIds.insert(agentId) }
+                    guard let state = try agentState(path, weekStart: weekStart) else { continue }
                     guard let base = ConversationParser.subagentSnapshot(from: state, jsonlPath: path) else { continue }
                     // Wall-clock age, as `subagentSnapshot` (and the Mac) use.
                     let age = Date().timeIntervalSince(candidate.modified)
@@ -578,35 +559,24 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                     workflow.append(SubagentInfo(
                         id: agentId, displayName: "", description: base.description, subagentType: "workflow",
                         model: base.model, tokenCount: base.tokenCount, estimatedCostUSD: base.estimatedCostUSD,
+                        unpricedTokens: base.unpricedTokens,
                         isActive: isActive, activeTools: base.activeTools, startDate: base.startDate,
                         lastActiveDate: base.lastActiveDate, didComplete: didComplete))
                 }
             }
         }
         return (SubagentStatusRules.normalizeRegularSubagents(regular)
-                    + SubagentStatusRules.normalizeWorkflowSubagents(workflow), weekly, weeklyUnpriced,
-                unpricedAgentIds)
+                    + SubagentStatusRules.normalizeWorkflowSubagents(workflow), weekly)
     }
 
     /// One agent transcript, read through the cache; nil when it is gone,
     /// throws when it is there but cannot be read in full.
-    private func agentState(_ path: String, weekStart: Date) throws -> (SubagentParserState, PricingCoverage)? {
+    private func agentState(_ path: String, weekStart: Date) throws -> SubagentParserState? {
         guard let size = try TranscriptFiles.readableSize(path) else { return nil }
         let state = agents.state(for: path) { SubagentParserState() }
-        let coverage = agentCoverage.state(for: path) { PricingCoverage(carriesModel: true) }
-        if size < state.byteOffset { coverage.reset() }
         ConversationParser.parseSubagentIncremental(from: path, into: state, weekStart: weekStart)
         try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
-        try coverage.advance(path: path, to: state.byteOffset, weekStart: weekStart)
-        return (state, coverage)
-    }
-
-    private func parse(_ path: String, size: Int, state: IncrementalParserState, coverage: PricingCoverage,
-                       weekStart: Date) throws {
-        if size < state.byteOffset { coverage.reset() }
-        ConversationParser.parseIncremental(from: path, into: state, weekStart: weekStart)
-        try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
-        try coverage.advance(path: path, to: state.byteOffset, weekStart: weekStart)
+        return state
     }
 
     // MARK: - Grouping
@@ -739,61 +709,6 @@ struct ClaudeProcessChild {
     let costIsCovered: Bool
 }
 
-/// Which of a transcript's usage the collector cannot price. The Core parsers
-/// price every usage line, an unknown model at the registry's fallback row,
-/// and keep only the sum; this re-reads the same bytes (the Core parser's
-/// own lines, up to its offset) and notes the lines whose model has no
-/// registry row, with the same per-response counting and week rule as Core
-/// (`ConversationParser`). Cost sums that contain such a line are not prices.
-final class PricingCoverage {
-    /// Subagent transcripts carry the model forward from the previous line
-    /// (and start unknown); the main transcript reads it per line.
-    private let carriesModel: Bool
-    private let scan = ConsumedLineScan()
-    private var tracker = ClaudeResponseUsage.Tracker()
-    private var carriedModel = "unknown"
-    private(set) var unpricedTotal = false
-    private(set) var unpricedWeekly = false
-
-    init(carriesModel: Bool) { self.carriesModel = carriesModel }
-
-    /// The file was truncated: Core re-parses it from the start.
-    func reset() {
-        scan.rewind()
-        tracker = ClaudeResponseUsage.Tracker()
-        carriedModel = "unknown"
-        unpricedTotal = false
-        unpricedWeekly = false
-    }
-
-    func advance(path: String, to target: Int, weekStart: Date) throws {
-        if target < scan.offset { reset() }
-        try scan.advance(path: path, to: target) { line in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.contains("\"usage\""),
-                  let data = trimmed.data(using: .utf8),
-                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  json["type"] as? String == "assistant",
-                  !ClaudeJSONLHeuristics.isSyntheticAssistantEntry(json),
-                  let message = json["message"] as? [String: Any],
-                  let usage = message["usage"] as? [String: Any],
-                  let inputTokens = usage["input_tokens"] as? Int else { return }
-            let model = message["model"] as? String ?? (carriesModel ? carriedModel : "unknown")
-            if carriesModel { carriedModel = model }
-            let added = tracker.record(
-                responseID: ClaudeResponseUsage.responseIdentity(message: message, entry: json),
-                observed: .init(input: Int64(inputTokens),
-                                cacheWrite: Int64(usage["cache_creation_input_tokens"] as? Int ?? 0),
-                                cacheRead: Int64(usage["cache_read_input_tokens"] as? Int ?? 0),
-                                output: Int64(usage["output_tokens"] as? Int ?? 0)))
-            guard added.total > 0, !TranscriptRowRules.claudeModelIsPriced(model) else { return }
-            unpricedTotal = true
-            if let stamp = json["timestamp"] as? String, let date = try? Date(stamp, strategy: .iso8601),
-               date >= weekStart { unpricedWeekly = true }
-        }
-    }
-}
-
 /// One Claude session as read this pass (the fields of the Mac's
 /// `ClaudeSession` the export uses).
 struct ClaudeRow {
@@ -816,8 +731,6 @@ struct ClaudeRow {
     let turns: Int
     let toolCount: Int
     let subagents: [SubagentInfo]
-    /// Ids of `subagents` whose total holds usage in a model without a price.
-    let unpricedAgentIds: Set<String>
     /// No usage in the total (this session's transcript, plus its absorbed
     /// children's) was in a model without a price.
     var totalCostCovered: Bool
@@ -945,7 +858,7 @@ struct ClaudeRow {
     private func allChildren() -> [CollectorSession] {
         let rows = subagents.map {
             TranscriptRowRules.childRow($0, provider: "claude", usageWasRead: true,
-                                        costIsCovered: !unpricedAgentIds.contains($0.id),
+                                        costIsCovered: $0.unpricedTokens == 0,
                                         modelIsPriced: TranscriptRowRules.claudeModelIsPriced)
         } + processChildren.map {
             TranscriptRowRules.childRow($0.info, provider: "claude", usageWasRead: $0.usageWasRead,

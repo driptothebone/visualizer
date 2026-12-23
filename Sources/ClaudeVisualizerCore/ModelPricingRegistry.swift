@@ -832,9 +832,8 @@ public enum ModelPricingRegistry {
         guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return false }
         switch provider {
         case "claude":
-            return claudeEntries.contains { entry in
-                entry.modelMatchers.contains { $0 != "default" && model.lowercased().contains($0) }
-            }
+            guard let row = PricingProvenance.currentEntry(provider: "claude", model: model) else { return false }
+            return PricingProvenance.hasNamedRate(row, for: model)
         case "codex": return knownCodexPricing(forModel: model) != nil
         default: return true
         }
