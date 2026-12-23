@@ -173,7 +173,21 @@ enum UsageLedgerLift {
     /// repository arrays), so the fold's `json_each` restores exactly the
     /// rows the old LEFT JOIN produced.
     static let attributionsSQL = "lift_attributions AS MATERIALIZED (SELECT json_extract(value,'$.installationID') installation, json_extract(value,'$.profileID') profile, json_extract(value,'$.sessionID') session, json_extract(value,'$.repositories') repositories, json_extract(value,'$.installationID') || char(31) || json_extract(value,'$.profileID') || char(31) || json_extract(value,'$.sessionID') lookup FROM ledger_metadata WHERE key LIKE 'session_attribution.%')"
-    static let resolvedRepositorySQL = "CASE WHEN f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) AND f.source_event_id NOT LIKE 'peer-%' AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%') THEN NULL ELSE f.project_id END"
+    // The CLI importer retains an unresolved working folder as a repair hint
+    // even on new ledgers (whose migration cutoff is zero). Keep that hint
+    // out of every report until Git confirms a project. A peer's evidence
+    // lives on the sending machine.
+    static let requiresKnownProjectSQL = """
+        f.source_event_id NOT LIKE 'peer-%' AND (
+            f.measurement_source IN ('\(CLILedgerMeasurementSource.claudeCode)','\(CLILedgerMeasurementSource.codexCLI)')
+            OR f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0)
+        )
+        """
+    static let resolvedRepositorySQL = """
+        CASE WHEN \(requiresKnownProjectSQL)
+                  AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
+             THEN NULL ELSE f.project_id END
+        """
     static let attributionJoinSQL = "LEFT JOIN lift_attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id"
     static let touchedSQL = "json_group_array(coalesce(a.repositories,'[]')) FILTER (WHERE a.lookup IS NOT NULL)"
 

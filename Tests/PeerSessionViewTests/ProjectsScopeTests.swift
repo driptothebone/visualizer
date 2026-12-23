@@ -154,7 +154,8 @@ final class ProjectsScopeTests: XCTestCase {
         for _ in 0..<2 {
             let upgraded = try UsageLedgerStore(path: path); defer { upgraded.close() }
             XCTAssertEqual(try upgraded.query(filter, grouping: [], limit: 1).aggregates, baseline)
-            XCTAssertNil(try upgraded.query(filter, grouping: [.project], limit: 10).aggregates.first?.groupKey[0])
+            XCTAssertEqual(try upgraded.query(filter, grouping: [.project], limit: 10).aggregates.first?.groupKey[0],
+                           UsageProjectAssignments.noProjectPrefix)
             XCTAssertEqual(UsageLedgerStore.currentSchemaVersion, 8)
         }
     }

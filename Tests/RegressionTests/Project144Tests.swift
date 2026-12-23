@@ -95,9 +95,9 @@ func runProject144Tests() {
             return Dictionary(result.aggregates.map { ($0.groupKey[0] ?? "<nil>", $0.counters.totalTokens ?? 0) }, uniquingKeysWith: +)
         }
         let assigned = try projects(["beta": "gamma"])
-        check(assigned == ["gamma": 100, "visualizer": 10, "no-project:": 7, "<nil>": 3], "real cwd beats assignment; unassigned Hermes is per-profile; CLI stays Unknown: \(assigned)")
+        check(assigned == ["gamma": 100, "visualizer": 10, "no-project:": 10], "a repository beats an assignment and unassigned tools share one row: \(assigned)")
         let changed = try projects(["beta": "voice-hub", "alpha": "visualizer"])
-        check(changed == ["voice-hub": 100, "visualizer": 17, "<nil>": 3], "changing assignments re-attributes history: \(changed)")
+        check(changed == ["voice-hub": 100, "visualizer": 17, "no-project:": 3], "changing assignments re-attributes history: \(changed)")
         check(try projects([:]).values.reduce(0, +) == 120 && changed.values.reduce(0, +) == 120, "assignments never change totals")
         var filtered = UsageLedgerFilter(grain: .day, periodFrom: day, periodTo: day, measurementSources: [hermesSource], projectID: "gamma")
         filtered.projectAssignments = ["beta": "GAMMA"]

@@ -543,7 +543,9 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
             "project_groups(name, members) AS (SELECT lower(key), value FROM json_each(?))",
             "project_base AS (SELECT f.*, pa.project assigned, pg.members members, coalesce(t.value,'[]') touched FROM \(lift) f LEFT JOIN project_assignments pa ON f.harness = 'hermes' AND pa.profile = lower(f.profile_id) LEFT JOIN project_groups pg ON pg.name = lower(pa.project) LEFT JOIN json_each(f.lift_touched) t)",
             "project_candidates AS (SELECT *, (SELECT json_group_array(value) FROM (SELECT DISTINCT lower(j.value) value FROM json_each(touched) j WHERE lower(j.value) IN (SELECT lower(value) FROM json_each(members)) ORDER BY value)) eligible FROM project_base)",
-            "project_resolved AS (SELECT *, CASE WHEN harness != 'hermes' THEN lower(resolved_repo) ELSE lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) END attributed_project FROM project_candidates)"
+            // Only Hermes joined an assignment. All other sources also
+            // contribute to the same selectable unassigned project.
+            "project_resolved AS (SELECT *, lower(coalesce(resolved_repo, CASE WHEN members IS NULL THEN assigned WHEN json_array_length(eligible)>0 THEN assigned END, 'no-project:')) attributed_project FROM project_candidates)"
         ]
         if allocates {
             ctes.append("usage_input AS (SELECT r.*, coalesce(r.resolved_repo, CASE WHEN r.members IS NULL THEN r.assigned ELSE j.value END) allocated_repository, CASE WHEN r.resolved_repo IS NULL AND r.members IS NOT NULL THEN max(1,json_array_length(r.eligible)) ELSE 1 END allocation_n, coalesce(j.key,0) allocation_ordinal FROM project_resolved r LEFT JOIN json_each(CASE WHEN r.resolved_repo IS NULL AND r.members IS NOT NULL THEN r.eligible ELSE '[null]' END) j)")

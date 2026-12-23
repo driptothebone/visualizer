@@ -42,7 +42,8 @@ enum UsageLedgerRollups {
     // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
     // v7 splits metered estimates and equivalents by price source (#63).
     // v8 keeps recorded zero authoritative in the report price columns (#79).
-    static let liftVersion = 8
+    // v10 excludes CLI folder hints and combines unassigned usage across tools (#205).
+    static let liftVersion = 10
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -274,7 +275,7 @@ enum UsageLedgerRollups {
 
     /// The facts whose resolved repository a `git_project.*` value names.
     static func gitProjectFacts(_ value: String) -> String {
-        "lower(f.project_id) = lower(\(value)) AND f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0) AND f.source_event_id NOT LIKE 'peer-%'"
+        "lower(f.project_id) = lower(\(value)) AND \(UsageLedgerLift.requiresKnownProjectSQL)"
     }
 
     static let triggerNames: [String] = ["insert", "update", "delete"].flatMap { ["rollup_fact_\($0)", "rollup_money_\($0)"] }
