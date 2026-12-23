@@ -29,7 +29,7 @@ Routine usage status and the port sit in collapsed **Connection details**. **Sha
 
 ## Read remote session details
 
-Each tool section on the desktop dashboard selects up to 24 of that tool’s most recently active sessions from each remote machine. For example, even if a machine has 24 newer Claude sessions, its older Codex sessions still appear under Codex. Antigravity also shows **Ended** threads if there’s room after the live sessions.
+Each tool section on the desktop dashboard selects up to 24 of that tool’s most recently active sessions from each remote machine. For example, even if a machine has 24 newer Claude sessions, its older Codex sessions still appear under Codex. Ended sessions, and threads settled or archived in T3 Code that are idle, are not listed for any tool.
 
 Overview, the overall ready and working counts, and Blob World use the 24 most recently active live sessions across all tools on each remote machine. On a busy machine, the tool sections can therefore show more sessions in total than the overall counts suggest.
 

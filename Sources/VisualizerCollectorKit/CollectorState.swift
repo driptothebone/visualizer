@@ -59,14 +59,10 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         // The Mac's publication policy: only live roots are published, at
         // most `publishedSessionBudget` of them on the wire (the peer reader
         // rejects a larger snapshot whole), while the counts describe every
-        // live root before that cap. Issue #11: roots their own tool reported
-        // ended (status `dead`, lifecycle `ended`: a stopped T3 Antigravity
-        // thread) follow the live ones, newest first, so the Mac can list
-        // them as Ended; they are never counted. Every other dead row is
-        // still left out.
+        // live root before that cap. An ended row is left out for every tool
+        // alike (#206).
         let publication = ExternalStateRules.rosterForPublication(
-            live: ExternalStateRules.liveRows(sessions, status: { $0.status }),
-            reportedEnded: Self.reportedEnded(sessions))
+            live: ExternalStateRules.liveRows(sessions, status: { $0.status }))
         // Counted exactly as the Mac counts its own export: only rows whose
         // status was read count as working or available. With a tool unread
         // the machine total is unknown and left out, never published as a
@@ -80,19 +76,6 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         try container.encode(publication.sessions, forKey: .sessions)
         if !rateLimits.isEmpty { try container.encode(rateLimits, forKey: .rateLimits) }
         if !unreadProviders.isEmpty { try container.encode(unreadProviders, forKey: .unreadProviders) }
-    }
-
-    /// Root rows their tool reported ended (`SessionLifecycle.reportsEnded`),
-    /// newest first (ended, else last active), then by id.
-    static func reportedEnded(_ sessions: [CollectorSession]) -> [CollectorSession] {
-        sessions
-            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle) }
-            .sorted { lhs, rhs in
-                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
-                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
-                if l != r { return l > r }
-                return lhs.id < rhs.id
-            }
     }
 
     /// The bytes written to `state.json`: sorted keys and ISO-8601 dates, as
@@ -112,6 +95,9 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     public var provider: String
     public var displayName: String?
     public var displayNameSource: String? = nil
+    /// Other native ids the same session is known by, for finding its T3
+    /// thread (#206). Never encoded: it stays in this process.
+    var alsoKnownAs: [String] = []
     /// `session` for a root, `child`/`subagent`/`agent` below it.
     public var role: String?
     /// `working`, `available` or `dead`, when liveness was read.

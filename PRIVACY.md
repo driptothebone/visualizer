@@ -52,8 +52,14 @@ Shared usage includes the origin, model, time, counts and any list-price
 equivalent. Session and event identifiers are pseudonymized on the wire.
 
 For T3 Code V2 session labels, visualizer reads only matching metadata and thread
-titles from the same user's local T3 database. It does not read T3 messages or
-prompts or write to the database or its sidecars. If T3 has cleanly closed its
+titles from the same user's local T3 database: which tool session each run of a
+thread used, which thread started which, and whether a thread is settled,
+archived or deleted. It does not read T3 messages or
+prompts or write to the database or its sidecars. A title that contains a
+private path is cut before the path wherever it leaves the app. For a session T3
+does not know in a folder with no usable name, visualizer uses the title Claude
+Code or Codex recorded itself; it never makes one from a prompt. The project and
+Git branch in a live row's popover stay on the machine that read them. If T3 has cleanly closed its
 WAL, visualizer reads in place without copying the database and discards the
 result if the source changes or a WAL appears. A failed refresh keeps the last
 successful result in memory. Visualizer stores only bounded private digests of

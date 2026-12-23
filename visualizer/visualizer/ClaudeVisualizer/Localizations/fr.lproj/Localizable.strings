@@ -100,7 +100,6 @@
 " · weekly total, approximate" = " · total hebdo. approximatif";
 "%@\nState: %@ · %@" = "%@\nÉtat : %@ · %@";
 "%@ %@ at %@" = "%@ %@ à %@";
-"%@ %@ — %@, %@, %@ active agents" = "%@ %@ — %@, %@, %@ agents actifs";
 "%@ (%@ %@); excluded from priced totals." = "%@ (%@ %@) ; exclu des totaux chiffrés.";
 "%@ Hermes %@" = "%@ %@ Hermes";
 "%@ action%@ blocked — click to view" = "%@ action%@ bloquée — cliquez pour afficher";
@@ -1660,3 +1659,5 @@
 "Use the account name exactly as Usage reports show it under Providers." = "Utilisez le nom du compte exactement comme les rapports d’utilisation l’affichent sous Fournisseurs.";
 "Search profiles and projects" = "Rechercher un profil ou un projet";
 "No matches" = "Aucun résultat";
+"Branch" = "Branche";
+"Not fully priced" = "Tarif incomplet";

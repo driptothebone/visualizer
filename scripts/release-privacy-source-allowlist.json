@@ -100,14 +100,6 @@
       "reviewedAt": "2026-10-25"
     },
     {
-      "path": "visualizer/visualizer/ClaudeVisualizer/Views/PeerSessionsView.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "d7be0814d5468c40",
-      "reason": "Reviewed Hermes member-name fragment in hermesConversation member access for unresolved-ancestry presentation; no profile directory, command or user data.",
-      "reviewer": "maintainer",
-      "reviewedAt": "2026-10-25"
-    },
-    {
       "path": "Tests/PeerDetailsRegression/main.swift",
       "rule": "forbidden_value",
       "matchSha256": "d7be0814d5468c40",

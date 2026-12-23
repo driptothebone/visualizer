@@ -101,7 +101,13 @@ Context use describes how much of the model's working window is occupied. It is 
 
 Tool support differs: Claude has cache-write/cache-read detail, while Codex reports cached input without a separate cache-write count. Source-reported costs and estimates stay labelled. Cost totals are estimates from local session logs; your provider bill is authoritative. A row tagged with another machine is read-only.
 
-For a detected Claude Code, Codex, or OpenCode session, visualizer can show its T3 Code V2 thread title when an exact match is available on the machine running the session, regardless of where the T3 window is open. A failed refresh keeps the last titles visualizer could read. When no exact title is available, known T3-linked OpenCode sessions use a generic label so they don’t show an old copy of the T3 title. To send approved titles to another Visualizer, enable **Share session names** on the session’s machine. When it’s off, the Other machines peer connection (8078 by default) and its legacy fallback (`/api/state` on 8077) show generic session names, including for standalone OpenCode sessions. The native app still shows local names. The built-in Web dashboard uses its own network and key settings.
+A session is named by the first of these that exists: its T3 Code thread title, the repository or folder it works in, then the title the tool itself recorded (Claude Code's custom or generated title, Codex's thread name). Dated folders, hashes, session IDs and worktree names are never shown as names. A session with nothing better reads, for example, **Codex session**.
+
+Rest the pointer on a live row to see what the row itself does not show: a long title in full, and the project, machine, branch, start time, tokens and cost where they are known. The branch and project appear only on the machine running the session. **Not fully priced** means that a price is missing for some of the usage. A row with nothing to add has no popover.
+
+A session leaves the live list when it ends. A thread you settle or archive in T3 Code leaves as soon as it is idle; while it still works, waits for you or has agents running, it stays. This is the same for every tool, on the Mac and on Linux. Usage reports keep its history.
+
+For a detected Claude Code, Codex, or OpenCode session, visualizer can show its T3 Code V2 thread title when an exact match is available on the machine running the session, regardless of where the T3 window is open. Earlier runs of the thread, runs handed to another tool and threads without a T3 project count too. A title that contains a private path is cut before the path. A failed refresh keeps the last titles visualizer could read. When no exact title is available, known T3-linked OpenCode sessions use a generic label so they don’t show an old copy of the T3 title. To send approved titles to another Visualizer, enable **Share session names** on the session’s machine. When it’s off, the Other machines peer connection (8078 by default) and its legacy fallback (`/api/state` on 8077) show generic session names, including for standalone OpenCode sessions. The native app still shows local names. The built-in Web dashboard uses its own network and key settings.
 
 ### Claude Code sessions started by another session
 
@@ -113,7 +119,7 @@ The Claude Code **This week** detail on the Mac keeps this after the subprocess 
 
 ### Claude Code sessions in the same folder
 
-When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. This grouping is separate from how visualizer recognises a subprocess.
+When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. Different T3 Code threads in the same folder are separate conversations, so each has its own row, and so do Codex threads; a session T3 Code does not know stays under the oldest. This grouping is separate from how visualizer recognises a subprocess.
 
 On the Mac and in the Linux collector, an open background shell or monitor in a grouped session keeps a background-work badge on the row until the task finishes, expires or its session exits. The row can still say **Available**. Background work alone starts no timer and adds no **Active Tasks** entry, on this Mac or for a row read from another machine. If a child is working, the session still appears in **Active Tasks**. The Mac and Linux collector share up to 100 live children per session, giving working children priority over idle ones.
 

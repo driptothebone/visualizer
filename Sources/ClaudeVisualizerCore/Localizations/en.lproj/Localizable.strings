@@ -100,7 +100,6 @@
 " · weekly total, approximate" = " · weekly total, approximate";
 "%@\nState: %@ · %@" = "%@\nState: %@ · %@";
 "%@ %@ at %@" = "%@ %@ at %@";
-"%@ %@ — %@, %@, %@ active agents" = "%@ %@ — %@, %@, %@ active agents";
 "%@ (%@ %@); excluded from priced totals." = "%@ (%@ %@); excluded from priced totals.";
 "%@ Hermes %@" = "%@ Hermes %@";
 "%@ action%@ blocked — click to view" = "%@ action%@ blocked — click to view";
@@ -1657,3 +1656,5 @@
 "Use the account name exactly as Usage reports show it under Providers." = "Use the account name exactly as Usage reports show it under Providers.";
 "Search profiles and projects" = "Search profiles and projects";
 "No matches" = "No matches";
+"Branch" = "Branch";
+"Not fully priced" = "Not fully priced";

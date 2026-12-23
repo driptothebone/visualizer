@@ -826,6 +826,20 @@ public enum ModelPricingRegistry {
         return nil
     }
 
+    /// Whether this app's price list knows the model, for the tools whose
+    /// cost it computes; the other tools report their own amount.
+    public static func isPriced(provider: String, model: String?) -> Bool {
+        guard let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else { return false }
+        switch provider {
+        case "claude":
+            return claudeEntries.contains { entry in
+                entry.modelMatchers.contains { $0 != "default" && model.lowercased().contains($0) }
+            }
+        case "codex": return knownCodexPricing(forModel: model) != nil
+        default: return true
+        }
+    }
+
     public static func claudeEntry(forModel model: String) -> ModelPricingRegistryEntry {
         let normalized = model.lowercased()
         return claudeEntries.first { $0.matches(normalized) } ?? claudeFallback

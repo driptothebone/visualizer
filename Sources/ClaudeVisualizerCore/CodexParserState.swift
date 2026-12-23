@@ -17,6 +17,8 @@ public final class CodexParserState {
 
     public var sessionId: String?
     public var parentThreadId: String?
+    /// The Git branch the rollout started on (#206). Shown on this machine only.
+    public var gitBranch: String?
     public var sourceKind: String?
     public var cwd: String?
     public var model: String?
@@ -118,6 +120,7 @@ public final class CodexParserState {
         trailingBytes = Data()
         sessionId = nil
         parentThreadId = nil
+        gitBranch = nil
         sourceKind = nil
         cwd = nil
         model = nil

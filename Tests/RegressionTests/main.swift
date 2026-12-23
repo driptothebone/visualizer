@@ -12316,8 +12316,8 @@ private func testOpenCodeLedgerAndWeeklyTruthSurviveTheNarrowerRoster() {
     let scanner = source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
     expect(scanner.contains("tokens: opencodeWeeklyAccumulator.closedTokens"),
            "the weekly total still folds the accumulator's closed contributions")
-    expect(scanner.contains("contributorWeeksAreExact: opencodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
-           "the weekly authority gate still rides the published rows")
+    expect(scanner.contains("contributorWeeksAreExact: scannedOpenCodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
+           "the weekly authority gate rides every scanned row, settled ones too")
 
     // A real end-to-end guard: the same closed session vanishes from the live
     // roster but its message rows are still swept for the ledger.
@@ -12775,7 +12775,7 @@ private func testOpenCodeProviderLaneIsWiredIntoPublication() {
     // lifted to the aggregate. The lane hands over its rows' own flags and the
     // exporter forwards them into the one Core call that decides what a
     // provider-level week may publish.
-    expect(scanner.contains("contributorWeeksAreExact: opencodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
+    expect(scanner.contains("contributorWeeksAreExact: scannedOpenCodeSessions.map(\\.hasAuthoritativeWeeklyTelemetry)"),
            "the opencode weekly aggregate must carry its rows' own week authority")
     expect(exporter.contains("contributorWeeksAreExact: weekly.contributorWeeksAreExact"),
            "the exporter must forward the contributors' authority into the weekly gate")
@@ -23330,7 +23330,7 @@ private func testOpenCodeLedgerWiringSeamsAreWiredWithoutBlockingMainActor() {
         "the OpenCode weekly accumulator write path is untouched by the ledger lane"
     )
     check(
-        scanner.contains("opencodeSessions = visibleSessions"),
+        scanner.contains("opencodeSessions = listedSessions"),
         "the display path still publishes its own rows"
     )
 

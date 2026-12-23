@@ -102,12 +102,16 @@ public enum OpenCodeSessionRules {
     }
 
     /// Row label: OpenCode's session title when it has one, else the working
-    /// directory's last path component (the same fallback Claude rows use).
+    /// folder's name (`SessionFolderName`, the same fallback Claude rows use).
+    /// The name OpenCode gives a session before it has a title ("New session
+    /// - <time>") is a date, not a title (#206).
     public static func displayName(title: String, directory: String) -> String {
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedTitle.isEmpty { return trimmedTitle }
-        let component = (directory as NSString).lastPathComponent
-        return component.isEmpty ? "OpenCode session" : component
+        if !trimmedTitle.isEmpty,
+           trimmedTitle.range(of: #"^(New|Child) session - \d{4}-\d{2}-\d{2}T[0-9:.]+Z$"#, options: .regularExpression) == nil {
+            return trimmedTitle
+        }
+        return SessionFolderName.label(forWorkingDirectory: directory) ?? SessionFolderName.generic(provider: "opencode")
     }
 
     /// The model identity OpenCode stores, normalized to `provider/model`, or

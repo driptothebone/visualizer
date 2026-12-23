@@ -588,7 +588,7 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
     public var name: String {
         if let hermesConversation { return hermesConversation.rowName }
         if let displayName, !displayName.isEmpty { return displayName }
-        return id
+        return SessionFolderName.generic(provider: provider ?? "claude")
     }
 
     public var isDead: Bool { status == "dead" }

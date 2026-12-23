@@ -186,6 +186,7 @@ public enum CodexParser {
         guard state.sessionId == nil else { return }
         state.sessionId = payload["id"] as? String
         state.parentThreadId = payload["parent_thread_id"] as? String
+        state.gitBranch = ((payload["git"] as? [String: Any])?["branch"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         if let source = payload["source"] as? String {
             state.sourceKind = source
         } else if let source = payload["source"] as? [String: Any], source["subagent"] != nil {

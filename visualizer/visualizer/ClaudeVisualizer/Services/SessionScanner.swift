@@ -605,6 +605,9 @@ class SessionScanner {
     @ObservationIgnored private var lastHermesMaterializationNames: [String: String]?
     private let hermesProviderScanner = HermesProviderScanService()
     @ObservationIgnored private var lastOpenCodeScanRevision: Int?
+    /// Every OpenCode row of the last scan, settled ones included (#206).
+    @ObservationIgnored private var scannedOpenCodeSessions: [ClaudeSession] = []
+    @ObservationIgnored private let codexThreadNames = CodexThreadNames()
     private let opencodeProviderScanner = OpenCodeProviderScanService()
     @ObservationIgnored private var previousHermesSessions: [String: ClaudeSession] = [:]
     @ObservationIgnored private var previousCodexSessions: [String: ClaudeSession] = [:]
@@ -1511,6 +1514,8 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
+            session.toolTitle = parserState.toolTitle
+            session.gitBranch = parserState.gitBranch
             session.goalActive = parserState.goalActive
             session.goalObjective = parserState.goalObjective
             // F-046: resolve a Claude goal's END. There is no transcript
@@ -1727,8 +1732,16 @@ class SessionScanner {
             updateWeekly(\.weeklyAccumulator) { $0.rollOverIfNeeded(runningSessionSummaries: entries) }
         }
 
-        // Group same-cwd sessions: oldest = parent, newer = child subagents
-        activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil })
+        // Group same-cwd sessions: oldest = parent, newer = child subagents,
+        // each T3 conversation on its own (#206).
+        for index in activeSessions.indices {
+            let id = activeSessions[index].id
+            activeSessions[index].alsoKnownAs = Set(subprocessKnownAs[id] ?? []).subtracting([id]).sorted()
+        }
+        let conversations = await T3LocalSessionNaming.conversations(of: activeSessions, titles: t3ThreadTitles)
+        guard permitsPublication(generation) else { return }
+        activeSessions = Self.groupSameCwdSessions(activeSessions.filter { subprocessOwners[$0.id] == nil },
+                                                   conversations: conversations)
         activeSessions = attachSubprocessChildren(subprocessChildren, owners: subprocessOwners, to: activeSessions)
 
         // Same-CWD grouping folds real headless children into their root,
@@ -1835,14 +1848,18 @@ class SessionScanner {
         previousSessions = Dictionary(activeSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         claudePublicationRevision.didPublish()
         rememberObservedStamps(activeSessions, provider: .claude)
-        if claudeScanGate.admit(activeSessions) { sessions = activeSessions }
+        // #206: settled threads leave the live list; everything above (the
+        // week, events, the next scan's comparison) still covers them.
+        let settledSessions = activeSessions.filter(\.leavesLiveList)
+        let listedSessions = activeSessions.filter { !$0.leavesLiveList }
+        if claudeScanGate.admit(listedSessions) { sessions = listedSessions }
 
         // Load rate limits (only if files changed)
         guard permitsPublication(generation) else { return }
 
         // Notifications
         NotificationManager.shared.checkAndNotify(
-            sessions: sessions, previousSessions: prevSessionsSnapshot,
+            sessions: sessions + settledSessions, previousSessions: prevSessionsSnapshot,
             rateLimits: sharedRateLimits, recentHookBlocks: recentHookBlocks
         )
 
@@ -2065,19 +2082,23 @@ class SessionScanner {
 
     /// Sessions sharing the same cwd: oldest = parent, newer = child subagent processes.
     /// Children are converted to SubagentInfo and merged into parent.
-    static func groupSameCwdSessions(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+    /// `conversations`: each session's T3 conversation, one row each
+    /// (`SameCwdGrouping.conversationGroups`, #206).
+    static func groupSameCwdSessions(_ sessions: [ClaudeSession],
+                                     conversations: [String: String] = [:]) -> [ClaudeSession] {
+        let byId = Dictionary(sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var byCwd: [String: [ClaudeSession]] = [:]
         for s in sessions { byCwd[s.cwd, default: []].append(s) }
 
         var result: [ClaudeSession] = []
-        for (_, group) in byCwd {
-            if group.count <= 1 {
-                result.append(contentsOf: group)
-                continue
-            }
-
-            let sorted = group.sorted { $0.startedAt < $1.startedAt }
-            var parent = sorted[0]
+        let groups = byCwd.values.flatMap { group in
+            SameCwdGrouping.conversationGroups(group.map {
+                .init(id: $0.id, startedAt: $0.startedAt, conversation: conversations[$0.id])
+            })
+        }
+        for group in groups {
+            let sorted = group.compactMap { byId[$0] }
+            guard var parent = sorted.first else { continue }
             let children = Array(sorted.dropFirst())
 
             let nameMap: [String: String] = Dictionary(
@@ -4002,6 +4023,7 @@ class SessionScanner {
                 jsonlFileAge: jsonlFileAge
             )
             session.lastEntryDate = stats.lastEntryDate
+            session.gitBranch = state.gitBranch
             session.codexCostParts = stats.codexCostParts
             // Robots: background commands the live Codex process still owns.
             session.backgroundTasks = CodexBackgroundCommandRules.tasks(
@@ -4070,7 +4092,25 @@ class SessionScanner {
             codexJsonlPaths.removeValue(forKey: id)
         }
 
-        var visibleSessions = groupCodexSessionsByLineage(newSessions).sorted { s1, s2 in
+        // #206: Codex's own names, only for rows whose folder is no name.
+        let unnamed = newSessions.compactMap { session -> (id: String, folder: String)? in
+            guard session.cwd == "Unknown" || SessionFolderName.label(forWorkingDirectory: session.cwd) == nil,
+                  let path = codexJsonlPaths[session.id], let folder = codexRoots.root(of: path) else { return nil }
+            return (session.id, (folder as NSString).deletingLastPathComponent)
+        }
+        if !unnamed.isEmpty {
+            let names = codexThreadNames
+            let found = await Task.detached(priority: .utility) {
+                Dictionary(unnamed.compactMap { entry in
+                    names.name(sessionID: entry.id, codexFolder: entry.folder).map { (entry.id, $0) }
+                }, uniquingKeysWith: { first, _ in first })
+            }.value
+            guard permitsPublication(generation) else { return }
+            for index in newSessions.indices { newSessions[index].toolTitle = found[newSessions[index].id] }
+        }
+        let conversations = await T3LocalSessionNaming.conversations(of: newSessions, titles: t3ThreadTitles)
+        guard permitsPublication(generation) else { return }
+        var visibleSessions = groupCodexSessionsByLineage(newSessions, conversations: conversations).sorted { s1, s2 in
             if s1.currentTaskIsActive != s2.currentTaskIsActive { return s1.currentTaskIsActive }
             let lhsDate = s1.lastEntryDate ?? s1.startedAt
             let rhsDate = s2.lastEntryDate ?? s2.startedAt
@@ -4157,7 +4197,8 @@ class SessionScanner {
         previousRawCodexSessions = Dictionary(newSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         codexPublicationRevision.didPublish()
         rememberObservedStamps(visibleSessions, provider: .codex)
-        if codexScanGate.admit(visibleSessions) { codexSessions = visibleSessions }
+        let listedSessions = visibleSessions.filter { !$0.leavesLiveList }
+        if codexScanGate.admit(listedSessions) { codexSessions = listedSessions }
         previousCodexSessions = Dictionary(visibleSessions.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         exportExternalState(onlyIfInputsChanged: true)
     }
@@ -4276,9 +4317,11 @@ class SessionScanner {
         let now = snapshot.observedAt
         if lastOpenCodeScanRevision == snapshot.revision {
             // The OpenCode database need not change when its T3 title changes.
-            let namedSessions = await T3LocalSessionNaming.applying(to: opencodeSessions, titles: t3ThreadTitles)
+            let namedSessions = await T3LocalSessionNaming.applying(to: scannedOpenCodeSessions, titles: t3ThreadTitles)
             guard permitsPublication(generation) else { return }
-            if opencodeScanGate.admit(namedSessions) { opencodeSessions = namedSessions }
+            scannedOpenCodeSessions = namedSessions
+            let listedSessions = namedSessions.filter { !$0.leavesLiveList }
+            if opencodeScanGate.admit(listedSessions) { opencodeSessions = listedSessions }
             // A failed weekly-file write stays retryable on unchanged rounds.
             saveWeekly(opencodeWeeklyAccumulator)
             observedStamps[.opencode] = Dictionary(uniqueKeysWithValues: opencodeSessions.map { ($0.id, now) })
@@ -4291,12 +4334,19 @@ class SessionScanner {
             now: now
         )
         guard permitsPublication(generation) else { return }
-        rememberUsageSessions((snapshot.roots + snapshot.childrenByParent.values.flatMap { $0 }).map { row in
+        // #206: Usage names a session as the live list does.
+        let usageRows = snapshot.roots + snapshot.childrenByParent.values.flatMap { $0 }
+        let usageIDs = usageRows.map(\.id)
+        let usageTitles = await Task.detached(priority: .utility) { [t3ThreadTitles] in
+            t3ThreadTitles.titles(provider: "opencode", sessionIDs: usageIDs)
+        }.value
+        guard permitsPublication(generation) else { return }
+        rememberUsageSessions(usageRows.map { row in
             UsageReportDashboard.SessionDirectoryEntry(
                 rawID: row.id,
                 tool: "OpenCode",
                 group: nil,
-                title: row.title,
+                title: usageTitles[row.id] ?? row.title,
                 startedAt: row.createdAt,
                 isDelegated: row.parentID != nil
             )
@@ -4393,7 +4443,9 @@ class SessionScanner {
         visibleSessions = await T3LocalSessionNaming.applying(to: visibleSessions, titles: t3ThreadTitles)
         guard permitsPublication(generation) else { return }
         rememberObservedStamps(visibleSessions, provider: .opencode)
-        if opencodeScanGate.admit(visibleSessions) { opencodeSessions = visibleSessions }
+        scannedOpenCodeSessions = visibleSessions
+        let listedSessions = visibleSessions.filter { !$0.leavesLiveList }
+        if opencodeScanGate.admit(listedSessions) { opencodeSessions = listedSessions }
         exportExternalState(onlyIfInputsChanged: true)
 
     }
@@ -4675,7 +4727,8 @@ class SessionScanner {
         return entries
     }
 
-    private func groupCodexSessionsByLineage(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+    private func groupCodexSessionsByLineage(_ sessions: [ClaudeSession],
+                                             conversations: [String: String]) -> [ClaudeSession] {
         let sessionsById = Dictionary(
             sessions.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -4685,7 +4738,8 @@ class SessionScanner {
                 sessionId: session.id,
                 parentThreadId: codexParserStates[session.id]?.parentThreadId,
                 cwd: session.cwd,
-                startedAt: session.startedAt
+                startedAt: session.startedAt,
+                conversation: conversations[session.id]
             )
         })
         var result: [ClaudeSession] = []
@@ -4891,7 +4945,7 @@ class SessionScanner {
                 // flags, plus the whole-week read's own (s127). Any inexact
                 // contributor makes `weekly.opencode` go out as `null` rather
                 // than a confident number.
-                contributorWeeksAreExact: opencodeSessions.map(\.hasAuthoritativeWeeklyTelemetry)
+                contributorWeeksAreExact: scannedOpenCodeSessions.map(\.hasAuthoritativeWeeklyTelemetry)
                     + (opencodeWeek.map { [$0.isExact] } ?? [])
             ),
             // Plan 6 — capacity observations travel as CAPACITY, alongside
@@ -4925,26 +4979,53 @@ class SessionScanner {
 /// and local state export consume the same rows; fast scans do no T3 I/O.
 @MainActor
 enum T3LocalSessionNaming {
-    /// Rollouts grouped under a Codex root (`codex-session` children). T3
-    /// may know the thread only by one of them (#140).
-    static func groupedRunIDs(_ root: ClaudeSession) -> [String] {
-        root.subagents.filter { $0.subagentType == "codex-session" }.map(\.id)
+    /// Everything else T3 may know a row's thread by: the session's other
+    /// native ids (#206), then the rollouts grouped under a Codex root
+    /// (`codex-session` children, #140).
+    static func otherIDs(_ root: ClaudeSession) -> [String] {
+        root.alsoKnownAs + root.subagents.filter { $0.subagentType == "codex-session" }.map(\.id)
+    }
+
+    /// The ids of each run the row stands for: its own, and every live
+    /// session folded into it.
+    static func runs(_ root: ClaudeSession) -> [[String]] {
+        [[root.id] + root.alsoKnownAs] + root.subagents
+            .filter { ($0.subagentType == "codex-session" || $0.subagentType == "process") && !$0.didComplete }
+            .map { [$0.id] }
+    }
+
+    /// #206: each session's T3 conversation, before sessions that share a
+    /// folder are grouped. Nothing is read while none do.
+    static func conversations(of sessions: [ClaudeSession], titles: T3ThreadTitles) async -> [String: String] {
+        guard let provider = sessions.first?.provider.rawValue,
+              Set(sessions.map(\.cwd)).count < sessions.count else { return [:] }
+        let ids = Dictionary(sessions.map { ($0.id, [$0.id] + $0.alsoKnownAs) }, uniquingKeysWith: { first, _ in first })
+        return await Task.detached(priority: .utility) {
+            titles.conversations(provider: provider, sessions: ids)
+        }.value
     }
 
     static func applying(to roots: [ClaudeSession], titles: T3ThreadTitles) async -> [ClaudeSession] {
         let keys = Set(roots.flatMap { root in
-            ([root.id] + groupedRunIDs(root)).compactMap {
+            (otherIDs(root) + runs(root).joined()).compactMap {
                 T3ThreadTitles.SessionKey(provider: root.provider.rawValue, sessionID: $0)
             }
         })
         guard !keys.isEmpty else { return roots }
-        let snapshot = await Task.detached(priority: .utility) {
-            titles.snapshot(for: keys)
+        let folders = Set(roots.map(\.cwd))
+        // The repository is the one Usage names (`UsageProjectResolver`, which
+        // keeps its answers), read off the main thread with the titles.
+        let (snapshot, projects) = await Task.detached(priority: .utility) {
+            (titles.snapshot(for: keys), folders.reduce(into: [String: String]()) {
+                $0[$1] = UsageProjectResolver.shared.projectID(forWorkingDirectory: $1)
+            })
         }.value
         return roots.map { root in
             var named = root
             named.t3Title = snapshot.title(provider: root.provider.rawValue, sessionID: root.id,
-                                           groupedSessionIDs: groupedRunIDs(root))
+                                           groupedSessionIDs: otherIDs(root))
+            named.project = projects[root.cwd]
+            named.isSettledInT3 = snapshot.isSettled(provider: root.provider.rawValue, runs: runs(root))
             named.hidesProviderTitle = root.provider == .opencode && (root.hidesProviderTitle
                 || snapshot.hidesProviderTitle(provider: root.provider.rawValue, sessionID: root.id))
             return named

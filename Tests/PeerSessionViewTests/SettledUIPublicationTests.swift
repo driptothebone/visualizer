@@ -463,9 +463,9 @@ final class SettledUIPublicationTests: XCTestCase {
             XCTAssertTrue(scanner.contains("get { \(name)Publication.rows }\n        set { ObservedAssignment.publish(self, \\.\(name)Publication, newValue) }"), name)
             XCTAssertFalse(scanner.contains("var \(name): [ClaudeSession] = []"), "\(name) is no plain observed array")
         }
-        for gate in ["claudeScanGate.admit(activeSessions) { sessions = activeSessions }",
-                     "codexScanGate.admit(visibleSessions) { codexSessions = visibleSessions }",
-                     "opencodeScanGate.admit(visibleSessions) { opencodeSessions = visibleSessions }",
+        for gate in ["claudeScanGate.admit(listedSessions) { sessions = listedSessions }",
+                     "codexScanGate.admit(listedSessions) { codexSessions = listedSessions }",
+                     "opencodeScanGate.admit(listedSessions) { opencodeSessions = listedSessions }",
                      "hermesScanGate.admit(visibleSessions) { hermesSessions = visibleSessions }"] {
             XCTAssertTrue(scanner.contains(gate), "rows are published only when the scan gate admits them")
         }

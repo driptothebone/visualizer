@@ -296,22 +296,12 @@ public enum ExternalStateRules {
         )
     }
 
-    /// Issue #11: live roots as above, then roots their own tool reported
-    /// ended (`SessionLifecycle.reportsEnded`, given newest first), so the
-    /// other machine can list them as Ended. Ended rows only take the budget
-    /// the live rows leave, at most `DomainTiming.Peer.displayCap` of them,
-    /// and they are never `counted`: totals stay the live rows' totals.
-    public static func rosterForPublication<Element>(
-        live: [Element],
-        reportedEnded: [Element],
-        budget: Int = DomainTiming.Peer.publishedSessionBudget
-    ) -> RosterPublication<Element> {
-        let sessions = clampedRoster(live: live, budget: budget)
-        let room = min(max(0, budget - sessions.count), DomainTiming.Peer.displayCap)
-        return RosterPublication(
-            sessions: sessions + reportedEnded.prefix(room),
-            counted: live
-        )
+    /// #206: whether a row T3 settled (or archived) leaves the live list. It
+    /// does when nothing is happening in it; one that works, has agents or
+    /// background work running, or whose status was not read stays. The same
+    /// rule for every tool and on every machine.
+    public static func settledRowLeavesLiveList(status: String?, operationalState: String?) -> Bool {
+        status == "available" && (operationalState == nil || operationalState == "free")
     }
 
     /// Child export status: regular file-based children export only

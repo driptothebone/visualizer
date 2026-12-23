@@ -1661,7 +1661,7 @@ struct DetailWindowView: View {
 
     /// #11: Antigravity by provider: a header and the rows, nothing else (no
     /// limits, no week). Each row reads its T3 lifecycle (working, waiting
-    /// for you, completed, failed, ended) and its machine tag.
+    /// for you, completed, failed) and its machine tag.
     private var antigravitySection: some View {
         let remoteSessions = peerAntigravitySessions
         let total = remoteSessions.count
@@ -2507,12 +2507,8 @@ struct DetailWindowView: View {
         peers.liveSessions(provider: .opencode)
     }
 
-    /// #11: the LISTED rows (`PeerRules.listedSessions`): the live ones plus
-    /// threads T3 reported ended, which read as Ended. Their `dead` status
-    /// keeps them out of the header's ready/working counts and out of every
-    /// other total, which read `visibleSessions`.
     private var peerAntigravitySessions: [PeerSession] {
-        PeerRules.sessions(peer.listedSessions, provider: .antigravity) + peers.additionalListedSessions(provider: .antigravity)
+        peers.liveSessions(provider: .antigravity)
     }
 
     private var blobWorldSummaryText: String {

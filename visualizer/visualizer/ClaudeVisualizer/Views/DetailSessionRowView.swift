@@ -30,7 +30,7 @@ struct DetailSessionRowView: View {
                             .frame(width: 10)
 
                         Text(session.displayName)
-                            .help(session.hermesConversation?.title ?? session.displayName)
+                            .help(profileExpanded == nil ? session.rowFacts(shownName: session.displayName, rowShowsUsage: true) : "")
                             .font(.headline)
                             .lineLimit(1)
                             .truncationMode(.tail)

@@ -5,7 +5,7 @@ import SwiftUI
 /// the local and remote compact rows keep identical columns.
 ///
 /// The name column is the flexible one and gets the room: the old separate
-/// context-token column was dropped (the tooltip carries the numbers) and the
+/// context-token column was dropped (the popover carries the numbers) and the
 /// context bar narrowed, which roughly doubled the width a session name gets
 /// inside the fixed 520pt window.
 enum CompactRowLayout {
@@ -47,7 +47,7 @@ struct CompactSessionRowView: View {
     private func row(at now: Date) -> some View {
         HStack(spacing: 8) {
             providerMark
-            statusDot(at: now)
+            statusDot
 
             if let profileExpanded {
                 Image(systemName: profileExpanded ? "chevron.down" : "chevron.right")
@@ -86,7 +86,9 @@ struct CompactSessionRowView: View {
         }
         .frame(height: 30)
         .contentShape(Rectangle())
-        .help(tooltipText(at: now))
+        // A profile's summary row stands for several conversations: their own
+        // rows have the facts.
+        .help(profileExpanded == nil ? session.rowFacts(shownName: compactDisplayName, rowShowsUsage: false) : "")
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityText(at: now))
     }
@@ -101,12 +103,11 @@ struct CompactSessionRowView: View {
             .help(providerName)
     }
 
-    private func statusDot(at now: Date) -> some View {
+    private var statusDot: some View {
         Circle()
             .fill(statusColor)
             .frame(width: 7, height: 7)
             .frame(width: 10)
-            .help(statusText(at: now))
     }
 
     private var contextBar: some View {
@@ -305,11 +306,6 @@ struct CompactSessionRowView: View {
         return (session.contextCapacitySource == .estimated ? String(localized: "Est.", bundle: VisualizerLocalization.bundle) + " " : "") + "\(Int(clampedContextFraction * 100))%"
     }
 
-    private var contextTokensText: String {
-        guard let usage = session.usage else { return "" }
-        return formatTokensCompact(usage.contextWindowUsed)
-    }
-
     private var clampedContextFraction: Double {
         min(max(session.usage?.usageFraction ?? 0, 0), 1)
     }
@@ -324,28 +320,7 @@ struct CompactSessionRowView: View {
         }
     }
 
-    private func tooltipText(at now: Date) -> String {
-        var context = "context \(contextPercentText)"
-        if !contextTokensText.isEmpty { context += " (\(contextTokensText))" }
-        let lineage = session.hermesConversation?.kind == .unresolved
-            ? "\n" + String(localized: "Ancestry unavailable", bundle: VisualizerLocalization.bundle) : ""
-        let title = session.hermesConversation?.title.map { "\n" + $0 } ?? ""
-        return VisualizerLocalization.format("%@ %@ — %@, %@, %@ active agents", VisualizerLocalization.argument(providerName), VisualizerLocalization.argument(session.displayName), VisualizerLocalization.argument(statusText(at: now)), VisualizerLocalization.argument(context), VisualizerLocalization.argument(session.activeSubagentCount)) + lineage + title
-    }
-
     private func accessibilityText(at now: Date) -> String {
         VisualizerLocalization.format("%@, %@, %@, context %@, %@ active agents", VisualizerLocalization.argument(session.displayName), VisualizerLocalization.argument(session.provider.rawValue), VisualizerLocalization.argument(statusText(at: now)), VisualizerLocalization.argument(contextPercentText), VisualizerLocalization.argument(session.activeSubagentCount))
-    }
-
-    private func formatTokensCompact(_ count: Int) -> String {
-        if count >= 1_000_000 {
-            return String(format: "%.1fM", Double(count) / 1_000_000)
-        }
-        if count >= 1_000 {
-            // Round like formatTokensShort — truncation showed 1,950 as "1K"
-            // while a detail/alert row rendered the same session's "2K".
-            return String(format: "%.0fK", Double(count) / 1_000)
-        }
-        return "\(count)"
     }
 }
