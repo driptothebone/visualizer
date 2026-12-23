@@ -21,7 +21,10 @@ let package = Package(
             dependencies: ["ClaudeVisualizerCore", "VisualizerTestSupport"],
             path: "Tests/HermesIncrementalReadTests"
         ),
-        .target(name: "VisualizerSearch"),
+        .target(
+            name: "VisualizerSearch",
+            path: "Sources/VisualizerSearch"
+        ),
         .target(
             name: "ClaudeVisualizerCore",
             dependencies: ["VisualizerSearch"],

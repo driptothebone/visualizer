@@ -235,7 +235,7 @@ class IsolatedDefaultsGuardTests(unittest.TestCase):
             targets[match.group(1)] = match.group(2)
         for name in ['RegressionTests', 'PeerSessionViewTests']:
             self.assertIn('"VisualizerTestSupport"', targets[name], name)
-        for name in ['ClaudeVisualizer', 'ClaudeVisualizerCore', 'TicToolsTheme', 'VisualizerUsageCLI']:
+        for name in ['ClaudeVisualizer', 'ClaudeVisualizerCore', 'VisualizerSearch', 'TicToolsTheme', 'VisualizerUsageCLI']:
             self.assertNotIn('VisualizerTestSupport', targets[name], f'the app side never links test support: {name}')
         for root in ['Sources', 'visualizer']:
             for path in (ROOT / root).rglob('*.swift'):
