@@ -41,11 +41,8 @@ jobs:
         shell: bash
         run: |
           export TMPDIR="$RUNNER_TEMP"
-          # Native view tests may write PNGs of synthetic fixtures here.
-          export VISUALIZER_RENDER_DIR="$RUNNER_TEMP/renders"
-          export VISUALIZER_ANALYTICS_RENDER_DIR="$VISUALIZER_RENDER_DIR"
-          export VISUALIZER_PEER_RENDER_DIR="$VISUALIZER_RENDER_DIR"
-          mkdir -p "$VISUALIZER_RENDER_DIR"
+          # Export synthetic renders into the check suite's private scratch folder.
+          export VISUALIZER_CI_RENDER_FIXTURES=1
           set +e
           bash scripts/check-all.sh 2>&1 | tee "$RUNNER_TEMP/check-all.out"
           status=${PIPESTATUS[0]}
@@ -71,7 +68,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: renders
-          path: ${{ runner.temp }}/renders
+          path: ${{ runner.temp }}/visualizer-check.*/tmp/renders
           if-no-files-found: ignore
           retention-days: 7
 

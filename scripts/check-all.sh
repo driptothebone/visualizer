@@ -12,6 +12,10 @@ BASE=${TMPDIR:-/tmp}; BASE=${BASE%/}
 case "$BASE" in "$ROOT"*) BASE=/tmp ;; esac
 LOG=$(mktemp -d "$BASE/visualizer-check.XXXXXX") || exit 2
 export TMPDIR="$LOG/tmp"; mkdir -p "$TMPDIR"
+if [ "${VISUALIZER_CI_RENDER_FIXTURES:-0}" = 1 ]; then
+  export VISUALIZER_ANALYTICS_RENDER_DIR="$TMPDIR/renders"
+  export VISUALIZER_PEER_RENDER_DIR="$TMPDIR/renders"
+fi
 # The SwiftUI fixture compiles with the Xcode macOS SDK, not the Command Line Tools default.
 export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
 export PYTHONDONTWRITEBYTECODE=1
