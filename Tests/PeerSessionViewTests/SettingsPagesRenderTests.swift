@@ -148,7 +148,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         var hermes = ProviderPageModel(page: page("hermes"), status: SettingsStatus(text: "In use", tone: .good))
         hermes.folders = [folder("hermes", label: "Hermes", path: "/Volumes/Fixture/data/hermes-data", health: "Found", custom: true)]
         hermes.profiles = ["fixture-builder", "fixture-research-assistant-with-a-long-name", "fixture-reviewer", "fixture-writer"]
-            .enumerated().map { ProviderProfileLine(name: $1, health: $0 == 3 ? "Not found" : "Found") }
+            .enumerated().map { ProviderProfileLine(name: $1, health: ProviderFolderLine.healthText($0 == 3 ? .missing : .found)) }
         hermes.activity = [ProviderActivityLine(backend: "OpenAI Codex", sessions: 9),
                            ProviderActivityLine(backend: "OpenRouter", sessions: 4),
                            ProviderActivityLine(backend: "Unknown", sessions: 1)]
@@ -162,7 +162,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         deepSeek.key = ProviderKeyState(placeholder: "DeepSeek API key", saved: true, blocked: true, canRetry: true,
                                         keychainItem: DeepSeekCredentialStore.service, refreshing: false,
                                         message: nil, messageIsSuccess: false)
-        deepSeek.spending = ProviderSpendingLimit(route: "deepseek", monthlyLimit: "$50.00", spend: "$12.40 this month", error: nil)
+        deepSeek.spending = ProviderSpendingLimit(route: "deepseek", monthlyLimit: "$50.00", spend: VisualizerLocalization.format("%@ this month", "$12.40"), error: nil)
         deepSeek.guide = [ProviderGuide.keychainApproval]
 
         var openRouter = ProviderPageModel(page: .openRouter, status: SettingsStatus(text: "Key saved", tone: .off))
@@ -273,8 +273,8 @@ final class SettingsPagesRenderTests: XCTestCase {
                                           profileNames: { _ in ["fixture-builder", "fixture-reviewer"] },
                                           fileExists: { _ in true }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
             try render("diagnostics", theme: theme, defaults: defaults,
-                       DiagnosticsSettingsView(quotaSources: [("Claude", "Claude sessions on this Mac"),
-                                                              ("Codex", "Codex sessions on this Mac")],
+                       DiagnosticsSettingsView(quotaSources: [("Claude", VisualizerLocalization.text("Claude sessions on this Mac")),
+                                                              ("Codex", VisualizerLocalization.text("Codex sessions on this Mac"))],
                                                pricing: PricingHealthMonitor(defaults: defaults), sources: registry.sources))
         }
     }

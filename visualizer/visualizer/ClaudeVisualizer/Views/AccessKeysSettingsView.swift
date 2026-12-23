@@ -106,7 +106,8 @@ enum AccessKeysWording {
     }
 
     static func keyCount(_ count: Int) -> String {
-        count == 1 ? "1 key" : "\(count) keys"
+        count == 1 ? VisualizerLocalization.text("1 key")
+            : VisualizerLocalization.format("%@ keys", VisualizerLocalization.argument(count))
     }
 
     static func networkName(_ network: DashboardNetworkScope) -> String {

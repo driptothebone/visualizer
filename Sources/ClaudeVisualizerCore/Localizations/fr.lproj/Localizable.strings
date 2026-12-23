@@ -1661,3 +1661,4 @@
 "%@ dashboard keys · Manage…" = "%@ clés du tableau web · Gérer…";
 "%@ including %@ usage backup" = "%@, dont %@ sauvegarde d’usage";
 "%@ including %@ usage backups" = "%@, dont %@ sauvegardes d’usage";
+"%@ keys" = "%@ clés";

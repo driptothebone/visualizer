@@ -78,7 +78,7 @@ struct DiagnosticsSettingsView: View {
                 SettingsControlRow(title: String(localized: "Compare with models.dev", bundle: VisualizerLocalization.bundle)) {
                     ThemedMenuPicker(String(localized: "Compare with models.dev", bundle: VisualizerLocalization.bundle),
                                      selection: Binding(get: { monitor.catalogSource }, set: { monitor.catalogSource = $0 }),
-                                     options: PricingHealthMonitor.CatalogSource.allCases.map { ($0, $0.title) })
+                                     options: PricingHealthMonitor.CatalogSource.allCases.map { ($0, VisualizerLocalization.text($0.title)) })
                     .accessibilityLabel(String(localized: "Compare with the models.dev catalogue", bundle: VisualizerLocalization.bundle))
                 }
                 // A real network consequence: Download goes online.

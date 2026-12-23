@@ -125,17 +125,24 @@ struct DisplaySettingsView: View {
     private func sectionRow(_ section: DashboardSection) -> some View {
         let order = prefs.sectionOrder
         let position = order.rank(of: section) + 1
-        return VStack(alignment: .leading, spacing: 2) {
+        // The name is never cut: when the controls do not fit beside it,
+        // they move to a line of their own under it.
+        return ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: 10) {
                 SettingsRowIcon(name: "line.3.horizontal")
-                Text(VisualizerLocalization.text(section.title))
-                    .themedText(.label)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
+                sectionName(section)
                 Spacer(minLength: 8)
-                visibilityPicker(section)
-                orderArrow(section, offset: -1, symbol: "chevron.up", label: VisualizerLocalization.format("Move %@ up", VisualizerLocalization.argument(section.title)))
-                orderArrow(section, offset: 1, symbol: "chevron.down", label: VisualizerLocalization.format("Move %@ down", VisualizerLocalization.argument(section.title)))
+                sectionControls(section)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center, spacing: 10) {
+                    SettingsRowIcon(name: "line.3.horizontal")
+                    sectionName(section)
+                }
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    sectionControls(section)
+                }
             }
         }
         .help(VisualizerLocalization.text(section.detail))
@@ -165,6 +172,22 @@ struct DisplaySettingsView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(section.title), \(position) of \(order.items.count), \(prefs.visibility(for: section).displayName)")
+    }
+
+    private func sectionName(_ section: DashboardSection) -> some View {
+        Text(VisualizerLocalization.text(section.title))
+            .themedText(.label)
+            .foregroundStyle(.primary)
+            .fixedSize()
+    }
+
+    @ViewBuilder
+    private func sectionControls(_ section: DashboardSection) -> some View {
+        visibilityPicker(section)
+        HStack(spacing: 0) {
+            orderArrow(section, offset: -1, symbol: "chevron.up", label: VisualizerLocalization.format("Move %@ up", VisualizerLocalization.argument(section.title)))
+            orderArrow(section, offset: 1, symbol: "chevron.down", label: VisualizerLocalization.format("Move %@ down", VisualizerLocalization.argument(section.title)))
+        }
     }
 
     private func orderArrow(_ section: DashboardSection, offset: Int, symbol: String, label: String) -> some View {
