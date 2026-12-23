@@ -3826,7 +3826,9 @@ private func testCurrentModelPricingAndLongContextPremiums() {
     for model in ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"] {
         expect(ModelPricingRegistry.contextWindowLimit(forModel: model) == 1_050_000,
                "\(model) carries the published 1.05M context window")
-        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == ModelPricingRegistry.pricingCorrectionsVerifiedDate,
+        let verifiedDate = model == "gpt-6-sol" ? ModelPricingRegistry.december23PricingVerifiedDate
+            : ModelPricingRegistry.pricingCorrectionsVerifiedDate
+        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == verifiedDate,
                "\(model) records its own verification date")
     }
     expect(abs(sol6.cost(inputTokens: 300_000, cachedInputTokens: 0, outputTokens: 10_000) - 1.35) < 0.000_001,
@@ -33911,7 +33913,8 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
            "the three kinds of notification start collapsed behind summary rows")
 
     // Access log: one summary row, collapsed; the list only inside it.
-    let accessLog = directory.components(separatedBy: "private var accessLogSection").dropFirst().first?
+    let connections = text("ConnectionsSettingsView.swift")
+    let accessLog = connections.components(separatedBy: "private var accessLogSection").dropFirst().first?
         .components(separatedBy: "private var blobWorldSection").first ?? ""
     expect(accessLog.contains("SettingsDisclosureRow(")
             && accessLog.contains("summary: ServerAccessLogPresentation.summary(accessEvents, now: Date())")
@@ -33921,8 +33924,8 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
     let rowAt = accessLog.range(of: "SettingsDisclosureRow(")?.lowerBound
     expect(listAt != nil && rowAt != nil && rowAt! < listAt!, "the event list sits inside the disclosure")
     // Opened, it lists 10 at a time (Show more), never a 50-row wall.
-    expect(directory.contains("private static let accessLogPageSize = 10")
-            && directory.contains("private static let accessLogLimit = 50")
+    expect(connections.contains("private static let accessLogPageSize = 10")
+            && connections.contains("private static let accessLogLimit = 50")
             && accessLog.contains("Button(\"Show more\") { accessLogVisibleCount += Self.accessLogPageSize }"),
            "the opened access log lists a page of 10 with Show more, up to 50")
     // agent-cli: the row moved to `AccessLogEventRow` (ConnectionKeyRows.swift),
