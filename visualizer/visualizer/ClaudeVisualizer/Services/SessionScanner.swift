@@ -208,11 +208,12 @@ class SessionScanner {
     /// Native quota combines all linked readers. The state exporter still
     /// publishes this machine's own observations.
     var peerRateLimitsResolver: ((String) -> PeerRateLimits?)?
+    /// Raw machine names for Diagnostics. Account badges add their own wording.
     var linkedQuotaResolver: ((String) -> [(label: String, limits: PeerRateLimits)])?
 
     private func linkedQuota(_ provider: String) -> [(label: String, limits: PeerRateLimits)] {
         if let linkedQuotaResolver { return linkedQuotaResolver(provider) }
-        return peerRateLimitsResolver?(provider).map { [(peerQuotaLabel, $0)] } ?? []
+        return peerRateLimitsResolver?(provider).map { [(primaryPeerName, $0)] } ?? []
     }
     var peerDisplayLabelResolver: (() -> String)?
     /// The live peer's GLM/Kimi capacity export, or nil when the peer is not
@@ -237,52 +238,30 @@ class SessionScanner {
     private var claudeReadingsCountFrom: Date?
     private var codexRolloutReadingsCountFrom: Date?
 
-    private var claudeQuotaSelection: (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+    var claudeQuotaSelection: PeerRules.QuotaGroups {
         PeerRules.quotaGroups(local: rateLimits, fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude"))
     }
 
     var sharedRateLimits: RateLimits? { claudeQuotaSelection.limits }
     var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }
-    var claudeQuotaAccountLabel: String { claudeQuotaSelection.peerLabel ?? peerQuotaLabel }
-    var otherClaudeQuotaAccounts: [(label: String, limits: RateLimits)] { claudeQuotaSelection.others }
-
-    /// Limits wording for the other machine: its ACCOUNT, not the machine (#115).
-    var peerQuotaLabel: String {
-        PeerRules.peerAccountLabel(peerDisplayLabelResolver?() ?? VisualizerLocalization.text("Other machine"))
+    var claudeQuotaAccountLabel: String { claudeQuotaSelection.peerLabel.map(PeerRules.peerAccountLabel) ?? peerQuotaLabel }
+    var otherClaudeQuotaAccounts: [(label: String, limits: RateLimits)] {
+        claudeQuotaSelection.otherReadings.map { (PeerRules.peerAccountLabel($0.label), $0.reading.limits) }
     }
 
-    /// Only the Codex windows the peer supplied for an account this Mac does
-    /// not have (1.5.15 added the Codex heading's icon; #115 keeps it off a
-    /// same-account reading).
-    var sharedCodexPeerRateLimits: RateLimits? {
-        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).peerOnly
+    private var primaryPeerName: String {
+        peerDisplayLabelResolver?() ?? VisualizerLocalization.text("Other machine")
     }
 
-    var sharedCodexRateLimits: RateLimits? {
-        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).limits
+    var peerQuotaLabel: String { PeerRules.peerAccountLabel(primaryPeerName) }
+
+    var codexQuotaSelection: PeerRules.QuotaGroups {
+        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex"))
     }
 
-    private var bestCodexWeeklyPeer: PeerRateLimits? {
-        let now = Date()
-        guard let shown = sharedCodexRateLimits?.sevenDay, shown != codexRateLimits?.sevenDay else { return nil }
-        return linkedQuota("codex").first { PeerRules.rateLimits(from: $0.limits, now: now)?.sevenDay == shown }?.limits
-    }
+    var sharedCodexPeerRateLimits: RateLimits? { codexQuotaSelection.peerOnly }
+    var sharedCodexRateLimits: RateLimits? { codexQuotaSelection.limits }
 
-    var sharedCodexWeeklyQuotaSource: String? {
-        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaSource }
-        return peer.weeklySource ?? "Peer Visualizer account observation"
-    }
-
-    var sharedCodexWeeklyQuotaIsFromPeer: Bool { bestCodexWeeklyPeer != nil }
-
-    var sharedCodexWeeklyQuotaFetchedAt: Date? {
-        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaFetchedAt }
-        return peer.weeklyFetchedAt ?? peer.weekly?.observedAt
-    }
-
-    var sharedCodexWeeklyQuotaAccountFingerprint: String? {
-        bestCodexWeeklyPeer?.weeklyAccountFingerprint ?? codexWeeklyQuotaAccountFingerprint
-    }
     var weeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .claude)
     var codexWeeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .codex)
     var hermesWeeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .hermes)
@@ -2538,6 +2517,15 @@ class SessionScanner {
             selection: DisplayPreferences.shared.rateLimitSelection(for: .codex), now: Date())
     }
 
+    /// Do not name the first configured machine for a different reader's
+    /// account. A heading covering several peer accounts names none of them.
+    var codexQuotaAccountLabel: String {
+        let groups = codexQuotaSelection
+        let names = Set(groups.otherReadings.map(\.label) + [groups.peerLabel].compactMap { $0 })
+        if names.count > 1 { return VisualizerLocalization.text("Other machines") }
+        return names.first.map(PeerRules.peerAccountLabel) ?? peerQuotaLabel
+    }
+
     /// The local-only export calls this without peer inputs, preventing echo.
     func codexQuotaAccounts(includePeer: Bool, now: Date = Date()) -> [QuotaAccountProjection.Value] {
         var accounts = Set(collectedCodexAccounts.map(\.accountFingerprint))
@@ -2587,7 +2575,8 @@ class SessionScanner {
             : codexWeeklyQuotaAccountFingerprint
         append(codexRateLimits, account: localAccount,
             label: "Codex", source: codexWeeklyQuotaSource ?? "rollout", success: codexQuotaFailure == nil || codexRolloutRateLimits != nil)
-        for (label, peer) in readers {
+        for (machine, peer) in readers {
+            let label = PeerRules.peerAccountLabel(machine)
             let account = PeerRules.quotaAccount(peer.weeklyAccountFingerprint, among: known) ?? anonymous
             let name = account.map { key in
                 if known.count <= 1, codexRateLimits != nil { return labels[key] ?? "Codex" }

@@ -124,7 +124,9 @@
 "%@ is another program, left alone" = "%@ est un autre programme, laissé intact";
 "%@ is getting expensive" = "%@ devient coûteux";
 "%@ is not open yet. %@" = "%@ n’est pas encore ouvert. %@";
-"%@ is signed in to a different %@ account, so its limits are not shown here" = "%@ est connecté à un autre compte %@ ; ses limites ne sont donc pas affichées ici";
+"Different %@ account on %@" = "Compte %@ distinct sur %@";
+"No reading yet" = "Aucun relevé";
+"Local Codex reader" = "Lecture locale de Codex";
 "%@ is using tokens fast" = "%@ utilise les tokens rapidement";
 "%@ limit at %@%%" = "Limite %@ à %@%%";
 "%@ min %@ s left" = "%@ min %@ s restantes";

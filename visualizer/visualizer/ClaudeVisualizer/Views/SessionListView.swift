@@ -191,7 +191,7 @@ struct SessionListView: View {
 
             // The same customizable 5h / weekly / Fable · weekly rows as the dashboard.
             if provider == .codex && !scanner.displayedCodexQuotaAccounts.isEmpty {
-                CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.peerQuotaLabel,
+                CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.codexQuotaAccountLabel,
                                        localAccounts: scanner.codexLocalQuotaAccounts)
             } else {
                 RateLimitsView(
@@ -199,7 +199,7 @@ struct SessionListView: View {
                     provider: provider,
                     signedOut: provider == .claude && scanner.claudeQuotaSignedOut && history.isEmpty,
                     peerRateLimits: provider == .claude ? scanner.sharedClaudePeerRateLimits : nil,
-                    peerLabel: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.peerQuotaLabel,
+                    peerLabel: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.codexQuotaAccountLabel,
                     history: history
                 )
             }
@@ -237,9 +237,9 @@ struct SessionListView: View {
                     .themedText(.heading, standard: .panelTitle)
                     .foregroundStyle(.secondary)
                 if peerAccountShown {
-                    PeerTag(label: scanner.peerQuotaLabel, compact: true, accessibilityText: scanner.peerQuotaLabel)
+                    PeerTag(label: scanner.codexQuotaAccountLabel, compact: true, accessibilityText: scanner.codexQuotaAccountLabel)
                 } else {
-                    QuotaPeerTag(label: scanner.peerQuotaLabel, rateLimits: rateLimits, peerRateLimits: peerRateLimits, provider: provider, compact: true,
+                    QuotaPeerTag(label: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.codexQuotaAccountLabel, rateLimits: rateLimits, peerRateLimits: peerRateLimits, provider: provider, compact: true,
                                  quotaClock: scanner.quotaClockTick)
                 }
                 Spacer()

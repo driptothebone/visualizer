@@ -11,6 +11,26 @@ struct DiagnosticsSettingsView: View {
     let pricing: PricingHealthMonitor
     var sources: [SourceRegistry.Source] = SourceRegistry.current.sources
 
+    static func quotaSourceText(_ reading: PeerRules.QuotaReading?, localWeekly: String? = nil, now: Date) -> String {
+        let missing = VisualizerLocalization.text("No reading yet")
+        guard let reading else { return missing }
+        let here = VisualizerLocalization.text("This Mac")
+        var lines: [String] = []
+        func append(_ name: String, _ window: RateLimits.RateWindow?, _ reader: String?) {
+            guard let window, RateLimitDisplayValue(window: window, now: now).percentage != nil else { return }
+            var parts = [VisualizerLocalization.text(name), reader ?? here]
+            if let observed = window.observedAt {
+                let today = Calendar.current.isDate(observed, inSameDayAs: now)
+                parts.append(observed.formatted(date: today ? .omitted : .abbreviated, time: .shortened))
+            }
+            lines.append(parts.joined(separator: " · "))
+        }
+        append("5-hour", reading.limits.fiveHour, reading.fiveHourReader)
+        append("Weekly", reading.limits.sevenDay, reading.weeklyReader ?? localWeekly)
+        append("Fable · weekly", reading.limits.fableWeekly, reading.fableReader)
+        return lines.isEmpty ? missing : lines.joined(separator: "\n")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             SettingsGroup(title: String(localized: "Where the limit numbers come from", bundle: VisualizerLocalization.bundle)) {

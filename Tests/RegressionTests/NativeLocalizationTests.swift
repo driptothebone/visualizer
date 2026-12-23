@@ -38,6 +38,9 @@ func runNativeLocalizationTests() {
     check(VisualizerLocalization.text("Active tasks", bundle: fr) == "Tâches actives", "French dashboard")
     check(VisualizerLocalization.text("Show in Dock", bundle: fr) == "Afficher dans le Dock", "French Settings")
     check(VisualizerLocalization.text("claude-fable-5", bundle: fr) == "claude-fable-5", "unknown identifiers are unchanged")
+    check(String(format: VisualizerLocalization.text("Different %@ account on %@", bundle: fr), "Claude", "Studio") == "Compte Claude distinct sur Studio"
+          && VisualizerLocalization.text("No reading yet", bundle: fr) == "Aucun relevé",
+          "Diagnostics distinguishes an additional account from a missing reading")
     let formatted = String(format: VisualizerLocalization.text("%@ min ago", bundle: fr), "5")
     check(formatted == "il y a 5 min", "interpolation")
     check(Bundle.preferredLocalizations(from: ["en", "fr"], forPreferences: ["fr-CH"]).first == "fr", "regional French follows system preference")

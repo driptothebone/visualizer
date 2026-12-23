@@ -397,14 +397,15 @@ private func testIssue4SwitchCutOffReachesEveryUnattributedLimitLane() {
 
 private func testIssue4DiagnosticsSaysWhenTheOtherMacIsOnAnotherAccount() {
     let note = PeerRules.differentAccountNote(peer: "Laptop", provider: "Claude")
-    issue4Expect(note == "Laptop is signed in to a different Claude account, so its limits are not shown here",
-                 "the note names the Mac and the provider in plain English (\(note))")
+    issue4Expect(note.contains("Laptop") && note.contains("Claude") && !note.contains("not shown"),
+                 "the note identifies the other account without saying its visible limits are hidden")
     let view = issue4Source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsDirectoryView.swift")
-    issue4Expect(view.components(separatedBy: "PeerRules.accountsDiffer(").count == 3
-                    && view.contains("localFingerprint: scanner.codexWeeklyQuotaAccountFingerprint"),
-                 "Diagnostics checks both providers")
+    issue4Expect(view.contains("for account in claude.otherReadings")
+                    && view.contains("for account in codex.otherReadings")
+                    && !view.contains("peer.rateLimits(provider:"),
+                 "Diagnostics lists separate accounts from the same selections as the bars")
     issue4Expect(view.components(separatedBy: "PeerRules.differentAccountNote(").count == 3,
-                 "Diagnostics says so for Claude and for Codex, instead of dropping the peer's limits silently")
+                 "Diagnostics names separate Claude and Codex accounts")
     let guide = issue4Source("docs/USER_GUIDE.md") + issue4Source("docs/OTHER-MAC.md")
     issue4Expect(guide.contains("different account"), "the guide explains two subscriptions of one provider")
 }

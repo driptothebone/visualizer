@@ -142,7 +142,7 @@ func claudeUsageResilienceTracer() async throws {
     check(dashboard.contains("limitGroupLabel(\"Claude\", peerRateLimits:"), "dashboard badge belongs to Claude account heading")
     check(compactLine.contains("QuotaPeerTag.readingHelp"), "compact row observation details remain in help")
     let menu = try String(contentsOf: views.appendingPathComponent("SessionListView.swift"))
-    check(menu.contains("QuotaPeerTag(label: scanner.peerQuotaLabel, rateLimits:"), "menu badge belongs to provider heading, not each window")
+    check(menu.contains("QuotaPeerTag(label: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.codexQuotaAccountLabel"), "menu badge belongs to provider heading, not each window")
     let diagnostics = try String(contentsOf: views.appendingPathComponent("SettingsDirectoryView.swift"))
     check(diagnostics.contains("scanner.claudeQuotaReadHealth"), "reader failure remains visible in Diagnostics, not hidden")
     let raw: [String: Any] = ["rateLimits": ["claude": ["readHealth": ["failureCode": "access_blocked",

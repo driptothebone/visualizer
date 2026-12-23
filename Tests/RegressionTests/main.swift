@@ -7834,9 +7834,12 @@ private func testSettingsSurfaceSourceInvariants() {
     // the owner bounced off; it now also answers for Claude, not just Codex).
     expect(!detail.contains("QuotaSource") && !detail.contains("quotaSourceRow("),
            "quota provenance lives only in the focused Settings diagnostics page")
-    expect(settingsDirectory.contains("[(provider: String, detail: String)] = [(\"Claude\", claudeQuotaSourceDescription)]")
-            && settingsDirectory.contains("rows.append((\"Codex\", codexQuotaSourceDescription))"),
-           "diagnostics answer the quota-source question for BOTH providers in plain language")
+    expect(settingsDirectory.contains("append(\"Claude\", claude.primary)")
+            && settingsDirectory.contains("append(\"Codex\", codex.primary, weekly: weeklySource)")
+            && settingsDirectory.contains("scanner.claudeQuotaSelection")
+            && settingsDirectory.contains("scanner.codexQuotaSelection")
+            && !settingsDirectory.contains("peer.displayLabel"),
+           "Diagnostics names the reader of each selected window for both providers")
     expect(!popover.contains("QuotaSource"), "quota provenance is absent from the popover")
     expect(!popover.contains("services.toggleDashboard()"), "popover does not duplicate connection controls")
     // #209: each provider's limit bars are on its own page in Providers.

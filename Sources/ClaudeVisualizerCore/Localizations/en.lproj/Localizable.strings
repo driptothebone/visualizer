@@ -124,7 +124,9 @@
 "%@ is another program, left alone" = "%@ is another program, left alone";
 "%@ is getting expensive" = "%@ is getting expensive";
 "%@ is not open yet. %@" = "%@ is not open yet. %@";
-"%@ is signed in to a different %@ account, so its limits are not shown here" = "%@ is signed in to a different %@ account, so its limits are not shown here";
+"Different %@ account on %@" = "Different %@ account on %@";
+"No reading yet" = "No reading yet";
+"Local Codex reader" = "Local Codex reader";
 "%@ is using tokens fast" = "%@ is using tokens fast";
 "%@ limit at %@%%" = "%@ limit at %@%%";
 "%@ min %@ s left" = "%@ min %@ s left";

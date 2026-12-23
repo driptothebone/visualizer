@@ -211,7 +211,7 @@ struct ClaudeVisualizerApp: App {
             guard let peers else { return [] }
             return ([peers.primary] + peers.additional.map(\.client)).compactMap { client in
                 guard let limits = client.rateLimits(provider: provider) else { return nil }
-                return (PeerRules.peerAccountLabel(client.displayLabel), limits)
+                return (client.displayLabel, limits)
             }
         }
         scanner.peerDisplayLabelResolver = { [weak peer] in

@@ -217,6 +217,28 @@ final class SettingsPagesRenderTests: XCTestCase {
 
     // MARK: The pages
 
+    private func splitLimitReaders(now: Date) -> String {
+        func window(_ age: TimeInterval) -> PeerRateWindow {
+            .init(reportedPercent: 15, resetsAt: now.addingTimeInterval(3600),
+                  observedAt: now.addingTimeInterval(-age), isStale: false)
+        }
+        let first = PeerRateLimits(fiveHour: window(15), weekly: window(90), weeklyAccountFingerprint: "one")
+        let second = PeerRateLimits(fiveHour: window(75), weekly: window(10), weeklyAccountFingerprint: "one")
+        let other = PeerRateLimits(weekly: window(1), weeklyAccountFingerprint: "two")
+        let group = PeerRules.quotaGroups(local: nil, fingerprint: "one",
+            linked: [("Separate", other), ("Desk", first), ("Laptop", second)], now: now)
+        return DiagnosticsSettingsView.quotaSourceText(group.primary, localWeekly: "Local", now: now)
+    }
+
+    func testDiagnosticsNamesTheReaderOfEachLimitOnASharedAccount() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let lines = splitLimitReaders(now: now).components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(try XCTUnwrap(lines.first).hasPrefix(VisualizerLocalization.text("5-hour") + " · Desk · "))
+        XCTAssertTrue(try XCTUnwrap(lines.last).hasPrefix(VisualizerLocalization.text("Weekly") + " · Laptop · "))
+        XCTAssertEqual(DiagnosticsSettingsView.quotaSourceText(nil, now: now), VisualizerLocalization.text("No reading yet"))
+    }
+
     func testEveryPageInBothThemes() throws {
         let dashboardKeys = language == "fr"
             ? ["Aucune clé du tableau web · Gérer…", "1 clé du tableau web · Gérer…", "2 clés du tableau web · Gérer…"]
@@ -309,8 +331,8 @@ final class SettingsPagesRenderTests: XCTestCase {
                                           profileNames: { _ in ["fixture-builder", "fixture-reviewer"] },
                                           fileExists: { _ in true }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
             try render("diagnostics", theme: theme, defaults: defaults,
-                       DiagnosticsSettingsView(quotaSources: [("Claude", VisualizerLocalization.text("Claude sessions on this Mac")),
-                                                              ("Codex", VisualizerLocalization.text("Codex sessions on this Mac"))],
+                       DiagnosticsSettingsView(quotaSources: [("Claude", splitLimitReaders(now: Date())),
+                                                              ("Codex", VisualizerLocalization.text("No reading yet"))],
                                                pricing: PricingHealthMonitor(defaults: defaults), sources: registry.sources))
         }
     }

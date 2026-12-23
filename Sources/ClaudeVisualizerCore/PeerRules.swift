@@ -386,9 +386,9 @@ public enum PeerRules {
         return !accountMatches(localFingerprint: local, peer: peer)
     }
 
-    /// The plain-English line Diagnostics shows for `accountsDiffer`.
+    /// A separate account can have its own visible rows.
     public static func differentAccountNote(peer: String, provider: String) -> String {
-        "\(peer) is signed in to a different \(provider) account, so its limits are not shown here"
+        VisualizerLocalization.format("Different %@ account on %@", provider, peer)
     }
 
     /// True when this Mac can neither corroborate nor contradict the peer's
@@ -422,19 +422,54 @@ public enum PeerRules {
         quotaAccount(fingerprint) ?? (known.count == 1 ? known.first : nil)
     }
 
+    /// Each window can have a different winning reader. A present window
+    /// with no reader name came from this machine. These names stay local.
+    public struct QuotaReading: Sendable {
+        public fileprivate(set) var limits: RateLimits
+        public fileprivate(set) var fiveHourReader: String?
+        public fileprivate(set) var weeklyReader: String?
+        public fileprivate(set) var fableReader: String?
+
+        fileprivate mutating func include(_ next: RateLimits, from label: String, now: Date) {
+            func select(_ current: inout RateLimits.RateWindow?, _ incoming: RateLimits.RateWindow?,
+                        reader: inout String?) {
+                let choice = RateLimits.preferredWindow(current, incoming, now: now)
+                if choice.winner == .second {
+                    current = choice.window
+                    reader = label
+                }
+            }
+            select(&limits.fiveHour, next.fiveHour, reader: &fiveHourReader)
+            select(&limits.sevenDay, next.sevenDay, reader: &weeklyReader)
+            select(&limits.fableWeekly, next.fableWeekly, reader: &fableReader)
+        }
+    }
+
+    public struct QuotaGroups: Sendable {
+        public let primary: QuotaReading?
+        public let peerLabel: String?
+        public let otherReadings: [(label: String, reading: QuotaReading)]
+        public var limits: RateLimits? { primary?.limits }
+        // A badge marks an account absent locally. It says nothing about
+        // which reader supplied the latest observation for a shared account.
+        public var peerOnly: RateLimits? { peerLabel == nil ? nil : limits }
+        public var others: [(label: String, limits: RateLimits)] {
+            otherReadings.map { ($0.label, $0.reading.limits) }
+        }
+    }
+
     /// Merge the primary and linked-machine readings for each distinct
     /// account. Keep only proven groups when the provider has several accounts.
     public static func quotaGroups(local: RateLimits?, fingerprint: String?,
-                                   linked: [(label: String, limits: PeerRateLimits)], now: Date = Date())
-        -> (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+                                   linked: [(label: String, limits: PeerRateLimits)], now: Date = Date()) -> QuotaGroups {
         let linked = linked.filter { !$0.limits.isDashboardObservation }
         let localProof = quotaAccount(fingerprint)
         let proofs = Set(linked.compactMap { quotaAccount($0.limits.weeklyAccountFingerprint) }
             + [localProof].compactMap { $0 })
         let anonymous = ""
         let home = quotaAccount(fingerprint, among: proofs) ?? anonymous
-        var groups: [String: RateLimits] = [:]
-        if let local, localProof != nil || proofs.count < 2 { groups[home] = local }
+        var groups: [String: QuotaReading] = [:]
+        if let local, localProof != nil || proofs.count < 2 { groups[home] = QuotaReading(limits: local) }
         var labels: [String: String] = [:]
         var order: [String] = []
         for reader in linked {
@@ -446,18 +481,17 @@ public enum PeerRules {
                 labels[account] = reader.label
                 order.append(account)
             }
-            groups[account] = RateLimits.merged(groups[account], limits, now: now)
+            groups[account, default: QuotaReading(limits: RateLimits())].include(limits, from: reader.label, now: now)
         }
         // With no local account evidence, use the first proven account as the
         // primary block and show the remaining proven accounts separately.
         let primary = groups[home] == nil && localProof == nil ? order.first ?? home : home
-        let limits = groups[primary]
-        let peerOnly = localProof == nil && (local == nil || proofs.count > 1) ? limits : nil
-        let others = order.filter { $0 != primary }.compactMap { account -> (String, RateLimits)? in
-            guard let label = labels[account], let limits = groups[account] else { return nil }
-            return (label, limits)
+        let peerOnly = localProof == nil && (local == nil || proofs.count > 1)
+        let others = order.filter { $0 != primary }.compactMap { account -> (String, QuotaReading)? in
+            guard let label = labels[account], let reading = groups[account] else { return nil }
+            return (label, reading)
         }
-        return (limits, peerOnly, peerOnly == nil ? nil : labels[primary], others)
+        return QuotaGroups(primary: groups[primary], peerLabel: peerOnly ? labels[primary] : nil, otherReadings: others)
     }
 
     /// Display-only provenance follows the same selection as the percentages.

@@ -124,6 +124,17 @@ final class LimitsAccountBadgeViewTests: XCTestCase {
         }
     }
 
+    func testCodexHelpKeepsTheWinningPeerNameWhenAnotherMachineIsFirst() throws {
+        let now = Date()
+        let label = PeerRules.peerAccountLabel("Studio")
+        let value = try XCTUnwrap(QuotaAccountProjection.select([
+            .init(account: "different", label: label, source: "peer", percentage: 23,
+                  observedAt: now.addingTimeInterval(-30), resetsAt: now.addingTimeInterval(3600),
+                  windowID: "fiveHour", duration: 18000, currentReadSucceeded: true, maximumAge: 900)
+        ], now: now).first)
+        XCTAssertEqual(CodexQuotaAccountsView.readingHelp(value, peerLabel: "First", now: now), label)
+    }
+
     /// Every badge site reads the account-scoped windows, not raw provenance.
     func testBadgeSitesUseAccountScopedSources() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -132,7 +143,7 @@ final class LimitsAccountBadgeViewTests: XCTestCase {
         }
         let scanner = try source("Services/SessionScanner.swift")
         XCTAssertTrue(scanner.contains("var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }"))
-        XCTAssertTrue(scanner.contains(#"linked: linkedQuota("codex")).peerOnly"#))
+        XCTAssertTrue(scanner.contains("var sharedCodexPeerRateLimits: RateLimits? { codexQuotaSelection.peerOnly }"))
         XCTAssertTrue(scanner.contains("PeerRules.peerAccountLabel("), "limits name the other machine's account")
         XCTAssertTrue(scanner.contains("QuotaAccountProjection.displaysPeerOnlyAccount("), "heading badge uses the visible subset")
         XCTAssertTrue(scanner.contains("selection: DisplayPreferences.shared.rateLimitSelection(for: .codex)"))

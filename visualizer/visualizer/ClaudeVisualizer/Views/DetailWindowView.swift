@@ -394,9 +394,9 @@ struct DetailWindowView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             if peerAccountShown {
-                PeerTag(label: scanner.peerQuotaLabel, accessibilityText: scanner.peerQuotaLabel)
+                PeerTag(label: scanner.codexQuotaAccountLabel, accessibilityText: scanner.codexQuotaAccountLabel)
             } else {
-                QuotaPeerTag(label: scanner.peerQuotaLabel, rateLimits: rateLimits ?? scanner.sharedRateLimits,
+                QuotaPeerTag(label: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.codexQuotaAccountLabel, rateLimits: rateLimits ?? scanner.sharedRateLimits,
                              peerRateLimits: peerRateLimits, provider: provider, quotaClock: scanner.quotaClockTick)
             }
         }
@@ -893,7 +893,7 @@ struct DetailWindowView: View {
                     isExpanded: $showClaudeSection,
                     summary: providerSummaryText(local: scanner.sessions, remote: remoteSessions)
                 )
-                QuotaPeerTag(label: scanner.peerQuotaLabel, rateLimits: scanner.sharedRateLimits, peerRateLimits: scanner.sharedClaudePeerRateLimits,
+                QuotaPeerTag(label: scanner.claudeQuotaAccountLabel, rateLimits: scanner.sharedRateLimits, peerRateLimits: scanner.sharedClaudePeerRateLimits,
                              quotaClock: scanner.quotaClockTick)
             }
             .padding(.horizontal, 16)
@@ -1019,7 +1019,7 @@ struct DetailWindowView: View {
             if isCompactMode {
                 compactCodexAccountBlock(scanner.displayedCodexQuotaAccounts)
             } else {
-                CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.peerQuotaLabel,
+                CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.codexQuotaAccountLabel,
                                        localAccounts: scanner.codexLocalQuotaAccounts)
             }
         } else if isCompactMode {
@@ -2102,7 +2102,7 @@ struct DetailWindowView: View {
                                       : VisualizerLocalization.text("Last known"),
                     historical: !current
                 )
-                .help(CodexQuotaAccountsView.readingHelp(value, peerLabel: scanner.peerQuotaLabel,
+                .help(CodexQuotaAccountsView.readingHelp(value, peerLabel: scanner.codexQuotaAccountLabel,
                                                          localAccounts: scanner.codexLocalQuotaAccounts, now: now))
                 if !current {
                     Text(CodexQuotaAccountsView.historyStatus(value, now: now))
@@ -2238,7 +2238,7 @@ struct DetailWindowView: View {
             }
             .frame(width: 124, alignment: .trailing)
         }
-        .help(QuotaPeerTag.readingHelp(label: scanner.peerQuotaLabel, window: peerWindow) ?? "")
+        .help(peerWindow.flatMap { QuotaPeerTag.readingHelp(label: scanner.claudeQuotaAccountLabel, window: $0) } ?? "")
     }
 
     private func compactSessionRows(_ sessions: [ClaudeSession], remote: [PeerSession]) -> some View {

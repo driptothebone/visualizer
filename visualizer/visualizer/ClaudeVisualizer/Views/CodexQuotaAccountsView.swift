@@ -71,8 +71,9 @@ struct CodexQuotaAccountsView: View {
                             localAccounts: Set<String> = [], now: Date = Date()) -> String {
         let sameAccountPeer = value.source == "peer"
             && !QuotaAccountProjection.isPeerOnlyAccount(value, localAccounts: localAccounts)
+        let accountLabel = value.label.isEmpty || value.label == "Codex" ? peerLabel : value.label
         let source = sameAccountPeer ? nil
-            : value.source == "peer" ? peerLabel : value.source == "account-api" ? "account API" : "This Mac"
+            : value.source == "peer" ? accountLabel : value.source == "account-api" ? "account API" : VisualizerLocalization.text("This Mac")
         let current = value.isCurrent && value.validUntil > now
         guard !current else { return source ?? "" }
         let formatter = RelativeDateTimeFormatter()

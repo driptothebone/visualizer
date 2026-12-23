@@ -328,56 +328,32 @@ struct SettingsDirectoryView: View {
 
     // MARK: - Diagnostics
 
-    /// Where each limit reading came from (s113), raw and per provider.
+    /// Name each window's reader, even when the account is shared. A
+    /// different account is a separate row, never a reason to hide a limit.
     private var quotaSources: [(provider: String, detail: String)] {
-        var rows: [(provider: String, detail: String)] = [("Claude", claudeQuotaSourceDescription)]
+        let now = Date()
+        let claude = scanner.claudeQuotaSelection
+        let codex = scanner.codexQuotaSelection
+        let weeklySource = scanner.codexWeeklyQuotaSource?.localizedCaseInsensitiveContains("hermes") == true
+            ? VisualizerLocalization.text("Hermes' Codex account on this Mac") : nil
+        var rows: [(provider: String, detail: String)] = []
+        func append(_ name: String, _ reading: PeerRules.QuotaReading?, weekly: String? = nil) {
+            rows.append((name, DiagnosticsSettingsView.quotaSourceText(reading, localWeekly: weekly, now: now)))
+        }
+        append("Claude", claude.primary)
+        for account in claude.otherReadings {
+            append(PeerRules.differentAccountNote(peer: account.label, provider: "Claude"), account.reading)
+        }
         if let failure = scanner.claudeQuotaReadHealth?.failureCode {
             rows.append((VisualizerLocalization.text("Local Claude reader"), VisualizerLocalization.text(failure.message)))
         }
-        rows.append(("Codex", codexQuotaSourceDescription))
+        append("Codex", codex.primary, weekly: weeklySource)
+        for account in codex.otherReadings {
+            append(PeerRules.differentAccountNote(peer: account.label, provider: "Codex"), account.reading)
+        }
+        if let failure = scanner.codexQuotaFailure {
+            rows.append((VisualizerLocalization.text("Local Codex reader"), VisualizerLocalization.text(failure.help)))
+        }
         return rows
-    }
-
-    private var claudeQuotaSourceDescription: String {
-        let local = scanner.rateLimits
-        let hasLocal = [local?.fiveHour, local?.sevenDay, local?.fableWeekly].contains {
-            RateLimitDisplayValue(window: $0).percentage != nil
-        }
-        let peerWindows = peer.rateLimits(provider: "claude")
-        let peerEligible = scanner.sharedClaudePeerRateLimits != nil
-        if hasLocal && peerEligible { return VisualizerLocalization.format("Claude sessions on this Mac, kept in sync with %@", VisualizerLocalization.argument(peer.displayLabel)) }
-        if PeerRules.accountsDiffer(localFingerprint: scanner.claudeAccountFingerprint, peer: peerWindows) {
-            let own = hasLocal ? String(localized: "Claude sessions on this Mac", bundle: VisualizerLocalization.bundle) : String(localized: "No reading yet on this Mac", bundle: VisualizerLocalization.bundle)
-            return own + " · " + PeerRules.differentAccountNote(peer: peer.displayLabel, provider: "Claude")
-        }
-        if hasLocal { return String(localized: "Claude sessions on this Mac", bundle: VisualizerLocalization.bundle) }
-        if peerEligible { return VisualizerLocalization.format("%@ — this Mac has no Claude readings of its own", VisualizerLocalization.argument(peer.displayLabel)) }
-        return String(localized: "No reading yet — appears once a Claude session reports its limits", bundle: VisualizerLocalization.bundle)
-    }
-
-    private var codexQuotaSourceDescription: String {
-        let updated = scanner.sharedCodexWeeklyQuotaFetchedAt
-            .map { " · updated \($0.formatted(date: .omitted, time: .shortened))" } ?? ""
-        let stale = (scanner.sharedCodexRateLimits?.sevenDay?.isStale(now: Date()) ?? false) ? String(localized: " · out of date", bundle: VisualizerLocalization.bundle) : ""
-        let different = PeerRules.accountsDiffer(
-            localFingerprint: scanner.codexWeeklyQuotaAccountFingerprint,
-            peer: peer.rateLimits(provider: "codex")
-        ) ? " · " + PeerRules.differentAccountNote(peer: peer.displayLabel, provider: "Codex") : ""
-        guard let source = scanner.sharedCodexWeeklyQuotaSource else {
-            if let failure = scanner.codexQuotaFailure { return failure.help + different }
-            return scanner.hermesUsesCodex
-                ? String(localized: "Hermes runs on the Codex account here, but no reading has arrived yet", bundle: VisualizerLocalization.bundle)
-                : String(localized: "No reading yet — appears once Codex or Hermes runs on either Mac", bundle: VisualizerLocalization.bundle)
-        }
-        let origin: String
-        if scanner.sharedCodexWeeklyQuotaIsFromPeer {
-            origin = VisualizerLocalization.format("%@ — that machine saw the newest reading", VisualizerLocalization.argument(peer.displayLabel))
-        } else if source.localizedCaseInsensitiveContains("hermes") {
-            origin = String(localized: "Hermes' Codex account on this Mac", bundle: VisualizerLocalization.bundle)
-        } else {
-            origin = String(localized: "Codex sessions on this Mac", bundle: VisualizerLocalization.bundle)
-        }
-        let failure = scanner.codexQuotaFailure.map { " · " + $0.help } ?? ""
-        return origin + updated + stale + different + failure
     }
 }
