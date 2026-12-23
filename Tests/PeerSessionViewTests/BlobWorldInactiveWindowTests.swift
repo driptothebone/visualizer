@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import Network
 import WebKit
 import XCTest
 import ClaudeVisualizerCore
@@ -30,7 +31,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         XCTAssertTrue(source.contains(gameStart))
         let probe = """
           window.fixtureFrames = 0;
-          game.events.on("postrender", () => { window.fixtureFrames += 1; });
+          game.events.on("postrender", () => { window.fixtureFrames = game.getFrame(); });
           window.fixtureSample = () => {
             const nodes = [...game.scene.getScene("BlobScene").nodes.values()];
             return { frames: window.fixtureFrames,

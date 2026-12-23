@@ -1,11 +1,11 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-79";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-79";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-79";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-80";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-80";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-80";
 
-import { FrameGovernor } from "../idle.js?v=16bit-blob-79";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-79";
+import { FrameGovernor } from "../idle.js?v=16bit-blob-80";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-80";
 
-console.log("[BlobScene] v16bit-blob-79 loaded");
+console.log("[BlobScene] v16bit-blob-80 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
 // tweens; isMotionBusy() also keeps frames running until it finishes).

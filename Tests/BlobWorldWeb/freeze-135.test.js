@@ -310,7 +310,7 @@ test("scene wiring: create() installs the state wake after the client, stopRunti
   assert.match(scene, /stopRuntime\(\) \{\s*this\.removeStateWake\?\.\(\);/);
   assert.match(scene, /if \(view\.node\?\.status === "working"\) return true;/);
   // #194 adds the energy-saver names to the same import.
-  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-79";/);
+  assert.match(scene, /import \{ GAME_RESUME_EVENT, (?:HOST_ENERGY_SAVER_EVENT, )?HOST_STATE_CHANGED_EVENT(?:, hostEnergyPaused)? \} from "\.\.\/lifecycle\.js\?v=16bit-blob-80";/);
 });
 
 test("Blob World preserves the full T3 label and hover title for local and peer rows", () => {
