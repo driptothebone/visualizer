@@ -393,6 +393,7 @@ final class PeerStateClient: NSObject {
         lastAdvanceAt = nil
         lastSeenGeneratedAt = nil
         dashboardRawState = nil
+        usageSync?.contextDidChange()
         onSnapshot?(nil)
         publishDashboardSnapshot()
     }

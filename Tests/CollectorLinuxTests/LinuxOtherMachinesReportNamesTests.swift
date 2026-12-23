@@ -325,11 +325,11 @@ final class LinuxOtherMachinesReportNamesTests: XCTestCase {
         XCTAssertTrue(try appSource("Services/PeerConnections.swift").contains(
             "return await scanner.importPeerUsage(body, machineLabel: usageLabel,\n                                             source: UsageLedgerMachineImport.Source.added(id))"))
         let scanner = try appSource("Services/SessionScanner.swift")
-        XCTAssertTrue(scanner.contains("source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportResult {"),
+        XCTAssertTrue(scanner.contains("source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportReceipt {"),
                       "no default: a caller cannot forget its connection")
         XCTAssertTrue(scanner.contains("machineLabel: machineLabel,\n            source: source\n        )"), "passed on to the ledger lane")
         let ingestion = try appSource("Services/CLILedgerIngestionService.swift")
-        XCTAssertTrue(ingestion.contains("source: UsageLedgerMachineImport.Source?\n    ) -> PeerUsageExchange.ImportResult {"))
+        XCTAssertTrue(ingestion.contains("source: UsageLedgerMachineImport.Source?\n    ) -> PeerUsageExchange.ImportReceipt {"))
         XCTAssertTrue(ingestion.contains("machineLabel: machineLabel,\n                source: source\n"))
         XCTAssertEqual(try ["App.swift", "Services/PeerConnections.swift"].map { try appSource($0).components(separatedBy: "importPeerUsage(").count - 1 },
                        [1, 1], "the two imports, each naming its connection")

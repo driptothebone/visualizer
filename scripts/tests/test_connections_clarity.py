@@ -93,7 +93,6 @@ class ConnectionsClarityTests(unittest.TestCase):
         machine = declaration(source, "private var firstMachineSection:")
         for title in ["Receiving", "LAN IP", "Tailscale IP", "Not entered", "Edit addresses…"]:
             self.assertIn('"' + title + '"', machine)
-        self.assertIn("case .failed, .peerNeedsUpdate:", machine)
         self.assertIn("PeerReadWarning(client: peer)", machine)
         sharing = declaration(source, "private var sharingSection:")
         for title in ["Allow LAN", "Allow Tailscale", "Key for a machine that views this Mac"]:
@@ -104,6 +103,15 @@ class ConnectionsClarityTests(unittest.TestCase):
         self.assertIn("ConnectionKeyNotes.sharingStatus", source)
         additional = (VIEWS / "AdditionalMachinesSettings.swift").read_text()
         self.assertIn("PeerReadWarning(client: client)", additional)
+        # #205: both kinds of machine page show the same usage-sync group, and
+        # only a problem adds a note (the group already says when it synced).
+        for page, client in [(machine, "peer"), (additional, "client")]:
+            self.assertIn(f"PeerUsageSyncGroup(client: {client})", page)
+            self.assertIn(f"{client}.usageSync?.problemText", page)
+            self.assertIn(f"PeerPathRules.noResponseText(paths: {client}.paths)", page)
+            self.assertNotIn("usage.statusText", page)
+        for text in [source, additional]:
+            self.assertNotRegex(text, r"lastError \?\? \w+\.", "an error's help never falls back to a raw address")
         self.assertIn("services.peerNetworkStatus(network).addresses", source)
         self.assertIn("creationContext: accessKeysReturn == .shareThisMac ? .otherMac", source)
         self.assertIn("Key capabilities (advanced)", (VIEWS / "AccessKeysSettingsView.swift").read_text())

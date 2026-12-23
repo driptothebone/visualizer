@@ -243,6 +243,19 @@ final class SettingsPagesRenderTests: XCTestCase {
                                         credentialStore: { _ in CachedSecretStore(backend: MultiPeerMemorySecret()) })
             let added = try XCTUnwrap(peers.addMachine())
             added.client.setLocalName("Fixture Linux box")
+            for client in [primary, added.client] {
+                if !client.enabled { client.toggle() }
+                client.usageSync = PeerUsageSync(peer: client, configuration: configuration, automaticallyPoll: false) { _ in
+                    .refused("fixture_no_import")
+                }
+            }
+            // #205: every usage-sync row at once, with the longest values.
+            try render("connections-usage-sync", theme: theme, defaults: defaults,
+                       SettingsGroup(title: "Usage from this machine") {
+                           PeerUsageSyncRows(last: .init(at: Date(timeIntervalSince1970: 1_793_000_000), label: "Other Mac",
+                                                         projectNames: .partlyReceived, profileNames: .noneReceived,
+                                                         skippedFacts: 1_234_567))
+                       })
             let pages: [(String, ConnectionPage?)] = [
                 ("connections", nil), ("connections-machine", .machine(PeerConnectionList.primaryID)),
                 ("connections-added-machine", .machine(added.id)), ("connections-share", .shareThisMac),

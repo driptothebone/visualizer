@@ -569,6 +569,7 @@ final class CollectorDaemonRoundTests: XCTestCase {
         try writeCodexInRepository(home, named: "fixture-repo")
         let harness = try start(home)
         XCTAssertTrue(harness.waitForLedgerRound())
+        let off = try published(harness)
         XCTAssertEqual(harness.cli(["settings", "set", "peer.share-names", "on"]).exit, .ok)
         harness.daemon.runLedgerRoundNow()
         let on = try published(harness)
@@ -581,9 +582,18 @@ final class CollectorDaemonRoundTests: XCTestCase {
         let macMachine = UsageLedgerMachineIdentity.machineID(platformUUID: "the-office-mac")
         _ = try mac.adoptLocalInstallation(proposedInstallationID: HermesLedgerInstallationIdentity.installationID(machineID: macMachine),
                                            machineID: macMachine, createdAtMs: 1_000)
-        guard case .imported = PeerUsageExchange.importDocument(body: on.body, store: mac, localMachineID: macMachine, nowMs: 2_000) else {
-            return XCTFail("the Mac imports the document")
-        }
+        // What the machine's page in Settings says (#205): nothing arrived
+        // with names off; with them on, the unconfirmed Claude folder stays
+        // private, so projects are only partly named.
+        let withoutNames = PeerUsageExchange.importReceipt(body: off.body, store: mac, localMachineID: macMachine, nowMs: 1_500)
+        guard case .imported = withoutNames.result else { return XCTFail("the Mac imports the document") }
+        XCTAssertEqual(withoutNames.projectNames, .noneReceived)
+        XCTAssertEqual(withoutNames.profileNames, .noneReceived)
+        let receipt = PeerUsageExchange.importReceipt(body: on.body, store: mac, localMachineID: macMachine, nowMs: 2_000)
+        guard case .imported = receipt.result else { return XCTFail("the Mac imports the document") }
+        XCTAssertEqual(receipt.projectNames, .partlyReceived)
+        XCTAssertEqual(receipt.profileNames, .received)
+        XCTAssertEqual(receipt.skippedFacts, 0)
         let imported = try mac.dayFacts(measurementSources: CollectorUsageLedgerTests.measurementSources + CLILedgerMeasurementSource.all,
                                         eventIDPrefix: UsageLedgerMachineImport.eventIDPrefix)
             .filter { $0.installationID == on.document.installationID }

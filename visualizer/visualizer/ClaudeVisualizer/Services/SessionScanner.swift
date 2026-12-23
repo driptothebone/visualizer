@@ -754,16 +754,16 @@ class SessionScanner {
     /// first machine's rows are named by their connection, never by a label.
     /// No default: every caller says which connection it is.
     func importPeerUsage(_ body: Data, machineLabel: String? = nil,
-                         source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportResult {
-        let result = await cliLedger.importPeerUsage(
+                         source: UsageLedgerMachineImport.Source?) async -> PeerUsageExchange.ImportReceipt {
+        let receipt = await cliLedger.importPeerUsage(
             body,
             ledgerPath: Self.hermesLedgerPath,
             machineID: Self.hermesLedgerMachineID,
             machineLabel: machineLabel,
             source: source
         )
-        if case .imported = result { ledgerIngestionObserver?() }
-        return result
+        if case .imported = receipt.result { ledgerIngestionObserver?() }
+        return receipt
     }
 
     func stopPolling() {

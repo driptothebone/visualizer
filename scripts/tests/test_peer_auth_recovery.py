@@ -129,6 +129,16 @@ class PeerAuthRecoveryWiringTests(unittest.TestCase):
 
         self.assertEqual(import_cases(CORE / 'PeerUsageExchange.swift'), import_cases(STUBS))
 
+    def test_fixture_name_arrival_matches_core(self):
+        # #205: PeerUsageSync keeps the receipt's name states.
+        def cases(path):
+            found = re.search(r'\benum\s+NameArrival\b[^{]*\{\s*case\s+([\w, ]+)', swift_code(path))
+            self.assertIsNotNone(found, f'Cannot find NameArrival in {path.name}')
+            return [name.strip() for name in found[1].split(',')]
+
+        core, stub = cases(CORE / 'PeerUsageExchange.swift'), cases(STUBS)
+        self.assertEqual(core, stub)
+
     def test_stale_fixture_list_is_reported(self):
         module, others = runner_sources(source(RUNNER))
         for dropped, type_name in [('NousUsageWindow.swift', 'NousUsageWindowObservation'),

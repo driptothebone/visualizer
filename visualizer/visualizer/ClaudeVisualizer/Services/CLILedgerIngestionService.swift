@@ -71,11 +71,11 @@ actor CLILedgerIngestionService {
         machineID: String,
         machineLabel: String? = nil,
         source: UsageLedgerMachineImport.Source?
-    ) -> PeerUsageExchange.ImportResult {
+    ) -> PeerUsageExchange.ImportReceipt {
         autoreleasepool {
             guard let store = try? UsageLedgerStore(path: ledgerPath) else { return .refused("ledger_unavailable") }
             defer { store.close() }
-            return PeerUsageExchange.importDocument(
+            return PeerUsageExchange.importReceipt(
                 body: body,
                 store: store,
                 localMachineID: machineID,

@@ -1686,3 +1686,17 @@
 "Own work · %@ tokens" = "Travail direct · %@ jetons";
 "Repositories · estimated split" = "Dépôts · répartition estimée";
 "Mixed sessions · %@ of tokens" = "Sessions mixtes · %@ des jetons";
+
+/* #205: what the last usage sync from another machine brought */
+"No response from this machine over LAN or Tailscale. Make sure Visualizer or its collector is running there with sharing turned on." = "Aucune réponse de cette machine via le LAN ni Tailscale. Vérifiez que Visualizer ou son collecteur y tourne avec le partage activé.";
+"Usage from this machine" = "Usage de cette machine";
+"Last sync" = "Dernière synchronisation";
+"Not yet" = "Pas encore";
+"Project names" = "Noms de projets";
+"Profile names" = "Noms de profils";
+"Unreadable records" = "Enregistrements illisibles";
+"Received" = "Reçus";
+"Partly received" = "Reçus en partie";
+"None received" = "Aucun reçu";
+"This Mac could not read these records, so reports leave them out." = "Ce Mac n’a pas pu lire ces enregistrements ; les rapports ne les comptent pas.";
+"A machine sends these names only while Share profile and project names (peer.share-names on Linux) is on there, and only for confirmed Git repositories and Hermes profiles. Usage without a name still counts." = "Une machine n’envoie ces noms que si Partager les noms de profils et de projets (peer.share-names sous Linux) y est activé, et seulement pour les dépôts Git confirmés et les profils Hermes. L’usage sans nom compte quand même.";
