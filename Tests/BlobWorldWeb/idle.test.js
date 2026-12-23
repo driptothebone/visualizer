@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
-import { FrameGovernor, NATIVE_CLOCK, NATIVE_FRAME, SETTLE_MS } from "../../visualizer/visualizer/BlobWorldWeb/idle.js";
+import { FrameGovernor, NATIVE_CLOCK, NATIVE_FRAME, NATIVE_VISIBLE, NATIVE_VISIBILITY_EVENT, SETTLE_MS } from "../../visualizer/visualizer/BlobWorldWeb/idle.js";
 import {
   GAME_RESUME_EVENT,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
@@ -158,7 +158,11 @@ test("native frames work without browser callbacks or focus and respect Energy s
   world.hidden = true; // WebKit may mark the document hidden despite native visibility.
   world.advance(30_000);
   assert.equal(world.frames, 0);
-  for (let i = 0; i < 480; i += 1) {
+  world.host[NATIVE_VISIBLE] = true;
+  world.host.dispatchEvent(new Event(NATIVE_VISIBILITY_EVENT));
+  world.clock += 500; // WebKit delivered no waiting JS callback.
+  assert.equal(world.host[NATIVE_FRAME](), 8);
+  for (let i = 1; i < 480; i += 1) {
     world.advance(125);
     assert.equal(world.host[NATIVE_FRAME](), 8);
   }
@@ -172,8 +176,29 @@ test("native frames work without browser callbacks or focus and respect Energy s
   assert.deepEqual(world.snapshot(), paused);
   world.scene.idle.setPaused(false);
   assert.equal(world.host[NATIVE_FRAME](), 60);
+  world.host[NATIVE_VISIBLE] = false;
+  world.host.dispatchEvent(new Event(NATIVE_VISIBILITY_EVENT));
+  assert.equal(world.host[NATIVE_FRAME](), 0);
   world.scene.idle.dispose();
   assert.equal(world.host[NATIVE_FRAME], undefined);
+});
+
+test("healthy native views use the page clock and resume it after visibility changes", () => {
+  const world = makeWorld({ native: true });
+  world.host[NATIVE_VISIBLE] = true;
+  world.host.dispatchEvent(new Event(NATIVE_VISIBILITY_EVENT));
+  world.advance(1_000);
+  assert.equal(world.frames, 8);
+  assert.equal(world.host[NATIVE_FRAME](), 0, "the watchdog leaves the working scheduler alone");
+
+  world.host[NATIVE_VISIBLE] = false;
+  world.host.dispatchEvent(new Event(NATIVE_VISIBILITY_EVENT));
+  world.advance(1_000);
+  assert.equal(world.frames, 8);
+  world.host[NATIVE_VISIBLE] = true;
+  world.host.dispatchEvent(new Event(NATIVE_VISIBILITY_EVENT));
+  world.advance(1_000);
+  assert.equal(world.frames, 16);
 });
 
 test("dispose cancels a pending browser frame and removes all listeners", () => {
@@ -193,5 +218,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-82/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-83/);
 });

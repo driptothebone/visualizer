@@ -121,13 +121,14 @@ struct BlobWorldView: NSViewRepresentable {
         private static let resumeScript = "window.dispatchEvent(new Event('blob-world-resume'))"
         private static let frameScript = "window.blobWorldNativeFrame?.()"
         private static let idleFPS = 8
+        private static let watchdogFPS = 2
 
         private var lastLoadedURL: URL?
         private var lastReloadToken: Int?
         private weak var webView: MotionResumingWebView?
         private var pageReady = false
         private var frameTimer: Timer?
-        private var frameRate = idleFPS
+        private var frameRate = watchdogFPS
         private var frameInFlight = false
         private var activity: NSObjectProtocol?
         private let pausesDisplay: @MainActor () -> Bool
@@ -235,9 +236,9 @@ struct BlobWorldView: NSViewRepresentable {
                 options: .userInitiatedAllowingIdleSystemSleep,
                 reason: "Animate visible Blob World"
             )
+            signalVisibility(true)
             webView.evaluateJavaScript(Self.resumeScript, completionHandler: nil)
-            scheduleFrames(at: Self.idleFPS)
-            drawFrame()
+            scheduleFrames(at: Self.watchdogFPS)
         }
 
         private func scheduleFrames(at fps: Int) {
@@ -255,9 +256,17 @@ struct BlobWorldView: NSViewRepresentable {
             frameTimer?.invalidate()
             frameTimer = nil
             if let activity {
+                signalVisibility(false)
                 ProcessInfo.processInfo.endActivity(activity)
                 self.activity = nil
             }
+        }
+
+        private func signalVisibility(_ visible: Bool) {
+            webView?.evaluateJavaScript(
+                "window.blobWorldNativeVisible = \(visible); window.dispatchEvent(new Event('blob-world-visibility'))",
+                completionHandler: nil
+            )
         }
 
         private func drawFrame() {
@@ -272,7 +281,8 @@ struct BlobWorldView: NSViewRepresentable {
                 guard let self else { return }
                 self.frameInFlight = false
                 guard self.frameTimer != nil, self.canDraw else { return }
-                let fps = (result as? NSNumber)?.intValue == 60 ? 60 : Self.idleFPS
+                let requestedRate = (result as? NSNumber)?.intValue
+                let fps = [Self.idleFPS, 60].first { $0 == requestedRate } ?? Self.watchdogFPS
                 if fps != self.frameRate { self.scheduleFrames(at: fps) }
             }
         }

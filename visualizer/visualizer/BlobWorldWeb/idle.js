@@ -1,11 +1,13 @@
 // Run the same Phaser step from a browser clock or the embedded window's
-// native clock. The embedded host supplies frames because WKWebView can
-// throttle both RAF and JS timers in an inactive app.
+// native clock. The embedded host watches for throttled WebKit callbacks
+// and supplies frames when the page's own scheduler falls behind.
 export const IDLE_FPS = 8;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
 export const NATIVE_CLOCK = "blobWorldNativeClock";
 export const NATIVE_FRAME = "blobWorldNativeFrame";
+export const NATIVE_VISIBLE = "blobWorldNativeVisible";
+export const NATIVE_VISIBILITY_EVENT = "blob-world-visibility";
 
 const INTERACTION_EVENTS = [
   "pointerdown", "pointermove", "pointerup", "wheel",
@@ -26,6 +28,7 @@ export class FrameGovernor {
     this.now = now;
     this.isBusy = isBusy;
     this.native = host[NATIVE_CLOCK] === true;
+    this.nativeFallback = false;
     this.deadline = 0;
     this.lastFrame = 0;
     this.paused = false;
@@ -33,10 +36,9 @@ export class FrameGovernor {
   }
 
   isHidden() {
-    // The native host uses window occlusion, independent of WebKit's
-    // heuristics for document visibility in an inactive app.
-    return !this.native && (this.documentTarget?.hidden === true ||
-      this.documentTarget?.visibilityState === "hidden");
+    // Embedded visibility comes from AppKit's window and view geometry.
+    if (this.native) return this.host[NATIVE_VISIBLE] !== true;
+    return this.documentTarget?.hidden === true || this.documentTarget?.visibilityState === "hidden";
   }
 
   frameRate() {
@@ -69,9 +71,18 @@ export class FrameGovernor {
     return this.frameRate();
   }
 
-  schedule() {
-    if (!this.installed || this.native) return;
+  nativePulse() {
     const fps = this.frameRate();
+    if (!fps) return 0;
+    if (!this.nativeFallback && this.now() - this.lastFrame < 200) return 0;
+    this.nativeFallback = true;
+    this.schedule();
+    return this.step();
+  }
+
+  schedule() {
+    if (!this.installed) return;
+    const fps = this.nativeFallback ? 0 : this.frameRate();
     if (fps === this.scheduledRate) return;
     this.cancelFrame?.();
     this.cancelFrame = null;
@@ -111,7 +122,11 @@ export class FrameGovernor {
     }
     listen(this.documentTarget, "visibilitychange", () => this.schedule());
     if (this.native) {
-      this.host[NATIVE_FRAME] = () => this.step();
+      listen(this.host, NATIVE_VISIBILITY_EVENT, () => {
+        this.nativeFallback = false;
+        this.schedule();
+      });
+      this.host[NATIVE_FRAME] = () => this.nativePulse();
       this.disposers.push(() => { delete this.host[NATIVE_FRAME]; });
     }
     this.schedule();
