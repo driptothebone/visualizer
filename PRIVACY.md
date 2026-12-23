@@ -18,7 +18,10 @@ Typical source locations include `~/.claude`, `~/.codex`, `~/.hermes`, and
 and credentials. Visualizer does not manage Hermes gateways. It can run bounded
 helper processes for account usage and process discovery, including Hermes' account
 client. The native Codex quota reader does not launch the Codex app-server.
-Claude status-line setup preserves an existing custom status line.
+Claude status-line setup preserves an existing custom status line. From each
+status-line capture visualizer stores locally, it reads the rate limits, the
+cost timing and the session's transcript path; the path is used only to tell
+whether the session ran in the primary Claude folder, and is not kept or sent.
 
 `SourceRegistry` honors an absolute `CLAUDE_CONFIG_DIR`, `CODEX_HOME`,
 `HERMES_HOME` or `XDG_DATA_HOME` (with `opencode` appended). A user-selected
@@ -54,6 +57,22 @@ known OpenCode bindings, not threads or titles, to hide their provider copies
 when no exact title is available. Unrelated OpenCode labels are unchanged.
 The web dashboard applies its safe-label rules, and peers receive T3 titles
 only when the source machine opts in to **Share session names**.
+
+To read the Claude Code and Codex folders T3 Code runs those tools with,
+visualizer lists folder names under `~/.t3/userdata/providers` and reads T3
+Code's settings file, `~/.t3/userdata/settings.json`, only as a regular file
+of at most 4 MiB, never through a link, and only when it has changed. From it,
+only each provider instance's driver and home folder are decoded, plus the
+value of the instance's own `CLAUDE_CONFIG_DIR` (Claude) or `CODEX_HOME`
+(Codex) environment entry. Every other environment entry is matched by name
+only, and its value is never decoded, kept or logged; an entry marked
+sensitive or redacted, or kept as a secret, is skipped whatever its name.
+Sign-ins and every other setting are dropped unread. Whether each named folder
+still exists is checked again every few seconds. Those folders'
+transcripts are read like the primary folder's; their sign-in files are not
+read, and nothing in them is written. Outside this Mac such a folder is named
+only by its T3 Code instance name, never by its path; `visualizer doctor`
+gives only a count.
 
 To file usage from a deleted T3 Code worktree under its repository, visualizer
 reads, from the same database and in the same read-only way, only each thread's

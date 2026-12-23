@@ -2460,7 +2460,7 @@ public struct QuitResult: VisualizerCLIResult, Equatable {
 
 public struct DoctorCheck: Equatable, Sendable {
     public static let areas = ["app", "cli", "listeners", "keys", "tailscale", "firewall", "gatekeeper",
-                               "notifications", "local_network", "keychain"]
+                               "notifications", "local_network", "keychain", "sources"]
     public static let statuses = ["ok", "warning", "action_needed", "unknown", "not_running"]
 
     public var id: String

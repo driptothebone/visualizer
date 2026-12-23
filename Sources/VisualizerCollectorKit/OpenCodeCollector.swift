@@ -43,7 +43,7 @@ public struct OpenCodeCollector: SessionCollector {
     public static func standard(environment: [String: String] = ProcessInfo.processInfo.environment,
                                 home: URL = FileManager.default.homeDirectoryForCurrentUser) -> OpenCodeCollector {
         let registry = SourceRegistry(environment: environment, homeURL: home, health: { _ in .found },
-                                      profileNames: { _ in [] }, fileExists: { _ in false })
+                                      profileNames: { _ in [] }, fileExists: { _ in false }, t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
         return OpenCodeCollector(
             databaseURL: registry.primary(.opencode).root.appendingPathComponent("opencode.db"),
             modelsCatalogURL: registry.cacheHome.appendingPathComponent("opencode/models.json"),

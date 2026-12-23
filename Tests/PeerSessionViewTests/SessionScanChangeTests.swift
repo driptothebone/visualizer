@@ -70,6 +70,8 @@ final class SessionScanChangeTests: XCTestCase {
         let first = try sleeper(at: executable, input: firstFile)
         defer { if first.isRunning { kill(first.processIdentifier, SIGKILL); first.waitUntilExit() } }
         let service = CodexProviderScanService(registryReader: { registry })
+        let roots = CodexSessionRoots(registry: registry)
+        XCTAssertEqual(roots.all, [sessions.path], "no T3 Code folders: the primary folder alone")
         func table(_ processes: [Process]) -> [ProcessTableEntry] {
             processes.map { .init(pid: Int($0.processIdentifier), effectiveUID: UInt32(getuid()), name: "codex") }
         }
@@ -79,7 +81,7 @@ final class SessionScanChangeTests: XCTestCase {
         func available(_ processes: [Process]) async -> (openPaths: Set<String>, ownerPids: [String: Int], visiblePaths: [String])? {
             let end = Date().addingTimeInterval(10)
             while true {
-                let scan = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: table(processes))
+                let scan = await service.rolloutSelection(roots: roots, listed: [sessions.path], previousSessionIds: [], processTable: table(processes))
                 if scan != nil || Date() >= end { return scan }
                 try? await Task.sleep(nanoseconds: 50_000_000)
             }
@@ -95,10 +97,56 @@ final class SessionScanChangeTests: XCTestCase {
         XCTAssertEqual(changed?.openPaths, [firstFile.path, nextFile.path])
         kill(first.processIdentifier, SIGKILL); first.waitUntilExit()
         if next.isRunning { kill(next.processIdentifier, SIGKILL); next.waitUntilExit() }
-        let exited = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: [])
+        let exited = await service.rolloutSelection(roots: roots, listed: [sessions.path], previousSessionIds: [], processTable: [])
         XCTAssertEqual(exited?.openPaths, [], "exited owners are removed on the very next round")
-        let unavailable = await service.rolloutSelection(codexSessionsDir: sessions.path, previousSessionIds: [], processTable: nil)
+        let unavailable = await service.rolloutSelection(roots: roots, listed: [sessions.path], previousSessionIds: [], processTable: nil)
         XCTAssertNil(unavailable, "unavailable is not verified absence")
+    }
+
+    /// #194: a rollout open in T3 Code's own Codex folder is found, with the
+    /// right owner pid, alongside the primary folder's; the executable is
+    /// still trusted only from the primary install location.
+    func testCodexRolloutOpenInAT3CodeFolderIsFound() async throws {
+        let root = try scratch()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registry = SourceRegistry(environment: [:], homeURL: root)
+        let codexRoot = registry.primary(.codex).root
+        let sessions = codexRoot.appendingPathComponent("sessions")
+        let t3Sessions = root.appendingPathComponent(".t3/userdata/providers/codex/work/sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: t3Sessions, withIntermediateDirectories: true)
+        let primaryFile = sessions.appendingPathComponent("rollout-primary.jsonl")
+        let t3File = t3Sessions.appendingPathComponent("rollout-t3.jsonl")
+        try Data("{}\n".utf8).write(to: primaryFile)
+        try Data("{}\n".utf8).write(to: t3File)
+        let executable = codexRoot.appendingPathComponent("packages/standalone/current/bin/codex")
+        let inPrimary = try sleeper(at: executable, input: primaryFile)
+        defer { if inPrimary.isRunning { kill(inPrimary.processIdentifier, SIGKILL); inPrimary.waitUntilExit() } }
+        let inT3 = try sleeper(at: executable, input: t3File)
+        defer { if inT3.isRunning { kill(inT3.processIdentifier, SIGKILL); inT3.waitUntilExit() } }
+        let service = CodexProviderScanService(registryReader: { registry })
+        let roots = CodexSessionRoots(primary: sessions.path, additional: [t3Sessions.path])
+        let listed = [sessions.path, t3Sessions.path]
+        let processTable = [inPrimary, inT3].map {
+            ProcessTableEntry(pid: Int($0.processIdentifier), effectiveUID: UInt32(getuid()), name: "codex")
+        }
+        // nil is "unavailable, retry"; see the test above.
+        var scan: (openPaths: Set<String>, ownerPids: [String: Int], visiblePaths: [String])?
+        let end = Date().addingTimeInterval(10)
+        while scan == nil, Date() < end {
+            scan = await service.rolloutSelection(roots: roots, listed: listed, previousSessionIds: [], processTable: processTable)
+            if scan == nil { try? await Task.sleep(nanoseconds: 50_000_000) }
+        }
+        XCTAssertEqual(scan?.ownerPids, [primaryFile.path: Int(inPrimary.processIdentifier),
+                                         t3File.path: Int(inT3.processIdentifier)])
+        XCTAssertEqual(scan?.openPaths, [primaryFile.path, t3File.path])
+        XCTAssertFalse(roots.feedsAccount(t3File.path), "a T3 Code rollout never feeds the account")
+        XCTAssertTrue(roots.feedsAccount(primaryFile.path))
+        let primaryOnly = await service.rolloutSelection(roots: roots, listed: [sessions.path], previousSessionIds: [], processTable: processTable)
+        if let primaryOnly {
+            XCTAssertEqual(primaryOnly.ownerPids, [primaryFile.path: Int(inPrimary.processIdentifier)],
+                           "a folder not listed this pass is not matched")
+        }
     }
 
     @MainActor

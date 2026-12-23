@@ -374,7 +374,7 @@ private func testIssue4SwitchCutOffReachesEveryUnattributedLimitLane() {
         "if claudeReadingsCountFrom != accountReadingsFrom { claudeReadingsCountFrom = accountReadingsFrom }",
         "let rolloutReadingsFrom = await accountIdentity.codexReadingsCountFrom",
         "if codexRolloutReadingsCountFrom != rolloutReadingsFrom { codexRolloutReadingsCountFrom = rolloutReadingsFrom }",
-        "readingsCountFrom: readingsCountFrom\n        )\n        let legacyDir",
+        "readingsCountFrom: readingsCountFrom,\n            ownership: ownership\n        )\n        let legacyDir",
         "claudeAPIRateLimits?.observed(since: readingsCountFrom)",
         "readingsCountFrom: codexRolloutReadingsCountFrom",
         "var rollout = codexRolloutRateLimits?.observed(since: since)",
@@ -383,10 +383,11 @@ private func testIssue4SwitchCutOffReachesEveryUnattributedLimitLane() {
     ] {
         issue4Expect(scanner.contains(needle), "scanner applies the account-switch cut-off: \(needle)")
     }
-    let load = issue4Source("visualizer/visualizer/ClaudeVisualizer/Models/RateLimits.swift")
+    // #194: the loader's loop and the delivery check live in ClaudeVisualizerCore.
+    let load = issue4Source("Sources/ClaudeVisualizerCore/ClaudeStatuslineRateLimits.swift")
     issue4Expect(load.contains("reading.observed(since: readingsCountFrom)"),
                  "each statusline file is cut BEFORE the merge, where a later reset would win")
-    let provider = issue4Source("visualizer/visualizer/ClaudeVisualizer/Services/ClaudeProviderScanService.swift")
+    let provider = issue4Source("Sources/ClaudeVisualizerCore/ClaudeCaptureOwnership.swift")
     issue4Expect(provider.contains("readingsCountFrom != lastDeliveredReadingsCountFrom"),
                  "a newly seen switch re-reads the files even when none changed")
     let codex = issue4Source("visualizer/visualizer/ClaudeVisualizer/Services/CodexProviderScanService.swift")

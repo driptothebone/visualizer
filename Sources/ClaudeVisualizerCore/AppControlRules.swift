@@ -934,6 +934,33 @@ public enum AppControlDoctor {
         id: "local_network.approval", area: "local_network", status: "unknown",
         summary: "macOS asks once before visualizer may reach another machine on your local network; that answer cannot be read.",
         humanStep: "If macOS asks whether visualizer may find devices on your local network, click Allow (System Settings › Privacy & Security › Local Network).")
+
+    /// #194: which Claude Code and Codex folders the app reads. Kinds and
+    /// counts only, never a path or a folder name.
+    public static func sourcesChecks(_ registry: SourceRegistry) -> [DoctorCheck] {
+        SourceRegistry.t3Kinds.map { sourcesCheck(registry, kind: $0) }
+    }
+
+    static func sourcesCheck(_ registry: SourceRegistry, kind: SourceRegistry.Kind) -> DoctorCheck {
+        // This file never spells a tool's home folder (the release privacy
+        // scan); the kind is told apart from Codex instead.
+        let tool = kind == .codex ? "Codex" : "Claude Code"
+        let variable = kind == .codex ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR"
+        let primary: String
+        switch registry.primary(kind).provenance {
+        case .userSetting: primary = "the folder chosen in Settings"
+        case .environment: primary = "the folder \(variable) names"
+        default: primary = "its standard folder"
+        }
+        let id = "sources.\(kind.rawValue)"
+        let t3 = registry.t3Sources(kind).count
+        guard t3 > 0 else {
+            return DoctorCheck(id: id, area: "sources", status: "ok", summary: "\(tool): reading \(primary).")
+        }
+        let folders = t3 == 1 ? "1 T3 Code folder" : "\(t3) T3 Code folders"
+        return DoctorCheck(id: id, area: "sources", status: "ok",
+                           summary: "\(tool): reading \(primary) and \(folders) (read only, each call counted once).")
+    }
 }
 
 // MARK: - Backups
