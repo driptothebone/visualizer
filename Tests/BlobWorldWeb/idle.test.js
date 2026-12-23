@@ -234,6 +234,32 @@ test("native frames work without browser callbacks or focus and respect Energy s
   assert.equal(world.host[NATIVE_FRAME], undefined);
 });
 
+test("an unfocused desktop can keep an all-asleep world moving overnight", () => {
+  const world = makeWorld({ native: true });
+  world.hidden = true;
+  world.clock += SETTLE_MS;
+  const pulse = world.host[NATIVE_FRAME];
+  const rate = pulse();
+  assert.ok(rate > 0 && rate <= 8);
+  for (let hour = 1; hour <= 8; hour++) {
+    const before = positions(world);
+    const frames = world.frames;
+    for (let i = 0; i < 3600 * rate; i++) {
+      world.clock += 1000 / rate;
+      pulse();
+    }
+    assert.equal(world.frames - frames, 3600 * rate);
+    const after = positions(world);
+    for (const [i, [x, y]] of after.entries()) {
+      assert.ok(Number.isFinite(x) && Number.isFinite(y));
+      assert.notDeepEqual([x, y], before[i], "each sleeper moves in hour " + hour);
+    }
+  }
+  world.scene.nodes.get("b2").node.status = "working";
+  assert.equal(pulse(), 30);
+  world.scene.idle.dispose();
+});
+
 test("native watchdog leaves a responsive page in charge without double drawing", () => {
   const world = makeWorld({ native: true });
   world.advance(2000);

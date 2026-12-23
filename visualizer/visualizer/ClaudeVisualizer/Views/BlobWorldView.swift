@@ -143,6 +143,10 @@ struct BlobWorldView: NSViewRepresentable {
         private var lastReloadToken: Int?
         private weak var webView: MotionResumingWebView?
         private var pageReady = false
+        private var pendingRecovery = false
+        private var lastRetry: TimeInterval?
+        private var retryDelay: TimeInterval = 0.5
+        private var recoveryTimer: Timer?
         private var pagePaused: Bool?
         private var frameTimer: Timer?
         private var frameRate = idleFPS
@@ -195,6 +199,7 @@ struct BlobWorldView: NSViewRepresentable {
             NotificationCenter.default.removeObserver(self)
             stopFrameClock()
             pageReady = false
+            pendingRecovery = false
             webView?.visibilityChanged = nil
             webView = nil
         }
@@ -202,6 +207,7 @@ struct BlobWorldView: NSViewRepresentable {
         deinit {
             NotificationCenter.default.removeObserver(self)
             frameTimer?.invalidate()
+            recoveryTimer?.invalidate()
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
         }
 
@@ -234,13 +240,19 @@ struct BlobWorldView: NSViewRepresentable {
             stopFrameClock()
         }
 
-        private var canDraw: Bool {
-            guard pageReady, let webView, let window = webView.window else { return false }
+        private var canDraw: Bool { pageReady && canDisplay }
+
+        private var canDisplay: Bool {
+            guard let webView, let window = webView.window else { return false }
             return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
                 && !webView.isHiddenOrHasHiddenAncestor && webView.hasVisibleContent && !pausesDisplay()
         }
 
         func updateFrameClock() {
+            if pendingRecovery && canDisplay {
+                recoverWhenReady()
+                return
+            }
             guard canDraw, let webView else {
                 stopFrameClock()
                 return
@@ -271,6 +283,8 @@ struct BlobWorldView: NSViewRepresentable {
 
         private func stopFrameClock() {
             setPagePaused(true)
+            recoveryTimer?.invalidate()
+            recoveryTimer = nil
             frameTimer?.invalidate()
             frameTimer = nil
             if let activity {
@@ -338,6 +352,9 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         func recordLoad(url: URL, reloadToken: Int) {
+            pendingRecovery = false
+            lastRetry = nil
+            retryDelay = 0.5
             pageReady = false
             stopFrameClock()
             lastLoadedURL = url
@@ -346,6 +363,10 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            guard self.webView === webView else { return }
+            recoveryTimer?.invalidate()
+            recoveryTimer = nil
+            pendingRecovery = false
             (webView as? MotionResumingWebView)?.setLoading(false)
             pageReady = true
             pagePaused = nil
@@ -353,8 +374,49 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            lostPage(webView)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                     withError error: Error) {
+            // A new URL or explicit Refresh cancels its predecessor.
+            let failure = error as NSError
+            guard failure.domain == NSURLErrorDomain, failure.code != NSURLErrorCancelled else { return }
+            lostPage(webView)
+        }
+
+        private func lostPage(_ view: WKWebView) {
+            guard webView === view, lastLoadedURL != nil else { return }
             pageReady = false
+            frameInFlight = false
             stopFrameClock()
+            pendingRecovery = true
+            webView?.setLoading(true)
+            updateFrameClock()
+        }
+
+        // A discarded WebKit process has no frame callback left to wake.
+        // Use the URL supplied by the host, including the display switches.
+        // Never spin up a hidden page or repeatedly restart a broken one.
+        private func recoverWhenReady() {
+            guard recoveryTimer == nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let lastRetry, now - lastRetry >= 60 { retryDelay = 0.5 }
+            let delay = max(0.5, (lastRetry ?? now) + retryDelay - now)
+            let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.recoveryTimer = nil
+                    guard self.pendingRecovery, self.canDisplay, let view = self.webView,
+                          let url = self.lastLoadedURL else { return }
+                    self.pendingRecovery = false
+                    self.lastRetry = ProcessInfo.processInfo.systemUptime
+                    self.retryDelay = min(60, self.retryDelay * 4)
+                    view.load(URLRequest(url: url))
+                }
+            }
+            recoveryTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
         }
 
         func webView(

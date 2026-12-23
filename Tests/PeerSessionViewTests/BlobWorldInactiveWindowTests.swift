@@ -117,6 +117,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             XCTFail("The isolated Blob World listener returned HTTP \(response.statusCode) for its own page")
             return
         }
+        coordinator.recordLoad(url: url, reloadToken: 0)
         view.load(URLRequest(url: url))
         await fulfillment(of: [loaded], timeout: 20)
         defer { view.navigationDelegate = nil }
@@ -195,9 +196,24 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         energyPaused = true
         NotificationCenter.default.post(name: EnergySaverRules.displayPauseChangedNotification, object: nil)
         try await checkStopped(view)
+        // Simulate the callback without killing any process. While
+        // paused the page stays down. On return a real navigation must
+        // restore the same scene without requiring a click.
+        coordinator.webViewWebContentProcessDidTerminate(view)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(navigation.loads, 1)
         energyPaused = false
         NotificationCenter.default.post(name: EnergySaverRules.displayPauseChangedNotification, object: nil)
+        await fulfillment(of: [navigation.reloaded], timeout: 15)
+        XCTAssertEqual(view.url, url)
+        try await Task.sleep(for: .seconds(3))
+        let recovered = try await sample(view)
+        XCTAssertTrue(recovered.polling)
+        XCTAssertEqual(recovered.sleepers, 6)
         try await Task.sleep(for: .seconds(1))
+        let later = try await sample(view)
+        if !initial.reduced { XCTAssertGreaterThan(later.frames, recovered.frames) }
+        XCTAssertEqual(navigation.loads, 2)
         window.orderOut(nil)
         try await checkStopped(view)
         withExtendedLifetime(navigation) {}
@@ -308,6 +324,8 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
 private final class FixtureNavigation: NSObject, WKNavigationDelegate {
     let coordinator: BlobWorldView.Coordinator
     let loaded: XCTestExpectation
+    let reloaded = XCTestExpectation(description: "Visible scene recovered")
+    private(set) var loads = 0
 
     init(coordinator: BlobWorldView.Coordinator, loaded: XCTestExpectation) {
         self.coordinator = coordinator
@@ -316,6 +334,7 @@ private final class FixtureNavigation: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         coordinator.webView(webView, didFinish: navigation)
-        loaded.fulfill()
+        loads += 1
+        if loads == 1 { loaded.fulfill() } else { reloaded.fulfill() }
     }
 }
