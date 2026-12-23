@@ -303,7 +303,7 @@ private struct MenuNaturalWidth: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let child = subviews.first else { return .zero }
         let ideal = child.sizeThatFits(.unspecified)
-        let natural = max(minWidth, ideal.width)
+        let natural = min(max(minWidth, ideal.width), ThemedMenuMetrics.maximumWidth)
         let width = min(natural, max(0, proposal.width ?? natural))
         let height = child.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height
         return CGSize(width: width, height: height)
@@ -432,7 +432,7 @@ private struct RetroMenuButton<Value: Hashable>: View {
             }
         }
         .background {
-            RetroMenuPresentation(isPresented: isOpen && !previewOpen && isEnabled,
+            RetroMenuPresentation(title: title, isPresented: isOpen && !previewOpen && isEnabled,
                                   configuration: configuration,
                                   onChoose: choose, onDismiss: { openMenu = nil })
         }

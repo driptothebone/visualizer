@@ -1817,7 +1817,6 @@ struct DetailWindowView: View {
         // overview's Active Tasks panel uses. Counting only the live main turn made
         // compact read "0 tasks" while the overview listed two, because a branch
         // orchestrating background agents has an idle main turn by definition.
-        let taskSessions = activity.tasks
         let agentSessions = activity.agentBranches
         let activeAgents = activity.activeAgentCount
 
@@ -1828,16 +1827,16 @@ struct DetailWindowView: View {
             // can never describe one number differently.
             compactDetailChip(
                 icon: "bolt.fill",
-                value: "\(taskSessions.count)",
+                value: "\(activity.tasks.count)",
                 label: VisualizerLocalization.text("Active tasks"),
-                tint: taskSessions.isEmpty ? .secondary : .blue,
-                isEmpty: taskSessions.isEmpty,
+                tint: activity.tasks.isEmpty ? .secondary : .blue,
+                isEmpty: activity.tasks.isEmpty,
                 emptyHelp: "No active tasks",
                 help: "Show what is running",
                 isPresented: $showCompactTasks
             ) {
                 ForEach(activity.taskRows) { OverviewActivityRow(entry: $0, agents: false, compactTag: true) }
-                overviewOverflow(total: taskSessions.count)
+                overviewOverflow(total: activity.tasks.count)
             }
 
             compactDetailChip(

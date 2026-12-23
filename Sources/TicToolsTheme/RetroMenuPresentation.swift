@@ -314,6 +314,7 @@ struct ThemedMenuConfiguration: Equatable {
 }
 
 struct RetroMenuPresentation: NSViewRepresentable {
+    let title: String
     var isPresented: Bool
     var configuration: ThemedMenuConfiguration
     var onChoose: (Int) -> Void
@@ -456,7 +457,8 @@ struct RetroMenuPresentation: NSViewRepresentable {
             guard height >= ThemedMenuMetrics.rowHeight(small: model.small), width > 0 else { return false }
             let y = placeBelow ? button.minY - gap - height : button.maxY + gap
             let x = min(max(button.minX, available.minX), available.maxX - width)
-            let frame = NSRect(x: x, y: y, width: width, height: height).integral
+            // Rounding both edges out can add a point to a 460 pt menu.
+            let frame = NSRect(x: x.rounded(), y: y.rounded(), width: width.rounded(.down), height: height.rounded(.down))
             if panel.frame != frame { panel.setFrame(frame, display: false) }
             return true
         }
@@ -605,6 +607,9 @@ struct RetroMenuPresentation: NSViewRepresentable {
 
     func updateNSView(_ view: Anchor, context: Context) {
         let coordinator = context.coordinator
+        #if DEBUG
+        view.identifier = NSUserInterfaceItemIdentifier(title)
+        #endif
         coordinator.onChoose = onChoose
         coordinator.onDismiss = onDismiss
         coordinator.update(presented: isPresented, configuration: configuration)
@@ -644,6 +649,23 @@ public enum ThemedMenuInspector {
 
     /// The open menu's panel window, if one is open.
     public static var panel: NSWindow? { open?.panel }
+    #if DEBUG
+    /// The actual AppKit anchor in window coordinates. Global SwiftUI
+    /// preferences can describe another layout pass or a flipped coordinate space.
+    public static func buttonFrame(in window: NSWindow, title: String) -> NSRect? {
+        func find(_ view: NSView) -> NSRect? {
+            if view is RetroMenuPresentation.Anchor, view.identifier?.rawValue == title,
+               !view.isHiddenOrHasHiddenAncestor && !view.visibleRect.isEmpty {
+                return view.convert(view.visibleRect, to: nil)
+            }
+            for child in view.subviews {
+                if let frame = find(child) { return frame }
+            }
+            return nil
+        }
+        return window.contentView.flatMap(find)
+    }
+    #endif
     /// The open menu's button, in screen coordinates.
     public static var buttonFrame: NSRect? {
         guard let anchor = open?.anchor, let window = anchor.window else { return nil }

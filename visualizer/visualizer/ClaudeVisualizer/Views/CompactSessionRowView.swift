@@ -57,7 +57,7 @@ struct CompactSessionRowView: View {
                 .font(.system(.caption, design: .rounded))
                 .fontWeight(.semibold)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(profileExpanded == nil ? .tail : .middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
 

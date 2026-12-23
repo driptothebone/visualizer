@@ -314,16 +314,13 @@ final class ThemedMenuLongListTests: XCTestCase {
                                             clock: { Date(timeIntervalSince1970: 1_793_145_600) })
             XCTAssertEqual(model.filterMenus["project"]?.count, 301, "All projects plus 300")
             XCTAssertEqual(model.filterMenus["profile"]?.filter { $0.label == "Other machine" }.count, 1)
-            var frames: [String: CGRect] = [:]
             let view = UsageAnalyticsView(model: model)
-                .onPreferenceChange(AnalyticsPickerFrames.self) { frames = $0 }
                 .frame(maxWidth: 520)
                 .defaultAppStorage(defaults)
             let window = window(view, theme: theme, size: NSSize(width: 520, height: 700))
             pump(window, seconds: 0.4)
-            let frame = try XCTUnwrap(frames["Project"], "the Project menu reports its frame")
-            let host = try XCTUnwrap(window.contentView)
-            let point = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            let frame = try XCTUnwrap(ThemedMenuInspector.buttonFrame(in: window, title: "Project"))
+            let point = NSPoint(x: frame.midX, y: frame.midY)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
                                                              timestamp: ProcessInfo.processInfo.systemUptime,
@@ -332,10 +329,7 @@ final class ThemedMenuLongListTests: XCTestCase {
                 window.sendEvent(event)
             }
             pump(window, seconds: 0.6)
-            guard ThemedMenuInspector.panel != nil else {
-                print("menu203: a synthetic click did not open the Analytics Project menu in \(theme); the harness tests cover the control")
-                continue
-            }
+            XCTAssertNotNil(ThemedMenuInspector.panel, "\(theme) clicking the Project button must open its menu")
             XCTAssertTrue(ThemedMenuInspector.isSearchable)
             XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 301)
             try checkGeometry(window, "analytics \(theme)")

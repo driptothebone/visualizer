@@ -33,7 +33,7 @@ struct DetailSessionRowView: View {
                             .help(profileExpanded == nil ? session.rowFacts(shownName: session.displayName, rowShowsUsage: true) : "")
                             .font(.headline)
                             .lineLimit(1)
-                            .truncationMode(.tail)
+                            .truncationMode(profileExpanded == nil ? .tail : .middle)
                     }
                     .contentShape(Rectangle())
                 }
