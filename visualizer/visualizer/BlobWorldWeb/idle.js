@@ -1,6 +1,6 @@
 // Run the same Phaser step from a browser clock or the embedded window's
-// native clock. WKWebView can throttle both RAF and JS timers in an inactive
-// app, so only the host supplies frames in that case.
+// native clock. The embedded host supplies frames because WKWebView can
+// throttle both RAF and JS timers in an inactive app.
 export const IDLE_FPS = 10;
 export const FULL_FPS = 60;
 export const SETTLE_MS = 1_000;
@@ -27,6 +27,7 @@ export class FrameGovernor {
     this.isBusy = isBusy;
     this.native = host[NATIVE_CLOCK] === true;
     this.deadline = 0;
+    this.lastFrame = 0;
     this.paused = false;
     this.disposers = [];
   }
@@ -62,8 +63,9 @@ export class FrameGovernor {
     const loop = this.getLoop();
     const now = this.now();
     // Do not simulate the time spent behind another window or asleep.
-    loop.lastTime = Math.max(loop.lastTime, now - 1000 / fps);
-    loop.step(now);
+    if (now - this.lastFrame > 200) loop.resetDelta();
+    this.lastFrame = now;
+    loop.tick();
     return this.frameRate();
   }
 

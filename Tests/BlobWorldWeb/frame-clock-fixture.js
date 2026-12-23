@@ -17,9 +17,10 @@ export function installTestClock(field) {
     clearTimeout: (id) => callbacks.delete(id),
   });
   field.loop.lastTime = field.clock;
-  field.loop.step = (now) => {
-    field.frame(now - field.loop.lastTime);
-    field.loop.lastTime = now;
+  field.loop.resetDelta = () => { field.loop.lastTime = field.clock; };
+  field.loop.tick = () => {
+    field.frame(field.clock - field.loop.lastTime);
+    field.loop.lastTime = field.clock;
   };
   field.tickClock = () => {
     field.clock += FRAME_MS;

@@ -140,7 +140,9 @@ struct BlobWorldView: NSViewRepresentable {
             guard self.webView !== webView else { return }
             detach()
             self.webView = webView
-            webView.visibilityChanged = { [weak self] in self?.updateFrameClock() }
+            webView.postsFrameChangedNotifications = true
+            webView.visibilityChanged = { [weak self] in self?.viewVisibilityChanged() }
+            viewVisibilityChanged()
             let center = NotificationCenter.default
             for name in [
                 NSWindow.didChangeOcclusionStateNotification,
@@ -150,6 +152,8 @@ struct BlobWorldView: NSViewRepresentable {
                 center.addObserver(self, selector: #selector(windowVisibilityChanged), name: name, object: nil)
             }
             center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+            center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: nil)
+            center.addObserver(self, selector: #selector(viewResized), name: NSView.frameDidChangeNotification, object: webView)
             // #135: posted on the main actor after the app publishes a changed
             // Blob World state, so the page fetches it at once even while
             // WebKit throttles its poll timer (an unfocused, quiet window).
@@ -183,6 +187,21 @@ struct BlobWorldView: NSViewRepresentable {
             if let activity { ProcessInfo.processInfo.endActivity(activity) }
         }
 
+        private func viewVisibilityChanged() {
+            webView?.enclosingScrollView?.contentView.postsBoundsChangedNotifications = true
+            updateFrameClock()
+        }
+
+        @objc private func scrolled(_ notification: Notification) {
+            guard let clip = notification.object as? NSClipView,
+                  clip === webView?.enclosingScrollView?.contentView else { return }
+            updateFrameClock()
+        }
+
+        @objc private func viewResized(_ notification: Notification) {
+            updateFrameClock()
+        }
+
         @objc private func windowVisibilityChanged(_ notification: Notification) {
             guard notification.object as? NSWindow === webView?.window else { return }
             updateFrameClock()
@@ -196,7 +215,7 @@ struct BlobWorldView: NSViewRepresentable {
         private var canDraw: Bool {
             guard pageReady, let webView, let window = webView.window else { return false }
             return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-                && !webView.isHiddenOrHasHiddenAncestor && !pausesDisplay()
+                && !webView.isHiddenOrHasHiddenAncestor && !webView.visibleRect.isEmpty && !pausesDisplay()
         }
 
         func updateFrameClock() {
@@ -255,10 +274,11 @@ struct BlobWorldView: NSViewRepresentable {
             signalStateChanged()
         }
 
-        /// Focused or not: only a hidden view or a closed, minimised or fully
-        /// covered window is skipped (its page runs no frames anyway).
+        /// Skip views that cannot currently draw. Returning to view sends the
+        /// resume event, so the scene always picks up the latest state.
         func signalStateChanged() {
             guard let webView,
+                  !webView.visibleRect.isEmpty,
                   BlobWorldRuntimePolicy.hostSignalsStateChange(
                       windowVisible: webView.window?.isVisible == true,
                       windowOccluded: webView.window?.occlusionState.contains(.visible) != true,

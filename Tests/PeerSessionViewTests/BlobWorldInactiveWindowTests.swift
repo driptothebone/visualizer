@@ -72,7 +72,13 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let frame = NSRect(x: screen.visibleFrame.midX - 450, y: screen.visibleFrame.midY - 310, width: 900, height: 620)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = view
+        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: frame.size))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: frame.width, height: 2 * frame.height))
+        scroll.documentView = document
+        view.frame = NSRect(origin: .zero, size: frame.size)
+        document.addSubview(view)
+        window.contentView = scroll
+        scroll.contentView.scroll(to: .zero)
         window.orderFrontRegardless()
         app.deactivate()
         defer { window.close(); coordinator.detach() }
@@ -127,6 +133,16 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         try await Task.sleep(for: .seconds(1))
         let current = try await sample(view).frames
         XCTAssertGreaterThan(current, resumed)
+
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: frame.height))
+        XCTAssertTrue(view.visibleRect.isEmpty)
+        try await checkStopped(view)
+        scroll.contentView.scroll(to: .zero)
+        XCTAssertFalse(view.visibleRect.isEmpty)
+        let afterScroll = try await sample(view).frames
+        try await Task.sleep(for: .seconds(1))
+        let afterReturn = try await sample(view).frames
+        XCTAssertGreaterThan(afterReturn, afterScroll)
 
         energyPaused = true
         NotificationCenter.default.post(name: EnergySaverRules.displayPauseChangedNotification, object: nil)
@@ -194,7 +210,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     private func cpuTimes() throws -> [Int32: Double] {
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-ax", "-o", "pid=,comm="]
+        ps.arguments = ["-ax", "-o", "pid=", "-o", "comm="]
         let pipe = Pipe()
         ps.standardOutput = pipe
         try ps.run()
