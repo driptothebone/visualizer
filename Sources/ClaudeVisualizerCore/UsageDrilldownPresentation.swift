@@ -224,6 +224,11 @@ public struct UsageDrilldownPage: Sendable {
             guard let first = titles.first, ![.profile, .provider].contains(dimension) else { continue }
             // An untitled session is named after its project already.
             if dimension == .project, titles.count == 1, title == first || title.hasPrefix(first + " · ") { continue }
+            if dimension == .harness, session.launchedByT3, titles.count == 1 {
+                names.append(VisualizerLocalization.format("%@ via T3 Code", first))
+                search += "\n" + UsageDrilldownText.searchable("T3 Code")
+                continue
+            }
             names.append(titles.count > 1 ? "\(first) +\(titles.count - 1)" : first)
         }
         let span = dates.span(session.firstMs, session.lastMs)

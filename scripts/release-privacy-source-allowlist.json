@@ -5058,6 +5058,22 @@
       "reason": "Public Claude tool directory names describe the supported session sources.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/CLISessionLauncher.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The four matches are Swift references to the Claude Code enum case for the launcher field and its bounded upgrade read.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Sources/ClaudeVisualizerCore/UsageDrilldown.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "The Swift harness enum checks the native tool before displaying the launcher.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }

@@ -1597,6 +1597,8 @@
 "In use" = "Utilisé";
 "Found" = "Trouvé";
 "%@ session" = "%@ session";
+"%@ via T3 Code" = "%@ via T3 Code";
+"launched by" = "lancé par";
 "%@ sessions" = "%@ sessions";
 "Not in use" = "Non utilisés";
 "%@ this month" = "%@ ce mois-ci";

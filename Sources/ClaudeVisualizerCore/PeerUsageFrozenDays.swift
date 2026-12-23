@@ -187,19 +187,22 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         let entries: [Entry]
         /// Its localSelfHosted facts, for the cycle's price resolution.
         let selfHosted: [UsageLedgerFact]
+        /// The launcher header can change after the part was frozen.
+        let cliSessions: Set<String>
         /// (entry index, price) of every entry built with a price.
         let attached: [Attachment]
         /// The decoder refused one of its facts (that reason).
         let failure: String?
 
         init(id: PartID, revision: Int64?, rows: Int, blob: Data, entries: [Entry], selfHosted: [UsageLedgerFact],
-             attached: [Attachment], failure: String?) {
+             attached: [Attachment], failure: String?, cliSessions: Set<String>) {
+            self.cliSessions = cliSessions
             self.id = id; self.revision = revision; self.rows = rows; self.blob = blob; self.entries = entries
             self.selfHosted = selfHosted; self.attached = attached; self.failure = failure
         }
 
         func sameContent(_ other: Part) -> Bool {
-            blob == other.blob && entries == other.entries && attached == other.attached && failure == other.failure
+            cliSessions == other.cliSessions && blob == other.blob && entries == other.entries && attached == other.attached && failure == other.failure
         }
     }
 
@@ -490,8 +493,13 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
 
         // The header, encoded with no facts, checked as the decoder checks it.
         let zone = try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)
+        let known = try store.localT3Sessions(pinned)
+        var t3Sessions = Set<String>()
+        if !known.isEmpty {
+            for part in list { t3Sessions.formUnion(part.cliSessions.intersection(known)) }
+        }
         let object = PeerUsageExchange.wireObject(installationID: pinned, machineID: machine, ledgerSchema: schema,
-                                                  accountingZone: zone, pseudonymize: true, facts: [])
+                                                  accountingZone: zone, pseudonymize: true, t3Sessions: t3Sessions, facts: [])
         let header = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         // Sorted keys: `accountingZone` (#257) precedes `facts`. The empty
         // array is spliced where it is, once, as an object key.
@@ -576,7 +584,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
                                  range: start..<blob.count, price: verdict))
         }
         return Part(id: id, revision: revision, rows: rows, blob: blob, entries: entries,
-                    selfHosted: facts.filter { $0.billingClass == .localSelfHosted }, attached: attached, failure: failure)
+                    selfHosted: facts.filter { $0.billingClass == .localSelfHosted }, attached: attached, failure: failure,
+                    cliSessions: CLISessionLauncher.sessions(in: facts))
     }
 
     /// The decoder's cross-fact price rule over the whole document: every
@@ -604,7 +613,7 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
     func plantForTesting(period: String, _ change: (Data) -> Data) {
         guard let (id, part) = parts.first(where: { $0.key.period == period }) else { return }
         parts[id] = Part(id: part.id, revision: part.revision, rows: part.rows, blob: change(part.blob), entries: part.entries,
-                         selfHosted: part.selfHosted, attached: part.attached, failure: part.failure)
+                         selfHosted: part.selfHosted, attached: part.attached, failure: part.failure, cliSessions: part.cliSessions)
     }
 
     /// Forgets every part, as a new process would.

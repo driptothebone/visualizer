@@ -411,6 +411,7 @@ public struct CLILedgerFileRead: Equatable, Sendable {
     public var malformedLines: Int
     /// Usage events left to the legacy weekly total (see `CLILedgerCoverage`).
     public var eventsCoveredByWeeklyTotal: Int
+    var launchedByT3 = false
 }
 
 /// Line-level readers for the two transcript shapes. Reads are CHUNKED
@@ -449,7 +450,7 @@ public enum CLILedgerReader {
         case .codexCLI:
             state = .codex(CodexState(position: position, basis: basis))
         }
-        var sink = Sink(coverage: coverage, emitUsage: emitUsage)
+        var sink = Sink(coverage: coverage, emitUsage: emitUsage, session: file.sessionID)
 
         var pending = Data()
         var consumed: Int64 = 0
@@ -503,7 +504,8 @@ public enum CLILedgerReader {
             bytesConsumed: consumed,
             reachedEnd: reachedEnd,
             malformedLines: sink.malformedLines,
-            eventsCoveredByWeeklyTotal: sink.coveredEvents
+            eventsCoveredByWeeklyTotal: sink.coveredEvents,
+            launchedByT3: sink.launchedByT3
         )
     }
 
@@ -518,7 +520,11 @@ public enum CLILedgerReader {
         var coveredEvents = 0
         private var coveredDays: [String: Bool] = [:]
 
-        init(coverage: CLILedgerCoverage, emitUsage: Bool) {
+        let session: String
+        var launchedByT3 = false
+
+        init(coverage: CLILedgerCoverage, emitUsage: Bool, session: String) {
+            self.session = session
             self.coverage = coverage
             self.emitUsage = emitUsage
         }
@@ -648,16 +654,21 @@ public enum CLILedgerReader {
         // JSON permits whitespace on either side of the colon. This is
         // only a fast reject. The decoded top-level type decides below.
         static let assistantMarker = Data("\"assistant\"".utf8)
+        static let t3Marker = Data("\"t3-code\"".utf8)
         static let durationMarker = Data("\"turn_duration\"".utf8)
 
         mutating func process(line: Data, sink: inout Sink) {
             let isAssistant = line.range(of: Self.assistantMarker) != nil
-            guard isAssistant || line.range(of: Self.durationMarker) != nil else { return }
+            guard isAssistant || line.range(of: Self.durationMarker) != nil ||
+                (!sink.launchedByT3 && line.range(of: Self.t3Marker) != nil) else { return }
             guard let json = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] else {
                 sink.malformedLines += 1
                 return
             }
             let type = json["type"] as? String
+            if !sink.launchedByT3, CLISessionLauncher.isT3(json, lane: .claudeCode, session: sink.session) {
+                sink.launchedByT3 = true
+            }
             guard type == "assistant" || (type == "system" && json["subtype"] as? String == "turn_duration"),
                   let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
@@ -850,6 +861,7 @@ public enum CLILedgerReader {
 
             switch type {
             case "session_meta":
+                if CLISessionLauncher.isT3(json, lane: .codexCLI, session: sink.session) { sink.launchedByT3 = true }
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd)
                     // #200: dated by the line (see the Claude Code reader).
@@ -1173,10 +1185,12 @@ public struct CLILedgerRoundOutcome: Equatable, Sendable {
 
     public init() {}
 
-    public var hasBacklog: Bool { backlogFiles > 0 }
+    var launchersChanged = false
+    var launcherBacklog = false
+    public var hasBacklog: Bool { backlogFiles > 0 || launcherBacklog }
 
-    /// The round changed the ledger: files committed or rows the repair moved.
-    public var committed: Bool { filesCommitted > 0 || (projectRepair?.rowsMoved ?? 0) > 0 }
+    /// The round changed usage, projects or session labels.
+    public var committed: Bool { launchersChanged || filesCommitted > 0 || (projectRepair?.rowsMoved ?? 0) > 0 }
 }
 
 /// The CLI transcript importer: discovers files, reads each changed one from
@@ -1237,6 +1251,7 @@ public final class CLILedgerImporter {
         var position: UsageLedgerTranscriptPosition
         var basis: UsageLedgerCursorBasis
         var checkEmptyTranscript = false
+        var checkLauncher = false
     }
 
     public var configuration: Configuration
@@ -1246,6 +1261,7 @@ public final class CLILedgerImporter {
     private var loadedCursorIDs: Set<String> = []
     /// #168: when the repair last said it is waiting on a backlog.
     private var repairWaitLoggedAt: Date?
+    private var checkedLaunchers = false
 
     public init(configuration: Configuration) {
         self.configuration = configuration
@@ -1421,9 +1437,11 @@ public final class CLILedgerImporter {
                 let hours = CLILedgerPlanner.hourSplits(file: file, read: read,
                                                         installationID: configuration.installationID,
                                                         pricing: configuration.pricing)
-                _ = try store.apply(facts: facts, cursors: [update], coverageEvents: [], hours: .split(hours))
+                _ = try store.apply(facts: facts, cursors: [update], coverageEvents: [], hours: .split(hours),
+                                    t3Launch: read.launchedByT3 ? (configuration.installationID, file) : nil)
                 try? recordSubagent(file: file, parent: file.parentSessionID ?? read.position.carryIdentity, startedAtMs: facts.compactMap(\.sourceAtMs).min(), store: store)
-                cursor = CachedCursor(revision: revision, position: read.position, basis: read.basis)
+                cursor = CachedCursor(revision: revision, position: read.position, basis: read.basis,
+                                      checkLauncher: cursor?.checkLauncher == true && !read.launchedByT3)
                 cursors[file.cursorID] = cursor
                 outcome.filesCommitted += 1
                 outcome.factsWritten += facts.count
@@ -1450,6 +1468,17 @@ public final class CLILedgerImporter {
             repairWaitLoggedAt = Date()
             NSLog("Usage project repair (Claude Code, Codex): waiting, %d files of new usage still to read", outcome.backlogFiles)
         }
+        if !checkedLaunchers, !outcome.cancelled, !outcome.hasBacklog {
+            let older = files.filter { cursors[$0.cursorID]?.checkLauncher == true }
+            if older.isEmpty {
+                checkedLaunchers = outcome.failedFiles == 0
+            } else if let result = try? CLISessionLauncher.backfill(store: store, installation: configuration.installationID,
+                                                                    files: older, isCancelled: isCancelled) {
+                outcome.launchersChanged = result.changed
+                outcome.launcherBacklog = result.more
+                checkedLaunchers = !result.more
+            }
+        }
         return outcome
     }
 
@@ -1474,7 +1503,7 @@ public final class CLILedgerImporter {
             && position.carryIdentity == nil && position.carryAtMs == nil
             && position.byteOffset > 0 && position.byteOffset == position.sourceSizeBytes
         let cached = CachedCursor(revision: record.sourceRevision, position: position, basis: record.basis,
-                                  checkEmptyTranscript: checkEmpty)
+                                  checkEmptyTranscript: checkEmpty, checkLauncher: true)
         cursors[file.cursorID] = cached
         return cached
     }

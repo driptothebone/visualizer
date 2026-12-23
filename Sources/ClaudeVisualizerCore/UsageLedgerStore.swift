@@ -996,6 +996,22 @@ extension UsageLedgerStore {
         cursorOutcomes: [UsageLedgerCursorOutcome],
         coverageOutcomes: [UsageLedgerCoverageOutcome]
     ) {
+        try apply(facts: facts, cursors: cursors, coverageEvents: coverageEvents, hours: hours, t3Launch: nil)
+    }
+
+    /// The launch evidence and its cursor must advance together. An
+    /// interrupted first import cannot strand the only session_meta line.
+    func apply(
+        facts: [UsageLedgerFact],
+        cursors: [UsageLedgerCursorUpdate],
+        coverageEvents: [UsageLedgerCoverageEvent],
+        hours: UsageLedgerHourly.Placement,
+        t3Launch: (installation: String, file: CLILedgerSourceFile)?
+    ) throws -> (
+        outcomes: [UsageLedgerFactOutcome],
+        cursorOutcomes: [UsageLedgerCursorOutcome],
+        coverageOutcomes: [UsageLedgerCoverageOutcome]
+    ) {
         _ = try requireOpen()
         for fact in facts {
             try fact.validate()
@@ -1042,6 +1058,12 @@ extension UsageLedgerStore {
             }
             for coverage in coverageEvents {
                 coverageOutcomes.append(try upsertCoverage(coverage))
+            }
+            if let launch = t3Launch {
+                let key = CLISessionLauncher.prefix(launch.installation) + launch.file.cursorID
+                if try metadataValue(forKey: key) != launch.file.sessionID {
+                    try writeMetadata(key: key, value: launch.file.sessionID)
+                }
             }
         }
         try ensurePrivateArtifacts()

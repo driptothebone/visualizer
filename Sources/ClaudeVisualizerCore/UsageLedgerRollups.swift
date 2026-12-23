@@ -316,7 +316,7 @@ enum UsageLedgerRollups {
                 + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1", affectsPeer: true)
                 + "UPDATE rollup_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'sh_rev' AND \(key) LIKE 'self_hosted_%'; "
         }
-        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
+        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 't3_launcher.%' OR KEY LIKE 'machine_import.%')"
         let existing = "(SELECT m.value FROM ledger_metadata m WHERE m.key = NEW.key)"
         out.append("CREATE TEMP TRIGGER IF NOT EXISTS rollup_metadata_before_insert BEFORE INSERT ON main.ledger_metadata WHEN \(relevant.replacingOccurrences(of: "KEY", with: "NEW.key")) AND \(existing) IS NOT NEW.value BEGIN "
             + dependent("NEW.key", existing) + dependent("NEW.key", "NEW.value") + "\(contentSQL) END")

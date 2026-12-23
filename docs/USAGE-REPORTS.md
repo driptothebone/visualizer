@@ -82,6 +82,8 @@ The report shows breakdowns by the dimensions available in the source. Missing a
 
 Profile, project, session, provider and model are independent breakdowns of the same period; never add the tables together. **Not shown** is the scoped period total minus that list's published rows, not merely its current page. OpenAI combines the `openai` and `openai-codex` vendor IDs for display/grouping; Tool still distinguishes Codex CLI and Hermes. Stored provider IDs and billing/quota routes do not change.
 
+To trace a model to the tool that ran it, open the model and look under **Sessions**. A row such as **Claude Code via T3 Code** means the native tool recorded T3 Code as the launcher. Search the session list for **T3 Code** to narrow it down. Opening the session shows **launched by** alongside its recorded calls and tokens. The launcher adds no usage of its own. A session can have a launcher even when no thread title or repository is available.
+
 ## Private profile and session labels
 
 Paired usage uses **Other machine · profile …** and **Other machine project** (stored as `Other Mac profile` and `Other Mac project`) unless the publishing machine shares names. On a Mac, use **Share profile and project names** in Settings → Connections → Share this Mac. On a Linux collector, run `visualizer settings set peer.share-names on` there. The default is off on both.

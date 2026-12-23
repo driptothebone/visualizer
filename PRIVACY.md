@@ -262,7 +262,10 @@ installation, machine, event, profile, project and parent/child-session **pseudo
 measurement source, provider/model, harness, billing class, quality, day/week,
 revision, token/call/time counts, typed amounts and observation timestamps,
 plus the sender's accounting time zone (the zone its day/week labels use).
-Older peers ignore the zone field.
+The optional `t3Sessions` list identifies Claude Code and Codex CLI sessions
+whose own launch records name T3 Code. It contains only session pseudonyms
+already present in the usage facts, even when name sharing is off. It adds
+no titles, paths or message text. Older peers ignore both header fields.
 By default profile and project names are absent. The owner may enable
 `peer.share-names` in Other machines / Connections to include optional `profileName`
 and `projectName` fields. These are labels only (at most 100 characters, no

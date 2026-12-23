@@ -164,6 +164,7 @@ public struct UsageDrilldownUsage: Sendable {
     public let fromDay: String
     public let toDay: String
     public let importedMachines: UsageLedgerMachineImport.ImportedMachines
+    var t3ByMachine: [String: Set<String>] = [:]
 
     static func slot(_ dimension: UsageReportDimension) -> Int? { dimensions.firstIndex(of: dimension) }
 
@@ -190,6 +191,7 @@ public struct UsageDrilldownUsage: Sendable {
         public internal(set) var parts: [UsageReportDimension: [String]] = [:]
         /// The session that started this one, when another did.
         public internal(set) var parent: String?
+        public internal(set) var launchedByT3 = false
     }
 
     public struct Breakdown: Sendable {
@@ -339,6 +341,11 @@ public struct UsageDrilldownUsage: Sendable {
                 }
                 parts[slot].removeAll(keepingCapacity: true)
             }
+            if let key = list[last].key, let machines = list[last].parts[.machine], machines.count == 1,
+               let tools = list[last].parts[.harness], tools.count == 1,
+               tools[0] == UsageHarness.claudeCode.rawValue || tools[0] == UsageHarness.codexCLI.rawValue {
+                list[last].launchedByT3 = usage.t3ByMachine[machines[0]]?.contains(key) == true
+            }
         }
 
         mutating func finish() -> [Session] { close(); return list }
@@ -467,8 +474,10 @@ public struct UsageDrilldownReader: Sendable {
                 try add(filter, store: store, chart: &chart, to: &cube)
             }
         }
-        return cube.finish(from: parts.first?.from ?? "", to: parts.last?.to ?? "",
-                           machines: (try? UsageLedgerMachineImport.importedMachines(store: store)) ?? .init())
+        var usage = cube.finish(from: parts.first?.from ?? "", to: parts.last?.to ?? "",
+                                machines: (try? UsageLedgerMachineImport.importedMachines(store: store)) ?? .init())
+        usage.t3ByMachine = (try? store.reportT3Sessions()) ?? [:]
+        return usage
     }
 
     /// Chart keys are safe display keys. Reuse the publication's mapping,

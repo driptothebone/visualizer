@@ -263,6 +263,64 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
         }
     }
 
+    func testT3LaunchEvidenceTravelsWithoutNamesOrExtraUsage() throws {
+        var entry = try fact("call", day: days[0])
+        entry.harness = .claudeCode
+        entry.measurementSource = CLILedgerMeasurementSource.claudeCode
+        entry.profileID = nil
+        entry.projectID = nil
+        entry.model = "claude-haiku-4-5"
+        let session = try XCTUnwrap(entry.childSessionID)
+        try write([entry])
+        let frozen = PeerUsageFrozenDays(recheck: { .off })
+        let old = try assertSpliced(frozen, built: 1, "before reading launcher metadata")
+        try write([]) { store in
+            let prefix = CLISessionLauncher.prefix(self.local)
+            try store.writeMetadata(key: prefix + "call", value: session)
+            try store.writeMetadata(key: prefix + "unrelated", value: "not-a-published-session")
+        }
+        let updated = try assertSpliced(frozen, built: 0, "only the launcher header changed")
+        let raw = try json(updated)
+        XCTAssertFalse(raw.contains(session))
+        XCTAssertFalse(raw.contains("not-a-published-session"))
+        let pseudonym = PeerUsageExchange.pseudonym("session", session)
+        XCTAssertEqual(try PeerUsageExchange.decode(updated.bytes, canonical: true).t3Sessions, [pseudonym])
+        XCTAssertEqual(try PeerUsageExchange.projectedWire(updated.bytes), updated.bytes)
+        XCTAssertNotEqual(updated.bytes, old.bytes)
+        let viewer = root.appendingPathComponent("reports.db").path
+        let receiver = try UsageLedgerStore(path: viewer, selfHostedDefaults: defaults)
+        defer { receiver.close() }
+        let reader = UsageDrilldownReader(ledgerPath: viewer, measurementSources: [entry.measurementSource])
+        for (index, wire) in [old, updated, updated, old].enumerated() {
+            let result = PeerUsageExchange.importDocument(body: wire.bytes, store: receiver, localMachineID: "viewer",
+                                                          nowMs: 1000 + Int64(index))
+            let label = UsageLedgerMachineImport.liveDefaultLabel
+            XCTAssertEqual(result, index == 2 ? .unchanged(label: label) : .imported(factCount: 1, label: label))
+            let usage = try reader.read(.allTime, now: now, selfHostedDefaults: defaults)
+            let labels = UsageDrilldownLabels(usage: usage, directory: [], machines: [:])
+            let page = UsageDrilldownPage(usage: usage, labels: labels, filter: .init([.init(.model, entry.model)]))
+            let rows = page.sections.first { $0.dimension == .childSession }?.rows
+            XCTAssertEqual(rows?.count, 1)
+            let row = try XCTUnwrap(rows?.first)
+            XCTAssertEqual(row.amount.tokens, 1000)
+            XCTAssertEqual(row.detail.contains("Claude Code via T3 Code"), index == 1 || index == 2)
+            XCTAssertEqual(row.searchText.contains(UsageDrilldownText.searchable("T3 Code")), index == 1 || index == 2)
+            XCTAssertFalse((row.title + row.detail).contains(pseudonym))
+        }
+    }
+
+    func testProjectingUntrustedLauncherLabelsCannotAddANameOrAnUnrelatedSession() throws {
+        try seed(perDay: 1)
+        let old = try oracle()
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json(old).utf8)) as? [String: Any])
+        for ids in [["private-label"], [PeerUsageExchange.pseudonym("session", "absent")], []] {
+            object["t3Sessions"] = ids
+            let wire = try PeerUsageExchange.compressedWire(JSONSerialization.data(withJSONObject: object, options: .sortedKeys))
+            XCTAssertThrowsError(try PeerUsageExchange.decode(wire, canonical: true))
+            XCTAssertEqual(try PeerUsageExchange.projectedWire(wire), old.bytes)
+        }
+    }
+
     func testLegacyCutoffAlsoAppliesToPublishedWeeks() throws {
         var week = weekFact("old", week: "2026-W40")
         week.projectID = "plain-folder"

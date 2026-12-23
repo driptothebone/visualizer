@@ -80,6 +80,9 @@ public enum PeerUsageExchange {
         public let skippedFacts: Int
         /// The publishing machine's checks for shared display names.
         public var nameGate: PeerUsageNameGate?
+        /// CLI sessions with an explicit T3 launch marker. On the wire
+        /// these are only child pseudonyms already present in this document.
+        var t3Sessions = Set<String>()
 
         public init(
             installationID: String,
@@ -133,6 +136,7 @@ public enum PeerUsageExchange {
             accountingZone: try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)
         )
         document.nameGate = nameGate
+        document.t3Sessions = try store.localT3Sessions(pinned).intersection(CLISessionLauncher.sessions(in: facts))
         for fact in facts where fact.billingClass == .localSelfHosted {
             guard let price = try selfHostedPrice(fact, store: store, defaults: defaults) else { continue }
             document.selfHostedPrices[priceKey(fact)] = price
@@ -170,7 +174,7 @@ public enum PeerUsageExchange {
     private static func encode(_ document: Document, pseudonymize: Bool) throws -> Data {
         let object = wireObject(installationID: document.installationID, machineID: document.machineID,
                                 ledgerSchema: document.ledgerSchema, accountingZone: document.accountingZone,
-                                pseudonymize: pseudonymize, facts: document.facts.map { fact -> [String: Any] in
+                                pseudonymize: pseudonymize, t3Sessions: document.t3Sessions, facts: document.facts.map { fact -> [String: Any] in
             wireFact(fact, price: document.selfHostedPrices[priceKey(fact)], pseudonymize: pseudonymize, shareNames: document.shareNames,
                      nameGate: document.nameGate)
         })
@@ -180,7 +184,7 @@ public enum PeerUsageExchange {
     /// The top-level wire object around `facts`. #205: the frozen-days
     /// assembler encodes it with no facts and splices its parts in.
     static func wireObject(installationID: String, machineID: String, ledgerSchema: Int, accountingZone: String?,
-                           pseudonymize: Bool, facts: [[String: Any]]) -> [String: Any] {
+                           pseudonymize: Bool, t3Sessions: Set<String> = [], facts: [[String: Any]]) -> [String: Any] {
         func identity(_ kind: String, _ value: String) -> String {
             pseudonymize ? pseudonym(kind, value) : value
         }
@@ -197,6 +201,9 @@ public enum PeerUsageExchange {
         // #257: the zone the facts' day/week labels were made in. Older
         // receivers ignore unknown header keys (lenient decode).
         if let accountingZone { object["accountingZone"] = accountingZone }
+        if !t3Sessions.isEmpty {
+            object["t3Sessions"] = t3Sessions.map { identity("session", $0) }.sorted()
+        }
         return object
     }
 
@@ -258,8 +265,8 @@ public enum PeerUsageExchange {
 
     /// The keys `encode` writes, at the top level and per fact. A header
     /// key in `optionalDocumentKeys` is absent when its value is unknown.
-    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName"]
-    static let optionalDocumentKeys: Set<String> = ["accountingZone"]
+    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName", "t3Sessions"]
+    static let optionalDocumentKeys: Set<String> = ["accountingZone", "t3Sessions"]
     static let factKeys: Set<String> = [
         "source", "event", "revision", "harness", "provider", "model", "billing", "quality", "grain",
         "sourceAt", "observedAt", "profile", "project", "profileName", "projectName", "parent", "child",
@@ -320,6 +327,14 @@ public enum PeerUsageExchange {
             accountingZone: zone
         )
         document.selfHostedPrices = prices
+        if let sent = object["t3Sessions"] as? [String], sent.count <= rawFacts.count {
+            document.t3Sessions = CLISessionLauncher.sessions(in: facts).intersection(sent)
+            if canonical, sent != document.t3Sessions.sorted() {
+                throw ExchangeError.malformed("not_canonical_launchers")
+            }
+        } else if canonical, object["t3Sessions"] != nil {
+            throw ExchangeError.malformed("not_canonical_launchers")
+        }
         return document
     }
 
@@ -355,6 +370,11 @@ public enum PeerUsageExchange {
             zone = value
         }
         if canonical {
+            if let raw = object["t3Sessions"] {
+                guard let ids = raw as? [String], !ids.isEmpty, ids.count <= maximumFacts, ids.allSatisfy(isOpaque) else {
+                    throw ExchangeError.malformed("not_canonical_launchers")
+                }
+            }
             let keys = Set(object.keys)
             guard keys.isSubset(of: documentKeys), documentKeys.subtracting(optionalDocumentKeys).isSubset(of: keys),
                   schema <= 4 else { throw ExchangeError.malformed("not_canonical_header") }

@@ -85,6 +85,8 @@ extension UsageLedgerStore {
     static func isCallerWritableMetadataKey(_ key: String) -> Bool {
         key == localInstallationKey || key.hasPrefix("history_rebuild")
             || key == "git_only_project_cutoff_v1" || key.hasPrefix("self_hosted_route.") || key.hasPrefix("self_hosted_peer.")
+            || key.hasPrefix(CLISessionLauncher.localPrefix) || key.hasPrefix(CLISessionLauncher.progressPrefix)
+            || key.hasPrefix(CLISessionLauncher.peerPrefix)
             || key.hasPrefix("session_attribution.") || key.hasPrefix("session_attribution_stamp.")
             || key == "legacy_project_max_fact_id" || key.hasPrefix("git_project.") || key.hasPrefix("git_resolution.")
             || key.hasPrefix(GitProjectNames.prefix) || key == "project_alias_version"

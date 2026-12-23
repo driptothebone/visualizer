@@ -142,6 +142,7 @@ public enum UsageLedgerMachineImport {
         /// their day/week labels. Nil: the source did not say (checked in
         /// this Mac's zone, as before).
         public let accountingZone: String?
+        var t3Sessions: [String] = []
 
         public init(
             installationID: String,
@@ -454,9 +455,11 @@ public enum UsageLedgerMachineImport {
         guard !facts.isEmpty else { throw Refusal.nothingToImport }
         facts.sort { ($0.measurementSource, $0.sourceEventID) < ($1.measurementSource, $1.sourceEventID) }
         let label = machineLabel.flatMap(cleanLabel) ?? document.machineName.flatMap(cleanLabel) ?? liveDefaultLabel
-        let digestParts = [liveVersion, "label:\(label)", "installation:\(document.installationID)"]
+        let t3Sessions = document.t3Sessions.intersection(CLISessionLauncher.sessions(in: facts)).sorted()
+        var digestParts = [liveVersion, "label:\(label)", "installation:\(document.installationID)"]
             + facts.map { $0.contentDigest + "|project:" + ($0.projectID ?? "-") }
-        return Plan(
+        digestParts += t3Sessions.map { "t3:" + $0 }
+        var plan = Plan(
             installationID: installation,
             machineID: machine,
             label: label,
@@ -465,6 +468,8 @@ public enum UsageLedgerMachineImport {
             summary: summary,
             accountingZone: document.accountingZone
         )
+        plan.t3Sessions = t3Sessions
+        return plan
     }
 
     /// Whether `installationID`'s usage arrives over the live link.
@@ -945,6 +950,7 @@ extension UsageLedgerStore {
             receiptSourceKind: UsageLedgerMachineImport.receiptSourceKind,
             receiptIdentity: UsageLedgerMachineImport.receiptIdentity(installationID: plan.installationID),
             labelIsAuthoritative: true,
+            t3Sessions: plan.t3Sessions,
             live: live,
             source: source,
             importedAtMs: importedAtMs
@@ -990,6 +996,7 @@ extension UsageLedgerStore {
         receiptSourceKind kind: String,
         receiptIdentity identity: String,
         labelIsAuthoritative: Bool,
+        t3Sessions: [String]? = nil,
         live: Bool,
         source: UsageLedgerMachineImport.Source? = nil,
         importedAtMs: Int64
@@ -1089,6 +1096,11 @@ extension UsageLedgerStore {
                 try self.stepToCompletion(statement)
             }
             _ = try applyFactsInOpenTransaction(facts)
+            if let t3Sessions {
+                let key = CLISessionLauncher.peerPrefix + installationID
+                let value = t3Sessions.joined(separator: "\n")
+                if try metadataValue(forKey: key) ?? "" != value { try writeMetadata(key: key, value: value) }
+            }
             let labelKey = UsageLedgerMachineImport.labelMetadataPrefix + installationID
             let existingLabel = try metadataValue(forKey: labelKey)
             if labelIsAuthoritative || existingLabel == nil {

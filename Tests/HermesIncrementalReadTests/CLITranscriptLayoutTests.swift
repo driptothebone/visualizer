@@ -47,6 +47,47 @@ final class CLITranscriptLayoutTests: XCTestCase {
         return outcome
     }
 
+    func testOnlyTheNativeSessionLaunchFieldsIdentifyT3() throws {
+        let real = #"{"type":"user","entrypoint":"t3-code","sessionId":"sample-session"}"# + "\n"
+        let nested = #"{"type":"user","sessionId":"sample-session","message":{"entrypoint":"t3-code"}}"# + "\n"
+        let other = real.replacingOccurrences(of: "sample-session", with: "other-session")
+        let id = "00000000-0000-0000-0000-000000000211"
+        try withFile(nested + other + message(1, separator: ":")) { store, config, url in
+            var setup = config
+            let root = url.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let codex = root.appendingPathComponent("rollout-test-" + id + ".jsonl")
+            let meta = #"{"type":"session_meta","payload":{"originator":"T3 Code","id":"\#(id)"}}"# + "\n"
+            try Data(meta.utf8).write(to: codex)
+            setup.codexSessionsRoot = root
+            let importer = CLILedgerImporter(configuration: setup)
+            XCTAssertEqual(importer.runRound(store: store, nowMs: time).failedFiles, 0)
+            XCTAssertEqual(try store.localT3Sessions(Fixture.local), [id])
+            try Data((nested + other + message(1, separator: ":") + real).utf8).write(to: url)
+            XCTAssertEqual(importer.runRound(store: store, nowMs: time).filesCommitted, 1)
+            XCTAssertEqual(try store.localT3Sessions(Fixture.local), [id, "sample-session"])
+            XCTAssertEqual(try self.totals(store), [1, 12, 4, 3, 5, 24])
+        }
+    }
+
+    func testUpgradeLearnsTheLauncherWithoutReplayingUsage() throws {
+        let text = #"{"type":"user","sessionId":"sample-session","entrypoint":"t3-code"}"# + "\n" + message(1, separator: ":")
+        try withFile(text) { store, config, _ in
+            let file = try XCTUnwrap(CLILedgerImporter(configuration: config).discover().first)
+            XCTAssertEqual(self.scan(store, config).factsWritten, 1)
+            // An older importer saved the measurement and its cursor only.
+            try store.execute("DELETE FROM ledger_metadata WHERE key LIKE 't3_launcher.%'")
+            let before = try store.cursor(adapterID: file.lane.adapterID, cursorID: file.cursorID)
+            XCTAssertEqual(try store.localT3Sessions(Fixture.local), [])
+            let upgrade = self.scan(store, config)
+            XCTAssertTrue(upgrade.launchersChanged)
+            XCTAssertEqual(upgrade.factsWritten, 0)
+            XCTAssertEqual(try store.cursor(adapterID: file.lane.adapterID, cursorID: file.cursorID), before)
+            XCTAssertEqual(try store.localT3Sessions(Fixture.local), ["sample-session"])
+            XCTAssertFalse(self.scan(store, config).committed)
+            XCTAssertEqual(try self.totals(store), [1, 12, 4, 3, 5, 24])
+        }
+    }
+
     func testCompactSpacedAndTabbedMessagesKeepOneResponseAcrossAppends() throws {
         let sample = message(1, separator: ":") + message(2, separator: " : ") + message(2, separator: "\t:\t", output: 10)
         try withFile(sample) { store, config, url in

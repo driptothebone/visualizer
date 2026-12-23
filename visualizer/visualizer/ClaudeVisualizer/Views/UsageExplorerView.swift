@@ -129,6 +129,9 @@ struct UsageExplorerView: View {
                 }
             }
             ReportMetricGrid {
+                if page.filter.step(.childSession)?.key != nil, page.breakdown.sessions.first?.launchedByT3 == true {
+                    ReportDetailStat(label: String(localized: "launched by", bundle: VisualizerLocalization.bundle), value: "T3 Code")
+                }
                 stat(totals.inputTokens, "input")
                 stat(totals.outputTokens, "output")
                 stat(totals.cacheReadTokens, String(localized: "cache read", bundle: VisualizerLocalization.bundle))
