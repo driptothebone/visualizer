@@ -250,6 +250,15 @@ final class SettingsPagesRenderTests: XCTestCase {
                            ConnectionsSettingsView(services: services, peer: primary, peers: peers,
                                                    initialPage: initial, readsLocalState: false))
             }
+            // The Self-hosted page above has no machine; this one has a named
+            // and an unnamed machine, each with a model to price.
+            defaults.set(["fixture-inference.local": "Fixture inference machine with a long name"],
+                         forKey: SelfHostedNameRules.defaultsKey)
+            try render("self-hosted-machines", theme: theme, defaults: defaults,
+                       SelfHostedNamesSettingsView(
+                        detectedModels: [.init(host: "fixture-inference.local", model: "fixture-model", tokens: 1_234_567),
+                                         .init(host: "100.64.0.43", model: "default", tokens: 42)],
+                        defaults: defaults, loadsLedger: false))
 
             let achievement = BlobWorldAchievement(date: Date(timeIntervalSince1970: 1_793_000_000), sessionID: "fixture-session",
                                                    sessionName: "Fixture refactor session", provider: "codex", count: 3)
@@ -266,6 +275,97 @@ final class SettingsPagesRenderTests: XCTestCase {
                        DiagnosticsSettingsView(quotaSources: [("Claude", "Claude sessions on this Mac"),
                                                               ("Codex", "Codex sessions on this Mac")],
                                                pricing: PricingHealthMonitor(defaults: defaults), sources: registry.sources))
+        }
+    }
+
+    /// A menu whose longest choice is wider than the row stays on the page:
+    /// natural width beside its label, at most the row's width under it. The
+    /// French Overview choice was drawn past the page in Retro. Independent of
+    /// the process language, so the English pass covers it too.
+    func testLongMenuChoicesStayInsideTheRow() throws {
+        let choices = ["Suivre le mode du tableau de bord",
+                       "A deliberately long choice that no settings row can show in full at this width"]
+        for theme in [VisualTheme.standard, .retro] {
+            let defaults = isolatedDefaults("settings-long-menu")
+            defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
+            for (index, choice) in choices.enumerated() {
+                for selected in [0, 1] {
+                    try render("long-menu-\(index)-\(selected)", theme: theme, defaults: defaults,
+                               SettingsGroup(title: "Menus") {
+                                   SettingsControlRow(title: "Vue d’ensemble") { stacked in
+                                       ThemedMenuPicker("Overview", selection: .constant(selected),
+                                                        options: [(0, choice), (1, "Auto")],
+                                                        allowsCompression: stacked)
+                                   }
+                               })
+                }
+            }
+        }
+    }
+
+    /// The Dashboard group's two rows with their French copy: one menu that is
+    /// too wide widened the group and pushed the other into the gutter too.
+    /// Each menu's own frame must end inside the group's padding.
+    func testBothDashboardMenusEndInsideTheGroup() throws {
+        let french = try XCTUnwrap(VisualizerLocalization.bundle.path(forResource: "fr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        func text(_ key: String) -> String { VisualizerLocalization.text(key, bundle: french) }
+        let rows = [("Layout", ["By provider", "Limits on top"]), ("Overview", ["Follow dashboard mode", "Always large"])]
+        for theme in [VisualTheme.standard, .retro] {
+            let defaults = isolatedDefaults("settings-dashboard-menus")
+            defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
+            for selected in [0, 1] {
+                var frames: [String: CGRect] = [:]
+                try render("dashboard-menus-\(selected)", theme: theme, defaults: defaults,
+                           SettingsGroup(title: text("Dashboard")) {
+                               ForEach(rows, id: \.0) { row in
+                                   SettingsControlRow(title: text(row.0)) { stacked in
+                                       ThemedMenuPicker(row.0, selection: .constant(selected),
+                                                        options: row.1.enumerated().map { ($0.offset, text($0.element)) },
+                                                        allowsCompression: stacked)
+                                           .background(GeometryReader { proxy in
+                                               Color.clear.preference(key: SettingsMenuFrames.self,
+                                                                      value: [row.0: proxy.frame(in: .named("settings-group"))])
+                                           })
+                                   }
+                               }
+                           }
+                           .coordinateSpace(.named("settings-group"))
+                           .onPreferenceChange(SettingsMenuFrames.self) { frames = $0 })
+                XCTAssertEqual(Set(frames.keys), Set(rows.map(\.0)), "both menus must report their frame")
+                for (name, frame) in frames {
+                    XCTAssertGreaterThan(frame.width, 40, "\(theme) \(name)")
+                    XCTAssertGreaterThanOrEqual(frame.minX, 13.99, "\(theme) \(name)")
+                    XCTAssertLessThanOrEqual(frame.maxX, SettingsLayout.pageWidth - 13.99, "\(theme) \(name)")
+                }
+            }
+        }
+    }
+
+    /// The Overview choice also fits in full once it has its own line: nothing
+    /// is cut in Retro, whose monospaced label is the widest.
+    func testFrenchOverviewChoiceIsNotCutInRetro() throws {
+        let french = try XCTUnwrap(VisualizerLocalization.bundle.path(forResource: "fr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        let size = NSFont.preferredFont(forTextStyle: .callout).pointSize
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        // The Retro menu button: 8pt padding each side, two 8pt gaps, a 7pt chevron.
+        let available = SettingsLayout.pageWidth - 2 * 14 - (2 * 8 + 2 * 8 + 7)
+        for key in ["Follow dashboard mode", "Always large", "By provider", "Limits on top"] {
+            let label = VisualizerLocalization.text(key, bundle: french)
+            XCTAssertLessThanOrEqual((label as NSString).size(withAttributes: [.font: font]).width, available, label)
+        }
+    }
+
+    /// Section names and menu choices come from Core models as English copy;
+    /// each one Settings shows needs an entry in both tables.
+    func testMenuChoicesAndSectionNamesHaveBothLanguages() throws {
+        let copy = DashboardSection.allCases.map(\.title) + ActivitySourceVisibilityMode.allCases.map(\.displayName)
+            + PricingHealthMonitor.CatalogSource.allCases.map(\.title) + ["30 days", "90 days", "1 year"]
+            + ["%@ visibility", "%@, %@ of %@, %@", "Move %@ up", "Move %@ down"]
+        for code in ["en", "fr"] {
+            let table = try XCTUnwrap(VisualizerLocalization.bundle.path(forResource: code, ofType: "lproj").flatMap(Bundle.init(path:)))
+            for key in copy {
+                XCTAssertNotEqual(table.localizedString(forKey: key, value: "missing", table: nil), "missing", "\(code): \(key)")
+            }
         }
     }
 
@@ -290,6 +390,13 @@ final class SettingsPagesRenderTests: XCTestCase {
         xctest.waitUntilExit()
         XCTAssertEqual(xctest.terminationStatus, 0, String(log.suffix(4000)))
         XCTAssertTrue(log.contains("SettingsPagesRenderTests"), String(log.suffix(2000)))
+    }
+}
+
+private struct SettingsMenuFrames: PreferenceKey {
+    static let defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, new in new }
     }
 }
 

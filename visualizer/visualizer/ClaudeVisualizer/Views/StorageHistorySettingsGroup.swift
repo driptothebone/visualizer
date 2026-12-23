@@ -77,10 +77,11 @@ struct StorageSettingsPage: View {
             if let error { SettingsNote(error, tint: .orange) }
 
             SettingsGroup {
-                SettingsControlRow(title: String(localized: "Full re-check", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Full re-check", bundle: VisualizerLocalization.bundle)) { stacked in
                     ThemedMenuPicker(String(localized: "Full re-check", bundle: VisualizerLocalization.bundle),
                                      selection: recheck,
-                                     options: PeerUsageFrozenDays.Recheck.allCases.map { ($0, $0.title) })
+                                     options: PeerUsageFrozenDays.Recheck.allCases.map { ($0, $0.title) },
+                                     allowsCompression: stacked)
                 }
                 SettingsRowDivider()
                 SettingsDisclosureRow(

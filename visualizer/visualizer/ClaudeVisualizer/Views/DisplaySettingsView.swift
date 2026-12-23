@@ -47,10 +47,10 @@ struct DisplaySettingsView: View {
             .zIndex(3)
 
             SettingsGroup(title: String(localized: "Dashboard", bundle: VisualizerLocalization.bundle)) {
-                SettingsControlRow(title: String(localized: "Layout", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Layout", bundle: VisualizerLocalization.bundle)) { stacked in
                     ThemedMenuPicker(String(localized: "Dashboard layout", bundle: VisualizerLocalization.bundle), selection: $dashboardLayout,
                                      options: DashboardLayout.allCases.map { ($0, $0.title) },
-                                     openMenu: $openMenu)
+                                     openMenu: $openMenu, allowsCompression: stacked)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(String(localized: "Dashboard layout", bundle: VisualizerLocalization.bundle))
@@ -59,10 +59,10 @@ struct DisplaySettingsView: View {
                 // #180: which overview the dashboard draws. Its own key; the
                 // dashboard's density button never changes it.
                 SettingsRowDivider()
-                SettingsControlRow(title: String(localized: "Overview", bundle: VisualizerLocalization.bundle)) {
+                SettingsControlRow(title: String(localized: "Overview", bundle: VisualizerLocalization.bundle)) { stacked in
                     ThemedMenuPicker(String(localized: "Dashboard overview", bundle: VisualizerLocalization.bundle), selection: $overviewStyle,
                                      options: DashboardOverviewStyle.allCases.map { ($0, $0.title) },
-                                     openMenu: $openMenu)
+                                     openMenu: $openMenu, allowsCompression: stacked)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(String(localized: "Dashboard overview", bundle: VisualizerLocalization.bundle))
@@ -97,7 +97,7 @@ struct DisplaySettingsView: View {
                 ForEach(prefs.sectionOrder.items) { section in
                     if section != prefs.sectionOrder.items.first { SettingsRowDivider() }
                     sectionRow(section)
-                        .zIndex(openMenu == section.title ? 1 : 0)
+                        .zIndex(openMenu == VisualizerLocalization.text(section.title) ? 1 : 0)
                 }
             }
             HStack {
@@ -120,21 +120,28 @@ struct DisplaySettingsView: View {
     }
 
     /// The handle, the name and the controls on one line; what the section
-    /// holds and what Auto does with it is its tooltip.
+    /// holds and what Auto does with it is its tooltip. A name that does not
+    /// fit beside the controls gets its own line instead of being cut (#209:
+    /// "Rapports d’usage" in Retro).
     private func sectionRow(_ section: DashboardSection) -> some View {
         let order = prefs.sectionOrder
         let position = order.rank(of: section) + 1
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .center, spacing: 10) {
-                SettingsRowIcon(name: "line.3.horizontal")
-                Text(section.title)
-                    .themedText(.label)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 8)
-                visibilityPicker(section)
-                orderArrow(section, offset: -1, symbol: "chevron.up", label: VisualizerLocalization.format("Move %@ up", VisualizerLocalization.argument(section.title)))
-                orderArrow(section, offset: 1, symbol: "chevron.down", label: VisualizerLocalization.format("Move %@ down", VisualizerLocalization.argument(section.title)))
+        let name = VisualizerLocalization.text(section.title)
+        return HStack(alignment: .center, spacing: 10) {
+            SettingsRowIcon(name: "line.3.horizontal")
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 10) {
+                    sectionName(name)
+                    Spacer(minLength: 8)
+                    sectionControls(section, name: name)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    sectionName(name)
+                    HStack(alignment: .center, spacing: 10) {
+                        Spacer(minLength: 0)
+                        sectionControls(section, name: name)
+                    }
+                }
             }
         }
         .help(VisualizerLocalization.text(section.detail))
@@ -163,7 +170,22 @@ struct DisplaySettingsView: View {
             if targeted { dropTarget = section } else if dropTarget == section { dropTarget = nil }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(section.title), \(position) of \(order.items.count), \(prefs.visibility(for: section).displayName)")
+        .accessibilityLabel(VisualizerLocalization.format("%@, %@ of %@, %@", name, VisualizerLocalization.argument(position),
+                                                          VisualizerLocalization.argument(order.items.count),
+                                                          VisualizerLocalization.text(prefs.visibility(for: section).displayName)))
+    }
+
+    private func sectionName(_ name: String) -> some View {
+        Text(name)
+            .themedText(.label)
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+    }
+
+    @ViewBuilder private func sectionControls(_ section: DashboardSection, name: String) -> some View {
+        visibilityPicker(section)
+        orderArrow(section, offset: -1, symbol: "chevron.up", label: VisualizerLocalization.format("Move %@ up", name))
+        orderArrow(section, offset: 1, symbol: "chevron.down", label: VisualizerLocalization.format("Move %@ down", name))
     }
 
     private func orderArrow(_ section: DashboardSection, offset: Int, symbol: String, label: String) -> some View {
@@ -186,13 +208,13 @@ struct DisplaySettingsView: View {
     /// Show / Auto / Hide as a menu, like Theme and Layout (#65): nine rows
     /// of segmented controls would read as a wall of buttons.
     private func visibilityPicker(_ section: DashboardSection) -> some View {
-        ThemedMenuPicker(section.title, selection: Binding(
+        ThemedMenuPicker(VisualizerLocalization.text(section.title), selection: Binding(
             get: { prefs.visibility(for: section) },
             set: { prefs.setVisibility($0, for: section) }
-        ), options: ActivitySourceVisibilityMode.allCases.map { ($0, $0.displayName) }, openMenu: $openMenu)
+        ), options: ActivitySourceVisibilityMode.allCases.map { ($0, VisualizerLocalization.text($0.displayName)) }, openMenu: $openMenu)
         .layoutPriority(1)
         .help(section.autoFollowsActivity ? String(localized: "Show, Auto or Hide", bundle: VisualizerLocalization.bundle) : String(localized: "Show, Auto or Hide. Auto is the same as Show here.", bundle: VisualizerLocalization.bundle))
-        .accessibilityLabel("\(section.title) visibility")
+        .accessibilityLabel(VisualizerLocalization.format("%@ visibility", VisualizerLocalization.text(section.title)))
     }
 
 }
