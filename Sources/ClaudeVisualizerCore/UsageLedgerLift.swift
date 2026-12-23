@@ -92,6 +92,9 @@ enum UsageLedgerLift {
         case unknownPrice = "lift_unknown_price"
         case reportRecorded = "lift_report_recorded"
         case reportEstimated = "lift_report_estimated"
+        case apiEstimated = "lift_api_estimated"
+        case apiUnpriced = "lift_api_unpriced"
+        case reportUnpriced = "lift_report_unpriced"
         case reportReported = "lift_report_reported"
         case toolEstimate = "lift_tool_estimate"
         case visualizerEstimate = "lift_visualizer_estimate"
@@ -159,6 +162,9 @@ enum UsageLedgerLift {
             (5, Value.reportRecorded.rawValue, P.reportRecordedSQL),
             (5, Value.reportEstimated.rawValue, P.reportEstimatedSQL),
             (5, Value.reportReported.rawValue, P.reportReportedSQL),
+            (5, Value.apiEstimated.rawValue, P.apiEstimatedSQL),
+            (5, Value.apiUnpriced.rawValue, P.apiUnpricedSQL),
+            (5, Value.reportUnpriced.rawValue, P.reportUnpricedSQL),
             (5, Value.toolEstimate.rawValue, P.toolEstimateSQL),
             (5, Value.visualizerEstimate.rawValue, P.visualizerEstimateSQL),
             (5, Value.visualizerEquivalent.rawValue, P.visualizerEquivalentSQL),

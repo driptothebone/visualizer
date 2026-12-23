@@ -985,7 +985,8 @@ public enum CLILedgerPlanner {
         // `date` is the bucket's day: a dated change (#6) prices each day at
         // its own rate.
         guard model != CLILedgerDimensions.unspecifiedModel,
-              let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date) else { return nil }
+              let row = pricing.entry(provider: lane.pricingProvider, model: model, on: date),
+              row.entryID != PricingProvenance.fallbackEntryID(provider: lane.pricingProvider) else { return nil }
         var components: [UsageLedgerMoneyMath.Component] = []
         func add(_ tokens: Int64, _ rate: MicroUSDRatePerMillionTokens?) {
             guard tokens > 0, let rate else { return }

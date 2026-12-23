@@ -42,7 +42,8 @@ enum UsageLedgerRollups {
     // v6 adds Usage reports' per-fact API price (`rpr`, `rpe`, `rpu`, #30).
     // v7 splits metered estimates and equivalents by price source (#63).
     // v8 keeps recorded zero authoritative in the report price columns (#79).
-    static let liftVersion = 8
+    // v9 includes nominal API-price estimates and token coverage.
+    static let liftVersion = 9
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -78,7 +79,7 @@ enum UsageLedgerRollups {
         let counterColumns: [String] = counters.flatMap { ["s_\($0)", "c_\($0)"] }
         let moneyColumns: [String] = UsageLedgerLift.moneyKinds.flatMap { ["mo_\($0.rawValue)", "mf_\($0.rawValue)"] }
         let gapColumns: [String] = UsagePricingResolution.Gap.allCases.map { "g_\($0.rawValue)" }
-        let pricingColumns: [String] = ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu"]
+        let pricingColumns: [String] = ["up", "npt", "ap", "ppu", "ppue", "ctx", "unk", "rpr", "rpe", "rpu", "ape", "apu", "rpt"]
         let priceSourceColumns: [String] = ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent"]
         var columns: [String] = ["n"]
         columns.append(contentsOf: counterColumns)
@@ -191,6 +192,8 @@ enum UsageLedgerRollups {
             "\(V.contextTier.column) ctx", "\(V.unknownPrice.column) unk",
             "\(allocated(V.reportRecorded.column)) rpr", "\(allocated(V.reportEstimated.column)) rpe",
             "\(allocated(V.reportReported.column)) rpu",
+            "\(allocated(V.apiEstimated.column)) ape", "\(allocated(V.apiUnpriced.column)) apu",
+            "\(allocated(V.reportUnpriced.column)) rpt",
             "\(allocated(V.toolEstimate.column)) tool_estimate",
             "\(allocated(V.visualizerEstimate.column)) visualizer_estimate",
             "\(allocated(V.visualizerEquivalent.column)) visualizer_equivalent",

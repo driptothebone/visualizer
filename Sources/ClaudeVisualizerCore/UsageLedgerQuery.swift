@@ -365,12 +365,13 @@ protocol UsageLedgerFoldEngine {
 enum UsageLedgerMeasure {
     case apiPrice, payPerUse, payPerUseEstimated, contextTier, unknownPrice
     /// Usage reports' per-fact API price parts (#30).
-    case reportRecorded, reportEstimated, reportReported
+    case reportRecorded, reportEstimated, reportReported, reportUnpriced
+    case apiEstimated, apiUnpriced
 }
 
 extension UsageLedgerFoldEngine {
     var reportPriceColumns: [String] {
-        [measure(.reportRecorded), measure(.reportEstimated), measure(.reportReported)]
+        [measure(.reportRecorded), measure(.reportEstimated), measure(.reportReported), measure(.reportUnpriced)]
     }
 }
 
@@ -378,7 +379,8 @@ extension UsageLedgerStore {
     func reportPrice(_ statement: OpaquePointer, startingAt index: Int32) -> UsageReportDashboard.APIPrice {
         .init(recordedMicroUSD: columnInt64(statement, index) ?? 0,
               estimatedMicroUSD: columnInt64(statement, index + 1) ?? 0,
-              reportedMicroUSD: columnInt64(statement, index + 2) ?? 0)
+              reportedMicroUSD: columnInt64(statement, index + 2) ?? 0,
+              unpricedTokens: columnInt64(statement, index + 3) ?? 0)
     }
 }
 
@@ -406,6 +408,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return LedgerWeeklyTotals.unknownPriceSQL
         case .reportRecorded: return UsagePricingResolution.reportRecordedSQL
         case .reportEstimated: return UsagePricingResolution.reportEstimatedSQL
+        case .apiEstimated: return UsagePricingResolution.apiEstimatedSQL
+        case .apiUnpriced: return UsagePricingResolution.apiUnpricedSQL
+        case .reportUnpriced: return UsagePricingResolution.reportUnpricedSQL
         case .reportReported: return UsagePricingResolution.reportReportedSQL
         case .toolEstimate: return UsagePricingResolution.toolEstimateSQL
         case .visualizerEstimate: return UsagePricingResolution.visualizerEstimateSQL
@@ -425,6 +430,9 @@ extension UsageLedgerLegacyQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return "sum(\(value(.unknownPrice)))"
         case .reportRecorded: return "sum(\(allocated(value(.reportRecorded))))"
         case .reportEstimated: return "sum(\(allocated(value(.reportEstimated))))"
+        case .apiEstimated: return "sum(\(allocated(value(.apiEstimated))))"
+        case .apiUnpriced: return "sum(\(allocated(value(.apiUnpriced))))"
+        case .reportUnpriced: return "sum(\(allocated(value(.reportUnpriced))))"
         case .reportReported: return "sum(\(allocated(value(.reportReported))))"
         }
     }
@@ -476,6 +484,9 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         case .unknownPrice: return "sum(f.unk)"
         case .reportRecorded: return "sum(f.rpr)"
         case .reportEstimated: return "sum(f.rpe)"
+        case .apiEstimated: return "sum(f.ape)"
+        case .apiUnpriced: return "sum(f.apu)"
+        case .reportUnpriced: return "sum(f.rpt)"
         case .reportReported: return "sum(f.rpu)"
         }
     }
@@ -914,7 +925,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
                 }
                 let userPriced = store.columnInt64(statement, index) ?? 0
                 let noPriceTokens = store.columnInt64(statement, index + 1) ?? 0
-                let sources = Self.sources(store.columnText(statement, index + 9))
+                let sources = Self.sources(store.columnText(statement, index + 10))
                 rows.append(
                     AggregateRow(
                         groupKey: key,

@@ -99,6 +99,10 @@ public struct UsageHistoryMetrics: Equatable, Sendable {
     public var pricingGaps: [String: Int64] = [:]
     /// Valued facts at published base rates, with unknown per-request tier.
     /// Not excluded gaps and never actual/reported spend.
+    public static let apiUnpricedMetric = "apiUnpricedTokens"
+    public static let apiEstimatedMetric = "apiEstimatedMicros"
+    public var apiUnpricedTokens: Int64 = 0
+    public var apiEstimatedMicros: Int64 = 0
     public var contextTierEstimatedFacts: Int64 = 0
     public var userPricedFacts: Int64 = 0
     public var noPriceTokens: Int64 = 0
@@ -128,7 +132,7 @@ public struct UsageHistoryMetrics: Equatable, Sendable {
         "reportedUnknownMicros", "facts", "apiPriceMicros",
         // Appended, never reordered: a reader resolves each metric by NAME.
         "payPerUseMicros", "payPerUseEstimatedMicros",
-    ] + UsagePricingResolution.Gap.allCases.map(\.metric) + [UsagePricingResolution.contextTierEstimateMetric, SelfHostedModels.userPriceMetric, SelfHostedModels.noPriceTokensMetric]
+    ] + UsagePricingResolution.Gap.allCases.map(\.metric) + [UsagePricingResolution.contextTierEstimateMetric, SelfHostedModels.userPriceMetric, SelfHostedModels.noPriceTokensMetric, apiUnpricedMetric, apiEstimatedMetric]
 
     public init() {}
 
@@ -165,12 +169,14 @@ public struct UsageHistoryMetrics: Equatable, Sendable {
          subscriptionEquivalentMicros, actualAPIMicros, reportedUnknownMicros, facts, apiPriceMicros,
          payPerUseMicros, payPerUseEstimatedMicros]
             + UsagePricingResolution.Gap.allCases.map { pricingGaps[$0.rawValue] ?? 0 }
-            + [contextTierEstimatedFacts, userPricedFacts, noPriceTokens]
+            + [contextTierEstimatedFacts, userPricedFacts, noPriceTokens, apiUnpricedTokens, apiEstimatedMicros]
     }
 
     public var isEmpty: Bool { facts == 0 }
 
     public mutating func add(_ other: UsageHistoryMetrics) {
+        apiUnpricedTokens = Self.add(apiUnpricedTokens, other.apiUnpricedTokens)
+        apiEstimatedMicros = Self.add(apiEstimatedMicros, other.apiEstimatedMicros)
         contextTierEstimatedFacts = Self.add(contextTierEstimatedFacts, other.contextTierEstimatedFacts)
         userPricedFacts = Self.add(userPricedFacts, other.userPricedFacts)
         noPriceTokens = Self.add(noPriceTokens, other.noPriceTokens)
@@ -623,10 +629,8 @@ public enum UsageHistoryCollector {
         metrics.payPerUseMicros = price.payPerUse
         metrics.payPerUseEstimatedMicros = price.payPerUseEstimated
         metrics.contextTierEstimatedFacts = price.contextTierEstimatedFacts
-        if price.contextTierEstimatedFacts > 0 {
-            let remaining = max(0, (metrics.pricingGaps["requestTierMissing"] ?? 0) - price.contextTierEstimatedFacts)
-            metrics.pricingGaps["requestTierMissing"] = remaining > 0 ? remaining : nil
-        }
+        metrics.apiUnpricedTokens = price.apiUnpricedTokens
+        metrics.apiEstimatedMicros = price.apiEstimatedMicros
         let calls = (aggregate.counterCoverage["api_call_count"] ?? 0) == aggregate.factCount
         let lower = (aggregate.qualityCounts[.lowerBound] ?? 0) > 0
         let approximate = (aggregate.qualityCounts[.estimated] ?? 0) > 0
@@ -654,6 +658,8 @@ public enum UsageHistoryCollector {
         var payPerUse: Int64 = 0
         var payPerUseEstimated: Int64 = 0
         var contextTierEstimatedFacts: Int64 = 0
+        var apiUnpricedTokens: Int64 = 0
+        var apiEstimatedMicros: Int64 = 0
     }
 
     /// "Total at API prices" per group, deduplicated PER FACT: a fact
@@ -690,7 +696,7 @@ public enum UsageHistoryCollector {
         // evaluated per statement).
         let projection = grouping.enumerated().map { "\(engine.groupExpression($0.element)) AS g\($0.offset)" }.joined(separator: ", ")
         let groupBy = grouping.map { engine.groupExpression($0) }.joined(separator: ", ")
-        let sql = "\(context.sql)SELECT \(projection), \(engine.measure(.apiPrice)), \(engine.measure(.payPerUse)), \(engine.measure(.payPerUseEstimated)), \(engine.measure(.contextTier)) "
+        let sql = "\(context.sql)SELECT \(projection), \(engine.measure(.apiPrice)), \(engine.measure(.payPerUse)), \(engine.measure(.payPerUseEstimated)), \(engine.measure(.contextTier)), \(engine.measure(.apiUnpriced)), \(engine.measure(.apiEstimated)) "
             + "FROM \(context.source) f \(predicates.sql) "
             + "GROUP BY \(groupBy) LIMIT ?;"
         bindings.append(.int64(Int64(UsageLedgerQueryLimits.maximumLimit + 1)))
@@ -705,7 +711,9 @@ public enum UsageHistoryCollector {
                     apiPrice: store.columnInt64(statement, column) ?? 0,
                     payPerUse: store.columnInt64(statement, column + 1) ?? 0,
                     payPerUseEstimated: store.columnInt64(statement, column + 2) ?? 0,
-                    contextTierEstimatedFacts: store.columnInt64(statement, column + 3) ?? 0
+                    contextTierEstimatedFacts: store.columnInt64(statement, column + 3) ?? 0,
+                    apiUnpricedTokens: store.columnInt64(statement, column + 4) ?? 0,
+                    apiEstimatedMicros: store.columnInt64(statement, column + 5) ?? 0
                 )
             }
         }
@@ -1696,6 +1704,7 @@ public enum UsageSeriesQuery {
                 "period": period,
                 "factCount": metrics.facts,
                 "pricingGapCounts": metrics.pricingGaps,
+                "apiUnpricedTokens": metrics.apiUnpricedTokens,
                 "pricingEstimateCounts": ["contextTierUnknown": metrics.contextTierEstimatedFacts, "your price": metrics.userPricedFacts],
                 "selfHostedPricing": ["userPricedFacts": metrics.userPricedFacts, "noPriceTokens": metrics.noPriceTokens,
                     "label": metrics.userPricedFacts > 0 ? "your price · API equivalent / not a bill" : (metrics.noPriceTokens > 0 ? "no price · \(metrics.noPriceTokens) tokens" : "")],

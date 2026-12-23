@@ -411,8 +411,8 @@ public enum UsageRouteMoney {
 
     /// A list-price estimate of `counts` for `model` on `route`, or nil when the
     /// model has no published rate here. Reasoning is never priced (it is part
-    /// of output). A local route never falls back to a lane's catch-all rate:
-    /// an unrecognized local model stays unpriced rather than borrowing one.
+    /// of output). A route never falls back to a lane's catch-all rate:
+    /// an unrecognized model stays unpriced rather than borrowing one.
     /// `date` is the usage's day: it picks the rate of a dated change (#6).
     /// `.current` (the default) is the latest published rate.
     public static func estimate(
@@ -440,10 +440,7 @@ public enum UsageRouteMoney {
               let row = (snapshot.isBuildCurrentTable ? PricingProvenance.currentEntry(provider: lane, model: model, on: date)
                 : snapshot.entry(provider: lane, model: model, on: date)) else { return nil }
         if lane == "openAI", ModelPricingRegistry.knownCodexPricing(forModel: model) == nil { return nil }
-        if (lane == "openAI" || route.billingClass == .localSelfHosted),
-           row.entryID == PricingProvenance.fallbackEntryID(provider: lane) {
-            return nil
-        }
+        guard row.entryID != PricingProvenance.fallbackEntryID(provider: lane) else { return nil }
         // Counts are already disjoint. Cache reads/writes contribute to the
         // prompt tier; never subtract them from input a second time.
         let long = !publishedBaseRate && usesLongContext(row: row, counts: counts)

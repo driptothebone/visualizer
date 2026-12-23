@@ -60,7 +60,7 @@ func runPricingCorrectionsTests() {
     for alias in ["gpt-5.6", "gpt-5.6-codex", "gpt-5.6-sol-unknown"] {
         let price = CodexModelPricing.forModel(alias)
         pricingCheck(price.inputPerMTok == 5 && price.cachedInputPerMTok == 0.5 && price.outputPerMTok == 30
-                     && price.cacheWritePerMTok == nil, "\(alias) must not inherit exact Sol promotion")
+                     && price.cacheWritePerMTok == (alias == "gpt-5.6" ? 6.25 : nil), "\(alias) uses its verified write rate without inheriting the promotion")
     }
     for model in ["gpt-5.4", "gpt-5.5"] {
         let price = CodexModelPricing.forModel(model)
