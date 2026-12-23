@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import XCTest
 import ClaudeVisualizerCore
-@_spi(Rendering) import TicToolsTheme
+@_spi(Rendering) @testable import TicToolsTheme
 @testable import ClaudeVisualizer
 
 /// #209: every settings page at the settings window's page width (the window
@@ -335,6 +335,44 @@ final class SettingsPagesRenderTests: XCTestCase {
                                                         allowsCompression: stacked)
                                    }
                                })
+                }
+            }
+        }
+    }
+
+    /// An over-compressed label still fits inside the margins. Check where
+    /// the disabled picker actually lands, including the roomy case (#215).
+    func testAccentMenuMovesBelowItsFrenchLabelBeforeItWraps() throws {
+        let french = try XCTUnwrap(VisualizerLocalization.bundle.path(forResource: "fr", ofType: "lproj").flatMap(Bundle.init(path:)))
+        func text(_ key: String) -> String { VisualizerLocalization.text(key, bundle: french) }
+        let title = text("Accent colour")
+        for theme in [VisualTheme.standard, .retro] {
+            let defaults = isolatedDefaults("appearance-menu-fit")
+            defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
+            for width in [SettingsLayout.pageWidth, CGFloat(560)] {
+                var frames: [String: CGRect] = [:]
+                try render("accent-menu-\(Int(width))", theme: theme, defaults: defaults, width: width,
+                           ThemedSettingsControlRow(title: title, detail: theme.isRetro ? text("Fixed in Retro CRT") : nil) { stacked in
+                               ThemedMenuPicker(title, selection: .constant(AccentChoice.app),
+                                                options: AccentChoice.allCases.map { ($0, text($0.title)) },
+                                                allowsCompression: stacked)
+                                   .frame(minWidth: 198, alignment: .leading)
+                                   .background(GeometryReader { proxy in
+                                       Color.clear.preference(key: SettingsMenuFrames.self,
+                                                              value: ["accent": proxy.frame(in: .named("accent-row"))])
+                                   })
+                           }
+                           .disabled(theme.isRetro)
+                           .padding(.horizontal, 14)
+                           .coordinateSpace(.named("accent-row"))
+                           .onPreferenceChange(SettingsMenuFrames.self) { frames = $0 })
+                let frame = try XCTUnwrap(frames["accent"])
+                XCTAssertLessThanOrEqual(frame.maxX, width - 13.99)
+                if width == SettingsLayout.pageWidth {
+                    XCTAssertEqual(frame.minX, 14, accuracy: 1)
+                    XCTAssertGreaterThan(frame.minY, 20)
+                } else {
+                    XCTAssertGreaterThan(frame.minX, 200)
                 }
             }
         }

@@ -33,18 +33,20 @@ public struct AppearanceSettingsSection<ExtraRows: View>: View {
 
     public var body: some View {
         ThemedSettingsGroup {
-            ThemedSettingsControlRow(title: label("Theme")) {
+            ThemedSettingsControlRow(title: label("Theme")) { stacked in
                 ThemedMenuPicker(label("Theme"), selection: $theme,
-                                 options: VisualTheme.allCases.map { ($0, label($0.title)) })
+                                 options: VisualTheme.allCases.map { ($0, label($0.title)) },
+                                 allowsCompression: stacked)
             }
             .zIndex(2)
             Divider()
             ThemedSettingsControlRow(title: label("Accent colour"),
-                                     detail: theme.isRetro ? label("Fixed in Retro CRT") : nil) {
+                                     detail: theme.isRetro ? label("Fixed in Retro CRT") : nil) { stacked in
                 ThemedMenuPicker(label("Accent colour"),
                                  selection: Binding(get: { Self.accentPickerShows(stored: accentRaw, theme: theme) },
                                                     set: { accentRaw = $0.rawValue }),
-                                 options: AccentChoice.allCases.map { ($0, label($0.title)) })
+                                 options: AccentChoice.allCases.map { ($0, label($0.title)) },
+                                 allowsCompression: stacked)
             }
             .disabled(theme.isRetro)
             .zIndex(1)
@@ -115,17 +117,25 @@ private struct ThemedSettingsGroup<Content: View>: View {
     }
 }
 
-/// Label (and detail) on the left, any control on the right.
+/// Only place a menu beside its label when both fit at their natural width.
+/// The disabled Retro accent picker can be wider than the label in French.
 struct ThemedSettingsControlRow<Control: View>: View {
     let title: String
     var detail: String?
-    @ViewBuilder var control: () -> Control
+    @ViewBuilder var control: (_ stacked: Bool) -> Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            RowLabel(title: title, detail: detail)
-            Spacer(minLength: 8)
-            control()
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 10) {
+                RowLabel(title: title, detail: detail).fixedSize()
+                Spacer(minLength: 8)
+                control(false).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                RowLabel(title: title, detail: detail).fixedSize(horizontal: false, vertical: true)
+                control(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 7)
