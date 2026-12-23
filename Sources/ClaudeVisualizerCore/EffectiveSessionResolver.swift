@@ -12,6 +12,10 @@ import Foundation
 /// parent vanish via the dedupe pass that prefers `isDirectMatch=true`
 /// candidates.
 public enum EffectiveSessionResolver {
+    // T3 starts separate runs in the same directory. A more recent file
+    // there is no evidence that a T3 run changed its session ID (#221).
+    static let t3Entrypoint = "t3-code"
+
     public struct Candidate: Equatable {
         public let sessionId: String
         public let modDate: Date
@@ -61,6 +65,12 @@ public enum EffectiveSessionResolver {
     }
 
     public static func resolve(_ input: Input) -> Resolution {
+        // The session registration can omit the launcher even when the
+        // registered transcript identifies it.
+        guard input.parentEntrypoint != t3Entrypoint,
+              !input.candidates.contains(where: { $0.sessionId == input.parentSessionId && $0.entrypoint == t3Entrypoint })
+        else { return .keepParent }
+
         let baseCutoff = input.now.addingTimeInterval(-DomainTiming.SessionResolution.transcriptCandidateWindow)
         let effectiveCutoff = min(baseCutoff, input.parentModDate ?? baseCutoff)
 
@@ -73,6 +83,8 @@ public enum EffectiveSessionResolver {
             .filter { $0.modDate > effectiveCutoff }
             .filter { !input.registeredOtherSessionIds.contains($0.sessionId) }
             .filter { candidate in
+                // A T3 run keeps its identity even after its process exits.
+                if candidate.entrypoint == t3Entrypoint { return false }
                 if parentLooksInteractive {
                     return candidate.entrypoint == "cli"
                 }

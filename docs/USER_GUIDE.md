@@ -119,7 +119,7 @@ The Claude Code **This week** detail on the Mac keeps this after the subprocess 
 
 ### Claude Code sessions in the same folder
 
-When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. Different T3 Code threads in the same folder are separate conversations, so each has its own row, and so do Codex threads; a session T3 Code does not know stays under the oldest. This grouping is separate from how visualizer recognises a subprocess.
+When several Claude Code sessions share a working folder, the oldest holds the row. Newer sessions appear under it as **Headless agent N**. Each T3 Code thread has its own row, including Codex threads. When a Claude process exits, an idle T3 thread in the same folder keeps its own name and activity. Sessions unknown to T3 Code stay under the oldest. This grouping is separate from how visualizer recognises a subprocess.
 
 On the Mac and in the Linux collector, an open background shell or monitor in a grouped session keeps a background-work badge on the row until the task finishes, expires or its session exits. The row can still say **Available**. Background work alone starts no timer and adds no **Active Tasks** entry, on this Mac or for a row read from another machine. If a child is working, the session still appears in **Active Tasks**. The Mac and Linux collector share up to 100 live children per session, giving working children priority over idle ones.
 

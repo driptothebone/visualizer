@@ -363,9 +363,11 @@ public enum ScannerDecisionRules {
     /// in its project folder. A Hermes helper run never does (#148): it writes
     /// no transcript of its own, so a recent unowned transcript there is
     /// another, closed session, and following it would publish that session
-    /// (with its old model) as a Claude Code root.
+    /// (with its old model) as a Claude Code root. T3 Code supplies each
+    /// run's own ID. Skip the directory scan for those runs too (#221).
     public static func runFollowsTranscriptRotation(cwd: String, entrypoint: String?) -> Bool {
-        !isHermesClaudeHelperRun(cwd: cwd, entrypoint: entrypoint)
+        entrypoint != EffectiveSessionResolver.t3Entrypoint
+            && !isHermesClaudeHelperRun(cwd: cwd, entrypoint: entrypoint)
     }
 
     /// Weekly summaries don't always persist cwd/entrypoint, so identify

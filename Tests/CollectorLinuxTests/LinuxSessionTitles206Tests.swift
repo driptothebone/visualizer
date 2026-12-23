@@ -66,14 +66,15 @@ final class LinuxSessionTitles206Tests: XCTestCase {
 
     /// Session `n` in `folder`: each started a minute after the one before,
     /// an hour ago; a working one wrote five seconds ago.
-    private func claude(_ n: Int, folder: String = "/work/visualizer", working: Bool = false, titles: [String] = []) throws {
+    private func claude(_ n: Int, folder: String = "/work/visualizer", working: Bool = false,
+                        entrypoint: String = "cli", titles: [String] = []) throws {
         let id = Self.ids[n - 1], start = Self.ago(3_600 - Double(n) * 60)
         // A session whose folder is gone is not listed.
         let folder = tools.home.path + folder
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let last = working ? Self.ago(5) : start
         try tools.writeClaudeSession(pid: Int32(6000 + n), sessionId: id, cwd: folder, startedAt: start,
-                                     status: working ? "busy" : "idle", updatedAt: last)
+                                     entrypoint: entrypoint, status: working ? "busy" : "idle", updatedAt: last)
         var lines = titles
         lines.append(#"{"type":"user","uuid":"u\#(n)","timestamp":"\#(start)","cwd":"\#(folder)","gitBranch":"fixture-branch","message":{"role":"user","content":"x"}}"#)
         lines.append(#"{"type":"assistant","uuid":"a\#(n)","timestamp":"\#(last)","message":{"role":"assistant","id":"m\#(n)","model":"claude-opus-5-5","stop_reason":"\#(working ? "tool_use" : "end_turn")","content":[{"type":"\#(working ? "tool_use" : "text")","id":"t\#(n)","name":"Bash","text":"y","input":{}}],"usage":{"input_tokens":10,"output_tokens":5}}}"#)
@@ -288,6 +289,23 @@ final class LinuxSessionTitles206Tests: XCTestCase {
     }
 
     // MARK: Settled threads leave
+
+    func testIdleProcessDoesNotBringBackAnotherT3ThreadAfterItExits() throws {
+        let titles = try database([
+            Self.thread("a", "Settled", payload: Self.settled), Self.bound("a", Self.ids[0]),
+            Self.thread("b", "Running"), Self.bound("b", Self.ids[1]),
+            Self.thread("c", "Unrelated"), Self.bound("c", Self.ids[2]),
+        ])
+        for n in 1...3 {
+            try claude(n, working: n == 2, entrypoint: "t3-code", titles: [#"{"entrypoint":"t3-code"}"#])
+        }
+        XCTAssertEqual(try claudeRows(titles, [1, 2, 3]).map(\.displayName), ["Running", "Unrelated"])
+        // Leave the newest transcript and its session file in place. Only the PID has gone.
+        let remaining = try claudeRows(titles, [1, 3])
+        XCTAssertEqual(remaining.map(\.displayName), ["Unrelated"])
+        XCTAssertEqual(remaining.map(\.status), ["available"])
+        XCTAssertTrue(try claudeRows(titles, [1]).isEmpty)
+    }
 
     func testASettledThreadLeavesOnlyOnceItIsIdle() throws {
         let titles = try database([
