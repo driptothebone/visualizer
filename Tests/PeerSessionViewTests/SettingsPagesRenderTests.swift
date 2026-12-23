@@ -218,6 +218,14 @@ final class SettingsPagesRenderTests: XCTestCase {
     // MARK: The pages
 
     func testEveryPageInBothThemes() throws {
+        let dashboardKeys = language == "fr"
+            ? ["Aucune clé du tableau web · Gérer…", "1 clé du tableau web · Gérer…", "2 clés du tableau web · Gérer…"]
+            : ["No dashboard keys · Manage…", "1 dashboard key · Manage…", "2 dashboard keys · Manage…"]
+        let peerKeys = language == "fr"
+            ? ["Aucune clé · Gérer…", "1 clé · Gérer…", "2 clés · Gérer…"]
+            : ["No keys · Manage…", "1 key · Manage…", "2 keys · Manage…"]
+        XCTAssertEqual((0...2).map { ConnectionKeyNotes.manageText(count: $0, scope: .dashboard) }, dashboardKeys)
+        XCTAssertEqual((0...2).map { ConnectionKeyNotes.manageText(count: $0, scope: .peer) }, peerKeys)
         for theme in [VisualTheme.standard, .retro] {
             let defaults = isolatedDefaults("settings-pages")
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)

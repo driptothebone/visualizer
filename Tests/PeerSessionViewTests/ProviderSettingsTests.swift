@@ -110,8 +110,8 @@ final class ProviderSettingsTests: XCTestCase {
             copy.insert(row.status.text)
             if let guidance = row.guidance { copy.insert(guidance) }
         }
-        // Brand names, and "session", are spelled the same in French.
-        let names = Set(["%@ session", "%@ sessions", "Nous Portal", "Claude", "Codex", "Hermes", "OpenCode", "Antigravity", "DeepSeek",
+        // Brand names stay the same in French.
+        let names = Set(["Nous Portal", "Claude", "Codex", "Hermes", "OpenCode", "Antigravity", "DeepSeek",
                          "OpenRouter", "GLM Coding Plan", "Kimi Code"])
         // French spells these counts like English ("1 session", "14 sessions").
         // An equal translation is not a fallback: the entry is checked below.
