@@ -99,3 +99,20 @@ test('four readers use the newest window and suppress the issue screenshot’s d
   assert.equal((container.innerHTML.match(/claude · Weekly/g) || []).length, 2);
   assert.doesNotMatch(container.innerHTML, /99%/);
 });
+
+
+test('the newest Nous allowance is shown once across linked machines', () => {
+  const {context, container} = page();
+  const observation = (used_bp, ago) => ({
+    gauges: [{id: 'week', scope: 'all', label: 'Weekly allowance', used_bp}],
+    observedAt: new Date(Date.now() - ago).toISOString(), currentUnknown: false,
+  });
+  const local = machine(undefined, {}, {nousUsageWindow: observation(2500, 5000)});
+  const peer = machine(undefined, {}, {nousUsageWindow: observation(5400, 1000)});
+  context.payload = {machines: [local, peer]};
+  context.visibleMachines = () => context.payload.machines;
+  context.renderLimitsOverview();
+  assert.equal((container.innerHTML.match(/Nous Portal/g) || []).length, 1);
+  assert.match(container.innerHTML, /54% used/);
+  assert.doesNotMatch(container.innerHTML, /25% used/);
+});

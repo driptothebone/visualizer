@@ -73,7 +73,8 @@ final class AnalyticsPickerLayoutTests: XCTestCase {
     private func outputDirectory() throws -> URL? {
         guard let path = ProcessInfo.processInfo.environment["VISUALIZER_ANALYTICS_RENDER_DIR"] else { return nil }
         let output = URL(fileURLWithPath: path).standardizedFileURL
-        let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
+        let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]
+                ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
         XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
         guard output.path.hasPrefix(scratch.path + "/") else { return nil }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

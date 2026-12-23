@@ -66,7 +66,8 @@ final class PeerPresentationMatrixTests: XCTestCase {
             URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
         }
         if let output {
-            let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
+            let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]
+                ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
             XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
             guard output.path.hasPrefix(scratch.path + "/") else { return }
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -165,7 +166,8 @@ final class PeerPresentationMatrixTests: XCTestCase {
                 XCTAssertGreaterThan(image.pixelsHigh, 180)
                 if let directory = ProcessInfo.processInfo.environment["VISUALIZER_PEER_RENDER_DIR"] {
                     let output = URL(fileURLWithPath: directory).standardizedFileURL
-                    let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
+                    let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]
+                ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
                     XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"))
                     guard output.path.hasPrefix(scratch.path + "/") else { return }
                     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -183,7 +185,8 @@ final class PeerPresentationMatrixTests: XCTestCase {
             URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL
         }
         if let output {
-            let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
+            let scratch = URL(fileURLWithPath: ProcessInfo.processInfo.environment["RUNNER_TEMP"]
+                ?? ProcessInfo.processInfo.environment["TMPDIR"] ?? "").standardizedFileURL
             XCTAssertTrue(output.path.hasPrefix(scratch.path + "/"), "exports stay in the explicit task scratch")
             guard output.path.hasPrefix(scratch.path + "/") else { return }
             try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)

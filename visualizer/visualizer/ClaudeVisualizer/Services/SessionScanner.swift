@@ -297,61 +297,26 @@ class SessionScanner {
         quotaGroups("codex", local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint).limits
     }
 
-    /// Whether the diagnostics mirrors below should describe the PEER's window.
-    /// True on proof of the same account, or (s113) when this Mac has nothing
-    /// of its own — no Codex identity, no Codex windows — and therefore adopted
-    /// the live peer's quota for display (`PeerRules.mayAdoptPeerQuota`).
-    private func codexPeerQuotaIsEligible(_ peer: PeerRateLimits?) -> Bool {
-        PeerRules.accountMatches(
-            localFingerprint: codexWeeklyQuotaAccountFingerprint,
-            peer: peer
-        ) || PeerRules.mayAdoptPeerQuota(
-            localFingerprint: codexWeeklyQuotaAccountFingerprint,
-            local: codexRateLimits
-        )
+    private var bestCodexWeeklyPeer: PeerRateLimits? {
+        let now = Date()
+        guard let shown = sharedCodexRateLimits?.sevenDay, shown != codexRateLimits?.sevenDay else { return nil }
+        return linkedQuota("codex").first { PeerRules.rateLimits(from: $0.limits, now: now)?.sevenDay == shown }?.limits
     }
 
     var sharedCodexWeeklyQuotaSource: String? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaSource }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaSource
-        case .second: return peer?.weeklySource ?? "Peer Visualizer account observation"
-        case .none: return nil
-        }
+        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaSource }
+        return peer.weeklySource ?? "Peer Visualizer account observation"
     }
 
-    /// True when the Codex weekly reading currently shown came from the OTHER
-    /// Mac rather than anything local — for the diagnostics page, which
-    /// answers "where do these numbers come from" in plain language (s113).
-    var sharedCodexWeeklyQuotaIsFromPeer: Bool {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return false }
-        let remote = PeerRules.rateLimits(from: peer)
-        return RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner == .second
-    }
+    var sharedCodexWeeklyQuotaIsFromPeer: Bool { bestCodexWeeklyPeer != nil }
 
     var sharedCodexWeeklyQuotaFetchedAt: Date? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaFetchedAt }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaFetchedAt
-        case .second: return peer?.weeklyFetchedAt ?? remote?.sevenDay?.observedAt
-        case .none: return nil
-        }
+        guard let peer = bestCodexWeeklyPeer else { return codexWeeklyQuotaFetchedAt }
+        return peer.weeklyFetchedAt ?? peer.weekly?.observedAt
     }
 
     var sharedCodexWeeklyQuotaAccountFingerprint: String? {
-        let peer = peerRateLimitsResolver?("codex")
-        guard codexPeerQuotaIsEligible(peer) else { return codexWeeklyQuotaAccountFingerprint }
-        let remote = PeerRules.rateLimits(from: peer)
-        switch RateLimits.preferredWindow(codexRateLimits?.sevenDay, remote?.sevenDay).winner {
-        case .first: return codexWeeklyQuotaAccountFingerprint
-        case .second: return peer?.weeklyAccountFingerprint
-        case .none: return nil
-        }
+        bestCodexWeeklyPeer?.weeklyAccountFingerprint ?? codexWeeklyQuotaAccountFingerprint
     }
     var weeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .claude)
     var codexWeeklyAccumulator: WeeklyAccumulator = WeeklyAccumulator.load(provider: .codex)
@@ -2626,8 +2591,8 @@ class SessionScanner {
         for (label, peer) in readers {
             let account = PeerRules.quotaAccount(peer.weeklyAccountFingerprint, among: known) ?? anonymous
             let name = account.map { key in
-                known.count <= 1 || ownAccounts.contains(where: { PeerRules.quotaAccount($0) == key })
-                    ? peerLabel(key) : label
+                if known.count <= 1, codexRateLimits != nil { return labels[key] ?? "Codex" }
+                return ownAccounts.contains(where: { PeerRules.quotaAccount($0) == key }) ? peerLabel(key) : label
             } ?? label
             append(PeerRules.rateLimits(from: peer, now: now), account: account,
                 label: name, source: "peer", success: true)

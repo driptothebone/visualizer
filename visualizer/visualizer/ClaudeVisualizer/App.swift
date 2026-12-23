@@ -291,8 +291,9 @@ struct ClaudeVisualizerApp: App {
             let snapshot = connection.client.dashboardSnapshot
             services?.updateDashboardPeer(id: id, enabled: snapshot.enabled, status: snapshot.status,
                                           rawState: snapshot.rawState, viewerLabel: connection.client.localName)
-        }, remove: { [weak services] id in
+        }, remove: { [weak services, weak scanner] id in
             services?.removeAdditionalPeer(id: id)
+            scanner?.refreshPeerQuotaHistoryPresentation()
         })
     }
 

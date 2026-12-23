@@ -19,7 +19,7 @@ struct SharedQuotaLimitRow: View {
 
     var body: some View {
         let percent = percentage ?? 0
-        return VStack(spacing: historical ? 3 : 4) {
+        return VStack(spacing: 4) {
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     ThemedBarShape(retro: theme.isRetro)
@@ -55,7 +55,6 @@ struct SharedQuotaLimitRow: View {
                     Text(percentage.map { "\($0)%" } ?? "—")
                         .font(.system(.caption2, design: .monospaced)).fontWeight(.medium)
                         .foregroundStyle(percentage == nil ? Color.secondary : rateLimitColor(percent: Double(percent)))
-
                 }
                 if let resetsAt, !waiting {
                     SessionDisplayClock(deadlines: [resetsAt], quotaLabels: QuotaLabelClockPlan(calendarResets: [resetsAt])) { now in

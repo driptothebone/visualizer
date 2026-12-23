@@ -382,11 +382,9 @@ public enum PeerRules {
         // Weekly ignores age/withheld flags; `effectivePercentage` zeroes a window
         // whose `resetsAt` has passed, which is pure clock arithmetic and safe.
         guard peer.isStale != nil, type == .sevenDay || peer.isStale == false else { return nil }
-        if type == .fiveHour, let validUntil = peer.validUntil, validUntil <= now { return nil }
-        let observationAge = now.timeIntervalSince(observedAt)
-        guard observationAge >= -DomainTiming.Peer.maximumClockSkew,
-              (type == .sevenDay || observationAge <= DomainTiming.Peer.quotaObservationStaleAfter),
-              (type == .sevenDay || resetsAt > now) else { return nil }
+        let shortValidity = min(resetsAt, peer.validUntil ?? observedAt.addingTimeInterval(DomainTiming.Peer.quotaObservationStaleAfter))
+        guard observedAt <= now,
+              type == .sevenDay || shortValidity > now else { return nil }
         // Sanity-bound the window against its own type. The two machines run
         // drifting hand-installed builds and CLI versions, and a mislabelled or
         // corrupted window (a 7-day reset arriving under the `fiveHour` key) would
@@ -401,8 +399,7 @@ public enum PeerRules {
             windowType: type,
             canBeStaleImmediatelyAfterReset: false,
             observedAt: observedAt,
-            maximumObservationAge: min(DomainTiming.Peer.quotaObservationStaleAfter,
-                peer.validUntil?.timeIntervalSince(observedAt) ?? .infinity)
+            maximumObservationAge: shortValidity.timeIntervalSince(observedAt)
         )
     }
 

@@ -2032,12 +2032,24 @@ function limitCards(machines, accountMachines = machines) {
   machines.forEach((machine, index) => {
     const capacity = obj(obj(machine.state).capacity);
     if (Object.keys(capacity).length) cardFor([index]).capacity = capacity;
-    const nous = obj(obj(machine.state).nousUsageWindow);
-    if (Array.isArray(nous.gauges) || nous.pausedReason) {
-      cardFor([index]).nousUsageWindow = nous;
-      cardFor([index]).nousStatus = machine.status;
-    }
   });
+  // Nous usage windows carry no account identity. Keep the latest coherent
+  // provider snapshot, preferring a usable read while one exists.
+  const nous = [...new Set([...accountMachines, ...machines])].flatMap(machine => {
+    const observation = obj(obj(machine.state).nousUsageWindow);
+    const observed = Date.parse(observation.observedAt);
+    if (!observation.gauges?.length || !Number.isFinite(observed) || observed > Date.now()) return [];
+    const current = machine.status === "live" && observation.currentUnknown === false && Date.now() - observed < 900000;
+    return [{machine, observation, observed, current}];
+  });
+  const indices = machines.flatMap((machine, index) => nous.some(read => read.machine === machine) ? [index] : []);
+  if (indices.length) {
+    const selected = nous.reduce((best, read) =>
+      (read.current && !best.current) || (read.current === best.current && read.observed > best.observed) ? read : best);
+    const card = cardFor(indices);
+    card.nousUsageWindow = selected.observation;
+    card.nousStatus = selected.machine.status;
+  }
   // Shared accounts first, then each Mac in the page's order.
   return [...cards.values()].sort((a, b) =>
     (b.machines.length - a.machines.length) || (a.machines[0] - b.machines[0]));
@@ -2067,7 +2079,7 @@ function renderLimitsOverview() {
   container.innerHTML = `<div class="limits-heading"><h2>Provider limits</h2><span>5-hour, weekly and model limits</span></div>`
     + (cards ? `<div class="limits-grid">${cards}</div>` : `<div class="empty">No fresh provider limits yet.</div>`);
 }
-// One machine/account observation, never merged using a runtime or model name.
+// A complete usage-window observation from Nous Portal.
 function renderNousUsageWindow(raw, machineStatus = "live") {
   const value = object(raw);
   const observed = Date.parse(value.observedAt);

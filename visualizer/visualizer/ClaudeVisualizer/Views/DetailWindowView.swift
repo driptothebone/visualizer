@@ -1324,9 +1324,23 @@ struct DetailWindowView: View {
         return text
     }
 
-    private var hasNousUsageWindows: Bool {
-        nous.usageWindow?.hasContent == true || (peer.enabled && peer.state?.nousUsageWindow?.hasContent == true)
+    private var sharedNousUsageWindow: NousUsageWindowObservation? {
+        let clients = [peer] + peers.additional.map(\.client)
+        let remote = clients.compactMap { client -> NousUsageWindowObservation? in
+            guard client.enabled, var window = client.state?.nousUsageWindow, window.hasContent else { return nil }
+            if client.freshness != .live { window.currentUnknown = true }
+            return window
+        }
+        let now = Date()
+        return ([nous.usageWindow].compactMap { $0 } + remote)
+            .filter { $0.hasContent && $0.observedAt <= now }
+            .max {
+                if $0.isCurrent(now: now) != $1.isCurrent(now: now) { return $1.isCurrent(now: now) }
+                return $0.observedAt < $1.observedAt
+            }
     }
+
+    private var hasNousUsageWindows: Bool { sharedNousUsageWindow != nil }
 
     // MARK: Nous Portal (s131, F-126)
 
@@ -1541,13 +1555,8 @@ struct DetailWindowView: View {
                 .padding(.vertical, 8)
             }
         }
-        if let window = nous.usageWindow, window.hasContent {
+        if let window = sharedNousUsageWindow {
             NousUsageWindowRows(observation: window, enabled: prefs.showNousGauges, now: now)
-                .padding(.horizontal, 16).padding(.vertical, 8)
-        }
-        if peer.enabled, let window = peer.state?.nousUsageWindow, window.hasContent {
-            NousUsageWindowRows(observation: window, enabled: prefs.showNousGauges, now: now,
-                                source: peer.displayLabel, sourceCurrent: peer.freshness == .live)
                 .padding(.horizontal, 16).padding(.vertical, 8)
         }
         historicalLimitRows(otherPlanHistory)
