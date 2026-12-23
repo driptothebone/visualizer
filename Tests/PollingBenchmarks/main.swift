@@ -108,6 +108,17 @@ if (3...4).contains(CommandLine.arguments.count), CommandLine.arguments[1] == "r
     print(String(decoding: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted]), as: UTF8.self))
     exit(result["allWithinBudget"] as? Bool == true ? 0 : 3)
 }
+// #211: `drilldown <absolute scratch folder>` times Usage reports' breakdown
+// reads on a synthetic ledger it builds and removes; `drilldown-copy <absolute
+// copy>` reads a private copy of a real one and prints counts and times only.
+if CommandLine.arguments.count == 3, ["drilldown", "drilldown-copy"].contains(CommandLine.arguments[1]) {
+    let target = CommandLine.arguments[2]
+    guard target.hasPrefix("/") else { fatalError("drilldown needs an absolute path") }
+    let result = try CommandLine.arguments[1] == "drilldown" ? runDrilldownBenchmark(folder: target) : runDrilldownCopyBenchmark(path: target)
+    let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted])
+    print(String(decoding: data, as: UTF8.self))
+    exit(0)
+}
 guard CommandLine.arguments.count == 3 else {
     fatalError("Usage: PollingBenchmarks query|report|history|slices|attribution|lift-fold|rollups /absolute/scratch/copy.db")
 }

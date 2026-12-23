@@ -29,41 +29,41 @@ final class ProjectsNativeLayoutTests: XCTestCase {
         return host.fittingSize.height
     }
 
-    /// Keep the same model, tokens and absent price column. Only an actual
-    /// missing rate should add a visible line to the unexpanded model row.
+    /// Same model name, tokens and record count. Only a missing rate adds the
+    /// line that says why the opened model has no price (#211).
     @MainActor
-    func testUsageReportsRendersGeminiReasonsInBothThemes() throws {
+    func testUsageReportsRendersGeminiReasonsInBothThemes() async throws {
         let scratch = IsolatedDefaults("gemini-render")
         defer { scratch.remove() }
-        let service = UsageReportExportService(archiveRoot: scratch.folder.appendingPathComponent("archive"))
-        let period = try UsageReportPeriod.day("2026-12-01")
-        for theme in VisualTheme.allCases {
-            @MainActor
-            func height(_ key: String, missing: Int) throws -> CGFloat {
-                let totals = UsageReportTotals(totalTokens: 12_000, factCount: 1, rateMissingFacts: missing)
-                let row = UsageReportRow(dimension: .model, key: key, label: key, totals: totals, measurementSources: ["fixture"])
-                let model = UsageReportReadModel(
-                    period: period, periodStatus: .completed, billing: .init(), authority: .additive,
-                    measurementSources: ["fixture"], overall: totals,
-                    sections: [.init(dimension: .model, rows: [row], truncated: false)], generatedAt: Date(timeIntervalSince1970: 1)
-                )
-                let snapshot = UsageLedgerRollupControl.$settings.withValue(.init(scratch.defaults)) {
-                    UsageReportPresentationSnapshot(model: model, details: nil, previousSummary: nil,
-                                                    sessionLabels: [:], machineLabels: [:], localMachineID: "fixture")
-                }
-                let view = UsageReportsView(
-                    service: service, model: model, presentation: snapshot, period: period, billing: model.billing,
-                    isLoading: false, isEnriching: false, failureText: nil, unavailableReason: nil,
-                    onSelectGrain: { _ in }, onNavigate: { _ in }, onSelectBilling: { _ in }
-                )
-                .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
-                .environment(\.colorScheme, theme == .standard ? .light : .dark)
-                .defaultAppStorage(scratch.defaults)
-                return try render(view, width: 720, name: "\(key)-\(theme.rawValue)-\(missing)")
+        let day = "2026-12-01"
+        let at = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000) + 43_200_000
+        for key in ["gemini-3.8-flash", "gemini-pro-orchestrator-neon"] {
+            func explorer(priced: Bool) async throws -> UsageExplorerModel {
+                let folder = scratch.folder.appendingPathComponent("\(key)-\(priced)")
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                let path = folder.appendingPathComponent("usage-ledger.db").path
+                let store = try UsageLedgerStore(path: path)
+                try store.registerInstallation(installationID: "fixture", machineID: "fixture", createdAtMs: 0)
+                _ = try store.apply(facts: [.init(
+                    installationID: "fixture", measurementSource: CLILedgerMeasurementSource.codexCLI, sourceEventID: "one", sourceRevision: 0,
+                    harness: .codexCLI, childSessionID: "one", provider: "gemini", model: key, billingClass: .meteredAPI,
+                    quality: .exactSourceRecorded, periodGrain: .day, dayKey: day, counts: .init(totalTokens: 12_000),
+                    money: priced ? [.init(kind: .actualAPI, amount: .zero)] : [], sourceAtMs: at, observedAtMs: at)])
+                store.close()
+                let model = UsageExplorerModel(filter: .init([.init(.model, key)]), ledgerPath: path)
+                await model.load(.period(try UsageReportPeriod.day(day)))
+                XCTAssertEqual(model.page?.breakdown.total.unpricedRecords, priced ? 0 : 1)
+                return model
             }
-            for key in ["gemini-3.8-flash", "gemini-pro-orchestrator-neon"] {
-                let baseline = try height(key, missing: 0)
-                XCTAssertGreaterThan(try height(key, missing: 1), baseline, "\(key) in \(theme)")
+            let priced = try await explorer(priced: true), missing = try await explorer(priced: false)
+            for theme in VisualTheme.allCases {
+                func height(_ model: UsageExplorerModel, _ name: String) throws -> CGFloat {
+                    try render(UsageExplorerView(model: model)
+                        .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                        .environment(\.colorScheme, theme == .standard ? .light : .dark)
+                        .defaultAppStorage(scratch.defaults), width: 720, name: "\(key)-\(theme.rawValue)-\(name)")
+                }
+                XCTAssertGreaterThan(try height(missing, "missing"), try height(priced, "priced"), "\(key) in \(theme)")
             }
         }
     }

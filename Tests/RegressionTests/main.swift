@@ -29224,7 +29224,7 @@ private func testUsageReportAppUiDashboardAndDocsSeamsAreWired() {
     // Native UI: a full-window section, never the menu-bar popover.
     let view = source("visualizer/visualizer/ClaudeVisualizer/Views/UsageReportsView.swift")
     expect(!view.isEmpty, "the native usage reports view must exist")
-    for required in ["UsageReportPeriod", "UsageBillingScope", "UsageReportDimension.drillDownPath",
+    for required in ["UsageReportPeriod", "UsageBillingScope", "UsageExplorerView(",
                      "UsageCapacityRow", "UsageReportArchive", "accessibilityLabel"] {
         expect(view.contains(required), "the native view must be wired to \(required)")
     }
