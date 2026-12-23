@@ -10,6 +10,18 @@ python3 scripts/bounded_build.py run
 
 `run` builds and verifies an ad-hoc-signed app and prints its path. It does not install, open, publish or remove any app. It calls `scripts/build-only.sh` using `scripts/bounded-build.json`.
 
+The app and bundled command-line tool both include Apple silicon and Intel code. The builder removes local and debug symbols from the copies in the bundle, checks both architectures and scans the unsigned bundle before signing. The original Xcode build and its dSYMs remain in the cache. A file larger than 64 MiB fails the scan.
+
+To check a managed test build with the installer’s verifier, copy the app unchanged to a fresh directory outside the checkout. Run these commands from the checkout that owns the candidate with the default local signing settings.
+
+```sh
+stage="$(mktemp -d -t visualizer-verify)" &&
+  ditto .bounded-output/visualizer.app "$stage/visualizer.app" &&
+  bash scripts/verify-release.sh "$stage/visualizer.app" --privacy-scan
+```
+
+The report is beside the copy. Leave the managed candidate in place. Installation still requires the owner’s approval for that exact build.
+
 ## How it works
 
 The manager fingerprints source, configuration, toolchain and declared inputs. Matching verified inputs can reuse an existing artifact. Changed inputs do not overwrite a protected candidate. Failed builds are not reusable verified artifacts.

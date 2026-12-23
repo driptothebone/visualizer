@@ -1171,6 +1171,8 @@ class Scanner:
             raise FileNotFoundError("target does not exist: %s" % target)
         if target.is_symlink():
             self.note("skipped symlink target %s" % target)
+            if self.fail_on_uninspectable and self._directory_kind(target) == "bundle":
+                self.add("bundle", UNINSPECTABLE_RULE, "symlink", target.name, str(target), target.name)
             return
         if target.is_dir():
             kind = self._directory_kind(target)
@@ -1191,21 +1193,29 @@ class Scanner:
         return "release-tree"
 
     def _walk_directory(self, root: Path, directory: Path, kind: str) -> None:
+        complete_bundle = kind == "bundle" and self.fail_on_uninspectable
         try:
             children = sorted(directory.iterdir(), key=lambda item: item.name)
         except OSError as error:
             self.note("unreadable directory %s: %s" % (directory, error))
+            if complete_bundle:
+                self.add(kind, UNINSPECTABLE_RULE, "unreadable_directory", directory.name,
+                         *self._relative(directory, root, False))
             return
         for child in children:
             if child.is_symlink():
                 self.note("skipped symlink %s" % child)
                 self.result.skipped_files += 1
+                if complete_bundle:
+                    # Record the link itself. Never resolve it outside the bundle.
+                    self.add(kind, UNINSPECTABLE_RULE, "symlink", child.name,
+                             str(child), child.relative_to(root).as_posix())
                 continue
             if child.is_dir():
                 name = child.name
                 cwd_relative, root_relative = self._relative(child, root, False)
                 if name == PRIVATE_METADATA_DIRECTORY:
-                    if self.require_history_free:
+                    if self.require_history_free or complete_bundle:
                         self.add(kind, "forbidden_directory", "private_metadata", name,
                                  cwd_relative, root_relative, 0)
                     self.cover("not descended: %s (private metadata)" % cwd_relative)
@@ -1217,8 +1227,15 @@ class Scanner:
                     continue
                 if name in EXCLUDED_DIR_NAMES:
                     self.cover("not descended: %s (excluded directory)" % cwd_relative)
+                    if complete_bundle:
+                        self.add(kind, UNINSPECTABLE_RULE, "excluded_directory", name,
+                                 cwd_relative, root_relative)
                     continue
                 self._walk_directory(root, child, kind)
+                continue
+            if complete_bundle and not child.is_file():
+                self.add(kind, UNINSPECTABLE_RULE, "non_regular_file", child.name,
+                         *self._relative(child, root, False))
                 continue
             self._scan_file(child, root, kind, file_target=False)
 
@@ -1231,6 +1248,8 @@ class Scanner:
         suffix = path.suffix.lower()
         if name in EXCLUDED_FILE_NAMES or suffix in EXCLUDED_FILE_SUFFIXES:
             self.result.skipped_files += 1
+            if kind == "bundle" and self.fail_on_uninspectable:
+                self.add(kind, UNINSPECTABLE_RULE, "excluded_file", name, cwd_relative, root_relative)
             return
         # Path-level rules.
         for number, matched in identity_matches(root_relative, self.denylist):
@@ -1300,10 +1319,13 @@ class Scanner:
             if email_rules and not native:
                 self._personal_emails(raw, kind, cwd_relative, root_relative, lineno)
         if email_rules and native:
-            # A Mach-O line number counts LF bytes, as `_scan_bytes` does.
+            # Runs are in file order. Count each LF once even in a universal
+            # binary with thousands of short strings containing an @.
+            previous, line = 0, 1
             for offset, text in native_string_runs(data):
-                self._personal_emails(text, kind, cwd_relative, root_relative,
-                                      data.count(b"\n", 0, offset) + 1)
+                line += data.count(b"\n", previous, offset)
+                previous = offset
+                self._personal_emails(text, kind, cwd_relative, root_relative, line)
         if native:
             self._scan_native_bytes(data, cwd_relative, root_relative, kind)
             return

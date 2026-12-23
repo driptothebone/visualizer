@@ -77,6 +77,8 @@ These instructions use release version/build `1.5.38`. Confirm that the source i
 
 Use [Build storage](BUILD-STORAGE.md) for routine background builds. A release packaging run is a separate explicit operation, with Xcode installed and enough disk space. Do not use it to bypass a blocked managed candidate.
 
+For an ad-hoc test build follow the copy and verification steps in Build storage. Both builders use the same universal CLI build, symbol stripping and pre-signing privacy checks. Each executable must contain exactly arm64 and x86_64. A file the scanner cannot inspect, including any file over 64 MiB, stops signing. Check the scan report before reviewing any stale allowlist entries.
+
 The release script requires a clean committed source tree and expects a storage guard. Set `VISUALIZER_STORAGE_GUARD` to your approved `storage_guard.py`. If your development machine has no such guard, the script documents `VISUALIZER_SKIP_STORAGE_GUARD=1` as an explicit exception; record why before using it.
 
 ```sh

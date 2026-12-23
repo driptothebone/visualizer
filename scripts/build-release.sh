@@ -30,6 +30,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 . "$SCRIPT_DIR/release-identity.sh"
+. "$SCRIPT_DIR/macos-bundle.sh"
 
 OUTPUT=""
 CANDIDATE_ID=""
@@ -155,48 +156,15 @@ for name in LICENSE THIRD-PARTY-NOTICES.md; do
   fi
 done
 
-# Build the promised HTTP-only CLI for the same architectures as the app.
+# Keep the CLI build cache separate for each Developer ID candidate.
 CLI_BUILD="$OUTPUT/.cli-build"
 [ "$VISUALIZER_DISTRIBUTION_MODE" != "developer-id" ] || CLI_BUILD="$CANDIDATE_DIR/.cli-build"
-swift build --package-path "$REPO_ROOT" --scratch-path "$CLI_BUILD" \
-  --configuration release --arch arm64 --arch x86_64 --product visualizer-api
-CLI_BIN="$(swift build --package-path "$REPO_ROOT" --scratch-path "$CLI_BUILD" \
-  --configuration release --arch arm64 --arch x86_64 --show-bin-path)/visualizer-api"
-[ -x "$CLI_BIN" ] || { printf 'FAIL: visualizer-api was not built\n' >&2; exit 1; }
-ditto "$CLI_BIN" "$APP/Contents/Resources/visualizer-api"
-chmod 755 "$APP/Contents/Resources/visualizer-api"
-xcrun strip -S "$APP/Contents/Resources/visualizer-api"
-
-# --- signing, inside out ------------------------------------------------------
-# Strip only the new candidate's debug symbols, which contain local build paths.
-# Derived data and dSYMs retain symbolication information.
-xcrun strip -S "$APP/Contents/MacOS/$VISUALIZER_EXECUTABLE_NAME"
+visualizer_prepare_executables "$REPO_ROOT" "$APP" "$CLI_BUILD"
 xattr -cr "$APP" 2>/dev/null || true
 
-# --- privacy gate on the fresh bytes, before any signature -------------------
-# The same whole-bundle scan and reviewed allowlist that verify-release.sh runs
-# at install time. A stale allowlist entry (one that no longer matches anything
-# in this build) or an unreviewed hit stops the build here, before signing and
-# notarization, instead of at install (issue #129). Signing only adds bytes, so
-# nothing this scan passes can turn stale later.
-PRIVACY_SCANNER="$SCRIPT_DIR/scan_release_privacy.py"
-PRIVACY_ALLOWLIST="$SCRIPT_DIR/release-privacy-allowlist.json"
-for required in "$PRIVACY_SCANNER" "$PRIVACY_ALLOWLIST"; do
-  if [ ! -f "$required" ]; then
-    printf 'FAIL: %s is missing — the release privacy gate cannot run; not signing\n' "$required" >&2
-    exit 1
-  fi
-done
-PRIVACY_REPORT="$CANDIDATE_DIR/build-privacy-scan.txt"
-echo "==> privacy scan of the unsigned candidate bundle"
-if ! PYTHONDONTWRITEBYTECODE=1 python3 "$PRIVACY_SCANNER" \
-     --max-file-bytes 67108864 --fail-on-uninspectable \
-     --allowlist "$PRIVACY_ALLOWLIST" "$APP" > "$PRIVACY_REPORT" 2>&1; then
-  cat "$PRIVACY_REPORT" >&2
-  printf 'FAIL: privacy scan of the unsigned candidate failed (stale allowlist entry or unreviewed hit) — not signing; see %s\n' "$PRIVACY_REPORT" >&2
-  exit 1
-fi
+visualizer_scan_unsigned_bundle "$SCRIPT_DIR" "$APP" "$CANDIDATE_DIR/build-privacy-scan.txt"
 
+# --- signing, inside out ------------------------------------------------------
 while read -r nested; do
   [ -n "$nested" ] || continue
   echo "==> signing nested code: $nested"

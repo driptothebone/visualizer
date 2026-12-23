@@ -54,6 +54,7 @@ scripts/check-all.sh
 scripts/dashboard_screenshots.mjs
 scripts/dashboard_screenshots.sh
 scripts/install-release.sh
+scripts/macos-bundle.sh
 scripts/merge-status-line.py
 scripts/new-release-evidence.sh
 scripts/package-dmg.sh

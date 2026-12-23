@@ -1,4 +1,5 @@
 """Developer ID signature scope: only the CMS certificate blob is exempt."""
+import json
 import pathlib
 import struct
 import subprocess
@@ -32,7 +33,7 @@ def universal(*slices):
 
 
 class SignatureScopeTests(unittest.TestCase):
-    def scan(self, binary, app_bundle):
+    def scan(self, binary, app_bundle, *extra):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             policy = tmp / "policy.txt"
@@ -44,7 +45,7 @@ class SignatureScopeTests(unittest.TestCase):
             args = [sys.executable, "-I", str(SCANNER), "--strict", "--denylist", str(policy), "--word-rules", "never"]
             if app_bundle:
                 args += ["--kind", "bundle"]
-            return subprocess.run(args + [str(app)], capture_output=True, text=True)
+            return subprocess.run(args + [*extra, str(app)], capture_output=True, text=True)
 
     def check(self, binary, expect_clean):
         result = self.scan(binary, "--kind" in SCANNER.read_text())
@@ -67,6 +68,16 @@ class SignatureScopeTests(unittest.TestCase):
 
     def test_non_macho_file_is_scanned_in_full(self):
         self.check(b"plain text " + TERM, expect_clean=False)
+
+    def test_native_addresses_keep_their_file_lines_across_slices(self):
+        address = b"fixture" + b"@" + b"sample.invalid"
+        data = universal(thin_macho(b"CMS", b"\n\0one@2x\0\n\0" + address + b"\0"),
+                         thin_macho(b"CMS", b"\n\n\0" + address + b"\0"))
+        result = self.scan(data, True, "--json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        lines = [f["line"] for f in json.loads(result.stdout)["findings"] if f["rule"] == "personal_email"]
+        self.assertEqual(sorted(lines), [1 + data.count(b"\n", 0, offset)
+                                         for offset in (data.index(address), data.rindex(address))])
 
 
 if __name__ == "__main__":

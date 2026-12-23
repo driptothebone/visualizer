@@ -51,7 +51,8 @@ if name == 'codesign':
         if not env.get('NO_TIMESTAMP'):
             print('Timestamp=Oct 23, 2026 at 10:00:00 AM')
 elif name == 'lipo':
-    print('arm64' if env.get('THIN') else 'arm64 x86_64')
+    thin = env.get('THIN') or pathlib.Path(a[-1]).name == env.get('THIN_EXECUTABLE')
+    print('arm64' if thin else 'x86_64 arm64')
 elif name == 'ditto':
     if '-c' in a:
         pathlib.Path(a[-1]).write_bytes(b'fake zip, never uploaded')
@@ -60,7 +61,13 @@ elif name == 'ditto':
         if src.is_dir(): shutil.copytree(src, dest, symlinks=True)
         else: shutil.copy2(src, dest)
 elif name == 'xcrun':
-    if a[0] == 'notarytool':
+    if a[0] == 'strip':
+        exe = pathlib.Path(a[-1])
+        if env.get('STRIP_FAIL'): sys.exit(1)
+        if exe.name == 'visualizer' and '-x' not in a:
+            # Local symbols kept by -S alone left the real app over 64 MiB.
+            with exe.open('ab') as f: f.truncate(70697648)
+    elif a[0] == 'notarytool':
         if env.get('MALFORMED_NOTARY'): print('not JSON'); sys.exit(0)
         if env.get('INFO_JSON') and a[1] == 'info': print(env['INFO_JSON']); sys.exit(0)
         if env.get('NOTARY_JSON'): print(env['NOTARY_JSON']); sys.exit(0)
@@ -80,7 +87,10 @@ elif name == 'xcodebuild':
     if '-version' in a: print('Xcode fixture')
     else:
         app = pathlib.Path(a[a.index('-derivedDataPath') + 1]) / 'Build/Products/Release/visualizer.app'
-        shutil.copytree(root / 'input.app', app)
+        shutil.copytree(root / 'input.app', app, symlinks=True)
+        if env.get('OVERSIZE'):
+            with (app / 'Contents/Resources/large.bin').open('wb') as f:
+                f.truncate(64 * 1024 * 1024 + 1)
 elif name == 'swift':
     if '--version' in a: print('Swift fixture')
     elif '--show-bin-path' in a: print(root / 'cli')
@@ -114,7 +124,7 @@ class AppleDistributionTests(unittest.TestCase):
         self.scripts = self.repo / "scripts"
         self.scripts.mkdir(parents=True)
         for name in ("apple_distribution.py", "release-identity.sh", "build-release.sh", "package-dmg.sh", "verify-release.sh",
-                     "scan_release_privacy.py"):
+                     "scan_release_privacy.py", "build-only.sh", "macos-bundle.sh"):
             shutil.copy2(REPO / "scripts" / name, self.scripts / name)
         # The builder's pre-signing privacy gate reads this reviewed list. The
         # one entry names the fixture dashboard's property access (#129 shape).
@@ -143,7 +153,8 @@ class AppleDistributionTests(unittest.TestCase):
             'def guard(path, reserve_gib=0):\n'
             '    with open(os.environ["STUB_LOG"], "a") as f:\n'
             '        f.write(json.dumps(["storage-guard", str(path), reserve_gib]) + "\\n")\n'
-            '    if os.environ.get("STORAGE_REFUSE"): raise Refused("fixture storage refusal")\n')
+            '    if os.environ.get("STORAGE_REFUSE"): raise Refused("fixture storage refusal")\n'
+            'if __name__ == "__main__": guard(os.getcwd())\n')
         host_guard = self.root / 'storage_guard.py'
         host_guard.write_text('import os, sys\nsys.exit(2 if os.environ.get("STORAGE_REFUSE") else 0)\n')
         self.env.update(PATH=f"{self.bin}:{os.environ['PATH']}", STUB_LOG=str(self.log),
@@ -426,6 +437,76 @@ class AppleDistributionTests(unittest.TestCase):
                                '--candidate-id', 'fake-candidate'], env=dict(self.env, **extra),
                               capture_output=True, text=True)
 
+    def bounded_build(self, **extra):
+        return subprocess.run(['bash', str(self.scripts / 'build-only.sh')],
+                              env=dict(self.env, **extra), capture_output=True, text=True)
+
+    def test_both_builders_prepare_universal_binaries_before_signing(self):
+        before = self.snapshot()
+        for build in (self.bounded_build, self.build):
+            with self.subTest(build=build.__name__):
+                start = len(self.commands())
+                self.assert_ok(build())
+                commands = self.commands()[start:]
+                xcode = next(c for c in commands if c[0] == 'xcodebuild' and 'build' in c)
+                self.assertIn('ARCHS=arm64 x86_64', xcode)
+                self.assertIn('ONLY_ACTIVE_ARCH=NO', xcode)
+                swift = [c for c in commands if c[:2] == ['swift', 'build']]
+                self.assertEqual(len(swift), 2)
+                self.assertIn('--product', swift[0])
+                self.assertIn('--show-bin-path', swift[1])
+                for command in swift:
+                    self.assertEqual([command[i + 1] for i, a in enumerate(command) if a == '--arch'],
+                                     ['arm64', 'x86_64'])
+                self.assertEqual(swift[0][swift[0].index('--scratch-path') + 1],
+                                 swift[1][swift[1].index('--scratch-path') + 1])
+                signing = next(i for i, c in enumerate(commands) if c[:2] == ['codesign', '--force'])
+                checks = [Path(c[-1]).name for c in commands[:signing] if c[:2] == ['lipo', '-archs']]
+                self.assertCountEqual(checks, ['visualizer', 'visualizer-api'])
+                if build == self.bounded_build:
+                    signs = [c for c in commands if c[:2] == ['codesign', '--force']]
+                    self.assertEqual(len(signs), 2)
+                    for command in signs:
+                        self.assertEqual(command[command.index('--sign') + 1], '-')
+                    self.assertFalse(any(c[0] == 'security' for c in commands))
+                    self.assertTrue((self.repo / '.bounded-cache/build-privacy-scan.txt').is_file())
+        self.assertEqual(self.snapshot(), before)
+
+    def test_thin_cli_stops_both_builders_before_signing(self):
+        for build in (self.bounded_build, self.build):
+            result = build(THIN_EXECUTABLE='visualizer-api')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('expected arm64 and x86_64', result.stderr)
+            self.assertFalse(any(c[0] == 'codesign' for c in self.commands()))
+
+    def test_thin_app_stops_both_builders_before_signing(self):
+        for build in (self.bounded_build, self.build):
+            result = build(THIN_EXECUTABLE='visualizer')
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('expected arm64 and x86_64', result.stderr)
+            self.assertFalse(any(c[0] == 'codesign' for c in self.commands()))
+
+    def test_strip_failure_stops_both_builders_before_signing(self):
+        for build in (self.bounded_build, self.build):
+            self.assertNotEqual(build(STRIP_FAIL='1').returncode, 0)
+            self.assertFalse(any(c[0] == 'codesign' for c in self.commands()))
+
+    def test_oversize_member_stops_both_builders_before_signing(self):
+        for build in (self.bounded_build, self.build):
+            self.assert_privacy_gate_stopped_before_signing(build(OVERSIZE='1'), 'oversize_file')
+
+    def test_uninspectable_link_stops_both_builders_before_signing(self):
+        (self.app / 'Contents/Resources/link').symlink_to('unavailable')
+        for build in (self.bounded_build, self.build):
+            self.assert_privacy_gate_stopped_before_signing(build(), 'symlink')
+
+    def test_bundle_cannot_hide_files_in_source_scan_exclusions(self):
+        resources = self.app / 'Contents/Resources'
+        (resources / 'unreviewed.o').write_bytes(b'fixture')
+        (resources / '.build').mkdir()
+        for build in (self.bounded_build, self.build):
+            self.assert_privacy_gate_stopped_before_signing(build(), 'excluded_file', 'excluded_directory')
+
     def test_local_publisher_builder_handles_empty_valid_only_on_system_bash(self):
         before = self.snapshot()
         result = self.build(VISUALIZER_DISTRIBUTION_MODE='local',
@@ -485,6 +566,7 @@ class AppleDistributionTests(unittest.TestCase):
 
     def test_builder_unreviewed_privacy_hit_stops_before_signing(self):
         (self.app / "Contents/Resources/notes.txt").write_text("built in " + UNREVIEWED_PATH + "\n")
+        self.assert_privacy_gate_stopped_before_signing(self.bounded_build())
         self.assert_privacy_gate_stopped_before_signing(self.build())
 
     def test_builder_missing_privacy_allowlist_fails_closed(self):
