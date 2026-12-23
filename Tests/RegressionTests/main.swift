@@ -3826,7 +3826,9 @@ private func testCurrentModelPricingAndLongContextPremiums() {
     for model in ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"] {
         expect(ModelPricingRegistry.contextWindowLimit(forModel: model) == 1_050_000,
                "\(model) carries the published 1.05M context window")
-        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == ModelPricingRegistry.pricingCorrectionsVerifiedDate,
+        let verifiedDate = model == "gpt-6-sol" ? ModelPricingRegistry.december23PricingVerifiedDate
+            : ModelPricingRegistry.pricingCorrectionsVerifiedDate
+        expect(ModelPricingRegistry.codexEntry(forModel: model).lastVerifiedDate == verifiedDate,
                "\(model) records its own verification date")
     }
     expect(abs(sol6.cost(inputTokens: 300_000, cachedInputTokens: 0, outputTokens: 10_000) - 1.35) < 0.000_001,
