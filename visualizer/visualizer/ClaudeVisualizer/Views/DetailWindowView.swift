@@ -74,6 +74,9 @@ struct DetailWindowView: View {
     @State private var usageReportGrain: UsageReportGrain = .week
     @State private var usageReportPeriodKey = ""
     @State private var usageBillingScope: UsageBillingScope = .both
+    /// #211: chosen dates or all time instead of a calendar period.
+    @State private var usageReportSpan: UsageReportSpan?
+    @State private var usageExplorer = UsageExplorerModel()
     /// The one live root resolver. Constructing it only builds URLs; it reads and
     /// writes nothing until a report is explicitly built or sealed.
     @State private var usageReportService = UsageReportExportService()
@@ -775,8 +778,6 @@ struct DetailWindowView: View {
                         presentation: usageReports.presentation,
                         details: usageReports.details,
                         previousSummary: usageReports.previousSummary,
-                        sessionLabels: usageReports.sessionLabels,
-                        machineLabels: usageReports.machineLabels,
                         importedMachineNames: usageReports.importedMachineNames,
                         period: period,
                         billing: UsageBillingSelection(
@@ -788,7 +789,11 @@ struct DetailWindowView: View {
                         failureText: usageReports.failure.flatMap { $0.isNotYetAvailable ? nil : $0.displayText },
                         failureDetail: usageReports.failure?.detailText,
                         unavailableReason: usageReports.failure.flatMap { $0.isNotYetAvailable ? $0.displayText : nil },
+                        explorer: usageExplorer,
+                        span: usageReportSpan,
+                        onSelectSpan: { usageReportSpan = $0 },
                         onSelectGrain: { grain in
+                            usageReportSpan = nil
                             usageReportGrain = grain
                             usageReportPeriodKey = UsageReportPeriod
                                 .containing(Date(), grain: grain)?.key ?? ""
@@ -807,6 +812,14 @@ struct DetailWindowView: View {
                         // render loop: `.task(id:)` fires on identity change only.
                         reloadUsageReport()
                     }
+                    // Who used what, for the dates on screen: one read per
+                    // range. Billing scope, search and opened rows add up what
+                    // was read.
+                    .task(id: UsageExplorerRequest(range: usageReportSpan?.range ?? .period(period), projects: reportProjectAssignments)) {
+                        await usageExplorer.load(usageReportSpan?.range ?? .period(period),
+                                                 sessionDirectory: Array(scanner.usageSessionDirectory.values))
+                    }
+                    .onDisappear { usageExplorer.release() }
                     .padding(.bottom, 12)
                 } else {
                     Text(String(localized: "Couldn't determine the current period.", bundle: VisualizerLocalization.bundle))
@@ -832,6 +845,11 @@ struct DetailWindowView: View {
     }
 
     private var usageReportsSummaryText: String {
+        switch usageReportSpan {
+        case .dates(let from, let to): return UsageReportsView.daysTitle(from: from, to: to)
+        case .allTime: return String(localized: "All time", bundle: VisualizerLocalization.bundle)
+        case nil: break
+        }
         guard let period = usageReportPeriod else { return VisualizerLocalization.text("unavailable") }
         return UsageReportsView.periodTitle(period)
     }
@@ -841,6 +859,11 @@ struct DetailWindowView: View {
     /// per identity of (grain, period key, scope), and the coordinator's
     /// generation guard collapses a rapid storm into one published read.
     @AppStorage(UsageProjectAssignments.defaultsKey) private var reportProjectAssignments = ""
+
+    private struct UsageExplorerRequest: Equatable {
+        let range: UsageDrilldownRange
+        let projects: String
+    }
 
     private func reloadUsageReport() {
         guard let period = usageReportPeriod else { return }

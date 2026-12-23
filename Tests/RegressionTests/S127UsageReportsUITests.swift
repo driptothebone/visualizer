@@ -503,7 +503,10 @@ private func s127TestHeadlinePicksOnePricePerFactWhenProvidersMix() {
 }
 
 private func s127TestUsageReportsViewSourceContract() {
-    let view = s127Source("visualizer/visualizer/ClaudeVisualizer/Views/UsageReportsView.swift")
+    // The report and its breakdown (#211) are one page.
+    let report = s127Source("visualizer/visualizer/ClaudeVisualizer/Views/UsageReportsView.swift")
+    let explorer = s127Source("visualizer/visualizer/ClaudeVisualizer/Views/UsageExplorerView.swift")
+    let view = report + explorer
     let weekly = s127Source("visualizer/visualizer/ClaudeVisualizer/Views/WeeklyDetailView.swift")
     let components = s127Source("visualizer/visualizer/ClaudeVisualizer/Views/ReportComponents.swift")
     let coordinator = s127Source("visualizer/visualizer/ClaudeVisualizer/Services/UsageReportCoordinator.swift")
@@ -523,13 +526,14 @@ private func s127TestUsageReportsViewSourceContract() {
         s127Expect(weekly.contains(component), "the weekly browser renders the shared \(component)")
     }
 
-    // Single-open rows: one expanded id across every table.
-    s127Expect(view.contains("@State private var expandedRowID: String?")
-               && view.contains("expandedRowID = isExpanded ? nil : row.id"),
-               "opening a row closes the previously open one")
-    s127Expect(!view.contains("expandedDimensions"), "no per-table multi-open expansion set remains")
-    s127Expect(view.contains("showAllRows") && view.contains("\"Show less\"") && view.contains("format(\"Show all %@ %@\", VisualizerLocalization.argument(rows.count)"),
-               "long tables collapse behind Show all / Show less")
+    // #211: every list is searchable and paged, and a row opens into
+    // everything behind it. No list is cut to its largest rows.
+    s127Expect(!explorer.isEmpty && report.contains("UsageExplorerView(model: explorer"), "the report renders the breakdown")
+    for piece in ["text: $model.query", "UsageDrilldownPager(", "model.open($0)", "model.close(step.dimension)",
+                  ".frame(height: Column.row)"] {
+        s127Expect(explorer.contains(piece), "the breakdown carries \(piece)")
+    }
+    s127Expect(!report.contains("expandedRowID") && !report.contains("showAllRows"), "no second, unsearchable table remains")
 
     // The headline, split and plain-language unknown bucket.
     let snapshotSource = s127Source("Sources/ClaudeVisualizerCore/UsageReportPresentationSnapshot.swift")
@@ -550,7 +554,7 @@ private func s127TestUsageReportsViewSourceContract() {
     for kept in ["qualityBlock(model)", "reconciliationBlock(", "moneyBlock(model)", "capacityBlock(model)", "sealedSummary"] {
         s127Expect(about.contains(kept), "About these numbers keeps \(kept) — a cleanup never deletes a capability")
     }
-    s127Expect(view.contains("format(\"Measured: %@\", VisualizerLocalization.argument(row.totals.qualityLabel))"), "per-row accuracy moved into the row tooltip")
+    s127Expect(view.contains("format(\"Measured: %@\", VisualizerLocalization.argument(totals.qualityLabel))"), "per-row accuracy moved into the row tooltip")
 
     // s127 picker fix: natural width, never a fixed one.
     // Theme kit adoption: both are the kit's segmented picker (native

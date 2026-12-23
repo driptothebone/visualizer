@@ -30,8 +30,9 @@ func runUsageMoneyBasisTests() {
     }
     let page = text("dashboard/index.html")
     let view = text("visualizer/visualizer/ClaudeVisualizer/Views/UsageReportsView.swift")
-    check(view.contains("priceSourceLine(part, subtotal: false)") && view.contains("priceSourceLine(part, subtotal: true)"),
-          "expanded rows and period use the same source labels")
+        + text("visualizer/visualizer/ClaudeVisualizer/Views/UsageExplorerView.swift")
+    check(view.contains("UsagePriceSourceLine(part: part, subtotal: false)") && view.contains("UsagePriceSourceLine(part: part, subtotal: true)"),
+          "opened rows and period use the same source labels")
     check(!page.contains("USAGE_GEMINI_API_KEY_ROUTES") && !view.contains("googleAPIKeySplit"),
           "the provider list never decides the source")
     let labels: [UsageMoneyBasis.Basis] = [.toolReported, .visualizerEstimate, .unattributedEstimate,

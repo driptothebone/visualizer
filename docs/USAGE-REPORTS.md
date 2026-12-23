@@ -22,6 +22,22 @@ The complete aggregate takes priority over optional nested filter copies. If the
 
 The usage history publisher does not write `widget-snapshot.json`. The desktop widget is not included in this release.
 
+## Find who used what
+
+Choose **Day**, **Week**, **Month**, **Dates** or **All time** in Usage reports. **Dates** takes any first and last day, both included. **All time** covers everything the ledger holds and shows its first and last day. To see what a project cost in total, choose **All time** and read its row under **Projects**.
+
+Below the totals are lists of the projects, models, tools, profiles, providers, machines and sessions with usage in those dates. No list stops at its largest entries: each has pages, and the search field looks through all of them. A session is also found by its project, tool, model, profile, provider or machine.
+
+Click a row to open it. The lists then show only its usage, by everything else, and the sessions behind it. Click another row to narrow further, for example a project and then a model. Each opened row appears above the lists; click it there to take it off again. An opened session also names the session that started it and the sessions it started; those are counted on their own.
+
+How the lists count:
+
+- Sorted by **API price** or **Tokens**, largest first. Usage with no recorded project, model or other value stays in a row of its own at the end of the list.
+- **$12.34+** means that part of the usage has no price, and **no price** that none of it has. Open the row for the reason and the number of records.
+- With **Both**, the lists include usage that is not marked as subscription or pay-per-use, and say how much. The headline total leaves it out.
+- An older total recorded only for a whole week counts in **Dates** when all seven days are chosen, and in **All time**. Calendar periods show it as before, with a note.
+- Comparisons with the period before, budgets and saved reports belong to a day, week or month.
+
 ## Choose the right money total
 
 | Label | Meaning |
@@ -44,7 +60,7 @@ The API billing filter selects metered use; subscription selects included usage.
 
 ### Price sources on mixed rows
 
-Expand a model, profile, tool, session or provider row to see the amounts by price source. **About these numbers** shows the same breakdown for the period. Each part is already included in its money kind. The dashboard and newly generated reports show the same split.
+Open a model, profile, tool, session or provider to see the amounts by price source. **About these numbers** shows the same breakdown for the period. Each part is already included in its money kind. The dashboard and newly generated reports show the same split.
 
 A provider name alone cannot identify the endpoint. Where evidence is missing, as can happen with imported usage, the report keeps the general label or shows **price source unknown** within a split. A price source does not establish whether you were billed. Stored history, spending totals and budgets stay unchanged.
 
@@ -54,7 +70,7 @@ Reports use calendar days, ISO weeks and calendar months in the accounting time 
 
 The desktop's per-tool weekly detail is labelled **This Mac only**: its metrics come from this Mac's local weekly records, not a combined total for linked Macs. A zero here does not establish zero use on another Mac. For recorded usage across linked Macs, open **Usage reports**, check the date range, filters, coverage and machine breakdown. Remote live sessions do not feed local weekly counters; report imports use their separate ledger path.
 
-In the Mac app, open **Usage reports → Models** to see why Gemini 3.8 Flash, Gemini 3.6 Flash or an Antigravity routing model has no verified rate. The note under the model counts only the records excluded for that reason in the selected period and billing filter. The same row can still show amounts the tool reported for other records.
+In the Mac app, open **Usage reports → Models** to see why Gemini 3.8 Flash, Gemini 3.6 Flash or an Antigravity routing model has no verified rate. Open the model: the note counts only the records excluded for that reason in the selected period and billing filter. The same row can still show amounts the tool reported for other records.
 
 Analytics and report costs are **estimated from local session logs; your provider bill is authoritative**. A cost the source recorded wins; otherwise the current price list fills the estimate without rewriting stored history. Unpriced usage still counts toward token totals. Local model aliases are resolved only where the [ledger rules](USAGE-LEDGER.md#local-model-aliases) allow. Provider billing exports remain the only proof of what DeepSeek, Nous Portal or other providers charged; usage outside the recorded tools is absent from these logs. See [Pricing maintenance](PRICING-MAINTENANCE.md#how-missing-prices-are-filled).
 
