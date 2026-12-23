@@ -39,6 +39,22 @@ struct DashboardOverviewActivity {
             ? Self.format("%@ known", VisualizerLocalization.argument(activeAgentCount))
             : "\(activeAgentCount)"
     }
+    func summary(alertCount: Int) -> String {
+        let key: String
+        switch (activeAgentCount == 1, alertCount == 1) {
+        case (true, true): key = "%@ tasks · %@ agent · %@ local alert"
+        case (true, false): key = "%@ tasks · %@ agent · %@ local alerts"
+        case (false, true): key = "%@ tasks · %@ agents · %@ local alert"
+        case (false, false): key = "%@ tasks · %@ agents · %@ local alerts"
+        }
+        return Self.format(key, VisualizerLocalization.argument(tasks.count), agentCountText,
+                           VisualizerLocalization.argument(alertCount))
+    }
+
+    static func alertLabel(count: Int) -> String {
+        text(count == 1 ? "Alert · this Mac" : "Alerts · this Mac")
+    }
+
     static var coverageText: String {
         text("Agent activity may be incomplete")
     }

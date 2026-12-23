@@ -1,16 +1,20 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-77";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-77";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-81";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-81";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
 
 const config = {
-  type: Phaser.AUTO,
+  // This 2D scene uses sprites and text. Avoid the cost of software WebGL
+  // on machines where the browser has no accelerated WebGL context.
+  type: Phaser.CANVAS,
   parent: "game",
   backgroundColor: "#0a0612",
   pixelArt: true,
   antialias: false,
+  clearBeforeRender: false, // The opaque grid covers the entire canvas.
   roundPixels: true,
+  fps: { smoothStep: false },
   scale: {
     mode: Phaser.Scale.RESIZE,
     width: "100%",

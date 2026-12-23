@@ -26,12 +26,7 @@ struct BlobWorldView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = Self.sharedDataStore
-        let webView = MotionResumingWebView(frame: .zero, configuration: configuration)
-        webView.navigationDelegate = context.coordinator
-        webView.requestMotionResume = { [weak coordinator = context.coordinator] in
-            coordinator?.signalMotionResume()
-        }
-        context.coordinator.attach(to: webView)
+        let webView = Self.makeWebView(configuration: configuration, coordinator: context.coordinator)
         let loading = NSHostingView(rootView:
             Text("Loading Blob World…")
                 .themedText(.caption)
@@ -44,6 +39,22 @@ struct BlobWorldView: NSViewRepresentable {
         context.coordinator.recordLoad(url: presentationURL, reloadToken: reloadToken)
         webView.load(URLRequest(url: presentationURL))
         return webView
+    }
+
+    @MainActor static func makeWebView(configuration: WKWebViewConfiguration, coordinator: Coordinator) -> MotionResumingWebView {
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.blobWorldNativeClock = true",
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        ))
+        let webView = MotionResumingWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = coordinator
+        coordinator.attach(to: webView)
+        return webView
+    }
+
+    static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+        coordinator.detach()
     }
 
     func updateNSView(_ webView: WKWebView, context: Context) {
@@ -63,7 +74,7 @@ struct BlobWorldView: NSViewRepresentable {
     }
 
     final class MotionResumingWebView: WKWebView {
-        var requestMotionResume: (() -> Void)?
+        var visibilityChanged: (() -> Void)?
         private(set) var loadingIndicator: NSView?
 
         func installLoadingIndicator(_ indicator: NSView) {
@@ -82,13 +93,17 @@ struct BlobWorldView: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            requestMotionResume?()
+            visibilityChanged?()
         }
 
         override func viewDidUnhide() {
             super.viewDidUnhide()
-            requestMotionResume?()
+            visibilityChanged?()
+        }
+
+        override func viewDidHide() {
+            super.viewDidHide()
+            visibilityChanged?()
         }
 
         /// The Blob World page never scrolls (a fixed full-viewport canvas), but
@@ -104,34 +119,41 @@ struct BlobWorldView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         private static let resumeScript = "window.dispatchEvent(new Event('blob-world-resume'))"
+        private static let frameScript = "window.blobWorldNativeFrame?.()"
+        private static let idleFPS = 8
 
         private var lastLoadedURL: URL?
         private var lastReloadToken: Int?
         private weak var webView: MotionResumingWebView?
+        private var pageReady = false
+        private var frameTimer: Timer?
+        private var frameRate = idleFPS
+        private var frameInFlight = false
+        private var activity: NSObjectProtocol?
+        private let pausesDisplay: @MainActor () -> Bool
+
+        init(pausesDisplay: @escaping @MainActor () -> Bool = { EnergySaver.shared.pausesDisplay }) {
+            self.pausesDisplay = pausesDisplay
+        }
 
         func attach(to webView: MotionResumingWebView) {
             guard self.webView !== webView else { return }
-            NotificationCenter.default.removeObserver(self)
+            detach()
             self.webView = webView
+            webView.postsFrameChangedNotifications = true
+            webView.visibilityChanged = { [weak self] in self?.viewVisibilityChanged() }
+            viewVisibilityChanged()
             let center = NotificationCenter.default
-            center.addObserver(
-                self,
-                selector: #selector(applicationDidBecomeActive),
-                name: NSApplication.didBecomeActiveNotification,
-                object: nil
-            )
-            center.addObserver(
-                self,
-                selector: #selector(windowBecameVisible),
-                name: NSWindow.didBecomeKeyNotification,
-                object: nil
-            )
-            center.addObserver(
-                self,
-                selector: #selector(windowBecameVisible),
-                name: NSWindow.didDeminiaturizeNotification,
-                object: nil
-            )
+            for name in [
+                NSWindow.didChangeOcclusionStateNotification,
+                NSWindow.didMiniaturizeNotification,
+                NSWindow.didDeminiaturizeNotification
+            ] {
+                center.addObserver(self, selector: #selector(windowVisibilityChanged), name: name, object: nil)
+            }
+            center.addObserver(self, selector: #selector(windowWillClose), name: NSWindow.willCloseNotification, object: nil)
+            center.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: nil)
+            center.addObserver(self, selector: #selector(viewResized), name: NSView.frameDidChangeNotification, object: webView)
             // #135: posted on the main actor after the app publishes a changed
             // Blob World state, so the page fetches it at once even while
             // WebKit throttles its poll timer (an unfocused, quiet window).
@@ -151,34 +173,112 @@ struct BlobWorldView: NSViewRepresentable {
             )
         }
 
+        func detach() {
+            NotificationCenter.default.removeObserver(self)
+            stopFrameClock()
+            pageReady = false
+            webView?.visibilityChanged = nil
+            webView = nil
+        }
+
         deinit {
             NotificationCenter.default.removeObserver(self)
+            frameTimer?.invalidate()
+            if let activity { ProcessInfo.processInfo.endActivity(activity) }
         }
 
-        @objc private func applicationDidBecomeActive(_ notification: Notification) {
-            signalMotionResume()
+        private func viewVisibilityChanged() {
+            webView?.enclosingScrollView?.contentView.postsBoundsChangedNotifications = true
+            updateFrameClock()
         }
 
-        @objc private func windowBecameVisible(_ notification: Notification) {
+        @objc private func scrolled(_ notification: Notification) {
+            guard let clip = notification.object as? NSClipView,
+                  clip === webView?.enclosingScrollView?.contentView else { return }
+            updateFrameClock()
+        }
+
+        @objc private func viewResized(_ notification: Notification) {
+            updateFrameClock()
+        }
+
+        @objc private func windowVisibilityChanged(_ notification: Notification) {
             guard notification.object as? NSWindow === webView?.window else { return }
-            signalMotionResume()
+            updateFrameClock()
         }
 
-        func signalMotionResume() {
-            guard let webView,
-                  webView.window?.isVisible == true,
-                  !webView.isHiddenOrHasHiddenAncestor else { return }
+        @objc private func windowWillClose(_ notification: Notification) {
+            guard notification.object as? NSWindow === webView?.window else { return }
+            stopFrameClock()
+        }
+
+        private var canDraw: Bool {
+            guard pageReady, let webView, let window = webView.window else { return false }
+            return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+                && !webView.isHiddenOrHasHiddenAncestor && !webView.visibleRect.isEmpty && !pausesDisplay()
+        }
+
+        func updateFrameClock() {
+            guard canDraw, let webView else {
+                stopFrameClock()
+                return
+            }
+            guard frameTimer == nil else { return }
+            activity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Animate visible Blob World"
+            )
             webView.evaluateJavaScript(Self.resumeScript, completionHandler: nil)
+            scheduleFrames(at: Self.idleFPS)
+            drawFrame()
+        }
+
+        private func scheduleFrames(at fps: Int) {
+            frameTimer?.invalidate()
+            frameRate = fps
+            let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.drawFrame() }
+            }
+            timer.tolerance = fps == Self.idleFPS ? 0.01 : 0
+            RunLoop.main.add(timer, forMode: .common)
+            frameTimer = timer
+        }
+
+        private func stopFrameClock() {
+            frameTimer?.invalidate()
+            frameTimer = nil
+            if let activity {
+                ProcessInfo.processInfo.endActivity(activity)
+                self.activity = nil
+            }
+        }
+
+        private func drawFrame() {
+            guard canDraw, let webView else {
+                stopFrameClock()
+                return
+            }
+            // A slow or suspended web process must never build up a queue.
+            guard !frameInFlight else { return }
+            frameInFlight = true
+            webView.evaluateJavaScript(Self.frameScript) { [weak self] result, _ in
+                guard let self else { return }
+                self.frameInFlight = false
+                guard self.frameTimer != nil, self.canDraw else { return }
+                let fps = (result as? NSNumber)?.intValue == 60 ? 60 : Self.idleFPS
+                if fps != self.frameRate { self.scheduleFrames(at: fps) }
+            }
         }
 
         @objc private func blobWorldStateChanged(_ notification: Notification) {
             signalStateChanged()
         }
 
-        /// Focused or not: only a hidden view or a closed, minimised or fully
-        /// covered window is skipped (its page runs no frames anyway).
+        /// Skip views that cannot currently draw. Returning to view sends the
+        /// resume event, so the scene always picks up the latest state.
         func signalStateChanged() {
             guard let webView,
+                  !webView.visibleRect.isEmpty,
                   BlobWorldRuntimePolicy.hostSignalsStateChange(
                       windowVisible: webView.window?.isVisible == true,
                       windowOccluded: webView.window?.occlusionState.contains(.visible) != true,
@@ -189,6 +289,7 @@ struct BlobWorldView: NSViewRepresentable {
 
         @objc private func energySaverChanged(_ notification: Notification) {
             signalEnergySaver()
+            updateFrameClock()
         }
 
         /// Sent whatever the window's state: a paused page is by definition
@@ -196,7 +297,7 @@ struct BlobWorldView: NSViewRepresentable {
         func signalEnergySaver() {
             guard let webView else { return }
             webView.evaluateJavaScript(
-                BlobWorldRuntimePolicy.hostEnergySaverScript(paused: EnergySaver.shared.pausesDisplay),
+                BlobWorldRuntimePolicy.hostEnergySaverScript(paused: pausesDisplay()),
                 completionHandler: nil)
         }
 
@@ -205,6 +306,8 @@ struct BlobWorldView: NSViewRepresentable {
         }
 
         func recordLoad(url: URL, reloadToken: Int) {
+            pageReady = false
+            stopFrameClock()
             lastLoadedURL = url
             lastReloadToken = reloadToken
             webView?.setLoading(true)
@@ -212,9 +315,14 @@ struct BlobWorldView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             (webView as? MotionResumingWebView)?.setLoading(false)
-            // A page loads unpaused; tell it only when the saver is pausing.
-            if EnergySaver.shared.pausesDisplay { signalEnergySaver() }
-            signalMotionResume()
+            pageReady = true
+            signalEnergySaver()
+            updateFrameClock()
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            pageReady = false
+            stopFrameClock()
         }
 
         func webView(

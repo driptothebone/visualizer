@@ -8042,7 +8042,7 @@ private func testPopoverIsWeeklyFirstAndHermesFree() {
     // Sentence case since the s120 readability pass, same as the overview.
     expect(dashboard.contains("label: \"Active tasks\"")
             && dashboard.contains("label: \"Active agents\"")
-            && dashboard.contains("label: DashboardOverviewActivity.text(\"Alerts · this Mac\")"),
+            && dashboard.contains("label: DashboardOverviewActivity.alertLabel(count: alerts.count)"),
            "compact metrics must carry the same names the detailed overview uses")
     let overview = (try? sourceText(contentsOf: repositoryRoot.appendingPathComponent(
         "visualizer/visualizer/ClaudeVisualizer/Views/DashboardOverviewView.swift"

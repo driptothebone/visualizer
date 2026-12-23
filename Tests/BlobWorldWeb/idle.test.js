@@ -2,31 +2,24 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { readFile } from "node:fs/promises";
-import { FrameGovernor, SETTLE_MS } from "../../visualizer/visualizer/BlobWorldWeb/idle.js";
+import { FrameGovernor, NATIVE_CLOCK, NATIVE_FRAME, SETTLE_MS } from "../../visualizer/visualizer/BlobWorldWeb/idle.js";
 import {
   GAME_RESUME_EVENT,
-  HOST_MOTION_RESUME_EVENT,
-  installMotionResumeLifecycle,
 } from "../../visualizer/visualizer/BlobWorldWeb/lifecycle.js";
+import { CLOCK_MS, installTestClock } from "./frame-clock-fixture.js";
 
-// #127: Blob World runs no frames while nothing changes. These tests drive the
-// REAL BlobScene.update() and FrameGovernor against a fake 60-Hz Phaser loop
-// and count frames and blob position writes.
+// Drive the real scene update and frame scheduler with a simulated clock.
 globalThis.Phaser = { Scene: class {} };
 const { BlobScene } = await import("../../visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js");
 
-const FRAME_MS = 1000 / 60;
 
-/// A 60-Hz Phaser loop stand-in: frames run only while `running`, wake() runs
-/// one frame synchronously (as Phaser's does), sleep() stops them.
-function makeWorld({ bodies = 6 } = {}) {
+function makeWorld({ bodies = 6, native = false } = {}) {
   const world = {
     clock: 1_000,
     hidden: false,
     frames: 0,
     positionWrites: 0,
-    wakes: 0,
-    sleeps: 0,
+
   };
   world.documentTarget = new EventTarget();
   Object.defineProperties(world.documentTarget, {
@@ -34,18 +27,11 @@ function makeWorld({ bodies = 6 } = {}) {
     visibilityState: { get: () => (world.hidden ? "hidden" : "visible") },
   });
   world.host = new EventTarget();
+  world.host[NATIVE_CLOCK] = native;
   world.events = new EventEmitter();
-  world.loop = {
-    running: true,
-    focus() {},
-    sleep() { if (!this.running) return; this.running = false; world.sleeps += 1; },
-    wake() {
-      if (this.running) return;
-      this.running = true;
-      world.wakes += 1;
-      world.frame(); // Phaser's wake() ticks once immediately
-    },
-  };
+  world.loop = { sleep() {} };
+  installTestClock(world);
+
   const nodes = new Map();
   for (let i = 0; i < bodies; i += 1) {
     const view = {
@@ -81,16 +67,15 @@ function makeWorld({ bodies = 6 } = {}) {
   });
   scene.idle.install({ events: world.events, resumeEvent: GAME_RESUME_EVENT });
   world.scene = scene;
-  world.frame = () => {
+  world.frame = (delta) => {
     world.frames += 1;
-    BlobScene.prototype.update.call(scene, 0, FRAME_MS);
+    BlobScene.prototype.update.call(scene, 0, delta);
   };
   /// Advance wall time; a frame runs at each 60-Hz tick only while awake.
   world.advance = (ms) => {
-    const steps = Math.round(ms / FRAME_MS);
+    const steps = Math.round(ms / CLOCK_MS);
     for (let i = 0; i < steps; i += 1) {
-      world.clock += FRAME_MS;
-      if (world.loop.running) world.frame();
+      world.tickClock();
     }
   };
   world.snapshot = () => ({ frames: world.frames, writes: world.positionWrites });
@@ -102,197 +87,103 @@ function positions(world) {
   return [...world.scene.nodes.values()].map((view) => [view.container.x, view.container.y]);
 }
 
-test("unchanged world: frames and position writes stop after the settle window and stay at zero for a simulated minute", () => {
+test("all asleep: 480 frames in a minute and continuous drift", () => {
   const world = makeWorld();
   world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false, "the loop is asleep once the world has been quiet");
-  assert.ok(world.frames > 0, "the settle window itself still animates");
-
   const before = world.snapshot();
   const resting = positions(world);
   world.advance(60_000);
-  const after = world.snapshot();
-  assert.equal(after.frames - before.frames, 0, "zero frames per simulated minute once settled");
-  assert.equal(after.writes - before.writes, 0, "zero blob position writes per simulated minute once settled");
-  assert.deepEqual(positions(world), resting, "a settled field does not drift");
-  // The baseline this replaces: 60 Hz forever = 3,600 frames per minute.
-  assert.ok(world.frames < 700, `settle window is bounded (${world.frames} frames)`);
+  assert.equal(world.frames - before.frames, 480);
+  assert.equal(world.positionWrites - before.writes, 480 * 6);
+  assert.notDeepEqual(positions(world), resting);
 });
 
-test("the blobs finish their current movement first: frames run for the whole settle window", () => {
-  const world = makeWorld();
-  const start = positions(world);
-  world.advance(SETTLE_MS - 500);
-  assert.equal(world.loop.running, true, "still animating inside the settle window");
-  assert.notDeepEqual(positions(world), start, "blobs move while settling");
-});
-
-test("a live change (new world) wakes the sleeping loop and animates, then settles again", () => {
+test("interaction draws at full rate, then returns to 8 fps", () => {
   const world = makeWorld();
   world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false);
-  const asleep = world.snapshot();
-
-  // renderWorld() does this on every changed world: add the new blob, then poke.
-  const arrived = positions(world);
-  // An idle newcomer: a working one keeps the loop awake while it works
-  // (#135, freeze-135.test.js), so it would never settle here.
-  world.scene.nodes.set("new", {
-    node: { status: "available" },
-    motion: { id: "new", x: 700, y: 500, vx: -40, vy: -30, targetSpeed: 40, radius: 20, boundX: 20, boundY: 20 },
-    container: { x: 700, y: 500, setPosition(x, y) { this.x = x; this.y = y; world.positionWrites += 1; } },
-  });
-  world.scene.idle.poke();
-  assert.equal(world.loop.running, true, "a changed world resumes frames at once");
-  world.advance(3_000);
-  const moved = world.scene.nodes.get("new").container;
-  assert.ok(moved.x < 700 && moved.y < 500, "the new blob animates to its new position");
-  assert.notDeepEqual(positions(world).slice(0, arrived.length), arrived, "existing blobs animate again too");
-  assert.ok(world.snapshot().frames > asleep.frames);
-
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false, "and it settles back to sleep");
-  const settled = world.snapshot();
-  world.advance(60_000);
-  assert.deepEqual(world.snapshot(), settled);
-});
-
-test("pointer, wheel, touch and resize each resume frames; each then settles", () => {
   for (const name of ["pointermove", "pointerdown", "wheel", "touchstart", "resize"]) {
-    const world = makeWorld();
-    world.advance(SETTLE_MS + 1_000);
-    assert.equal(world.loop.running, false, `${name}: asleep before the interaction`);
-    const before = world.snapshot();
+    const before = world.frames;
     world.host.dispatchEvent(new Event(name));
-    assert.equal(world.loop.running, true, `${name}: resumes frames`);
+    world.advance(500);
+    assert.equal(world.frames - before, 30, name);
+    world.advance(SETTLE_MS);
+    const settled = world.frames;
     world.advance(1_000);
-    assert.ok(world.snapshot().frames > before.frames, `${name}: frames run`);
-    assert.ok(world.snapshot().writes > before.writes, `${name}: blobs move again`);
-    world.advance(SETTLE_MS + 1_000);
-    assert.equal(world.loop.running, false, `${name}: settles back to sleep`);
+    assert.equal(world.frames - settled, 8, name);
   }
 });
 
-test("continuous interaction keeps frames running and the settle window starts after it ends", () => {
+test("dragging, despawn and celebration each keep full-rate frames", () => {
   const world = makeWorld();
-  world.advance(SETTLE_MS + 1_000);
-  for (let second = 0; second < 30; second += 1) {
-    world.host.dispatchEvent(new Event("pointermove"));
+  const view = world.scene.nodes.get("b0");
+  for (const busy of [
+    (on) => { view.dragging = on; },
+    (on) => { world.scene.celebrating = on; },
+    (on) => {
+      if (on) world.scene.despawningViews.set("old", {});
+      else world.scene.despawningViews.clear();
+    },
+  ]) {
+    busy(true);
     world.advance(1_000);
-    assert.equal(world.loop.running, true, `still awake ${second + 1}s into a gesture`);
+    const before = world.frames;
+    world.advance(1_000);
+    assert.equal(world.frames - before, 60);
+    busy(false);
+    world.advance(1_000);
+    const settled = world.frames;
+    world.advance(1_000);
+    assert.equal(world.frames - settled, 8);
   }
-  world.advance(SETTLE_MS - 1_000);
-  assert.equal(world.loop.running, true);
-  world.advance(2_000);
-  assert.equal(world.loop.running, false);
 });
 
-test("a held blob keeps the loop awake until it is dropped", () => {
-  const world = makeWorld();
-  const held = world.scene.nodes.get("b0");
-  held.dragging = true;
-  held.dragTarget = { x: 300, y: 300 };
-  world.advance(SETTLE_MS * 3);
-  assert.equal(world.loop.running, true, "a drag is never put to sleep under the pointer");
-  held.dragging = false;
-  held.dragTarget = null;
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false);
-});
-
-test("despawn and celebration in flight keep frames running until they finish", () => {
-  const world = makeWorld();
-  world.scene.despawningViews.set("gone", {});
-  world.advance(SETTLE_MS * 2);
-  assert.equal(world.loop.running, true);
-  world.scene.despawningViews.clear();
-  world.scene.celebrating = true;
-  world.advance(SETTLE_MS * 2);
-  assert.equal(world.loop.running, true);
-  world.scene.celebrating = false;
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false);
-});
-
-test("hidden page: no frames at all, interaction and changes do not wake it, visible resumes", () => {
+test("a hidden browser page draws nothing, then resumes when visible", () => {
   const world = makeWorld();
   world.hidden = true;
   world.documentTarget.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(world.loop.running, false, "hiding puts the loop to sleep immediately");
-
   const before = world.snapshot();
-  world.advance(60_000);
   world.host.dispatchEvent(new Event("pointermove"));
-  world.host.dispatchEvent(new Event("wheel"));
-  world.scene.idle.poke(); // a changed world arrives while hidden
-  world.events.emit(GAME_RESUME_EVENT);
+  world.scene.idle.poke();
   world.advance(60_000);
-  assert.deepEqual(world.snapshot(), before, "zero frames and position writes while hidden");
-  assert.equal(world.loop.running, false);
+  assert.deepEqual(world.snapshot(), before);
 
   world.hidden = false;
   world.documentTarget.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(world.loop.running, true, "becoming visible resumes frames");
   world.advance(1_000);
-  assert.ok(world.snapshot().frames > before.frames);
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false, "and it settles again");
+  assert.equal(world.frames - before.frames, 8);
 });
 
-test("a frame that finds the page hidden puts the loop to sleep", () => {
-  const world = makeWorld();
-  world.hidden = true; // no visibilitychange delivered
-  world.advance(FRAME_MS * 2);
-  assert.equal(world.loop.running, false);
+test("native frames work without browser callbacks or focus and respect Energy saver", () => {
+  const world = makeWorld({ native: true });
+  world.hidden = true; // WebKit may mark the document hidden despite native visibility.
+  world.advance(30_000);
+  assert.equal(world.frames, 0);
+  for (let i = 0; i < 480; i += 1) {
+    world.advance(125);
+    assert.equal(world.host[NATIVE_FRAME](), 8);
+  }
+  assert.equal(world.frames, 480);
+
+  world.host.dispatchEvent(new Event("pointerdown"));
+  assert.equal(world.host[NATIVE_FRAME](), 60);
+  world.scene.idle.setPaused(true);
+  const paused = world.snapshot();
+  assert.equal(world.host[NATIVE_FRAME](), 0);
+  assert.deepEqual(world.snapshot(), paused);
+  world.scene.idle.setPaused(false);
+  assert.equal(world.host[NATIVE_FRAME](), 60);
+  world.scene.idle.dispose();
+  assert.equal(world.host[NATIVE_FRAME], undefined);
 });
 
-test("host resume: the hold is in place before the first frame, so it does not re-sleep at once", () => {
+test("dispose cancels a pending browser frame and removes all listeners", () => {
   const world = makeWorld();
-  const uninstall = installMotionResumeLifecycle({
-    getGame: () => ({ loop: world.loop, events: world.events }),
-    host: world.host,
-    documentTarget: world.documentTarget,
-  });
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false);
-  world.host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
-  assert.equal(world.loop.running, true, "the host's visible signal resumes a sleeping field");
-  world.advance(2_000);
-  assert.equal(world.loop.running, true);
-  world.advance(SETTLE_MS + 1_000);
-  assert.equal(world.loop.running, false);
-
-  // Hidden: a host/focus/pageshow resume must not run a frame.
-  world.hidden = true;
-  const before = world.snapshot();
-  world.host.dispatchEvent(new Event(HOST_MOTION_RESUME_EVENT));
-  world.host.dispatchEvent(new Event("focus"));
-  world.host.dispatchEvent(new Event("pageshow"));
-  assert.deepEqual(world.snapshot(), before);
-  assert.equal(world.loop.running, false);
-  uninstall();
-});
-
-test("dispose removes every listener", () => {
-  const world = makeWorld();
-  world.advance(SETTLE_MS + 1_000);
   world.scene.idle.dispose();
   world.host.dispatchEvent(new Event("pointermove"));
   world.events.emit(GAME_RESUME_EVENT);
-  assert.equal(world.loop.running, false);
+  world.advance(1_000);
+  assert.equal(world.frames, 0);
   assert.equal(world.events.listenerCount(GAME_RESUME_EVENT), 0);
-});
-
-test("scene wiring: governor created in create(), poked by renderWorld and the milestone, ticked by update(), no fps cap", async () => {
-  const root = new URL("../../visualizer/visualizer/BlobWorldWeb/", import.meta.url);
-  const scene = await readFile(new URL("scenes/BlobScene.js", root), "utf8");
-  const main = await readFile(new URL("main.js", root), "utf8");
-  assert.match(scene, /create\(\) \{[\s\S]*?this\.idle = new FrameGovernor\(/);
-  assert.match(scene, /renderWorld\(rawWorld, diff, options = \{\}\) \{\s*(?:\/\/[^\n]*\n\s*)*this\.idle\?\.poke\(\);/);
-  assert.match(scene, /playMilestone\(layout\) \{\s*this\.celebrating = true;\s*this\.idle\?\.poke\(/);
-  assert.match(scene, /\n    this\.idle\?\.tick\(\);\n  \}\n\n  \/\/\/ Keeps a name/);
-  assert.match(scene, /stopRuntime\(\) \{[\s\S]*?this\.idle\?\.dispose\(\)/);
-  assert.doesNotMatch(main, /fps\s*:|forceSetTimeOut|setLimit|hasFpsLimit/, "no fps cap stands in for sleeping");
 });
 
 test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async () => {
@@ -302,5 +193,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-77/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-81/);
 });

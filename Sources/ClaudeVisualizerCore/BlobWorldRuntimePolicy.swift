@@ -73,10 +73,8 @@ public enum BlobWorldRuntimePolicy {
     /// The page's own 1.5 s poll is a timer, and WebKit throttles the timers
     /// of a page that is visible but "visually idle" (the app's windows have
     /// stopped changing) while its window is not active, and lets its Web
-    /// Content process nap. Once Blob World's frame loop sleeps (#127), that
-    /// is exactly the state of an unfocused Blob World window, so a change
-    /// could wait until a click made the window active. A message from the
-    /// app is delivered at once, napping or not.
+    /// Content process nap. The host pushes publication events independently
+    /// of the poll so changes can appear promptly even in an unfocused window.
     public static let stateChangedNotification = Notification.Name("VisualizerBlobWorldStateChanged")
     /// The page event the host dispatches; `lifecycle.js` names the same one.
     public static let hostStateChangedEvent = "blob-world-state"
@@ -96,7 +94,7 @@ public enum BlobWorldRuntimePolicy {
 
     /// Only a web view someone can see is told to fetch: a hidden view, a
     /// closed or minimised window, or one that is fully covered runs no
-    /// frames anyway (the page sleeps while `document.hidden`), so waking its
+    /// frames anyway, so waking its
     /// process for a fetch would only cost CPU. It catches up when shown.
     public static func hostSignalsStateChange(windowVisible: Bool, windowOccluded: Bool, viewHidden: Bool) -> Bool {
         windowVisible && !windowOccluded && !viewHidden

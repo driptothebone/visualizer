@@ -1404,10 +1404,13 @@
 "On %@ · observed %@" = "Sur %@ · relevé %@";
 "%@ known" = "%@ connus";
 "Agent activity may be incomplete" = "Les données d’activité des agents peuvent être incomplètes";
+"Alert · this Mac" = "Alerte · ce Mac";
 "Alerts · this Mac" = "Alertes · ce Mac";
 "Recent events · this Mac" = "Événements récents · ce Mac";
 "No alerts on this Mac" = "Aucune alerte sur ce Mac";
 "Show alerts on this Mac" = "Afficher les alertes sur ce Mac";
+"%@ tasks · %@ agents · %@ local alert" = "%@ tâches · %@ agents · %@ alerte locale";
+"%@ tasks · %@ agent · %@ local alert" = "%@ tâches · %@ agent · %@ alerte locale";
 "%@ tasks · %@ agents · %@ local alerts" = "%@ tâches · %@ agents · %@ alertes locales";
 "%@ tasks · %@ agent · %@ local alerts" = "%@ tâches · %@ agent · %@ alertes locales";
 "%@ · last known %@" = "%@ · dernière valeur %@";

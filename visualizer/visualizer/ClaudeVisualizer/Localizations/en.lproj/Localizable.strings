@@ -1404,10 +1404,13 @@
 "On %@ · observed %@" = "On %@ · observed %@";
 "%@ known" = "%@ known";
 "Agent activity may be incomplete" = "Agent activity may be incomplete";
+"Alert · this Mac" = "Alert · this Mac";
 "Alerts · this Mac" = "Alerts · this Mac";
 "Recent events · this Mac" = "Recent events · this Mac";
 "No alerts on this Mac" = "No alerts on this Mac";
 "Show alerts on this Mac" = "Show alerts on this Mac";
+"%@ tasks · %@ agents · %@ local alert" = "%@ tasks · %@ agents · %@ local alert";
+"%@ tasks · %@ agent · %@ local alert" = "%@ tasks · %@ agent · %@ local alert";
 "%@ tasks · %@ agents · %@ local alerts" = "%@ tasks · %@ agents · %@ local alerts";
 "%@ tasks · %@ agent · %@ local alerts" = "%@ tasks · %@ agent · %@ local alerts";
 "%@ · last known %@" = "%@ · last known %@";
