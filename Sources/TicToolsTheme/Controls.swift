@@ -158,18 +158,22 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
     private let sharedOpen: Binding<String?>?
     // Local vendored-kit extension; reconcile with the shared theme kit on update.
     private let allowsCompression: Bool
+    /// #203 (local extension): the label the control is sized for, so it
+    /// keeps its width when its list changes (a filtered list).
+    private let widthLabel: String?
 
     @Environment(\.visualTheme) private var theme
     @State private var nativeWidth: CGFloat = 0
     @State private var localOpen: String?
 
     public init(_ title: String, selection: Binding<Value>, options: [(value: Value, label: String)],
-                openMenu: Binding<String?>? = nil, allowsCompression: Bool = false) {
+                openMenu: Binding<String?>? = nil, allowsCompression: Bool = false, widthLabel: String? = nil) {
         self.title = title
         self._selection = selection
         self.options = options
         self.sharedOpen = openMenu
         self.allowsCompression = allowsCompression
+        self.widthLabel = widthLabel
     }
 
     private var openMenu: Binding<String?> {
@@ -182,6 +186,7 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
         let themed = retro || long
         ZStack(alignment: .leading) {
             nativePicker(long ? sizingOptions : options)
+                .modifier(MenuStableWidth(label: widthLabel, compress: allowsCompression))
                 .opacity(themed ? 0 : 1)
                 .allowsHitTesting(!themed)
                 .disabled(themed)
@@ -227,6 +232,47 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
         .modifier(MenuWidthCompression(enabled: allowsCompression))
         .modifier(MenuLabelCompression(enabled: allowsCompression,
             label: options.first(where: { $0.value == selection })?.label ?? "—"))
+    }
+}
+
+/// #203: the footprint of a menu sized for `label` (or its own, if wider),
+/// so a list that changes with another control never moves its neighbours.
+private struct MenuStableWidth: ViewModifier {
+    let label: String?
+    let compress: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let label {
+            MenuWidestChild {
+                Picker("", selection: .constant(0)) { Text(label).tag(0) }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .modifier(MenuWidthCompression(enabled: compress))
+                    .hidden()
+                    .accessibilityHidden(true)
+                content.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+/// As wide as its widest child wants (never wider than offered); every child
+/// is placed at that width.
+private struct MenuWidestChild: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let natural = subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let width = min(natural, max(0, proposal.width ?? natural))
+        let height = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: proposal.height)).height }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for subview in subviews {
+            subview.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        }
     }
 }
 

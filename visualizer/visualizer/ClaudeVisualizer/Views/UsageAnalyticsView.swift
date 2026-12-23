@@ -61,6 +61,9 @@ final class UsageAnalyticsModel {
     /// chosen range, most usage first, the current choice always), computed
     /// with the presentation, never in a body the scanner re-renders.
     private(set) var filterMenus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
+    /// #203: each menu's longest label over the whole history, so a menu
+    /// keeps its width when the range shortens its list.
+    private(set) var filterWidthLabels: [String: String] = [:]
     var selection = DesktopUsageAnalytics.Selection() {
         didSet { if selection != oldValue { recompute() } }
     }
@@ -143,14 +146,18 @@ final class UsageAnalyticsModel {
 
     private func updateFilterMenus() {
         var menus: [String: [DesktopUsageAnalytics.MachineOption]] = [:]
+        var widths: [String: String] = [:]
         if let analytics {
             let archived = UsageProfileArchive.load(), now = clock()
             for (kind, current) in [("tool", selection.tool), ("profile", selection.profile), ("project", selection.project)] {
                 menus[kind] = analytics.filterOptions(kind, includeArchived: selection.includeArchived, archivedProfiles: archived,
                                                       range: selection.range, now: now, keeping: current)
+                widths[kind] = analytics.filterOptions(kind, includeArchived: true, archivedProfiles: archived)
+                    .map(\.label).max { $0.count < $1.count }
             }
         }
         if menus != filterMenus { filterMenus = menus }
+        if widths != filterWidthLabels { filterWidthLabels = widths }
     }
 
     /// #170: reads one choice's history off the main actor, then attaches it
@@ -478,7 +485,7 @@ struct UsageAnalyticsView: View {
         labeled(title) {
             ThemedMenuPicker(title, selection: selection,
                 options: (model.filterMenus[kind] ?? [.init(key: nil, label: "All")]).map { ($0.key, $0.label) },
-                openMenu: $openMenu, allowsCompression: true)
+                openMenu: $openMenu, allowsCompression: true, widthLabel: model.filterWidthLabels[kind])
                 .controlSize(.small)
                 .analyticsPickerFrame(title)
         }
