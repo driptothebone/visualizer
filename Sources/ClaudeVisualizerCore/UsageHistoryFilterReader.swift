@@ -98,7 +98,8 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
     /// ledger chunks; true stops the read with `.cancelled`.
     public func document(for choice: DesktopUsageAnalytics.FilterChoice, now: Date = Date(),
                          caller: Caller = .app, isCancelled: @escaping () -> Bool = { false }) throws -> Data {
-        guard !choice.isEmpty, [choice.tool, choice.profile, choice.project].allSatisfy({ $0.map(Self.isValidKey) ?? true }) else {
+        guard !choice.isEmpty, [choice.tool, choice.profile, choice.project].allSatisfy({ $0.map(Self.isValidKey) ?? true }),
+              choice.model.map(Self.isValidModelKey) ?? true else {
             throw Failure.unknownChoice
         }
         let firstMachine = PeerMachineNaming.knownFirstMachineName(firstMachineName())
@@ -107,7 +108,8 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = AccountingCalendar.timeZone
         let hour = calendar.dateInterval(of: .hour, for: now)?.start.timeIntervalSince1970 ?? 0
         let settingsBytes = (try? settings())?.base64EncodedString() ?? UUID().uuidString
-        let key = [stamp, String(hour), settingsBytes, firstMachine ?? "", choice.tool ?? "", choice.profile ?? "", choice.project ?? ""]
+        let key = [stamp, String(hour), settingsBytes, firstMachine ?? "", choice.tool ?? "", choice.profile ?? "", choice.project ?? "",
+                   choice.model ?? ""]
             .map { "\($0.utf8.count):\($0)" }.joined()
         if let hit = cached(key) { return hit }
         let gate: NSLock
@@ -149,7 +151,7 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
             built = try store.withInterrupt(when: isCancelled) { try UsageHistoryDocument.buildFiltered(
                 store: store, measurementSources: sources, localMachineID: localMachineID,
                 machineNames: names, machineSources: imported.sources, now: now,
-                tool: choice.tool, profile: choice.profile, project: choice.project,
+                tool: choice.tool, profile: choice.profile, project: choice.project, model: choice.model,
                 projectAssignments: projectAssignments, projectGroups: projectGroups,
                 checkpoint: { if isCancelled() { throw Failure.cancelled } }) }
             cacheLock.lock(); builds += 1; cacheLock.unlock()
@@ -170,6 +172,12 @@ public final class UsageHistoryFilterReader: @unchecked Sendable {
         !key.isEmpty && key.count <= 64 && key.unicodeScalars.allSatisfy {
             ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_"
         }
+    }
+
+    /// #210: a model series key: a key spelling, or a model label the
+    /// history shows (`UsageHistoryLabels.safeLabel`).
+    public static func isValidModelKey(_ key: String) -> Bool {
+        isValidKey(key) || UsageHistoryLabels.safeLabel(key) == key
     }
 
     /// Parses `/api/usage-history/filter/<kind>/<key>[/<kind>/<key>...]`:
