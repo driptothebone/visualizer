@@ -11,6 +11,16 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     func testAsleepSceneRendersInAnInactiveWindow() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["VISUALIZER_BLOB_WORLD_WINDOW_TEST"] == "1",
                           "Requires a macOS desktop with a visible test window")
+        do {
+            try await verifyInactiveWindow()
+        } catch {
+            let details = String(describing: error).split(separator: "\n").joined(separator: " ")
+            XCTFail("Inactive Blob World fixture failed: \(details)")
+        }
+    }
+
+    @MainActor
+    private func verifyInactiveWindow() async throws {
         let app = NSApplication.shared
         let priorPolicy = app.activationPolicy()
         XCTAssertTrue(app.setActivationPolicy(.accessory))
@@ -174,8 +184,18 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
 
     @MainActor
     private func sample(_ view: WKWebView) async throws -> (frames: Int, sleepers: Int, positions: String) {
-        let result = try await view.evaluateJavaScript("window.fixtureSample()")
-        let values = try XCTUnwrap(result as? [String: Any])
+        // Keep the bridge result a string and report the WebKit error at the
+        // sampling boundary, including when the page failed to boot.
+        let result: String = try await withCheckedThrowingContinuation { continuation in
+            view.evaluateJavaScript("JSON.stringify(window.fixtureSample())") { value, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: value as? String ?? "")
+                }
+            }
+        }
+        let values = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.utf8)) as? [String: Any])
         return (try XCTUnwrap(values["frames"] as? Int), try XCTUnwrap(values["sleepers"] as? Int),
                 try XCTUnwrap(values["positions"] as? String))
     }
@@ -184,7 +204,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     private func measure(_ view: WKWebView, window: NSWindow, app: NSApplication) async throws
         -> (frames: Int, seconds: Double, cpu: Double, changedSamples: Int) {
         let first = try await sample(view)
-        let startCPU = try cpuTimes()
+        let startCPU = cpuTimes()
         let startTime = ProcessInfo.processInfo.systemUptime
         var previous = first
         var changedSamples = 0
@@ -199,7 +219,7 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
             previous = current
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - startTime
-        let endCPU = try cpuTimes()
+        let endCPU = cpuTimes()
         let cpuSeconds = endCPU.reduce(0.0) { total, entry in
             total + max(0, entry.value - (startCPU[entry.key] ?? 0))
         }
@@ -208,20 +228,20 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
 
     // WebKit helpers are launchd services, so host-only CPU would miss the
     // renderer. This probe runs in a dedicated CI login without other WK views.
-    private func cpuTimes() throws -> [Int32: Double] {
-        let ps = Process()
-        ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-ax", "-o", "pid=", "-o", "comm="]
-        let pipe = Pipe()
-        ps.standardOutput = pipe
-        try ps.run()
-        let output = pipe.fileHandleForReading.readDataToEndOfFile()
-        ps.waitUntilExit()
-        XCTAssertEqual(ps.terminationStatus, 0)
-        let webKitPIDs = String(decoding: output, as: UTF8.self).split(separator: "\n").compactMap { line -> Int32? in
-            let fields = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)
-            guard fields.count == 2, fields[1].contains("com.apple.WebKit.") else { return nil }
-            return Int32(fields[0])
+    private func cpuTimes() -> [Int32: Double] {
+        let byteCapacity = Int(proc_listpids(UInt32(PROC_ALL_PIDS), 0, nil, 0))
+        var processes = [pid_t](repeating: 0, count: max(0, byteCapacity / MemoryLayout<pid_t>.stride + 128))
+        let count = processes.withUnsafeMutableBytes { buffer in
+            Int(proc_listpids(UInt32(PROC_ALL_PIDS), 0, buffer.baseAddress, Int32(buffer.count)))
+                / MemoryLayout<pid_t>.stride
+        }
+        let webKitPIDs = processes.prefix(max(0, count)).filter { pid in
+            guard pid > 0 else { return false }
+            var name = [CChar](repeating: 0, count: 64)
+            let length = name.withUnsafeMutableBufferPointer { buffer in
+                proc_name(pid, buffer.baseAddress, UInt32(buffer.count))
+            }
+            return length > 0 && String(cString: name).hasPrefix("com.apple.WebKit.")
         }
         var timebase = mach_timebase_info_data_t()
         mach_timebase_info(&timebase)

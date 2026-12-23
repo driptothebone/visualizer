@@ -344,8 +344,7 @@ final class DashboardOverviewActivityTests: XCTestCase {
         XCTAssertTrue(overview.contains(panelBranch),
                       "The full panel must consume the same activity plan under the large-panel layout condition")
         XCTAssertEqual(detail.components(separatedBy: "DashboardOverviewActivity(local:").count - 1, 1)
-        XCTAssertTrue(detail.contains("activity.tasks.count"))
-        XCTAssertTrue(detail.contains("activity.agentCountText"))
+        XCTAssertTrue(detail.contains("activity.summary(alertCount:"))
         for view in [detail, full] {
             XCTAssertTrue(view.contains("ForEach(activity.taskRows)"))
             XCTAssertTrue(view.contains("ForEach(activity.agentRows)"))
