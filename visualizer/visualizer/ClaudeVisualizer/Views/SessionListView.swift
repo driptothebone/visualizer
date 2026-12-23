@@ -205,7 +205,7 @@ struct SessionListView: View {
             }
             if provider == .claude {
                 ForEach(Array(scanner.otherClaudeQuotaAccounts.enumerated()), id: \.offset) { _, account in
-                    RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: "Claude · " + account.label)
+                    RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: account.label)
                 }
             }
 
