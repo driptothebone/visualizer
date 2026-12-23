@@ -76,8 +76,17 @@ final class ThemedMenuLongListTests: XCTestCase {
         let end = Date(timeIntervalSinceNow: seconds)
         repeat {
             tick?()
+            // The window's own constraint and layout passes, like the display
+            // cycle runs them (the reported crash was raised in one).
+            window.updateConstraintsIfNeeded()
+            window.layoutIfNeeded()
             window.contentView?.layoutSubtreeIfNeeded()
-            for child in window.childWindows ?? [] { child.contentView?.layoutSubtreeIfNeeded(); child.displayIfNeeded() }
+            for child in window.childWindows ?? [] {
+                child.updateConstraintsIfNeeded()
+                child.layoutIfNeeded()
+                child.contentView?.layoutSubtreeIfNeeded()
+                child.displayIfNeeded()
+            }
             window.displayIfNeeded()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
         } while Date() < end
