@@ -627,7 +627,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
     /// The static SQL expression for one grouping. In a composed read a day
     /// fact is keyed by the ISO week its day belongs to, so a `week` grouping
     /// puts a week's day facts and its (uncovered) week fact in one row.
-    private func expression(for dimension: UsageLedgerGrouping) -> String {
+    func expression(for dimension: UsageLedgerGrouping) -> String {
         if dimension == .project && filter.projectMemberBreakdown { return "lower(f.allocated_repository)" }
         guard isComposed, dimension == .week else { return groupExpression(dimension) }
         return "COALESCE(f.week_key, (SELECT wk.week_key FROM wk WHERE f.day_key BETWEEN wk.first_day AND wk.last_day))"

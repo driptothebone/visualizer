@@ -71,6 +71,7 @@ struct DetailWindowView: View {
     /// model outlives a collapse, so the choices and the summary stay.
     @State private var showAnalyticsSection = false
     @State private var usageAnalytics = UsageAnalyticsModel()
+    @State private var chartSessions: UsageChartSessions?
     @State private var usageReportGrain: UsageReportGrain = .week
     @State private var usageReportPeriodKey = ""
     @State private var usageBillingScope: UsageBillingScope = .both
@@ -740,9 +741,14 @@ struct DetailWindowView: View {
             .padding(.horizontal, 16)
 
             if showAnalyticsSection {
-                UsageAnalyticsView(model: usageAnalytics)
-                    .padding(.bottom, 12)
+                UsageAnalyticsView(model: usageAnalytics) { request in
+                    chartSessions = UsageChartSessions(request: request)
+                }
+                .padding(.bottom, 12)
             }
+        }
+        .sheet(item: $chartSessions) { selection in
+            UsageChartSessionSheet(request: selection.request, sessionDirectory: Array(scanner.usageSessionDirectory.values))
         }
         // #194: the 5-minute chart refresh stops while the energy saver
         // pauses display work; the next look reads the history at once.

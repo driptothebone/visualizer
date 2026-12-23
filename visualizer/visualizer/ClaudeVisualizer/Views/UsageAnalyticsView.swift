@@ -745,22 +745,36 @@ struct UsageAnalyticsView: View {
 
     private func tableView(_ p: DesktopUsageAnalytics.Presentation) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button {
-                withAnimation(.snappy(duration: 0.15)) { showTable.toggle() }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: showTable ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8))
-                        .frame(width: 8)
-                    Text(String(localized: "Table view", bundle: VisualizerLocalization.bundle)).font(.caption)
-                    Spacer()
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.snappy(duration: 0.15)) { showTable.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: showTable ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8))
+                            .frame(width: 8)
+                        Text(String(localized: "Table view", bundle: VisualizerLocalization.bundle)).font(.caption)
+                        Spacer()
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
                 }
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityLabel(showTable ? String(localized: "Hide table view", bundle: VisualizerLocalization.bundle) : String(localized: "Show table view", bundle: VisualizerLocalization.bundle))
+                if onOpenSessions != nil, !p.ranked.isEmpty {
+                    let key = model.selection.isolated
+                    if model.drilldown(key: key) != nil {
+                        Button { openSessions(key: key) } label: {
+                            Label(String(localized: "Open sessions", bundle: VisualizerLocalization.bundle), systemImage: "list.bullet")
+                                .font(.caption).lineLimit(1)
+                        }
+                        .buttonStyle(.themed)
+                        .controlSize(.small)
+                        .fixedSize()
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(showTable ? String(localized: "Hide table view", bundle: VisualizerLocalization.bundle) : String(localized: "Show table view", bundle: VisualizerLocalization.bundle))
 
             if showTable {
                 // #210: one row per series with usage in the period (Today

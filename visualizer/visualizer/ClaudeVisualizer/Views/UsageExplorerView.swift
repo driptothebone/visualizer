@@ -12,6 +12,8 @@ struct UsageExplorerView: View {
     var reportDetails: UsageReportDetails? = nil
     /// Scales the cost colours, as in the report.
     var grain: UsageReportGrain = .month
+    /// Opening a chart goes straight to the matching sessions.
+    var sessionsFirst = false
 
     /// Lists the person closed or opened; the rest follow `isOpenByDefault`.
     @State private var toggled: [UsageReportDimension: Bool] = [:]
@@ -81,7 +83,7 @@ struct UsageExplorerView: View {
             Text(String(localized: "No usage recorded for this period.", bundle: VisualizerLocalization.bundle))
                 .font(.caption).foregroundStyle(.secondary)
         } else {
-            if !page.filter.steps.isEmpty {
+            if sessionsFirst || !page.filter.steps.isEmpty {
                 selection(page)
             } else if let unclassified = page.breakdown.classes[.unknown]?.tokens, unclassified > 0 {
                 // The headline leaves this usage out; these lists do not.
@@ -90,7 +92,10 @@ struct UsageExplorerView: View {
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(page.sections) { section in
+                let sections = sessionsFirst
+                    ? page.sections.filter { $0.dimension == .childSession } + page.sections.filter { $0.dimension != .childSession }
+                    : page.sections
+                ForEach(sections) { section in
                     let rows = model.rows[section.dimension] ?? []
                     if !rows.isEmpty { list(section, rows: rows) }
                 }
@@ -200,6 +205,7 @@ struct UsageExplorerView: View {
 
     private func isOpen(_ dimension: UsageReportDimension) -> Bool {
         if !model.query.isEmpty { return true }
+        if sessionsFirst && model.filter.steps.isEmpty { return toggled[dimension] ?? (dimension == .childSession) }
         return toggled[dimension] ?? (!model.filter.steps.isEmpty || [.project, .model, .harness, .childSession].contains(dimension))
     }
 
@@ -359,52 +365,77 @@ struct UsagePriceSourceLine: View {
     }
 }
 
-/// The usage behind one part of a chart, or behind any selection: its
-/// breakdown by everything else and its sessions.
-///
-/// Values are the ledger's own keys, not display names; `UsageDrilldownFilter`
-/// states what nil and "" mean. The days are accounting days, both included.
-/// Every billing class counts, also usage with none. The view reads by itself,
-/// is as tall as its content and brings no scroll view.
-struct UsageSessionDrilldownView: View {
-    let fromDay: String
-    let toDay: String
-    var machine: String?
-    var harness: String?
-    var profile: String?
-    var project: String?
-    var model: String?
-    var provider: String?
-    /// Titles of live sessions, when the caller has them.
+/// Holds a snapshot of the chart selection. A history refresh behind the
+/// sheet cannot move the selection to another day or switch its filters.
+struct UsageChartSessions: Identifiable {
+    let request: DesktopUsageAnalytics.DrilldownRequest
+    var id: DesktopUsageAnalytics.DrilldownRequest { request }
+}
+
+struct UsageChartSessionSheet: View {
+    let request: DesktopUsageAnalytics.DrilldownRequest
     var sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry]
+    var ledgerPath: String? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(request.label)
+                        .font(.headline).lineLimit(2).truncationMode(.middle)
+                    let dates = request.fromDay == request.toDay ? request.fromDay : "\(request.fromDay) – \(request.toDay)"
+                    Text([dates, request.machineLabel].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                }
+                Spacer(minLength: 0)
+                Button(String(localized: "Done", bundle: VisualizerLocalization.bundle)) { dismiss() }
+                    .buttonStyle(.themed).keyboardShortcut(.cancelAction)
+            }
+            .padding(16)
+            Divider()
+            ScrollView {
+                UsageSessionDrilldownView(analytics: request, sessionDirectory: sessionDirectory, ledgerPath: ledgerPath)
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .frame(minWidth: 430, idealWidth: 560, minHeight: 330, idealHeight: 560)
+        .themeRoot(brand: .visualizer, allowsSweep: false)
+    }
+}
+
+/// Reads an accounting range and its matching sessions. Chart choices use
+/// public keys. Direct callers can also pass exact ledger keys.
+struct UsageSessionDrilldownView: View {
+    private let range: UsageDrilldownRange
+    private let filter: UsageDrilldownFilter
+    private let sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry]
     @State private var explorer: UsageExplorerModel
 
-    init(fromDay: String, toDay: String, machine: String? = nil, harness: String? = nil, profile: String? = nil, project: String? = nil,
-         model: String? = nil, provider: String? = nil, sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry] = [], ledgerPath: String? = nil) {
-        self.fromDay = fromDay
-        self.toDay = toDay
-        self.machine = machine
-        self.harness = harness
-        self.profile = profile
-        self.project = project
-        self.model = model
-        self.provider = provider
+    init(analytics request: DesktopUsageAnalytics.DrilldownRequest,
+         sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry] = [], ledgerPath: String? = nil) {
+        range = .analytics(request)
+        filter = .init()
         self.sessionDirectory = sessionDirectory
         _explorer = State(initialValue: UsageExplorerModel(ledgerPath: ledgerPath))
     }
 
-    private var filter: UsageDrilldownFilter {
-        .init(machine: machine, harness: harness, profile: profile, project: project, model: model, provider: provider)
+    init(fromDay: String, toDay: String, machine: String? = nil, harness: String? = nil, profile: String? = nil, project: String? = nil,
+         model: String? = nil, provider: String? = nil, sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry] = [], ledgerPath: String? = nil) {
+        range = .days(from: fromDay, to: toDay)
+        filter = .init(machine: machine, harness: harness, profile: profile, project: project, model: model, provider: provider)
+        self.sessionDirectory = sessionDirectory
+        _explorer = State(initialValue: UsageExplorerModel(ledgerPath: ledgerPath))
     }
 
     private struct Request: Equatable { let range: UsageDrilldownRange; let filter: UsageDrilldownFilter }
 
     var body: some View {
-        let request = Request(range: .days(from: fromDay, to: toDay), filter: filter)
-        UsageExplorerView(model: explorer)
-            .task(id: request) {
-                explorer.select(request.filter)
-                if explorer.range != request.range { await explorer.load(request.range, sessionDirectory: sessionDirectory) }
+        UsageExplorerView(model: explorer, sessionsFirst: true)
+            .task(id: Request(range: range, filter: filter)) {
+                explorer.select(filter)
+                if explorer.range != range { await explorer.load(range, sessionDirectory: sessionDirectory) }
             }
     }
 }

@@ -1120,6 +1120,19 @@ public enum UsageHistoryDocument {
     public static let otherMachineLabel = "Other machine"
     public static let unnamedLabel = "Name not shown"
 
+    // The same fold defines both a menu choice and the sessions behind it.
+    static func profileEntry(_ id: String) -> (raw: String, label: String) {
+        if PeerUsageExchange.isOpaque(id) { return (otherMachineFold, otherMachineLabel) }
+        guard let label = UsageHistoryLabels.safeLabel(id) else { return (unnamedFold, unnamedLabel) }
+        return (id, label)
+    }
+
+    static func projectEntry(_ id: String) -> (raw: String, label: String) {
+        if id.hasPrefix("pu2-") || id == "other mac project" { return (otherMachineFold, otherMachineLabel) }
+        guard let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) else { return (unnamedFold, unnamedLabel) }
+        return (id, label)
+    }
+
     struct FilterChoiceList {
         struct Item {
             /// Every raw ledger value the choice selects: one, or all of a fold.
@@ -1381,11 +1394,7 @@ public enum UsageHistoryDocument {
         // Archived profiles come after every other one, so archiving makes
         // room in a cut list (the notice says so).
         let isArchived = { (id: String) in archivedProfiles.contains(id.lowercased()) }
-        let profileEntries = entries(profiles.tokens, activity: profileActivity, entry: { id in
-            if PeerUsageExchange.isOpaque(id) { return (otherMachineFold, otherMachineLabel) }
-            guard let label = UsageHistoryLabels.safeLabel(id) else { return (unnamedFold, unnamedLabel) }
-            return (id, label)
-        }, archived: isArchived)
+        let profileEntries = entries(profiles.tokens, activity: profileActivity, entry: profileEntry, archived: isArchived)
         let keptProfiles = Set(cut(profileEntries.map(\.raw), kind: "hermes", truncated: profiles.truncated))
         for (raw, entry) in profileEntries where keptProfiles.contains(raw) {
             list.profiles.append(.init(raws: entry.raws.sorted(), key: ReadOnlyPseudonym.make("scope", raw: raw), label: entry.label,
@@ -1419,15 +1428,9 @@ public enum UsageHistoryDocument {
         }
         // A group and one of its members in the same fold would count the
         // member twice: the group already holds it.
-        let groupMembers = Dictionary(groups.map { ($0.key.lowercased(), Set($0.value.map { $0.lowercased() })) },
+        let aliases = groups.isEmpty ? [:] : try store.projectAliases()
+        let groupMembers = Dictionary(groups.map { ($0.key.lowercased(), Set($0.value.map { (aliases[$0.lowercased()] ?? $0).lowercased() })) },
                                       uniquingKeysWith: { $0.union($1) })
-        func projectEntry(_ id: String) -> (raw: String, label: String) {
-            if id.hasPrefix("pu2-") || id == "other mac project" { return (otherMachineFold, otherMachineLabel) }
-            // A folder name can trip a privacy fragment ("task-" holds "sk-");
-            // one such label must not refuse the whole document.
-            guard let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) else { return (unnamedFold, unnamedLabel) }
-            return (id, label)
-        }
         var foldedGroups: [String: Set<String>] = [:]
         for id in projects.keys where groupMembers[id] != nil {
             foldedGroups[projectEntry(id).raw, default: []].formUnion(groupMembers[id] ?? [])

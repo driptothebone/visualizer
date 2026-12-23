@@ -160,6 +160,23 @@ final class ProjectAttribution205Tests: XCTestCase {
                 let rows = try store.query(filter, grouping: [.project], limit: 10).aggregates
                 let amounts = Dictionary(uniqueKeysWithValues: rows.map { ($0.groupKey[0] ?? "", $0.counters.totalTokens ?? 0) })
                 XCTAssertEqual(amounts, ["compass": 23, "other": 23])
+
+                // Clicking one of the same choices in Analytics must apply
+                // the identical allocation, including assignments made before
+                // this repository's checkouts were folded together.
+                var reader = UsageDrilldownReader(ledgerPath: store.path, measurementSources: sources)
+                reader.projectAssignments = filter.projectAssignments
+                reader.projectGroups = filter.projectGroups
+                for (name, expected) in [("compass", 23), ("group", 46)] {
+                    let request = DesktopUsageAnalytics.DrilldownRequest(
+                        fromDay: day, toDay: day, accountingZone: "UTC", range: .all, includesWeeklyTotals: false,
+                        dimension: nil, key: nil, label: name, machine: nil, machineLabel: nil, tool: nil, profile: nil,
+                        project: ReadOnlyPseudonym.make("project", raw: name), model: nil)
+                    let result = try reader.read(.analytics(request)).breakdown()
+                    XCTAssertEqual(result.total.tokens, expected)
+                    XCTAssertEqual(result.rows[.project]?.first?.key, name)
+                    XCTAssertEqual(result.sessions.first?.amount.tokens, expected)
+                }
             }
         }
     }

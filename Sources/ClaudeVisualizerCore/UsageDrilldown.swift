@@ -16,6 +16,8 @@ public enum UsageDrilldownRange: Hashable, Sendable {
     /// Accounting days, both included (`YYYY-MM-DD`). A total recorded only
     /// for a whole week counts when every day of that week is in the range.
     case days(from: String, to: String)
+    /// The chart's inclusive accounting dates, eligible weeks and all active filters.
+    case analytics(DesktopUsageAnalytics.DrilldownRequest)
     /// Everything in the ledger, up to today.
     case allTime
 }
@@ -425,6 +427,10 @@ public struct UsageDrilldownReader: Sendable {
             return [Part(from: window.from, to: window.to, weeks: UsageReportLedgerSource.uncoveredWeeks(for: period))]
         case .days(let from, let to):
             return try Self.parts(from: from, to: to)
+        case .analytics(let request):
+            return try Self.parts(from: request.fromDay, to: request.toDay).map {
+                Part(from: $0.from, to: $0.to, weeks: request.includesWeeklyTotals ? $0.weeks : [])
+            }
         case .allTime:
             let bounds = try UsageHistoryCollector.periodBounds(store: store, measurementSources: measurementSources)
             let today = AccountingCalendar.dayKey(for: now)
@@ -437,27 +443,92 @@ public struct UsageDrilldownReader: Sendable {
     private func read(_ range: UsageDrilldownRange, store: UsageLedgerStore, now: Date, isCancelled: () -> Bool) throws -> UsageDrilldownUsage {
         let parts = try parts(range, store: store, now: now)
         var cube = Cube(maximumCells: maximumCells)
+        var chart: ChartSelection?
+        if case .analytics(let request) = range {
+            let groups = projectGroups ?? UsageLedgerSettings.groups()
+            let aliases = request.project != nil && !groups.isEmpty ? try store.projectAliases() : [:]
+            chart = ChartSelection(request, groups: groups, aliases: aliases)
+        }
         for part in parts {
             if isCancelled() { throw CancellationError() }
             var filter = UsageLedgerFilter(grain: .day, periodFrom: part.from, periodTo: part.to,
                                            measurementSources: measurementSources, uncoveredWeeks: part.weeks)
             filter.projectAssignments = projectAssignments
             filter.projectGroups = projectGroups
+            filter.projectID = chart?.member
+            filter.projectMemberBreakdown = chart?.member != nil
             try filter.validate()
             let window = UsageLedgerLift.Window(dayFrom: min(part.from, part.weeks.first?.firstDayKey ?? part.from),
                                                 dayTo: max(part.to, part.weeks.last?.lastDayKey ?? part.to))
             try store.withLiftedWindow(window, projectAssignments: projectAssignments, projectGroups: projectGroups) {
-                try add(filter, store: store, to: &cube)
+                try add(filter, store: store, chart: &chart, to: &cube)
             }
         }
         return cube.finish(from: parts.first?.from ?? "", to: parts.last?.to ?? "",
                            machines: (try? UsageLedgerMachineImport.importedMachines(store: store)) ?? .init())
     }
 
+    /// Chart keys are safe display keys. Reuse the publication's mapping,
+    /// including names combined for privacy, without decoding a pseudonym or
+    /// copying any raw ledger keys to the chart. Compute each match once.
+    private struct ChartSelection {
+        struct Test {
+            let index: Int
+            let matches: (String) -> Bool
+            var checked: [String: Bool] = [:]
+        }
+
+        var tests: [Test] = []
+        /// A member of an assigned group needs the ledger's share calculation.
+        /// The normal, unallocated project column contains the group's name.
+        var member: String?
+
+        init(_ request: DesktopUsageAnalytics.DrilldownRequest, groups: [String: [String]], aliases: [String: String]) {
+            func add(_ dimension: UsageLedgerGrouping, _ key: String?, map: @escaping (String) -> String) {
+                guard let key, let index = UsageDrilldownReader.groupings.firstIndex(of: dimension) else { return }
+                tests.append(Test(index: index, matches: { map($0) == key }))
+            }
+            add(.machine, request.key(for: .machine), map: ReadOnlyPseudonym.machine)
+            add(.harness, request.key(for: .tool)) { UsageHistoryLabels.tool($0).key }
+            add(.provider, request.key(for: .provider)) { UsageHistoryLabels.provider($0).key }
+            add(.billingClass, request.key(for: .billing)) { UsageHistoryLabels.billing($0).key }
+            add(.model, request.key(for: .model)) { UsageHistoryLabels.model($0).key }
+            add(.profile, request.profile) { ReadOnlyPseudonym.make("scope", raw: UsageHistoryDocument.profileEntry($0).raw) }
+            if let project = request.project {
+                let normalized = UsageLedgerSettings.normalized(groups)
+                // Only a single named member can take the allocation path.
+                // Hidden names remain a single disjoint selection.
+                member = normalized.values.joined().lazy.map { (aliases[$0] ?? $0).lowercased() }.first {
+                    normalized[$0] == nil && UsageHistoryDocument.projectEntry($0).raw == $0
+                        && ReadOnlyPseudonym.make("project", raw: $0) == project
+                }
+                if member == nil {
+                    add(.project, project) { ReadOnlyPseudonym.make("project", raw: UsageHistoryDocument.projectEntry($0).raw) }
+                }
+            }
+        }
+
+        mutating func accepts(_ names: [String?]) -> Bool {
+            for index in tests.indices {
+                let slot = tests[index].index
+                let value = names[slot]
+                guard let raw = value ?? (UsageDrilldownReader.groupings[slot] == .model ? "unknown" : nil) else { return false }
+                if let match = tests[index].checked[raw] {
+                    if !match { return false }
+                } else {
+                    let match = tests[index].matches(raw)
+                    tests[index].checked[raw] = match
+                    if !match { return false }
+                }
+            }
+            return true
+        }
+    }
+
     private static let groupings: [UsageLedgerGrouping] =
         UsageDrilldownUsage.dimensions.map(\.ledgerGrouping) + [.parentSession, .billingClass]
 
-    private func add(_ filter: UsageLedgerFilter, store: UsageLedgerStore, to cube: inout Cube) throws {
+    private func add(_ filter: UsageLedgerFilter, store: UsageLedgerStore, chart: inout ChartSelection?, to cube: inout Cube) throws {
         // Always the fold engine: its rows carry the measures summed below.
         let engine = UsageLedgerQueryEngine(store: store, filter: filter, grain: .day)
         let with = engine.withSQL(grouping: Self.groupings), predicates = engine.predicateSQL()
@@ -469,7 +540,7 @@ public struct UsageDrilldownReader: Sendable {
         let kinds = UsageDrilldownAmount.moneyKinds.map(\.rawValue)
         let money = kinds.map { "sum(f.mo_\($0))" } + kinds.map { "sum(f.mf_\($0))" }
             + ["tool_estimate", "visualizer_estimate", "visualizer_equivalent", "unattributed_equivalent", "ppue", "ppu"].map { "sum(f.\($0))" }
-        let keys = Self.groupings.map(engine.groupExpression)
+        let keys = Self.groupings.map(engine.expression(for:))
         let columns = keys + ["min(f.t_min)", "max(f.t_max)"] + counts + evidence + money
         let positions = keys.indices.map { "\($0 + 1)" }.joined(separator: ", ")
         // Largest first, so a full cube leaves out the smallest combinations.
@@ -481,6 +552,9 @@ public struct UsageDrilldownReader: Sendable {
                 var index = Int32(0)
                 func number() -> Int64 { defer { index += 1 }; return store.columnInt64(statement, index) ?? 0 }
                 let names = keys.indices.map { store.columnText(statement, Int32($0)) }
+                // Match before the session cap: a rare model can have just
+                // one tiny session in a very large period.
+                guard chart?.accepts(names) != false else { continue }
                 let first = store.columnInt64(statement, Int32(keys.count)), last = store.columnInt64(statement, Int32(keys.count + 1))
                 index = Int32(keys.count + 2)
                 var amount = UsageDrilldownAmount()

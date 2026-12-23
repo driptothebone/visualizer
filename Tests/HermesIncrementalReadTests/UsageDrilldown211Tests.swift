@@ -199,6 +199,63 @@ final class UsageDrilldown211Tests: XCTestCase {
         page.sections.first { $0.dimension == dimension }?.rows ?? []
     }
 
+    private func chart(_ dimension: DesktopUsageAnalytics.Dimension? = nil, _ key: String? = nil,
+                       machine: String? = nil, tool: String? = nil, profile: String? = nil, project: String? = nil,
+                       model: String? = nil, weeks: Bool = false) -> UsageDrilldownRange {
+        .analytics(.init(fromDay: "2026-11-02", toDay: "2026-11-08", accountingZone: "UTC", range: .sevenDays,
+                         includesWeeklyTotals: weeks, dimension: dimension, key: key, label: "Series",
+                         machine: machine, machineLabel: nil, tool: tool, profile: profile, project: project, model: model))
+    }
+
+    func testChartFollowsRowAndAllFiltersBeforeSessionCap() throws {
+        let source = HermesLedgerMeasurementSource.all[0]
+        let hand = try Hand([
+            fact("1", day: "2026-11-01", tokens: 200, on: "there", project: "atlas", session: "early", model: "mystery-rare"),
+            fact("2", day: "2026-11-03", tokens: 100, on: "there", project: "atlas", session: "common"),
+            fact("3", day: "2026-11-08", tokens: 3, on: "there", project: "Atlas", session: "match", model: "mystery-rare", money: nil),
+            fact("4", day: "2026-11-04", tokens: 40, project: "atlas", session: "other-device", model: "mystery-rare"),
+            fact("5", day: "2026-11-04", tokens: 11, on: "there", project: "beta", session: "other-repo", model: "mystery-rare"),
+            fact("6", day: "2026-11-04", tokens: 15, source: source, harness: .hermes, on: "there", profile: "demo", project: "atlas",
+                 session: "other-tool", provider: "openai", model: "mystery-rare", billing: .unknown),
+            fact("7", day: "2026-11-09", tokens: 500, on: "there", project: "atlas", session: "late", model: "mystery-rare"),
+        ])
+        defer { hand.remove() }
+        let machine = ReadOnlyPseudonym.machine("machine-there")
+        let tool = UsageHistoryLabels.tool(UsageHarness.claudeCode.rawValue).key
+        let project = ReadOnlyPseudonym.make("project", raw: "atlas")
+        let model = UsageHistoryLabels.model("mystery-rare").key
+        let selected = try hand.read(chart(.model, model, machine: machine, tool: tool, project: project), maximumCells: 1)
+        XCTAssertEqual(selected.breakdown().total.tokens, 3)
+        XCTAssertEqual(selected.breakdown().total.unpricedRecords, 1)
+        XCTAssertEqual(selected.keys(.childSession), ["match"])
+        XCTAssertEqual(try hand.read(chart(.machine, machine, model: model)).breakdown().total.tokens, 29)
+        XCTAssertEqual(try hand.read(chart(.tool, tool, model: model)).breakdown().total.tokens, 54)
+        XCTAssertEqual(try hand.read(chart(.provider, UsageHistoryLabels.provider("openai").key)).breakdown().total.tokens, 15)
+        XCTAssertEqual(try hand.read(chart(.billing, UsageHistoryLabels.billing(BillingClass.unknown.rawValue).key)).breakdown().total.tokens, 15)
+        XCTAssertEqual(try hand.read(chart(profile: ReadOnlyPseudonym.make("scope", raw: "demo"))).breakdown().total.tokens, 15)
+        XCTAssertTrue(try hand.read(chart(.model, "not-a-key")).breakdown().total.isEmpty)
+        XCTAssertEqual(try hand.read(chart()).breakdown().total.tokens, 169)
+    }
+
+    func testChartIncludesOnlyEligibleWholeWeeksAndFoldsPrivatePeerNames() throws {
+        let source = HermesLedgerMeasurementSource.all[0]
+        let hand = try Hand([
+            week("w", "2026-W45", tokens: 250),
+            fact("a", day: "2026-11-02", tokens: 11, source: source, harness: .hermes, on: "there",
+                 profile: "pu2-" + String(repeating: "a", count: 64), session: "first"),
+            fact("b", day: "2026-11-02", tokens: 12, source: source, harness: .hermes, on: "there",
+                 profile: "pu2-" + String(repeating: "b", count: 64), session: "second"),
+            fact("c", day: "2026-11-02", tokens: 13, source: source, harness: .hermes, profile: "team", session: "third")
+        ])
+        defer { hand.remove() }
+        XCTAssertEqual(try hand.read(chart()).breakdown().total.tokens, 36)
+        XCTAssertEqual(try hand.read(chart(weeks: true)).breakdown().total.tokens, 286)
+        let privateKey = ReadOnlyPseudonym.make("scope", raw: UsageHistoryDocument.otherMachineFold)
+        let result = try hand.read(chart(profile: privateKey)).breakdown()
+        XCTAssertEqual(result.total.tokens, 23)
+        XCTAssertEqual(result.sessions.count, 2)
+    }
+
     func testWhoUsedARareModelIsOneClickAwayWithHonestPrices() throws {
         let antigravity = AntigravityRoots.measurementSources[0]
         let hand = try Hand([

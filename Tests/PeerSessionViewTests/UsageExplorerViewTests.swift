@@ -255,6 +255,25 @@ final class UsageExplorerViewTests: XCTestCase {
         }
     }
 
+    func testChartOpensJustTheMatchingSessionsInEitherTheme() async throws {
+        let scratch = IsolatedDefaults("chart-sessions")
+        defer { scratch.remove() }
+        let request = DesktopUsageAnalytics.DrilldownRequest(
+            fromDay: "2026-10-01", toDay: "2026-10-31", accountingZone: "UTC", range: .all,
+            includesWeeklyTotals: false, dimension: .tool, key: "antigravity", label: "Antigravity",
+            machine: nil, machineLabel: nil, tool: nil, profile: nil, project: nil, model: nil)
+        let model = UsageExplorerModel(ledgerPath: path)
+        await model.load(.analytics(request))
+        XCTAssertEqual(rows(model, .harness).map(\.title), ["Antigravity"])
+        XCTAssertEqual(rows(model, .childSession).count, 6)
+        for theme in VisualTheme.allCases {
+            let content = UsageExplorerView(model: model, sessionsFirst: true)
+            try render(themed(content, theme, scratch.defaults), width: 390, name: "chart-list-\(theme.rawValue)")
+            let sheet = UsageChartSessionSheet(request: request, sessionDirectory: [], ledgerPath: path)
+            try render(themed(sheet, theme, scratch.defaults), width: 480, name: "chart-sheet-\(theme.rawValue)")
+        }
+    }
+
     func testReportShowsPeriodsDatesAndAllTimeInBothThemes() async throws {
         let scratch = IsolatedDefaults("usage-report")
         defer { scratch.remove() }
