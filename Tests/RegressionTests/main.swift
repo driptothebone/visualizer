@@ -7455,7 +7455,8 @@ private func testPeerStateDecodesTolerantlyAcrossSchemaDrift() {
         return
     }
     expect(state.sessions.count == 3, "all rows decode even when one carries only an id")
-    expect(state.sessions[1].name == "b", "a row with no displayName falls back to its id")
+    expect(state.sessions[1].name == "Session" && state.sessions[1].id == "b",
+           "an unnamed row with no tool keeps its identity private")
     expect(state.generatedAt != nil, "generatedAt decodes as an ISO-8601 date")
 
     let visible = PeerRules.visibleSessions(state.sessions)

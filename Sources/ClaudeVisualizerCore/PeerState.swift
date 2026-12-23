@@ -583,12 +583,11 @@ public struct PeerSession: Decodable, Equatable, Sendable, Identifiable {
         return count
     }
 
-    /// Name to show. Falls back to the id so a schema-drifted row is still
-    /// identifiable rather than blank.
+    /// An unnamed session gets a tool label. Its id stays internal.
     public var name: String {
         if let hermesConversation { return hermesConversation.rowName }
         if let displayName, !displayName.isEmpty { return displayName }
-        return SessionFolderName.generic(provider: provider ?? "claude")
+        return SessionFolderName.generic(provider: provider ?? "")
     }
 
     public var isDead: Bool { status == "dead" }
