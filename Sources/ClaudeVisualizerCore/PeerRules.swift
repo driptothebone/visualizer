@@ -243,57 +243,6 @@ public enum PeerRules {
             .map { $0 }
     }
 
-    /// Issue #11: the rows a provider section LISTS. `visibleSessions` first,
-    /// then root rows their own tool reported ended (a stopped T3 Antigravity
-    /// thread: status `dead`, lifecycle `ended`, see
-    /// `SessionLifecycle.reportsEnded`), newest first, in the room the cap
-    /// leaves. They read as Ended, and their `dead` status keeps them out of
-    /// every live count. Every other consumer (Overview, counts, Blob World,
-    /// notifications, the CLI) keeps reading `visibleSessions`, which still
-    /// drops every dead row.
-    ///
-    /// Issue #24: the cap is a section's, so it applies per tool lane
-    /// (`lane(of:)`, the rule `sessions(_:provider:)` filters every section
-    /// by): each lane lists at most `cap` rows, and another tool's live rows
-    /// never use up a section's room. Lanes come in the order their first
-    /// row arrives; a row of a tool this build does not know is left out,
-    /// since no section could show it anyway.
-    public static func listedSessions(
-        _ sessions: [PeerSession],
-        cap: Int = DomainTiming.Peer.displayCap
-    ) -> [PeerSession] {
-        var lanes: [SessionProvider] = []
-        var rows: [SessionProvider: [PeerSession]] = [:]
-        for session in sessions {
-            guard let lane = lane(of: session) else { continue }
-            if rows[lane] == nil { lanes.append(lane) }
-            rows[lane, default: []].append(session)
-        }
-        var seen = Set<String>()
-        return lanes
-            .flatMap { listedSessions(rows[$0] ?? [], laneCap: cap) }
-            .filter { seen.insert($0.id).inserted }
-    }
-
-    /// One lane's listed rows: live rows first, then ended ones in the room
-    /// the cap leaves.
-    private static func listedSessions(_ sessions: [PeerSession], laneCap cap: Int) -> [PeerSession] {
-        let live = visibleSessions(sessions, cap: cap)
-        var seen = Set(live.map(\.id))
-        let ended = sessions
-            .filter { SessionLifecycle.reportsEnded(status: $0.status, lifecycle: $0.lifecycle?.rawValue) }
-            // Never ready or working in a header count, whatever else it says.
-            .filter { operationalAvailability($0) == .unavailable }
-            .filter { seen.insert($0.id).inserted }
-            .sorted { lhs, rhs in
-                let l = lhs.timestamps?.endedAt ?? lhs.timestamps?.lastActiveAt ?? .distantPast
-                let r = rhs.timestamps?.endedAt ?? rhs.timestamps?.lastActiveAt ?? .distantPast
-                if l != r { return l > r }
-                return lhs.id < rhs.id
-            }
-        return live + ended.prefix(max(0, cap - live.count))
-    }
-
     /// Keeps peer rows in the provider lane declared by the exporting machine.
     /// Provider-less rows predate the provider field and remain Claude-compatible;
     /// unknown named providers fail closed instead of being folded into Claude.

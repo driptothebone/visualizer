@@ -43,8 +43,12 @@ public enum CollectorReaders {
                                      t3ClaudeHomes: { _ in [] }, t3CodexHomes: { _ in [] })
         let titles = T3ThreadTitles(home: homeURL, provenanceDirectory: provenanceDirectory)
         return [
-            T3NamedCollector(base: ClaudeCodeCollector(sources: sources, timeZone: timeZone), titles: titles),
-            T3NamedCollector(base: CodexCollector(sources: sources, timeZone: timeZone), titles: titles),
+            T3NamedCollector(base: ClaudeCodeCollector(sources: sources, timeZone: timeZone) {
+                titles.conversations(provider: "claude", sessions: $0)
+            }, titles: titles),
+            T3NamedCollector(base: CodexCollector(sources: sources, timeZone: timeZone) {
+                titles.conversations(provider: "codex", sessions: $0)
+            }, titles: titles),
             HermesCollector(root: HermesCollector.defaultRoot(environment: environment, home: homeURL),
                             machineID: machineID),
             T3NamedCollector(base: OpenCodeCollector.standard(environment: environment, home: homeURL), titles: titles),

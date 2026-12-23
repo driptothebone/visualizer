@@ -15,10 +15,9 @@ import Foundation
 ///   finished, failed, idle) is `available`. When the process table was read
 ///   and no `agy` process runs, nothing can be working, so a `working`
 ///   reading is published as `unknown`.
-/// - A session T3 released normally (`stopped`) is Ended: status `dead`
-///   (never live, never counted, on any build) with lifecycle `ended`, which
-///   `CollectorState` still publishes and the Mac lists as Ended
-///   (`SessionLifecycle.reportsEnded`).
+/// - A session T3 released normally (`stopped`) has ended and is no row, as
+///   for every other tool. Neither is a thread the user settled or archived
+///   in T3, unless it works or waits for them (#206).
 /// - A working row's timer (`currentTaskStartedAt`) is the run's own start
 ///   as T3 records it (issue #23), never the time it was queued; none while
 ///   T3 has not recorded a start.
@@ -77,19 +76,18 @@ public struct AntigravityCollector: SessionCollector {
             return Self.processNames.contains(URL(fileURLWithPath: path).lastPathComponent)
         }
         let sessions = threads.values.compactMap { thread -> CollectorSession? in
+            let state = thread.state
+            guard state != .ended, !thread.isSettled || state == .working || state == .waiting else { return nil }
             // The working timer counts from when the run reached the provider,
             // never from when it was requested: a follow-up T3 queued behind
             // another run keeps its queue time as `requested_at`. No start
             // recorded yet is no timer.
             let started = Self.date(thread.startedAt)
-            // T3 releases a session without touching the thread row, so an
-            // ended thread's last moment is its session's own change.
-            let released = thread.state == .ended ? Self.date(thread.sessionUpdatedAt) : nil
             let lastActive = [Self.date(thread.completedAt), Self.date(thread.updatedAt), Self.date(thread.requestedAt),
-                              started, released]
+                              started]
                 .compactMap { $0 }.max()
             guard let lastActive, abs(now.timeIntervalSince(lastActive)) <= Self.rosterRecencyWindow else { return nil }
-            let status = Self.status(thread.state, agentRunning: agentRunning, processTableRead: authoritative)
+            let status = Self.status(state, agentRunning: agentRunning, processTableRead: authoritative)
             var session = CollectorSession(
                 id: thread.nativeID,
                 provider: provider,
@@ -100,8 +98,7 @@ public struct AntigravityCollector: SessionCollector {
                 model: thread.model.flatMap { $0.isEmpty ? nil : $0 },
                 timestamps: CollectorTimestamps(
                     lastActiveAt: lastActive,
-                    currentTaskStartedAt: thread.state == .working ? started : nil,
-                    endedAt: thread.state == .ended ? lastActive : nil,
+                    currentTaskStartedAt: state == .working ? started : nil,
                     sourceObservedAt: now
                 ),
                 children: []
@@ -110,9 +107,8 @@ public struct AntigravityCollector: SessionCollector {
             if session.displayName != nil { session.displayNameSource = "t3" }
             // T3's own lifecycle rides beside the roster status: waiting on an
             // approval, completed, failed and idle are all `available`, and
-            // only this tells them apart; `ended` marks a `dead` row as one T3
-            // itself reported stopped, which the publication keeps.
-            session.lifecycle = thread.state.rawValue
+            // only this tells them apart.
+            session.lifecycle = state.rawValue
             return session
         }
         return CollectorReading(sessions: sessions.sorted { $0.id < $1.id })
@@ -120,8 +116,7 @@ public struct AntigravityCollector: SessionCollector {
 
     static func status(_ state: T3AntigravityLifecycle.State, agentRunning: Bool, processTableRead: Bool) -> String {
         switch state {
-        // Ended is never live: `dead` keeps it out of every count and live
-        // consumer on every build; the `ended` lifecycle lets it be listed.
+        // Ended is never live, on any build.
         case .ended: return "dead"
         case .working: return processTableRead && !agentRunning ? "unknown" : "working"
         case .waiting, .finished, .failed, .idle: return "available"

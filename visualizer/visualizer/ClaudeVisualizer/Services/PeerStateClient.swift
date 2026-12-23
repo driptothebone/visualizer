@@ -297,12 +297,6 @@ final class PeerStateClient: NSObject {
         return PeerRules.visibleSessions(state.sessions, provider: provider)
     }
 
-    /// Antigravity also lists threads T3 reported ended (#11).
-    var listedSessions: [PeerSession] {
-        guard freshness == .live, let state else { return [] }
-        return PeerRules.listedSessions(state.sessions)
-    }
-
     /// Weekly account readings survive a temporarily offline peer. Short
     /// windows still require a live snapshot; changing/removing a peer clears state.
     func rateLimits(provider: String) -> PeerRateLimits? {

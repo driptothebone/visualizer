@@ -13,6 +13,10 @@ struct ClaudeSession: Identifiable, Equatable {
         && lhs.labelOrdinal == rhs.labelOrdinal
         && lhs.t3Title == rhs.t3Title
         && lhs.hidesProviderTitle == rhs.hidesProviderTitle
+        && lhs.toolTitle == rhs.toolTitle
+        && lhs.isSettledInT3 == rhs.isSettledInT3
+        && lhs.gitBranch == rhs.gitBranch
+        && lhs.project == rhs.project
         && lhs.currentTaskIsActive == rhs.currentTaskIsActive
         && lhs.currentTaskStart == rhs.currentTaskStart
         && lhs.usage?.contextWindowUsed == rhs.usage?.contextWindowUsed
@@ -56,6 +60,18 @@ struct ClaudeSession: Identifiable, Equatable {
     var displayNameOverride: String? = nil
     var t3Title: String? = nil
     var hidesProviderTitle = false
+    /// #206: the title the tool itself gave the session, for a row whose
+    /// folder is no name (`SessionFolderName`).
+    var toolTitle: String? = nil
+    /// The repository the session works in, as Usage names it. Shown here,
+    /// never sent.
+    var project: String? = nil
+    /// The branch the tool recorded for the session. Shown here, never sent.
+    var gitBranch: String? = nil
+    /// Other native ids of the same session, for finding its T3 thread (#206).
+    var alsoKnownAs: [String] = []
+    /// T3 settled or archived every thread this row shows (#206).
+    var isSettledInT3 = false
     /// Trailing ordinal ("2", "3") when another live session shares this
     /// name, assigned by SessionScanner across every provider.
     var labelOrdinal: Int? = nil
@@ -275,7 +291,14 @@ struct ClaudeSession: Identifiable, Equatable {
         return totalTokensConsumed / totalTurnCount
     }
 
-    /// Display name: last path component of the working directory
+    /// #206: a settled thread leaves the live list once idle, as on Linux.
+    var leavesLiveList: Bool {
+        guard isSettledInT3 else { return false }
+        let snapshot = liveSnapshot
+        return ExternalStateRules.settledRowLeavesLiveList(status: snapshot.status, operationalState: snapshot.operationalState)
+    }
+
+    /// Display name: T3's thread title, else `baseDisplayName`.
     var displayName: String {
         t3Title ?? (hidesProviderTitle ? "Session" : providerDisplayName)
     }
@@ -287,7 +310,9 @@ struct ClaudeSession: Identifiable, Equatable {
     /// The name before cross-session disambiguation.
     var baseDisplayName: String {
         if let displayNameOverride, !displayNameOverride.isEmpty { return displayNameOverride }
-        return (cwd as NSString).lastPathComponent
+        // Codex rows without a recorded folder say "Unknown".
+        return (cwd == "Unknown" ? nil : SessionFolderName.label(forWorkingDirectory: cwd))
+            ?? toolTitle ?? SessionFolderName.generic(provider: provider.rawValue)
     }
 
     /// How long the session has been running (wall clock)

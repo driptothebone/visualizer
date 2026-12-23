@@ -296,7 +296,7 @@ final class T3ThreadTitlesTests: XCTestCase {
         let codex = CodexCollector(homeDirectory: tools.home, codexRoot: tools.codexRoot, timeZone: ToolHome.utc)
         let plain = try codex.collect(processes: processes, now: ToolHome.now)
         XCTAssertEqual(plain.sessions.map(\.id), [oldest], "the runs are grouped under the oldest rollout")
-        XCTAssertEqual(plain.sessions.first?.displayName, "t3-0a1b2c3d")
+        XCTAssertNil(plain.sessions.first?.displayName, "a worktree folder made of a hash is no name (#206)")
         XCTAssertEqual(plain.sessions.first?.children.map(\.id), [newest])
         XCTAssertEqual(plain.sessions.first?.children.map(\.role), ["codex-session"])
 

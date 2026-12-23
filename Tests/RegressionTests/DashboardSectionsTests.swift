@@ -140,11 +140,11 @@ private func testSectionVisibilityShowAutoHide() {
                    "the tools keep their evidence rules")
     // #11: another machine's Antigravity rows get their own section in both
     // layouts, kept by its own Show / Auto / Hide (Auto: while a row is listed).
-    // The listed rows include threads T3 reported ended (`listedSessions`).
+    // Live rows only, by the same call as every other tool (#206).
     sectionsExpect(rule.contains("case .antigravity: return shouldShowAntigravityProvider")
                    && detail.contains("mode: prefs.antigravityProviderVisibility,\n            evidence: ActivitySourceEvidence(hasLiveActivity: !peerAntigravitySessions.isEmpty)")
                    && detail.contains("if limitsOnTop { antigravityToolGroup } else { antigravitySection.hudBrackets() }")
-                   && detail.contains("PeerRules.sessions(peer.listedSessions, provider: .antigravity) + peers.additionalListedSessions(provider: .antigravity)"),
+                   && detail.contains("peers.liveSessions(provider: .antigravity)"),
                    "the Antigravity section lists every machine's Antigravity rows in both layouts")
     sectionsExpect(rule.contains("isVisible(mode, hasContent: showsConnectorLimits)"),
                    "Other plans: Auto follows a reading or balance, as before")

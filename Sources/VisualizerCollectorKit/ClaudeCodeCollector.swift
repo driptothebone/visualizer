@@ -58,26 +58,34 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     private let discoverAdditionalRoots: () -> [URL]
     private var additionalRoots: [URL] = []
     private var additionalRootsFoundAt: Date?
+    /// #206: the T3 conversation of each session (`T3ThreadTitles.conversations`).
+    private let conversations: ([String: [String]]) -> [String: String]
 
     /// - Parameter additionalRoots: T3 Code's own Claude folders, asked
     ///   again every `additionalRootsRefreshInterval` (#194). A folder that
     ///   is the primary one, or one listed before, is read once.
+    /// - Parameter conversations: the T3 conversation of each session, asked
+    ///   only when sessions share a folder (#206).
     public init(claudeRoot: URL, timeZone: TimeZone = .current,
-                additionalRoots: @escaping () -> [URL] = { [] }) {
+                additionalRoots: @escaping () -> [URL] = { [] },
+                conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         self.claudeRoot = claudeRoot.standardizedFileURL
         self.timeZone = timeZone
         self.discoverAdditionalRoots = additionalRoots
+        self.conversations = conversations
     }
 
     /// The primary Claude root of `sources` (`SourceRegistry.current` honours
     /// `$CLAUDE_CONFIG_DIR`), then T3 Code's own Claude folders: the one an
     /// inherited `CLAUDE_CONFIG_DIR` names, those found in its provider
     /// folders and those its settings name (#194).
-    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
+    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current,
+                            conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         let named = sources.t3ClaudeSources.map(\.root)
         let home = sources.homeURL
         self.init(claudeRoot: sources.primary(.claude).root, timeZone: timeZone,
-                  additionalRoots: { named + T3ProviderFolders.claudeFolders(home: home).map(\.root) })
+                  additionalRoots: { named + T3ProviderFolders.claudeFolders(home: home).map(\.root) },
+                  conversations: conversations)
     }
 
     /// The Claude folders read this pass: the primary one first.
@@ -421,7 +429,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             isSdkTemporary: ScannerDecisionRules.isClaudeOneShotRun(cwd: effective.cwd, entrypoint: entrypoint),
             entrypoint: entrypoint,
             knownAs: [meta.sessionId],
-            subprocessParentSessionId: state.subprocessParentSessionId)
+            subprocessParentSessionId: state.subprocessParentSessionId,
+            toolTitle: state.toolTitle)
     }
 
     /// The Mac's `scanSubagents`: regular agents under `subagents/`, workflow
@@ -549,14 +558,21 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     // MARK: - Grouping
 
     /// The Mac's `groupSameCwdSessions`: sessions sharing a working directory
-    /// are one root (the oldest) with the others as `process` agents.
+    /// are one root (the oldest) with the others as `process` agents, except
+    /// that each T3 conversation is a root of its own (#206).
     private func groupSameCwd(_ rows: [ClaudeRow], now: Date) -> [ClaudeRow] {
         var result: [ClaudeRow] = []
-        for (_, group) in Dictionary(grouping: rows, by: \.cwd) {
-            let sorted = group.sorted {
-                if $0.startedAt != $1.startedAt { return $0.startedAt < $1.startedAt }
-                return $0.id < $1.id
-            }
+        let byFolder = Dictionary(grouping: rows, by: \.cwd)
+        let conversationOf = byFolder.values.contains { $0.count > 1 }
+            ? conversations(Dictionary(uniqueKeysWithValues: rows.map { ($0.id, [$0.id] + $0.knownAs) })) : [:]
+        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+        let groups = byFolder.values.flatMap { group in
+            SameCwdGrouping.conversationGroups(group.map {
+                .init(id: $0.id, startedAt: $0.startedAt, conversation: conversationOf[$0.id])
+            })
+        }
+        for group in groups {
+            let sorted = group.compactMap { byId[$0] }
             guard var parent = sorted.first else { continue }
             let children = Array(sorted.dropFirst())
             let names = Dictionary(uniqueKeysWithValues: SameCwdGrouping.nameClaudeChildren(
@@ -766,12 +782,15 @@ struct ClaudeRow {
     var knownAs: [String] = []
     /// The session that started this one as a subprocess (#15).
     var subprocessParentSessionId: String?
+    /// The title Claude Code itself gave the session.
+    var toolTitle: String?
     var processChildren: [ClaudeProcessChild] = []
     var groupedPids: [Int] = []
 
+    /// The folder a person named, else Claude Code's own title for the
+    /// session, else none (#206). T3's title replaces it (`T3NamedCollector`).
     var displayName: String? {
-        let name = (cwd as NSString).lastPathComponent
-        return name.isEmpty || name == "/" ? nil : name
+        SessionFolderName.label(forWorkingDirectory: cwd) ?? toolTitle.flatMap(T3DashboardTitles.shareable)
     }
 
     /// The Mac's `mergeSessionMetrics`: a grouped child's usage counts in its
@@ -832,7 +851,7 @@ struct ClaudeRow {
         let contextLimit = usage?.knownContextWindowLimit
         let priced = TranscriptRowRules.claudeModelIsPriced(model)
         let children = allChildren()
-        return CollectorSession(
+        var session = CollectorSession(
             id: id,
             provider: "claude",
             displayName: displayName,
@@ -852,6 +871,8 @@ struct ClaudeRow {
                 lastActiveAt: snapshot.lastActivityAt,
                 currentTaskStartedAt: snapshot.runTimerStart),
             children: children)
+        session.alsoKnownAs = knownAs.filter { $0 != id }
+        return session
     }
 
     /// A sum is a price only while the latest model is priced and no usage in

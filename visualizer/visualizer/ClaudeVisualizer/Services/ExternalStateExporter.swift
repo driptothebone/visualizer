@@ -518,9 +518,9 @@ final class ExternalStateExporter {
         }
         let titles: [T3DashboardTitles.Entry] = publication.sessions.compactMap { row in
             guard let session = localSession(for: row) else { return nil }
-            let title = session.t3Title.flatMap { T3DashboardTitles.allowsTitle($0) ? $0 : nil }
+            let title = session.t3Title.flatMap(T3DashboardTitles.shareable)
             let ordinary = session.hidesProviderTitle ? "Session" : session.providerDisplayName
-            let fallback = title == nil && T3DashboardTitles.allowsTitle(ordinary) ? ordinary : nil
+            let fallback = title == nil ? T3DashboardTitles.shareable(ordinary) : nil
             // Match the published child roster exactly, after the shared live-work
             // budget and any provider history limits. Readers only overlay these rows.
             let childrenByID = Dictionary(session.subagents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

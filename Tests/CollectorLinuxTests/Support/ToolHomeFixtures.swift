@@ -88,8 +88,8 @@ struct ToolHome {
         claudeTranscript(cwd: cwd, sessionId: sessionId)
     }
 
-    func collectorForClaude() -> ClaudeCodeCollector {
-        ClaudeCodeCollector(claudeRoot: claudeRoot, timeZone: Self.utc)
+    func collectorForClaude(conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) -> ClaudeCodeCollector {
+        ClaudeCodeCollector(claudeRoot: claudeRoot, timeZone: Self.utc, conversations: conversations)
     }
 
     func codexRollout(_ name: String, day: String = "2026/09/22") -> URL {

@@ -51,27 +51,36 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     private let discoverAdditionalRoots: () -> [URL]
     private var sessionRoots: CodexSessionRoots
     private var additionalRootsFoundAt: Date?
+    /// #206: the T3 conversation of each rollout (`T3ThreadTitles.conversations`).
+    private let conversations: ([String: [String]]) -> [String: String]
+    private let threadNames = CodexThreadNames()
 
     /// - Parameter additionalRoots: T3 Code's own Codex folders, asked again
     ///   every `additionalRootsRefreshInterval` (#194). Their rollouts are
     ///   rows too; a folder whose `sessions` is the primary one is read once.
+    /// - Parameter conversations: the T3 conversation of each rollout, asked
+    ///   only when rollouts share a folder (#206).
     public init(homeDirectory: URL, codexRoot: URL, timeZone: TimeZone = .current,
-                additionalRoots: @escaping () -> [URL] = { [] }) {
+                additionalRoots: @escaping () -> [URL] = { [] },
+                conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         self.homeDirectory = homeDirectory.standardizedFileURL
         self.codexRoot = codexRoot.standardizedFileURL
         self.timeZone = timeZone
         self.discoverAdditionalRoots = additionalRoots
+        self.conversations = conversations
         self.sessionRoots = CodexSessionRoots(primaryRoot: codexRoot.standardizedFileURL, additionalRoots: [])
     }
 
     /// The primary Codex root of `sources` (`SourceRegistry.current` honours
     /// `$CODEX_HOME`), then T3 Code's own Codex folders: the one an inherited
     /// `CODEX_HOME` names and those T3 Code's settings name (#194).
-    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current) {
+    public convenience init(sources: SourceRegistry, timeZone: TimeZone = .current,
+                            conversations: @escaping ([String: [String]]) -> [String: String] = { _ in [:] }) {
         let named = sources.t3Sources(.codex).map(\.root)
         let home = sources.homeURL
         self.init(homeDirectory: sources.homeURL, codexRoot: sources.primary(.codex).root, timeZone: timeZone,
-                  additionalRoots: { named + T3ProviderFolders.codexFolders(home: home).map(\.root) })
+                  additionalRoots: { named + T3ProviderFolders.codexFolders(home: home).map(\.root) },
+                  conversations: conversations)
     }
 
     private var sessionsDir: String { sessionRoots.primary }
@@ -166,7 +175,9 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         // No rollout open by a trusted Codex process: every row would be
         // dead (the Mac returns early with no rows); the quota still stands.
         let lineageRoots = owners.isEmpty ? [] : groupByLineage(rows, now: now)
-        return CollectorReading(sessions: lineageRoots.map { $0.collectorSession(now: now) },
+        return CollectorReading(sessions: lineageRoots.map { row in
+                                    row.collectorSession(now: now, name: displayName(of: row, roots: roots))
+                                },
                                 rateLimits: limits.flatMap { Self.rateLimits($0, now: now) })
     }
 
@@ -270,16 +281,29 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         return files
     }
 
+    /// The folder a person named, else Codex's own name for the session,
+    /// else none (#206). T3's title replaces it (`T3NamedCollector`).
+    private func displayName(of row: CodexRow, roots: CodexSessionRoots) -> String? {
+        if let label = row.cwd.flatMap(SessionFolderName.label(forWorkingDirectory:)) { return label }
+        guard let sessions = roots.root(of: row.path) else { return nil }
+        return threadNames.name(sessionID: row.sessionId, codexFolder: (sessions as NSString).deletingLastPathComponent)
+            .flatMap(T3DashboardTitles.shareable)
+    }
+
     // MARK: - Lineage
 
     /// The Mac's `groupCodexSessionsByLineage`: explicit `parent_thread_id`
-    /// chains first, then the same-cwd fallback; members become
-    /// `codex-session` agents of their root.
+    /// chains first, then the same-cwd fallback, where each T3 conversation
+    /// stays its own row (#206); members become `codex-session` agents of
+    /// their root.
     private func groupByLineage(_ rows: [CodexRow], now: Date) -> [CodexRow] {
         let byId = Dictionary(rows.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
+        let conversationOf = Set(rows.map(\.cwd)).count < rows.count
+            ? conversations(byId.mapValues { [$0.sessionId] }) : [:]
         let groups = CodexRolloutVisibility.lineageGroups(nodes: rows.map {
             CodexRolloutLineageNode(sessionId: $0.sessionId, parentThreadId: $0.parentThreadId,
-                                    cwd: $0.cwd ?? "Unknown", startedAt: $0.startedAt ?? now)
+                                    cwd: $0.cwd ?? "Unknown", startedAt: $0.startedAt ?? now,
+                                    conversation: conversationOf[$0.sessionId])
         })
         var result: [CodexRow] = []
         for lineage in groups {
@@ -640,15 +664,11 @@ struct CodexRow {
         return CollectorCosts(totalUSD: total, weeklyUSD: weekly)
     }
 
-    func collectorSession(now: Date) -> CollectorSession {
+    func collectorSession(now: Date, name displayName: String?) -> CollectorSession {
         let infos = agents.map(\.info)
         let activeAgents = ScannerDecisionRules.activeChildAgentCount(in: infos)
         let status = ExternalStateRules.rosterStatus(isAlive: isAlive, isAuthoritative: true,
                                                      isWorking: isWorking)
-        let displayName = cwd.flatMap { cwd -> String? in
-            let name = (cwd as NSString).lastPathComponent
-            return name.isEmpty || name == "/" ? nil : name
-        }
         let snapshot = LiveSessionSnapshot.Row(
             id: sessionId, provider: "codex", displayName: displayName ?? "", status: status,
             contextFraction: usage?.contextUsageFraction,

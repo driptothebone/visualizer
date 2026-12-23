@@ -71,6 +71,15 @@ public final class IncrementalParserState {
     /// re-parse (`reset()`).
     public var subprocessParentSessionId: String?
 
+    /// #206: the titles Claude Code records for the session, the latest of
+    /// each kind (the user's own, then the generated one).
+    public var customTitle: String?
+    public var generatedTitle: String?
+    public var toolTitle: String? { customTitle ?? generatedTitle }
+    /// The Git branch of the latest entry that names one. Shown on this
+    /// machine only.
+    public var gitBranch: String?
+
     // MARK: - Background processes (Claude run_in_background shells + Monitors)
     /// Background-task id → kind ("shell"|"monitor"), open until a completion
     /// task-notification closes it. Counts drive the row's "shell N"/"monitor N"
@@ -293,6 +302,9 @@ public final class IncrementalParserState {
         goalActive = false
         goalObjective = nil
         subprocessParentSessionId = nil
+        customTitle = nil
+        generatedTitle = nil
+        gitBranch = nil
         openBackgroundTasks = [:]
         openBackgroundTaskDetails = [:]
         pendingBackgroundToolUses = [:]

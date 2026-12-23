@@ -291,6 +291,13 @@ public enum ConversationParser {
             state.subprocessParentSessionId = SubprocessChildRules.parentSessionId(derivedFrom: json)
             return
         }
+        // #206: the session's own titles, for a row whose folder is no name.
+        if type == "custom-title" {
+            state.customTitle = UsageSessionMetadata.cleanTitle(json["customTitle"])
+        } else if type == "ai-title" {
+            state.generatedTitle = UsageSessionMetadata.cleanTitle(json["aiTitle"]) ?? state.generatedTitle
+        }
+        if let branch = json["gitBranch"] as? String, !branch.isEmpty, branch != "HEAD" { state.gitBranch = branch }
         let isAutomatedUser = type == "user" && ClaudeJSONLHeuristics.isAutomatedUserEntry(json)
         let isContinuationUser = type == "user" && ClaudeJSONLHeuristics.isContinuationUserEntry(json)
         let timestamp = json["timestamp"] as? String

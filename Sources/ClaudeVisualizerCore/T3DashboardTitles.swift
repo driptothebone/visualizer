@@ -83,6 +83,35 @@ public struct T3DashboardTitles: Codable, Sendable {
             && !title.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
     }
 
+    /// #206: the form of a session title that may leave this process: the
+    /// title itself when `allowsTitle` accepts it, else what is left without
+    /// the part that reads as a path. A title that starts with a slash
+    /// command ("/review the parser") loses the slash; one that names a path
+    /// further on is cut before it. nil when nothing safe is left, so a row
+    /// falls back to its ordinary name. The result always passes
+    /// `allowsTitle`, which every reader (older ones too) still applies.
+    public static func shareable(_ title: String) -> String? {
+        if allowsTitle(title) { return title }
+        guard title.utf8.count <= 256,
+              !title.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        var words = title.split(whereSeparator: \.isWhitespace).map(String.init)
+        if let first = words.first, first.range(of: #"^/[A-Za-z][A-Za-z0-9:_-]*$"#, options: .regularExpression) != nil {
+            words[0] = String(first.dropFirst())
+        }
+        // Everything from the first path on is dropped, not only that word: a
+        // path may hold spaces, and its tail is as private as its head.
+        var kept: [String] = []
+        for word in words {
+            guard !word.contains("\\"), !word.contains("~/"),
+                  word.range(of: #"(^|[^A-Za-z0-9])/[^/\s]"#, options: .regularExpression) == nil,
+                  DashboardSafeLabel.allows(word) else { break }
+            kept.append(word)
+        }
+        guard kept.contains(where: { $0.contains(where: \.isLetter) }) else { return nil }
+        let result = kept.joined(separator: " ") + (kept.count < words.count ? "…" : "")
+        return allowsTitle(result) ? result : nil
+    }
+
     public static func isProvider(_ provider: String?) -> Bool {
         provider == "claude" || provider == "codex" || provider == "opencode" || provider == "antigravity"
     }

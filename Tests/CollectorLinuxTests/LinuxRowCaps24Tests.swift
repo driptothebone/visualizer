@@ -54,7 +54,7 @@ final class LinuxRowCaps24Tests: XCTestCase {
                        'antigravity', 'antigravity'
                   FROM n
             """,
-            "\(numbers) INSERT INTO orchestration_v2_projection_threads SELECT 'old' || i, NULL, NULL FROM n",
+            "\(numbers) INSERT INTO orchestration_v2_projection_threads (thread_id) SELECT 'old' || i FROM n",
         ]
     }
 
@@ -90,10 +90,10 @@ final class LinuxRowCaps24Tests: XCTestCase {
         for n in 1...4 { XCTAssertNotNil(threads[T3.native(n)], "recent thread \(n) is read") }
 
         let reading = try AntigravityCollector.standard(home: fixture.home).collect(processes: Self.processes, now: Self.now)
-        XCTAssertEqual(Set(reading.sessions.map(\.id)), Set((1...4).map(T3.native)),
-                       "every recent thread is a row; no old one is")
+        XCTAssertEqual(Set(reading.sessions.map(\.id)), Set([1, 3, 4].map(T3.native)),
+                       "every recent thread that has not ended is a row; no old one is")
         let rows = Dictionary(uniqueKeysWithValues: reading.sessions.map { ($0.id, $0) })
-        XCTAssertEqual(rows[T3.native(2)]?.lifecycle, "ended")
+        XCTAssertEqual(threads[T3.native(2)]?.state, .ended)
         XCTAssertEqual(rows[T3.native(3)]?.lifecycle, "finished")
         XCTAssertEqual(rows[T3.native(4)]?.status, "working")
     }
@@ -112,7 +112,7 @@ final class LinuxRowCaps24Tests: XCTestCase {
                        'antigravity', 'antigravity'
                   FROM n ORDER BY i
             """,
-            "INSERT INTO orchestration_v2_projection_threads SELECT thread_id, NULL, NULL FROM orchestration_v2_projection_provider_threads",
+            "INSERT INTO orchestration_v2_projection_threads (thread_id) SELECT thread_id FROM orchestration_v2_projection_provider_threads",
         ]
         let fixture = try statev2(rows)
         let state = T3AntigravityInstances.stateDirectory(home: fixture.home)
@@ -147,13 +147,10 @@ final class LinuxRowCaps24Tests: XCTestCase {
             let older = tools.filter { $0 != busy }.map {
                 Self.live("older-\($0)", provider: $0, at: Self.now.addingTimeInterval(-60))
             }
-            let ended = (tools + ["antigravity"]).map { tool in
-                var row = CollectorSession(id: "ended-\(tool)", provider: tool, role: "session", status: "dead")
-                row.lifecycle = "ended"
-                return row
+            let ended = (tools + ["antigravity"]).map {
+                PeerSession(id: "ended-\($0)", provider: $0, status: "dead")
             }
-            let rows = try received(older + recent + ended)
-            XCTAssertEqual(rows.filter(\.isDead).count, ended.count)
+            let rows = try received(older + recent) + ended
             let newest = recent.dropFirst().reversed().map(\.timestamps?.lastActiveAt)
             for tool in tools {
                 let provider = try XCTUnwrap(SessionProvider(rawValue: tool))
@@ -162,8 +159,7 @@ final class LinuxRowCaps24Tests: XCTestCase {
                 XCTAssertTrue(section.allSatisfy { $0.provider == tool && !$0.isDead })
                 if tool == busy { XCTAssertEqual(section.map(\.timestamps?.lastActiveAt), newest) }
             }
-            let listed = PeerRules.sessions(PeerRules.listedSessions(rows), provider: .antigravity)
-            XCTAssertEqual(listed.map(\.lifecycle), [.ended])
+            XCTAssertTrue(PeerRules.visibleSessions(rows, provider: .antigravity).isEmpty, "an ended row is in no section")
 
             let combined = PeerRules.visibleSessions(rows)
             XCTAssertEqual(combined.map(\.timestamps?.lastActiveAt), newest)
@@ -190,56 +186,21 @@ final class LinuxRowCaps24Tests: XCTestCase {
     func testOtherToolsLiveRowsNeverUseUpTheAntigravitySectionsRoom() throws {
         let fixture = try statev2(T3.lifecycleRows)
         let antigravity = try AntigravityCollector.standard(home: fixture.home).collect(processes: Self.processes, now: Self.now)
-        XCTAssertEqual(antigravity.sessions.count, 6, "five live T3 threads and one ended")
+        XCTAssertEqual(antigravity.sessions.count, 5, "five live T3 threads")
         // 24 newer live rows of other tools on the same machine.
         let others = (0..<DomainTiming.Peer.displayCap).map { n in
             Self.live("other-\(n)", provider: n.isMultiple(of: 2) ? "claude" : "codex", at: Self.now)
         }
         let sessions = try received(others + antigravity.sessions)
-        XCTAssertEqual(sessions.count, 30, "the wire carries every row")
+        XCTAssertEqual(sessions.count, 29, "the wire carries every row")
 
-        let section = PeerRules.sessions(PeerRules.listedSessions(sessions), provider: .antigravity)
-        XCTAssertEqual(section.count, 6, "the Antigravity section lists all its rows")
-        XCTAssertEqual(section.filter(\.isDead).count, 1, "the ended thread is listed")
-        XCTAssertEqual(section.last?.lifecycle, .ended, "Ended after the live rows")
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: .antigravity).count, 5,
+                       "the Antigravity section lists all its rows")
         // The other sections keep their own rows, and live consumers are unchanged.
-        XCTAssertEqual(PeerRules.sessions(PeerRules.listedSessions(sessions), provider: Self.toolClaude).count, 12)
-        XCTAssertEqual(PeerRules.sessions(PeerRules.listedSessions(sessions), provider: Self.toolCodex).count, 12)
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: Self.toolClaude).count, 12)
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: Self.toolCodex).count, 12)
         XCTAssertEqual(PeerRules.visibleSessions(sessions).count, DomainTiming.Peer.displayCap)
         XCTAssertFalse(PeerRules.visibleSessions(sessions).contains(where: \.isDead))
-    }
-
-    func testTheCapStillHoldsInEachSection() throws {
-        let base = Self.now
-        func ended(_ n: Int) -> CollectorSession {
-            var row = CollectorSession(id: "ended-\(n)", provider: "antigravity", role: "session", status: "dead",
-                                       timestamps: CollectorTimestamps(lastActiveAt: base, endedAt: base.addingTimeInterval(Double(-n))),
-                                       children: [])
-            row.lifecycle = "ended"
-            return row
-        }
-        let cap = DomainTiming.Peer.displayCap
-        let claude = (0..<30).map { Self.live("c\($0)", provider: "claude", at: base.addingTimeInterval(Double($0))) }
-        let fewLive = (0..<(cap - 4)).map { Self.live("a\($0)", provider: "antigravity", at: base.addingTimeInterval(Double(-$0))) }
-        var sessions = try received(claude + fewLive + (0..<10).map(ended))
-        var listed = PeerRules.listedSessions(sessions)
-        XCTAssertEqual(Set(listed.map(\.id)).count, listed.count, "ids stay unique")
-        XCTAssertEqual(PeerRules.sessions(listed, provider: Self.toolClaude).count, cap, "a lane holds at most the cap")
-        var section = PeerRules.sessions(listed, provider: .antigravity)
-        XCTAssertEqual(section.count, cap, "live rows, then ended ones in the room the cap leaves")
-        XCTAssertEqual(section.filter(\.isDead).count, 4)
-        XCTAssertEqual(Array(section.prefix(cap - 4)), PeerRules.visibleSessions(PeerRules.sessions(sessions, provider: .antigravity)),
-                       "live rows first, newest first")
-
-        // A section full of live rows has no room for an ended one.
-        let manyLive = (0..<(cap + 6)).map { Self.live("a\($0)", provider: "antigravity", at: base.addingTimeInterval(Double(-$0))) }
-        sessions = try received(Array(claude.prefix(10)) + manyLive + (0..<3).map(ended))
-        XCTAssertEqual(sessions.filter(\.isDead).count, 3, "the wire carries the ended rows")
-        listed = PeerRules.listedSessions(sessions)
-        section = PeerRules.sessions(listed, provider: .antigravity)
-        XCTAssertEqual(section.count, cap)
-        XCTAssertFalse(section.contains(where: \.isDead))
-        XCTAssertEqual(PeerRules.sessions(listed, provider: Self.toolClaude).count, 10)
     }
 
     func testRowsWithoutAProviderStayInTheClaudeLaneAndUnknownToolsAreLeftOut() throws {
@@ -251,14 +212,11 @@ final class LinuxRowCaps24Tests: XCTestCase {
         }
         let sessions = [try row("legacy", nil), try row("unknown", "some-new-tool"), try row("hermes", "hermes"),
                         try row("legacy", "antigravity"), try row("spaced", " Antigravity "), try row("blank", "")]
-        let listed = PeerRules.listedSessions(sessions)
-        XCTAssertEqual(Set(PeerRules.sessions(listed, provider: Self.toolClaude).map(\.id)), ["legacy", "blank"],
+        XCTAssertEqual(Set(PeerRules.visibleSessions(sessions, provider: Self.toolClaude).map(\.id)), ["legacy", "blank"],
                        "a row without a provider is still a Claude row, as on older peers")
-        XCTAssertEqual(PeerRules.sessions(listed, provider: Self.toolHermes).map(\.id), ["hermes"])
-        XCTAssertEqual(PeerRules.sessions(listed, provider: .antigravity).map(\.id), ["spaced"])
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: Self.toolHermes).map(\.id), ["hermes"])
+        XCTAssertEqual(PeerRules.visibleSessions(sessions, provider: .antigravity).map(\.id), ["spaced"])
         XCTAssertEqual(sessions.map { PeerRules.lane(of: $0) }, [Self.toolClaude, nil, Self.toolHermes, .antigravity, .antigravity, Self.toolClaude])
-        XCTAssertFalse(listed.contains { $0.id == "unknown" }, "no section shows an unknown tool")
-        XCTAssertEqual(listed.filter { $0.id == "legacy" }.count, 1, "a repeated id is listed once")
     }
 
     /// The lane rule the cap groups by is exactly the filter every section
