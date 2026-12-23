@@ -400,6 +400,16 @@ public struct UsageHistoryCollection: Equatable, Sendable {
     public var truncated = false
 
     public init() {}
+
+    /// #203: adds another read of disjoint facts (one raw value of a fold).
+    mutating func merge(_ other: UsageHistoryCollection) {
+        dayModelCells += other.dayModelCells
+        dayClassCells += other.dayClassCells
+        weekModelCells += other.weekModelCells
+        weekClassCells += other.weekClassCells
+        supersededWeekTools = Array(Set(supersededWeekTools + other.supersededWeekTools)).sorted()
+        truncated = truncated || other.truncated
+    }
 }
 
 public enum UsageHistoryError: Error, Equatable, Sendable {
@@ -1061,7 +1071,7 @@ public enum UsageHistoryDocument {
         let choices = try filterChoiceList(store: store, measurementSources: measurementSources, first: first, last: last,
                                            projectAssignments: projectAssignments, projectGroups: projectGroups,
                                            archivedProfiles: archivedProfiles)
-        result.document["filterChoices"] = choices.document(tools: Set((collection.dayModelCells + collection.weekModelCells).map(\.tool)))
+        result.document["filterChoices"] = choices.document(tools: toolChoices(collection, last: last))
         if !choices.omitted.isEmpty {
             result.document["filterChoicesOmitted"] = choices.omitted
             result.document["detailNotice"] = choices.notice
@@ -1088,26 +1098,66 @@ public enum UsageHistoryDocument {
     public static let maximumFilterChoices = 1_000
     public static let filterChoicesOverSizeNotice = "The Tool, Profile and Project lists are left out because this history is at its 4 MB size limit. Totals include all usage."
 
+    /// #203: how many days back each choice records the days it was used,
+    /// so a menu can leave out choices with no usage in the chosen range.
+    /// Covers every preset range but All time with a week to spare.
+    public static let recentActivityDays = 120
+
+    /// #203: the one choice for usage whose name the other machine does not
+    /// share (its `pu2-` pseudonyms), and the one for names that cannot be
+    /// shown. Their raw values hold a control character, so no real profile or
+    /// project can collide with them.
+    static let otherMachineFold = "\u{1}other-machine"
+    static let unnamedFold = "\u{1}unnamed"
+    public static let otherMachineLabel = "Other machine"
+    public static let unnamedLabel = "Name not shown"
+
     struct FilterChoiceList {
-        struct Item { let raw: String; let key: String; let label: String; var archived = false }
+        struct Item {
+            /// Every raw ledger value the choice selects: one, or all of a fold.
+            let raws: [String]
+            let key: String
+            let label: String
+            var archived = false
+            /// #203: days before `recentTo` with usage (0 = that day), or nil
+            /// when the ledger could not say.
+            var recent: [Int]?
+            var raw: String { raws.first ?? "" }
+        }
         var profiles: [Item] = []
         var projects: [Item] = []
         /// Choices left out per menu ("hermes", "project"); a count that
         /// could be larger is marked by `atLeast`.
         var omitted: [String: Int] = [:]
         var atLeast: Set<String> = []
+        /// #203: the days the `recent` lists cover.
+        var recentFrom: String?
+        var recentTo: String?
 
-        func document(tools: Set<String>) -> [String: Any] {
-            [
-                "tool": tools.sorted().map { raw -> [String: Any] in
-                    let tool = UsageHistoryLabels.tool(raw)
-                    return ["key": tool.key, "label": tool.label]
+        func document(tools: [(raw: String, recent: [Int]?)]) -> [String: Any] {
+            func entry(_ item: Item, archived: Bool) -> [String: Any] {
+                var object: [String: Any] = ["key": item.key, "label": item.label]
+                if archived { object["archived"] = item.archived }
+                if let recent = item.recent { object["recent"] = recent }
+                return object
+            }
+            var document: [String: Any] = [
+                "tool": tools.map { tool -> [String: Any] in
+                    let label = UsageHistoryLabels.tool(tool.raw)
+                    var object: [String: Any] = ["key": label.key, "label": label.label]
+                    if let recent = tool.recent { object["recent"] = recent }
+                    return object
                 },
                 // "hermes", like the old `filters`: the privacy scan refuses
                 // a field named "profile". A profile is always Hermes.
-                "hermes": profiles.map { ["key": $0.key, "label": $0.label, "archived": $0.archived] as [String: Any] },
-                "project": projects.map { ["key": $0.key, "label": $0.label] as [String: Any] },
+                "hermes": profiles.map { entry($0, archived: true) },
+                "project": projects.map { entry($0, archived: false) },
             ]
+            if let recentFrom, let recentTo {
+                document["recentFrom"] = recentFrom
+                document["recentTo"] = recentTo
+            }
+            return document
         }
 
         /// What a person reads when a list is cut: which list, by how much,
@@ -1177,8 +1227,92 @@ public enum UsageHistoryDocument {
         return (tokens, truncated)
     }
 
+    /// #203: for each group, the days in `from...to` with usage, as days
+    /// before `to` (0 = `to`). Week-only facts count for every day of their
+    /// week. Nil when the ledger cannot answer within its row bound.
+    private static func recentActivity(
+        store: UsageLedgerStore, measurementSources: [String], from: String, to: String,
+        harness: UsageHarness?, grouping: UsageLedgerGrouping,
+        projectAssignments: [String: String], projectGroups: [String: [String]], memberBreakdown: Bool = false,
+        checkpoint: () throws -> Void = {}
+    ) throws -> [String: Set<Int>]? {
+        var days: [String: Set<Int>] = [:]
+        func mark(_ key: String?, _ day: String?) {
+            guard let key, !key.isEmpty, let day, let back = AccountingCalendar.dayKeyDistance(from: day, to: to),
+                  back >= 0, back < recentActivityDays else { return }
+            days[key, default: []].insert(back)
+        }
+        func filter(_ grain: UsageLedgerPeriodGrain, _ start: String, _ end: String) -> UsageLedgerFilter {
+            var filter = UsageLedgerFilter(grain: grain, periodFrom: start, periodTo: end,
+                                           measurementSources: measurementSources, harness: harness)
+            filter.projectAssignments = projectAssignments; filter.projectGroups = projectGroups
+            filter.projectMemberBreakdown = memberBreakdown
+            return filter
+        }
+        // Halves a range whose rows pass the ledger's bound.
+        func readDays(_ start: String, _ end: String) throws -> Bool {
+            try checkpoint()
+            let result = try store.query(filter(.day, start, end), grouping: [grouping, .day],
+                                         limit: UsageLedgerQueryLimits.maximumLimit)
+            if result.truncated {
+                guard let span = AccountingCalendar.dayKeyDistance(from: start, to: end), span > 0,
+                      let middle = AccountingCalendar.dayKey(start, shiftedByDays: span / 2),
+                      let next = AccountingCalendar.dayKey(middle, shiftedByDays: 1) else { return false }
+                return try readDays(start, middle) && readDays(next, end)
+            }
+            for aggregate in result.aggregates where aggregate.groupKey.count == 2 {
+                mark(aggregate.groupKey[0], aggregate.groupKey[1])
+            }
+            return true
+        }
+        guard try readDays(from, to),
+              let fromDate = AccountingCalendar.date(fromDayKey: from),
+              let toDate = AccountingCalendar.date(fromDayKey: to) else { return nil }
+        try checkpoint()
+        let weeks = try store.query(filter(.week, AccountingCalendar.weekKey(for: fromDate), AccountingCalendar.weekKey(for: toDate)),
+                                    grouping: [grouping, .week], limit: UsageLedgerQueryLimits.maximumLimit)
+        guard !weeks.truncated else { return nil }
+        for aggregate in weeks.aggregates where aggregate.groupKey.count == 2 {
+            guard let week = aggregate.groupKey[1], let monday = AccountingCalendar.mondayStart(forWeekKey: week) else { continue }
+            let first = AccountingCalendar.dayKey(for: monday)
+            for day in 0..<7 { mark(aggregate.groupKey[0], AccountingCalendar.dayKey(first, shiftedByDays: day)) }
+        }
+        return days
+    }
+
+    /// #203: the Tool choices, most tokens first, with the recent days each
+    /// was used, straight from the cells the document is built from.
+    static func toolChoices(_ collection: UsageHistoryCollection, last: String) -> [(raw: String, recent: [Int]?)] {
+        var tokens: [String: Int64] = [:]
+        var recent: [String: Set<Int>] = [:]
+        func mark(_ tool: String, _ day: String?) {
+            guard let day, let back = AccountingCalendar.dayKeyDistance(from: day, to: last),
+                  back >= 0, back < recentActivityDays else { return }
+            recent[tool, default: []].insert(back)
+        }
+        for cell in collection.dayModelCells {
+            tokens[cell.tool] = UsageHistoryMetrics.add(tokens[cell.tool] ?? 0, cell.metrics.tokens)
+            mark(cell.tool, cell.period)
+        }
+        for cell in collection.weekModelCells {
+            tokens[cell.tool] = UsageHistoryMetrics.add(tokens[cell.tool] ?? 0, cell.metrics.tokens)
+            guard let monday = AccountingCalendar.mondayStart(forWeekKey: cell.period) else { continue }
+            let first = AccountingCalendar.dayKey(for: monday)
+            for day in 0..<7 { mark(cell.tool, AccountingCalendar.dayKey(first, shiftedByDays: day)) }
+        }
+        return tokens.keys
+            .sorted { (tokens[$0] ?? 0, $1) > (tokens[$1] ?? 0, $0) }
+            .map { ($0, (recent[$0] ?? []).sorted()) }
+    }
+
     /// Every Hermes profile and every project with usage in the history,
     /// most tokens first, at most `maximumFilterChoices` each.
+    ///
+    /// #203: usage whose name the other machine does not share (its `pu2-`
+    /// pseudonyms) is one "Other machine" choice that selects all of it, and
+    /// names that cannot be shown are one "Name not shown" choice: a menu
+    /// never lists an internal identifier. Each choice records the recent days
+    /// it was used, so a menu can leave out what has no usage in its range.
     static func filterChoiceList(
         store: UsageLedgerStore, measurementSources: [String], first: String?, last: String,
         projectAssignments: [String: String]?, projectGroups: [String: [String]]?, archivedProfiles: Set<String>,
@@ -1188,8 +1322,17 @@ public enum UsageHistoryDocument {
         guard let first else { return list }
         let groups = projectGroups ?? UsageLedgerSettings.groups()
         let assignments = projectAssignments ?? UsageLedgerSettings.assignments()
-        func ranked(_ tokens: [String: Int64]) -> [String] {
-            tokens.keys.sorted { (tokens[$0] ?? 0, $1) > (tokens[$1] ?? 0, $0) }
+        let recentFrom = AccountingCalendar.dayKey(last, shiftedByDays: -(recentActivityDays - 1)) ?? last
+        list.recentFrom = recentFrom
+        list.recentTo = last
+
+        /// One menu entry: a raw value, or a fold of several.
+        struct Entry {
+            var raws: [String] = []
+            var tokens: Int64 = 0
+            var label: String
+            var archived = true
+            var recent: Set<Int>? = []
         }
         func cut(_ ids: [String], kind: String, truncated: Bool) -> [String] {
             if truncated { list.atLeast.insert(kind) }
@@ -1198,20 +1341,47 @@ public enum UsageHistoryDocument {
             if left > 0 || truncated { list.omitted[kind] = max(left, 1) }
             return Array(ids.prefix(limit))
         }
+        /// Gathers raw values into entries (a fold collects several) and
+        /// returns them most tokens first, archived ones last.
+        func entries(_ tokens: [String: Int64], activity: [String: Set<Int>]?,
+                     entry: (String) -> (raw: String, label: String), archived: (String) -> Bool) -> [(raw: String, entry: Entry)] {
+            var gathered: [String: Entry] = [:]
+            for (id, count) in tokens {
+                let place = entry(id)
+                var item = gathered[place.raw] ?? Entry(label: place.label)
+                item.raws.append(id)
+                item.tokens = UsageHistoryMetrics.add(item.tokens, count)
+                item.archived = item.archived && archived(id)
+                if let activity, item.recent != nil { item.recent?.formUnion(activity[id] ?? []) } else { item.recent = nil }
+                gathered[place.raw] = item
+            }
+            return gathered.map { (raw: $0.key, entry: $0.value) }.sorted { left, right in
+                if left.entry.archived != right.entry.archived { return !left.entry.archived }
+                return (left.entry.tokens, right.raw) > (right.entry.tokens, left.raw)
+            }
+        }
+
         // Profile IDs on other tools often mean a working directory, not a
         // Hermes profile. Never publish those as profile choices.
         try checkpoint()
         let profiles = try rankedGroups(store: store, measurementSources: measurementSources, first: first, last: last,
                                         harness: .hermes, grouping: .profile,
                                         projectAssignments: assignments, projectGroups: groups, checkpoint: checkpoint)
+        let profileActivity = try recentActivity(store: store, measurementSources: measurementSources, from: recentFrom, to: last,
+                                                 harness: .hermes, grouping: .profile, projectAssignments: assignments,
+                                                 projectGroups: groups, checkpoint: checkpoint)
         // Archived profiles come after every other one, so archiving makes
         // room in a cut list (the notice says so).
         let isArchived = { (id: String) in archivedProfiles.contains(id.lowercased()) }
-        let liveProfiles = profiles.tokens.filter { !isArchived($0.key) }, oldProfiles = profiles.tokens.filter { isArchived($0.key) }
-        for id in cut(ranked(liveProfiles) + ranked(oldProfiles), kind: "hermes", truncated: profiles.truncated) {
-            let key = ReadOnlyPseudonym.make("scope", raw: id)
-            list.profiles.append(.init(raw: id, key: key, label: UsageHistoryLabels.safeLabel(id) ?? "Hermes profile (\(key.suffix(12)))",
-                                       archived: isArchived(id)))
+        let profileEntries = entries(profiles.tokens, activity: profileActivity, entry: { id in
+            if PeerUsageExchange.isOpaque(id) { return (otherMachineFold, otherMachineLabel) }
+            guard let label = UsageHistoryLabels.safeLabel(id) else { return (unnamedFold, unnamedLabel) }
+            return (id, label)
+        }, archived: isArchived)
+        let keptProfiles = Set(cut(profileEntries.map(\.raw), kind: "hermes", truncated: profiles.truncated))
+        for (raw, entry) in profileEntries where keptProfiles.contains(raw) {
+            list.profiles.append(.init(raws: entry.raws.sorted(), key: ReadOnlyPseudonym.make("scope", raw: raw), label: entry.label,
+                                       archived: entry.archived, recent: entry.recent.map { $0.sorted() }))
         }
         // Projects as the Project filter resolves them: group names and
         // ungrouped projects, and each group's member repositories. No
@@ -1219,6 +1389,7 @@ public enum UsageHistoryDocument {
         // work; a repository's own sessions stay its own), so the notice
         // names no remedy for it.
         var projects: [String: Int64] = [:]
+        var projectActivity: [String: Set<Int>]? = [:]
         var truncated = false
         for members in [false, true] {
             try checkpoint()
@@ -1229,14 +1400,39 @@ public enum UsageHistoryDocument {
             for (raw, tokens) in read.tokens where !raw.hasPrefix(UsageProjectAssignments.noProjectPrefix) {
                 projects[raw.lowercased()] = max(projects[raw.lowercased()] ?? 0, tokens)
             }
+            if projectActivity != nil,
+               let recent = try recentActivity(store: store, measurementSources: measurementSources, from: recentFrom, to: last,
+                                               harness: nil, grouping: .project, projectAssignments: assignments,
+                                               projectGroups: groups, memberBreakdown: members, checkpoint: checkpoint) {
+                for (raw, days) in recent { projectActivity?[raw.lowercased(), default: []].formUnion(days) }
+            } else {
+                projectActivity = nil
+            }
         }
-        for id in cut(ranked(projects), kind: "project", truncated: truncated) {
-            let key = ReadOnlyPseudonym.make("project", raw: id)
-            // A folder name can trip a privacy fragment ("task-" holds "sk-"); one
-            // such label must not refuse the whole document, so it falls back
-            // to a neutral name like profile labels do.
-            let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) ?? "Project (\(key.suffix(12)))"
-            list.projects.append(.init(raw: id, key: key, label: label))
+        // A group and one of its members in the same fold would count the
+        // member twice: the group already holds it.
+        let groupMembers = Dictionary(groups.map { ($0.key.lowercased(), Set($0.value.map { $0.lowercased() })) },
+                                      uniquingKeysWith: { $0.union($1) })
+        func projectEntry(_ id: String) -> (raw: String, label: String) {
+            if id.hasPrefix("pu2-") || id == "other mac project" { return (otherMachineFold, otherMachineLabel) }
+            // A folder name can trip a privacy fragment ("task-" holds "sk-");
+            // one such label must not refuse the whole document.
+            guard let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) else { return (unnamedFold, unnamedLabel) }
+            return (id, label)
+        }
+        var foldedGroups: [String: Set<String>] = [:]
+        for id in projects.keys where groupMembers[id] != nil {
+            foldedGroups[projectEntry(id).raw, default: []].formUnion(groupMembers[id] ?? [])
+        }
+        let countedProjects = projects.filter { id, _ in
+            let place = projectEntry(id).raw
+            return place == id || !(foldedGroups[place]?.contains(id) ?? false)
+        }
+        let projectEntries = entries(countedProjects, activity: projectActivity, entry: projectEntry, archived: { _ in false })
+        let keptProjects = Set(cut(projectEntries.map(\.raw), kind: "project", truncated: truncated))
+        for (raw, entry) in projectEntries where keptProjects.contains(raw) {
+            list.projects.append(.init(raws: entry.raws.sorted(), key: ReadOnlyPseudonym.make("project", raw: raw), label: entry.label,
+                                       recent: entry.recent.map { $0.sorted() }))
         }
         return list
     }
@@ -1272,7 +1468,7 @@ public enum UsageHistoryDocument {
                 guard let harness = UsageHarness.allCases.first(where: { UsageHistoryLabels.tool($0.rawValue).key == tool }) else { return nil }
                 rawTool = harness.rawValue
             } else { rawTool = nil }
-            var rawProfile: String?, rawProject: String?
+            var rawProfiles: [String]?, rawProjects: [String]?
             if profile != nil || project != nil {
                 // Every choice, uncut: a key the publication listed always
                 // resolves, whatever its place in the list.
@@ -1281,30 +1477,36 @@ public enum UsageHistoryDocument {
                                                 limit: .max, checkpoint: checkpoint)
                 if let profile {
                     guard let found = list.profiles.first(where: { $0.key == profile }) else { return nil }
-                    rawProfile = found.raw
+                    rawProfiles = found.raws
                 }
                 if let project {
                     guard let found = list.projects.first(where: { $0.key == project }) else { return nil }
-                    rawProject = found.raw
+                    rawProjects = found.raws
                 }
             }
             var collection = UsageHistoryCollection()
             var hours: UsageHistoryHourCollection?
-            let excluded = rawProfile != nil && rawTool != nil && rawTool != UsageHarness.hermes.rawValue
+            let excluded = rawProfiles != nil && rawTool != nil && rawTool != UsageHarness.hermes.rawValue
             if let first = range.first, !excluded {
-                var selected: UsageLedgerFilter?
-                if let rawProject {
-                    var filter = UsageLedgerFilter(projectID: rawProject)
-                    filter.projectAssignments = assignments; filter.projectGroups = groups
-                    selected = filter
+                // #203: a fold ("Other machine") selects each of its raw
+                // values; their facts are disjoint, so the parts add up.
+                for rawProfile in rawProfiles.map({ $0.map(Optional.some) }) ?? [nil] {
+                    for rawProject in rawProjects.map({ $0.map(Optional.some) }) ?? [nil] {
+                        var selected: UsageLedgerFilter?
+                        if let rawProject {
+                            var filter = UsageLedgerFilter(projectID: rawProject)
+                            filter.projectAssignments = assignments; filter.projectGroups = groups
+                            selected = filter
+                        }
+                        collection.merge(try UsageHistoryCollector.collect(
+                            store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
+                            harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
+                            checkpoint: checkpoint))
+                    }
                 }
-                collection = try UsageHistoryCollector.collect(
-                    store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
-                    harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
-                    checkpoint: checkpoint)
                 // Existing usage_hour keys record neither profile nor project:
                 // their hours cannot truthfully be given to either choice.
-                if rawProfile == nil && rawProject == nil {
+                if rawProfiles == nil && rawProjects == nil {
                     hours = try UsageHistoryCollector.collectHours(
                         store: store, measurementSources: measurementSources, days: UsageHistoryHours.days(endingAt: now))
                 }

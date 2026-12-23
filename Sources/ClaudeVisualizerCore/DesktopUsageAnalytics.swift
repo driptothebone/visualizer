@@ -199,6 +199,14 @@ public struct DesktopUsageAnalytics: Sendable {
     public let readsChoicesOnDemand: Bool
     private var archivedProfileKeys: Set<String> = []
     let filterLabels: [String: [String: String]]
+    /// #203: each menu's keys in the document's order (most usage first),
+    /// when the document lists its choices.
+    let filterOrder: [String: [String]]
+    /// #203: per menu and key, the days before `recentTo` the choice was
+    /// used (0 = that day). A key without a list is never left out.
+    let filterRecent: [String: [String: [Int]]]
+    let recentFrom: String?
+    let recentTo: String?
     let metrics: [String]
     let series: [Dimension: [SeriesItem]]
     let days: [Entry]
@@ -248,19 +256,36 @@ public struct DesktopUsageAnalytics: Sendable {
         // #170: the current shape lists the choices only; their histories
         // are read when chosen. Older documents embed them (`filters`).
         var onDemand = false
+        var filterOrder: [String: [String]] = [:]
+        var filterRecent: [String: [String: [Int]]] = [:]
+        var recentFrom: String?, recentTo: String?
         if filterDepth == 0, let lists = root["filterChoices"] as? [String: Any] {
             onDemand = true
             for (field, kind) in [("tool", "tool"), ("hermes", "profile"), ("project", "project")] {
                 for raw in lists[field] as? [Any] ?? [] {
-                    guard let item = raw as? [String: Any], let key = item["key"] as? String, !key.isEmpty else { continue }
+                    guard let item = raw as? [String: Any], let key = item["key"] as? String, !key.isEmpty,
+                          filterLabels[kind]?[key] == nil else { continue }
                     if kind == "profile", item["archived"] as? Bool == true { archivedProfileKeys.insert(key) }
                     filterLabels[kind, default: [:]][key] = item["label"] as? String ?? key
+                    filterOrder[kind, default: []].append(key)
+                    if let recent = item["recent"] as? [Any] {
+                        filterRecent[kind, default: [:]][key] = recent.compactMap { ($0 as? NSNumber)?.intValue }
+                    }
                 }
+            }
+            if let from = lists["recentFrom"] as? String, let to = lists["recentTo"] as? String,
+               Self.date(from) != nil, Self.date(to) != nil {
+                recentFrom = from
+                recentTo = to
             }
         }
         readsChoicesOnDemand = onDemand
         self.filterDocuments = filterDocuments
         self.filterLabels = filterLabels
+        self.filterOrder = filterOrder
+        self.filterRecent = filterRecent
+        self.recentFrom = recentFrom
+        self.recentTo = recentTo
         metrics = (root["metrics"] as? [Any])?.compactMap { $0 as? String } ?? []
         var names: [Dimension: [SeriesItem]] = [:]
         for dimension in Dimension.allCases {
@@ -328,6 +353,10 @@ public struct DesktopUsageAnalytics: Sendable {
         archivedProfileKeys = source.archivedProfileKeys
         filterDocuments = source.filterDocuments
         filterLabels = source.filterLabels
+        filterOrder = source.filterOrder
+        filterRecent = source.filterRecent
+        recentFrom = source.recentFrom
+        recentTo = source.recentTo
         metrics = source.metrics
         series = source.series
         self.days = days
@@ -424,14 +453,50 @@ public struct DesktopUsageAnalytics: Sendable {
         return DesktopUsageAnalytics(copying: self, days: [], weeks: [], hours: [])
     }
 
-    /// Additive filter-document hook, shared with the web. Project will use
-    /// this contract when the ledger supplies an explicit projectID.
-    public func filterOptions(_ kind: String, includeArchived: Bool = false, archivedProfiles: Set<String> = UsageProfileArchive.load()) -> [MachineOption] {
-        [.init(key: nil, label: kind == "tool" ? "All tools" : kind == "project" ? "All projects" : "All profiles")]
-            + (filterLabels[kind] ?? [:]).filter { key, _ in
-                kind != "profile" || includeArchived || !archivedProfiles.contains(where: { ReadOnlyPseudonym.make("scope", raw: $0) == key })
-            }.map { MachineOption(key: $0.key, label: $0.value) }
-                .sorted { $0.label.localizedStandardCompare($1.label) == .orderedAscending }
+    /// The Tool, Profile or Project menu: "All …", then every choice, most
+    /// usage first (by name for documents that do not rank them).
+    ///
+    /// #203: a label that is an internal identifier (an older document's
+    /// `pu2-` pseudonym) is never listed. With `range` and `now`, choices
+    /// with no usage in that range are left out; `keeping` (the current
+    /// choice) always stays. Archived profiles stay out unless
+    /// `includeArchived`.
+    public func filterOptions(_ kind: String, includeArchived: Bool = false,
+                              archivedProfiles: Set<String> = UsageProfileArchive.load(),
+                              range: Range? = nil, now: Date? = nil, keeping current: String? = nil) -> [MachineOption] {
+        let labels = filterLabels[kind] ?? [:]
+        let hidden: Set<String> = kind == "profile" && !includeArchived
+            ? Set(archivedProfiles.map { ReadOnlyPseudonym.make("scope", raw: $0) }) : []
+        let active = activeChoices(kind, range: range, now: now)
+        let order = filterOrder[kind] ?? labels.keys.sorted {
+            (labels[$0] ?? "").localizedStandardCompare(labels[$1] ?? "") == .orderedAscending
+        }
+        var options = [MachineOption(key: nil, label: kind == "tool" ? "All tools" : kind == "project" ? "All projects" : "All profiles")]
+        for key in order {
+            guard let label = labels[key] else { continue }
+            guard key == current || (!hidden.contains(key) && !PeerUsageExchange.isOpaque(label)
+                                     && active?.contains(key) != false) else { continue }
+            options.append(MachineOption(key: key, label: label))
+        }
+        return options
+    }
+
+    /// #203: the keys of `kind` with usage in `range`, or nil when every
+    /// choice may have some (All time, or a range the document cannot judge).
+    func activeChoices(_ kind: String, range: Range?, now: Date?) -> Set<String>? {
+        guard let range, range != .all, let now, let from = recentFrom, let to = recentTo,
+              let recent = filterRecent[kind] else { return nil }
+        let window = window(range, today: today(now: now))
+        guard let start = window.start, let end = window.end, start >= from else { return nil }
+        // Recorded days count back from `to`: the window is days low...high.
+        guard let high = Self.daySpan(start, to), high >= 0 else { return [] }
+        let low = max(0, Self.daySpan(end, to) ?? 0)
+        var keys = Set<String>()
+        for key in (filterLabels[kind] ?? [:]).keys {
+            guard let days = recent[key] else { keys.insert(key); continue }
+            if days.contains(where: { $0 >= low && $0 <= high }) { keys.insert(key) }
+        }
+        return keys
     }
 
     /// #170: one Tool, Profile and Project choice together (nil = all).

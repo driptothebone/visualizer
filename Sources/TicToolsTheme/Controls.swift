@@ -138,9 +138,17 @@ struct SwitchStateMark: Shape {
 /// readable on every accent, including yellow) that opens a square panel of
 /// choices with an accent hairline and highlighted row.
 ///
-/// Keyboard: Space, Return or Down opens it; Up/Down move; Return or Space
-/// chooses; Escape closes; a click elsewhere closes it. VoiceOver reads it as
-/// the native pop-up button. Only one is open at a time when several share
+/// #203: a list longer than `ThemedMenuMetrics.searchThreshold` opens the
+/// themed panel in both themes (a native menu of hundreds of entries runs off
+/// the screen and cannot be searched): it scrolls inside the window, shows at
+/// most a dozen or so rows and has a search field. Short Standard lists stay
+/// the native menu, unchanged.
+///
+/// Keyboard: Space, Return or Down opens it; Up/Down move; Return (or Space
+/// before any search) chooses; typing searches a long list; Escape clears the
+/// search, then closes; a click elsewhere closes it. VoiceOver reads a short
+/// list as the native pop-up button and a long one as an adjustable button
+/// whose rows are buttons. Only one is open at a time when several share
 /// `openMenu`. A nonactivating child panel escapes ancestor stacking/clipping
 /// and opens above the button when the sheet/window has no room below it.
 public struct ThemedMenuPicker<Value: Hashable>: View {
@@ -170,34 +178,48 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
 
     public var body: some View {
         let retro = theme.isRetro
+        let long = options.count > ThemedMenuMetrics.searchThreshold
+        let themed = retro || long
         ZStack(alignment: .leading) {
-            nativePicker
-                .opacity(retro ? 0 : 1)
-                .allowsHitTesting(!retro)
-                .disabled(retro)
-                .accessibilityHidden(retro)
+            nativePicker(long ? sizingOptions : options)
+                .opacity(themed ? 0 : 1)
+                .allowsHitTesting(!themed)
+                .disabled(themed)
+                .accessibilityHidden(themed)
                 .background(GeometryReader { proxy in
                     Color.clear
                         .onAppear { nativeWidth = proxy.size.width }
                         .onChange(of: proxy.size.width) { _, width in nativeWidth = width }
                 })
-            if retro {
+            if themed {
                 RetroMenuButton(title: title, selection: $selection, options: options, openMenu: openMenu,
-                                minWidth: nativeWidth, allowsCompression: allowsCompression)
-                    .accessibilityRepresentation { nativePicker }
+                                minWidth: nativeWidth, allowsCompression: allowsCompression,
+                                style: retro ? .retro : .standard, searchable: long)
+                    .modifier(MenuAccessibility(long: long, native: nativePicker(options)))
             }
         }
-        .onChange(of: retro) { _, isRetro in
-            if !isRetro, openMenu.wrappedValue == title { openMenu.wrappedValue = nil }
+        .onChange(of: retro) { _, _ in
+            if openMenu.wrappedValue == title { openMenu.wrappedValue = nil }
         }
     }
 
-    private var nativePicker: some View {
+    /// A long list's hidden native picker only keeps the layout: the current
+    /// choice and the longest label (a native popup is as wide as its widest
+    /// item), not hundreds of menu items rebuilt on every update.
+    private var sizingOptions: [(value: Value, label: String)] {
+        var kept = options.filter { $0.value == selection }.prefix(1).map { $0 }
+        if let widest = options.max(by: { $0.label.count < $1.label.count }), widest.value != kept.first?.value {
+            kept.append(widest)
+        }
+        return kept
+    }
+
+    private func nativePicker(_ list: [(value: Value, label: String)]) -> some View {
         Picker(title, selection: $selection) {
-            ForEach(options.indices, id: \.self) { index in
-                Text(options[index].label)
-                    .modifier(MenuLabelCompression(enabled: allowsCompression, label: options[index].label))
-                    .tag(options[index].value)
+            ForEach(list.indices, id: \.self) { index in
+                Text(list[index].label)
+                    .modifier(MenuLabelCompression(enabled: allowsCompression, label: list[index].label))
+                    .tag(list[index].value)
             }
         }
         .labelsHidden()
@@ -205,6 +227,22 @@ public struct ThemedMenuPicker<Value: Hashable>: View {
         .modifier(MenuWidthCompression(enabled: allowsCompression))
         .modifier(MenuLabelCompression(enabled: allowsCompression,
             label: options.first(where: { $0.value == selection })?.label ?? "—"))
+    }
+}
+
+/// A short list reads as the native pop-up button. A long one is the themed
+/// button itself (adjustable, its value the current choice); its open rows are
+/// buttons of their own.
+private struct MenuAccessibility<Native: View>: ViewModifier {
+    let long: Bool
+    let native: Native
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if long {
+            content
+        } else {
+            content.accessibilityRepresentation { native }
+        }
     }
 }
 
@@ -255,6 +293,9 @@ private struct MenuLabelCompression: ViewModifier {
     }
 }
 
+/// The button of a themed menu: the Retro pixel button, or (for a long
+/// Standard list) a button drawn like the native pop-up button. The open
+/// list is `RetroMenuPresentation`.
 private struct RetroMenuButton<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
@@ -262,43 +303,56 @@ private struct RetroMenuButton<Value: Hashable>: View {
     @Binding var openMenu: String?
     var minWidth: CGFloat = 0
     var allowsCompression = false
+    var style: ThemedMenuStyle = .retro
+    var searchable = false
 
     @Environment(\.ticToolsBrand) private var brand
     @Environment(\.controlSize) private var controlSize
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.ticToolsMenuPreviewOpen) private var previewOpen
-    @Environment(\.self) private var environment
-    @State private var highlighted: Int?
     @State private var hovering = false
-    @State private var buttonFrame: CGRect = .zero
+    @State private var buttonHeight: CGFloat = 0
 
     private var isOpen: Bool { openMenu == title || previewOpen }
     private var selectedIndex: Int? { options.firstIndex { $0.value == selection } }
     private var selectedLabel: String { selectedIndex.map { options[$0].label } ?? "—" }
     private var small: Bool { controlSize == .small || controlSize == .mini }
     private var font: Font { small ? .caption : .callout }
+    private var retro: Bool { style == .retro }
+
+    private var configuration: ThemedMenuConfiguration {
+        ThemedMenuConfiguration(labels: options.map(\.label), selectedIndex: selectedIndex, searchable: searchable,
+                                style: style, small: small, accent: retro ? brand.accentColor : .accentColor)
+    }
 
     var body: some View {
         let accent = brand.accentColor
         Button(action: toggle) {
-            HStack(spacing: 8) {
+            HStack(spacing: retro ? 8 : 4) {
                 Text(selectedLabel)
-                    .font(font)
-                    .foregroundStyle(isEnabled ? Color.primary : CRTPalette.dim)
+                    .font(retro ? font : .system(size: small ? 11 : 13))
+                    .foregroundStyle(isEnabled ? Color.primary : (retro ? CRTPalette.dim : Color.secondary))
                     .lineLimit(1)
                     .modifier(MenuLabelCompression(enabled: allowsCompression, label: selectedLabel))
                     .fixedSize(horizontal: !allowsCompression, vertical: true)
                 Spacer(minLength: 0)
-                PixelChevron(open: isOpen)
-                    .fill(isEnabled ? accent : CRTPalette.dim)
-                    .frame(width: 7, height: 4)
+                if retro {
+                    PixelChevron(open: isOpen)
+                        .fill(isEnabled ? accent : CRTPalette.dim)
+                        .frame(width: 7, height: 4)
+                } else {
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: small ? 7 : 9, weight: .bold))
+                        .foregroundStyle(isEnabled ? Color.secondary : Color.secondary.opacity(0.5))
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, small ? 3 : 4)
+            .padding(.leading, retro ? 8 : 7)
+            .padding(.trailing, retro ? 8 : 5)
+            .padding(.vertical, retro ? (small ? 3 : 4) : (small ? 2 : 3))
             .frame(minWidth: allowsCompression ? nil : minWidth)
-            .background(isOpen ? accent.opacity(0.14) : CRTPalette.panel)
-            .overlay(Rectangle().strokeBorder(isOpen || hovering ? accent : CRTPalette.controlLine, lineWidth: 1))
-            .shadow(color: accent.opacity(isOpen ? 0.45 : 0), radius: 4)
+            .background(buttonBackground(accent: accent))
+            .overlay(buttonBorder(accent: accent))
+            .shadow(color: accent.opacity(retro && isOpen ? 0.45 : 0), radius: 4)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -309,99 +363,81 @@ private struct RetroMenuButton<Value: Hashable>: View {
             return .handled
         }
         .help(allowsCompression ? selectedLabel : title)
+        .accessibilityLabel(title)
+        .accessibilityValue(selectedLabel)
+        .accessibilityAdjustableAction { direction in
+            guard isEnabled, !options.isEmpty else { return }
+            let current = selectedIndex ?? 0
+            let next = direction == .increment ? min(options.count - 1, current + 1) : max(0, current - 1)
+            selection = options[next].value
+        }
         .background(GeometryReader { proxy in
             Color.clear
-                .onAppear { buttonFrame = proxy.frame(in: .global) }
-                .onChange(of: proxy.frame(in: .global)) { _, frame in buttonFrame = frame }
+                .onAppear { buttonHeight = proxy.size.height }
+                .onChange(of: proxy.size.height) { _, height in buttonHeight = height }
         })
         .overlay(alignment: .topLeading) {
             // The headless style-sheet artwork is not an interactive menu.
             if previewOpen {
-                panel(accent: accent).offset(y: max(buttonFrame.height, small ? 20 : 24) + 3)
+                previewPanel.offset(y: max(buttonHeight, small ? 20 : 24) + ThemedMenuMetrics.gap)
             }
         }
         .background {
             RetroMenuPresentation(isPresented: isOpen && !previewOpen && isEnabled,
-                                  content: panel(accent: accent).environment(\.self, environment),
-                                  onKey: handleMenuKey, onDismiss: { openMenu = nil },
-                                  highlightedRow: highlighted ?? selectedIndex, rowCount: options.count)
+                                  configuration: configuration,
+                                  onChoose: choose, onDismiss: { openMenu = nil })
         }
         .onChange(of: isEnabled) { _, enabled in
             if !enabled, openMenu == title { openMenu = nil }
         }
-        .onChange(of: isOpen) { _, opened in
-            if opened { highlighted = selectedIndex ?? 0 }
-        }
         .onDisappear { if openMenu == title { openMenu = nil } }
     }
 
-    private func panel(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(options.indices, id: \.self) { index in
-                let chosen = index == selectedIndex
-                let lit = index == (highlighted ?? (previewOpen ? min(1, options.count - 1) : nil))
-                HStack(spacing: 7) {
-                    PixelMarker()
-                        .fill(accent)
-                        .frame(width: 4, height: 7)
-                        .opacity(chosen ? 1 : 0)
-                    Text(options[index].label)
-                        .font(font)
-                        .foregroundStyle(lit || chosen ? Color.primary : CRTPalette.muted)
-                        .lineLimit(1)
-                        .modifier(MenuLabelCompression(enabled: allowsCompression, label: options[index].label))
-                        .fixedSize(horizontal: !allowsCompression, vertical: true)
-                    Spacer(minLength: 0)
-                }
-                .padding(.leading, 8)
-                .padding(.trailing, 14)
-                .padding(.vertical, 4)
-                .background(lit ? accent.opacity(0.22) : Color.clear)
-                .overlay(alignment: .leading) {
-                    Rectangle().fill(accent).frame(width: 2).opacity(lit ? 1 : 0)
-                }
-                .contentShape(Rectangle())
-                .onHover { inside in if inside { highlighted = index } }
-                .onTapGesture { choose(index) }
-            }
+    @ViewBuilder private func buttonBackground(accent: Color) -> some View {
+        if retro {
+            Rectangle().fill(isOpen ? accent.opacity(0.14) : CRTPalette.panel)
+        } else {
+            RoundedRectangle(cornerRadius: 5)
+                .fill(Color(nsColor: .controlColor))
+                .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
         }
-        .padding(.vertical, 3)
-        .frame(minWidth: allowsCompression ? nil : max(buttonFrame.width, minWidth), alignment: .leading)
-        .modifier(MenuWidthCompression(enabled: allowsCompression, minWidth: max(buttonFrame.width, minWidth)))
-        .background(CRTPalette.panel)
-        .background(CRTPalette.overlay)
-        .overlay(Rectangle().strokeBorder(accent.opacity(0.85), lineWidth: 1))
-        .shadow(color: .black.opacity(0.6), radius: 8, y: 3)
-        .shadow(color: accent.opacity(0.25), radius: 6)
-        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func buttonBorder(accent: Color) -> some View {
+        if retro {
+            Rectangle().strokeBorder(isOpen || hovering ? accent : CRTPalette.controlLine, lineWidth: 1)
+        } else {
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(isOpen ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: isOpen ? 1 : 0.5)
+        }
+    }
+
+    /// The SPI artwork: the production panel, drawn in place.
+    private var previewPanel: some View {
+        let configuration = self.configuration
+        let model = ThemedMenuModel()
+        model.setLabels(configuration.labels)
+        model.searchable = configuration.searchable
+        model.style = configuration.style
+        model.small = configuration.small
+        model.accent = configuration.accent
+        model.reset(selected: configuration.selectedIndex)
+        model.highlighted = configuration.labels.isEmpty ? nil : min(1, configuration.labels.count - 1)
+        let width = ThemedMenuMetrics.contentWidth(labels: configuration.labels, style: style, small: small,
+                                                   searchable: searchable)
+        return ThemedMenuPanel(model: model)
+            .frame(width: width,
+                   height: ThemedMenuMetrics.contentHeight(count: configuration.labels.count, small: small,
+                                                           searchable: searchable))
     }
 
     private func toggle() {
         if isOpen { openMenu = nil } else { open() }
     }
 
-    private func handleMenuKey(_ key: UInt16) -> Bool {
-        guard isEnabled else { return false }
-        switch key {
-        case 125: move(1)
-        case 126: move(-1)
-        case 36, 76, 49: choose(highlighted ?? selectedIndex ?? 0)
-        case 53: openMenu = nil
-        default: return false
-        }
-        return true
-    }
-
     private func open() {
         guard isEnabled, !options.isEmpty else { return }
-        highlighted = selectedIndex ?? 0
         openMenu = title
-    }
-
-    private func move(_ step: Int) {
-        guard !options.isEmpty else { return }
-        let start = highlighted ?? selectedIndex ?? 0
-        highlighted = min(options.count - 1, max(0, start + step))
     }
 
     private func choose(_ index: Int) {

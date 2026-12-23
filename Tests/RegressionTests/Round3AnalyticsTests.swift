@@ -202,25 +202,30 @@ func runRound3AnalyticsTests() {
     round3Expect(!view.contains(".pickerStyle(.menu)"), "no Analytics menu is a bare native picker any more")
     // The picker is the theme kit's now (vendored Sources/TicToolsTheme).
     let picker = round3Source("Sources/TicToolsTheme/Controls.swift")
-    round3Expect(picker.contains(".opacity(retro ? 0 : 1)") && picker.contains(".pickerStyle(.menu)"),
-                 "Standard keeps the native menu, unchanged")
-    round3Expect(picker.contains(".disabled(retro)") && picker.contains(".accessibilityHidden(retro)"),
+    round3Expect(picker.contains(".opacity(themed ? 0 : 1)") && picker.contains(".pickerStyle(.menu)")
+                 && picker.contains("let themed = retro || long"),
+                 "Standard keeps the native menu, unchanged, for every list short enough for one (#203)")
+    round3Expect(picker.contains(".disabled(themed)") && picker.contains(".accessibilityHidden(themed)"),
                  "in Retro the hidden native control takes no Tab stop and no VoiceOver focus")
-    round3Expect(picker.contains(".accessibilityRepresentation { nativePicker }"),
-                 "VoiceOver reads and changes the Retro button as the native pop-up button")
+    round3Expect(picker.contains("content.accessibilityRepresentation { native }"),
+                 "VoiceOver reads and changes a short Retro list as the native pop-up button")
+    round3Expect(picker.contains(".accessibilityAdjustableAction"), "a long list is an adjustable button (#203)")
     // Detached native panels handle menu keys without taking the owner's
     // key window. The kit's real-event tests exercise these mappings.
-    for handler in ["case 125: move(1)", "case 126: move(-1)",
-                    "case 36, 76, 49: choose(highlighted ?? selectedIndex ?? 0)", "case 53: openMenu = nil"] {
-        round3Expect(picker.contains(handler), "the Retro menu keeps its keyboard handler: \(handler)")
-    }
     let presentation = round3Source("Sources/TicToolsTheme/RetroMenuPresentation.swift")
-    round3Expect(picker.contains("onKey: handleMenuKey")
-                 && presentation.contains("NSEvent.addLocalMonitorForEvents") && presentation.contains("NSEvent.removeMonitor")
-                 && presentation.contains("event.window === owner || event.window === self.panel"),
+    for handler in ["case 125: model.move(1)", "case 126: model.move(-1)", "case 36, 76:", "case 53:"] {
+        round3Expect(presentation.contains(handler), "the themed menu keeps its keyboard handler: \(handler)")
+    }
+    round3Expect(presentation.contains("NSEvent.addLocalMonitorForEvents") && presentation.contains("NSEvent.removeMonitor")
+                 && presentation.contains("event.window === owner || event.window === panel"),
                  "the detached menu handles only its owner/panel events and removes its watcher")
-    round3Expect(picker.contains("brand.accentColor") && picker.contains("CRTPalette.panel")
-                 && !picker.contains("cornerRadius"), "square pixel panel in the Retro palette")
+    // #203: the panel's root view never changes and nothing frames it from layout.
+    round3Expect(presentation.contains("NSHostingView(rootView: ThemedMenuPanel(model: model))")
+                 && !presentation.contains("host.rootView =") && !presentation.contains("override func layout()")
+                 && presentation.contains("LazyVStack"),
+                 "the open menu observes one model, has lazy rows and is never re-framed from layout")
+    round3Expect(picker.contains("brand.accentColor") && picker.contains("Rectangle().fill(isOpen ? accent.opacity(0.14) : CRTPalette.panel)"),
+                 "square pixel button in the Retro palette")
 }
 
 /// The web test's round-3 fixture, verbatim in shape.

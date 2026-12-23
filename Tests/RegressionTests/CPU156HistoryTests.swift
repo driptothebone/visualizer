@@ -48,7 +48,7 @@ func runCPU156HistoryTests() {
         check(projects.count == 3, "every project with usage is published: \(projects.count)")
         let labels = Set(projects.compactMap { $0["label"] as? String })
         check(labels.contains("alpha-app") && labels.contains("other-repo"), "plain project names keep their label: \(labels)")
-        check(!labels.contains("task-runner") && labels.contains { $0.hasPrefix("Project (") },
+        check(!labels.contains("task-runner") && labels.contains(UsageHistoryDocument.unnamedLabel),
               "a name holding a privacy fragment gets a neutral label instead of refusing the document: \(labels)")
         let profiles = ((choices?["hermes"] as? [[String: Any]]) ?? []).compactMap { $0["key"] as? String }
         check(profiles.count == 3, "every Hermes profile is a choice: \(profiles.count)")
