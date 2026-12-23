@@ -33,7 +33,7 @@ public struct MenuSearchQuery: Sendable {
 
     public var isEmpty: Bool { terms.isEmpty }
 
-    public func matches(indexed text: String) -> Bool {
+    public func matchesIndexed(_ text: String) -> Bool {
         terms.allSatisfy {
             text.contains($0.raw) || (!$0.compact.isEmpty && $0.compact != $0.raw && text.contains($0.compact))
         }

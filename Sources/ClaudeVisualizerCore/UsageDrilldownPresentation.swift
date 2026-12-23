@@ -138,7 +138,7 @@ public struct UsageDrilldownSection: Identifiable, Sendable {
     public func matching(_ query: String) -> [UsageDrilldownRow] {
         let search = MenuSearchQuery(query)
         guard !search.isEmpty else { return rows }
-        return rows.filter { search.matches(indexed: $0.searchText) }
+        return rows.filter { search.matchesIndexed($0.searchText) }
     }
 }
 
