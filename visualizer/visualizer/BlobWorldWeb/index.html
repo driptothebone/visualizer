@@ -23,6 +23,8 @@
         overflow: hidden;
       }
       #game {
+        position: relative;
+        isolation: isolate;
         width: 100vw;
         height: 100vh;
         display: flex;
@@ -39,16 +41,43 @@
         pointer-events: none;
         z-index: 1;
       }
+      #game::before, #game::after, #blob-sweep {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #game::before {
+        content: "";
+        background-image: var(--blob-vignette), var(--blob-grid);
+        background-repeat: no-repeat, repeat;
+        background-size: 100% 100%, auto;
+      }
+      #blob-sweep {
+        z-index: 2;
+        top: -45px;
+        height: 90px;
+        background-size: 100% 100%;
+        opacity: 0.06;
+        mix-blend-mode: plus-lighter;
+      }
+      #game::after {
+        content: "";
+        z-index: 3;
+        opacity: 0.16;
+        background-image: var(--blob-scanlines);
+      }
       #game canvas {
+        position: relative;
+        z-index: 1;
         image-rendering: pixelated;
         image-rendering: crisp-edges;
       }
     </style>
   </head>
   <body>
-    <div id="game"></div>
+    <div id="game"><div id="blob-sweep" aria-hidden="true"></div></div>
     <div id="blob-loading" role="status">Loading Blob World…</div>
     <script src="./vendor/phaser-3.80.1.min.js"></script>
-    <script type="module" src="./main.js?v=16bit-blob-84"></script>
+    <script type="module" src="./main.js?v=16bit-blob-85"></script>
   </body>
 </html>

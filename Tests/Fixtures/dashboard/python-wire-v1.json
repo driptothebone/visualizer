@@ -323,22 +323,22 @@
     },
     "GET /blobworld": {
       "body": {
-        "bytes": 1661,
-        "sha256Base64": "ShDFliOozg4m0dgCGK3kNENy\nSQ4Tv7BEvBQziXQ0oNk="
+        "bytes": 2478,
+        "sha256Base64": "HzUsQ7uDNmHRLeVWqbg319Em\nAyMrnKTEI+jHV2+QxB8="
       },
       "headers": {
-        "Content-Length": "1661",
+        "Content-Length": "2478",
         "Content-Type": "text/html; charset=utf-8"
       },
       "status": 200
     },
     "GET /blobworld/index.html": {
       "body": {
-        "bytes": 1661,
-        "sha256Base64": "ShDFliOozg4m0dgCGK3kNENy\nSQ4Tv7BEvBQziXQ0oNk="
+        "bytes": 2478,
+        "sha256Base64": "HzUsQ7uDNmHRLeVWqbg319Em\nAyMrnKTEI+jHV2+QxB8="
       },
       "headers": {
-        "Content-Length": "1661",
+        "Content-Length": "2478",
         "Content-Type": "text/html; charset=utf-8"
       },
       "status": 200
@@ -422,7 +422,7 @@
     "HEAD /blobworld": {
       "body": "none",
       "headers": {
-        "Content-Length": "1661",
+        "Content-Length": "2478",
         "Content-Type": "text/html; charset=utf-8"
       },
       "status": 200
@@ -430,7 +430,7 @@
     "HEAD /blobworld/index.html": {
       "body": "none",
       "headers": {
-        "Content-Length": "1661",
+        "Content-Length": "2478",
         "Content-Type": "text/html; charset=utf-8"
       },
       "status": 200

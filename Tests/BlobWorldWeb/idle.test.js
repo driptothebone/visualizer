@@ -218,5 +218,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-84/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-85/);
 });

@@ -496,10 +496,13 @@ test("BlobScene backdrop is the CRT ops-room, not the cave", async () => {
   // overlay is what makes it a CRT rather than wallpaper), a slow additive
   // raster sweep, and a Bayer-dithered pixel vignette in the corners.
   assert.doesNotMatch(source, /cave-tile/, "the cave backdrop is retired");
-  assert.match(source, /ensureBackdropTile\("backdrop", "crt-grid-tile", -10\)/,
-    "the phosphor grid sits behind the blobs");
-  assert.match(source, /ensureBackdropTile\("crt-scanlines", "crt-scanline-tile", 40\)/,
-    "scanlines overlay the whole scene above every blob depth");
+  const html = await readFile(new URL("../index.html", sceneURL), "utf8");
+  assert.match(html, /#game::before \{[^}]*background-image: var\(--blob-vignette\), var\(--blob-grid\)/,
+    "the browser composites the vignette and grid below the game canvas");
+  assert.match(html, /#game::after \{[^}]*z-index: 3;[^}]*background-image: var\(--blob-scanlines\)/,
+    "scanlines overlay the whole scene above the game canvas");
+  assert.match(html, /#game canvas \{[^}]*z-index: 1;/);
+  assert.match(html, /#blob-sweep \{[^}]*z-index: 2;[^}]*mix-blend-mode: plus-lighter;/);
   assert.match(source, /BAYER_4X4/, "the vignette is ordered-dithered, keeping the pixel vibe");
   assert.match(source, /crt-vignette-\$\{w\}x\$\{h\}/,
     "the vignette texture is keyed per screen size");
@@ -508,9 +511,8 @@ test("BlobScene backdrop is the CRT ops-room, not the cave", async () => {
   // above the grid, below every blob; only the uniform scanlines sit on top.
   const vignetteBlock = source.match(/drawVignette\(width, height\) \{([\s\S]*?)\n  \}/)?.[1] ?? "";
   assert.ok(vignetteBlock, "the vignette builder remains inspectable");
-  assert.match(vignetteBlock, /setDepth\(-9\)/,
-    "the dithered vignette sits behind the blobs, never over their sprites");
-  assert.match(source, /this\.textures\.remove\(staleKey\)/,
+  assert.match(vignetteBlock, /return this\.backdropImage\(key\)/);
+  assert.match(source, /this\.textures\.remove\(this\.vignetteTextureKey\)/,
     "stale vignette sizes evict their canvas texture");
 
   // The raster sweep is a pure decoration: per the s111 rule its tween is

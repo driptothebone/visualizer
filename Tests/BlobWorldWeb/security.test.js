@@ -73,5 +73,7 @@ test("Blob World is a picture only: no status strip or banner over the world", a
     "the page declares no persistent status region");
   assert.doesNotMatch(scene, /Fleet|\/api\/fleet/, "the scene polls nothing but the session state");
   const body = html.slice(html.indexOf("<body>"), html.indexOf("</body>"));
-  assert.equal((body.match(/<div\b/g) ?? []).length, 2, "only canvas host and transient loading indicator are present");
+  const withoutDecoration = body.replace('<div id="blob-sweep" aria-hidden="true"></div>', "");
+  assert.equal((withoutDecoration.match(/<div\b/g) ?? []).length, 2,
+    "only the canvas host, a hidden-from-accessibility sweep, and the transient loading indicator are present");
 });

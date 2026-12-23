@@ -1,11 +1,11 @@
-import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-84";
-import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-84";
-import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-84";
+import { MACHINES_MESSAGE_TYPE, StateClient, awakeOnlyWorld, fallbackWorld, isSleeping, machineCountIn, toBlobWorld } from "../state/Client.js?v=16bit-blob-85";
+import { MILESTONE_STORAGE_KEY, compactLayoutFor, labelGapFor, milestoneStep, namesHiddenFor, shapeFamiliesIn, totalShapeCount, truncateLabel, viewportSize, workDecorationGeometryFor } from "./layout.js?v=16bit-blob-85";
+import { allocateProcessPalettes, blobPixelColor, buildFloatField, clampedBodyPoint, identityKeyForProcess, inheritParentPalettes, retainLivePaletteAssignments, paletteParents, shapeForNode, stepFloatBodies, targetSpeedFor } from "./motion.js?v=16bit-blob-85";
 
-import { FrameGovernor } from "../idle.js?v=16bit-blob-84";
-import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-84";
+import { FrameGovernor } from "../idle.js?v=16bit-blob-85";
+import { GAME_RESUME_EVENT, HOST_ENERGY_SAVER_EVENT, HOST_STATE_CHANGED_EVENT, hostEnergyPaused } from "../lifecycle.js?v=16bit-blob-85";
 
-console.log("[BlobScene] v16bit-blob-84 loaded");
+console.log("[BlobScene] v16bit-blob-85 loaded");
 
 // How long a milestone celebration holds the loop open (it ends on its own
 // tweens; isMotionBusy() also keeps frames running until it finishes).
@@ -689,46 +689,29 @@ export class BlobScene extends Phaser.Scene {
     this.generateScanlineTile();
     this.generateSweepBand();
 
-    // Base grid sits behind the blobs; scanlines wash over EVERYTHING (that is
-    // what makes it a CRT rather than wallpaper) at a low enough alpha that
-    // labels stay readable.
-    const grid = this.ensureBackdropTile("backdrop", "crt-grid-tile", -10);
-    grid.setSize(width, height);
-    grid.setPosition(width / 2, height / 2);
-
-    const scanlines = this.ensureBackdropTile("crt-scanlines", "crt-scanline-tile", 40);
-    scanlines.setSize(width, height);
-    scanlines.setPosition(width / 2, height / 2);
-    scanlines.setAlpha(0.16);
-
-    this.layoutSweep(width, height);
-    this.drawVignette(width, height);
+    // Keep full-field decoration in separate browser layers. Moving blobs
+    // only repaint the transparent game canvas, not the grid and scanlines.
+    const backdrop = document.getElementById("game");
+    backdrop.style.setProperty("--blob-grid", this.backdropImage("crt-grid-tile"));
+    backdrop.style.setProperty("--blob-scanlines", this.backdropImage("crt-scanline-tile"));
+    backdrop.style.setProperty("--blob-vignette", this.drawVignette(width, height));
+    this.layoutSweep(height);
   }
 
-  ensureBackdropTile(name, textureKey, depth) {
-    const existing = this.children.getByName(name);
-    if (existing) return existing;
-    const tile = this.add.tileSprite(0, 0, 8, 8, textureKey);
-    tile.setName(name);
-    tile.setDepth(depth);
-    return tile;
+  backdropImage(key) {
+    return `url("${this.textures.get(key).getSourceImage().toDataURL()}")`;
   }
 
   /// The slow raster sweep — a soft additive band drifting down the screen the
   /// way a phosphor refresh does. Pure decoration, so per the s111 rule its
   /// tween is ALWAYS-RUNNING; it never depends on state bookkeeping to be
   /// alive. Rebuilt on resize because the travel range depends on the height.
-  layoutSweep(width, height) {
-    let sweep = this.children.getByName("crt-sweep");
-    if (!sweep) {
-      sweep = this.add.image(0, 0, "crt-sweep-band");
-      sweep.setName("crt-sweep");
-      sweep.setDepth(39);
-      sweep.setBlendMode(Phaser.BlendModes.ADD);
-      sweep.setAlpha(0.06);
-    }
-    sweep.setDisplaySize(width, 90);
-    sweep.setPosition(width / 2, -60);
+  layoutSweep(height) {
+    const band = document.getElementById("blob-sweep");
+    band.style.backgroundImage = this.backdropImage("crt-sweep-band");
+    const sweep = { y: -60 };
+    const positionBand = () => { band.style.transform = `translateY(${sweep.y}px)`; };
+    positionBand();
     this.sweepTween?.remove();
     this.sweepTween = this.tweens.add({
       targets: sweep,
@@ -737,6 +720,7 @@ export class BlobScene extends Phaser.Scene {
       repeat: -1,
       repeatDelay: 2600,
       ease: "Linear",
+      onUpdate: positionBand,
     });
   }
 
@@ -771,19 +755,11 @@ export class BlobScene extends Phaser.Scene {
       }
       tex.refresh();
     }
-    let vignette = this.children.getByName("crt-vignette");
-    if (vignette && vignette.texture?.key !== key) {
-      const staleKey = vignette.texture.key;
-      vignette.destroy();
-      if (this.textures.exists(staleKey)) this.textures.remove(staleKey);
-      vignette = null;
+    if (this.vignetteTextureKey && this.vignetteTextureKey !== key) {
+      this.textures.remove(this.vignetteTextureKey);
     }
-    if (!vignette) {
-      vignette = this.add.image(w / 2, h / 2, key);
-      vignette.setName("crt-vignette");
-      vignette.setDepth(-9);
-    }
-    vignette.setPosition(w / 2, h / 2);
+    this.vignetteTextureKey = key;
+    return this.backdropImage(key);
   }
 
   generateGridTile() {
