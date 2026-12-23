@@ -624,6 +624,7 @@ public enum UsageReportDashboard {
     }
 
     public static func profileDisplayName(_ key: String) -> String {
+        if key == UsageHistoryDocument.otherMachineFold { return VisualizerLocalization.text("Other machine") }
         if let code = peerPseudonymCode(key) { return "\(PeerMachineNaming.fallbackLabel) · profile \(code)" }
         guard let first = key.first else { return key }
         return first.uppercased() + key.dropFirst()

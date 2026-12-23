@@ -267,9 +267,10 @@ final class UsageExplorerViewTests: XCTestCase {
         XCTAssertEqual(rows(model, .harness).map(\.title), ["Antigravity"])
         XCTAssertEqual(rows(model, .childSession).count, 6)
         for theme in VisualTheme.allCases {
+            scratch.defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
             let content = UsageExplorerView(model: model, sessionsFirst: true)
             try render(themed(content, theme, scratch.defaults), width: 390, name: "chart-list-\(theme.rawValue)")
-            let sheet = UsageChartSessionSheet(request: request, sessionDirectory: [], ledgerPath: path)
+            let sheet = UsageChartSessionSheet(request: request, sessionDirectory: [], explorer: model)
             try render(themed(sheet, theme, scratch.defaults), width: 480, name: "chart-sheet-\(theme.rawValue)")
         }
     }

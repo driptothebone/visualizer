@@ -271,6 +271,20 @@ final class UsageDrilldown211Tests: XCTestCase {
         let result = try hand.read(chart(profile: privateKey)).breakdown()
         XCTAssertEqual(result.total.tokens, 23)
         XCTAssertEqual(result.sessions.count, 2)
+        var reader = UsageDrilldownReader(ledgerPath: hand.path, measurementSources: UsageLedgerMeasurementSources.supported)
+        reader.combinePrivateNames = true
+        let usage = try reader.read(chart(), now: Hand.now, selfHostedDefaults: hand.defaults.defaults)
+        let displayed = page(usage)
+        XCTAssertEqual(rows(displayed, .profile).count, 2, "one named and one private profile")
+        let peer = try XCTUnwrap(rows(displayed, .profile).first { $0.title == UsageHistoryDocument.otherMachineLabel })
+        let sessions = rows(page(usage, Filter().opening(peer.step)), .childSession)
+        XCTAssertEqual(sessions.map(\.amount.tokens).reduce(0, +), 23)
+        XCTAssertEqual(Set(sessions.map(\.title)).count, 2)
+        for row in sessions {
+            XCTAssertNotNil(row.dates)
+            XCTAssertFalse(row.title.contains("Nov"))
+            XCTAssertFalse((row.title + row.detail + row.searchText).contains("aaaa"))
+        }
     }
 
     func testWhoUsedARareModelIsOneClickAwayWithHonestPrices() throws {

@@ -882,7 +882,7 @@ struct UsageReportsView: View {
                 ReportShareBarRow(
                     label: share.key.map { innerLabel($0, dimension: dimension) }
                         ?? UsageReportDashboard.unattributedRowLabel(dimension),
-                    help: share.key ?? UsageReportRow.unattributedLabel,
+                    help: VisualizerLocalization.format("%@ tokens", VisualizerLocalization.argument(share.tokens)),
                     fraction: Double(max(0, share.tokens)) / Double(largest),
                     value: usageReportShortCount(share.tokens),
                     fill: fill,

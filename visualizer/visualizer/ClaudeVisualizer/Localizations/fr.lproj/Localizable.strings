@@ -1682,3 +1682,7 @@
 "Couldn't load this breakdown." = "Impossible de charger cette répartition.";
 "%@ of the tokens listed here aren't marked as subscription or pay-per-use." = "%@ des tokens listés ici ne sont marqués ni abonnement ni paiement à l’usage.";
 "%@, %@ of %@, %@" = "%@, %@ sur %@, %@";
+"%@ tokens" = "%@ jetons";
+"Own work · %@ tokens" = "Travail direct · %@ jetons";
+"Repositories · estimated split" = "Dépôts · répartition estimée";
+"Mixed sessions · %@ of tokens" = "Sessions mixtes · %@ des jetons";

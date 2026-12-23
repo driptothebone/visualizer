@@ -1127,8 +1127,10 @@ public enum UsageHistoryDocument {
         return (id, label)
     }
 
+    static func isPrivateProject(_ id: String) -> Bool { id.hasPrefix("pu2-") || id == "other mac project" }
+
     static func projectEntry(_ id: String) -> (raw: String, label: String) {
-        if id.hasPrefix("pu2-") || id == "other mac project" { return (otherMachineFold, otherMachineLabel) }
+        if isPrivateProject(id) { return (otherMachineFold, otherMachineLabel) }
         guard let label = UsageHistoryLabels.safeLabel(UsageProjectAssignments.projectLabel(id)) else { return (unnamedFold, unnamedLabel) }
         return (id, label)
     }

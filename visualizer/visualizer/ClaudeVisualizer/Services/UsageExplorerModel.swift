@@ -95,7 +95,9 @@ final class UsageExplorerModel {
         let firstMachine = FirstMachineName.shared.current
         let sources = UsageReportCoordinator.measurementSources
         let work = Task.detached(priority: .userInitiated) { () throws -> Loaded in
-            let usage = try UsageDrilldownReader(ledgerPath: path, measurementSources: sources).read(range, isCancelled: { Task.isCancelled })
+            var reader = UsageDrilldownReader(ledgerPath: path, measurementSources: sources)
+            reader.combinePrivateNames = true
+            let usage = try reader.read(range, isCancelled: { Task.isCancelled })
             let machines = UsageReportMachineNames(machineKeys: usage.keys(.machine), imported: usage.importedMachines, localMachineID: local,
                                                    localName: localName, firstMachineName: firstMachine)
             // What the app sees live names a session before its files do.

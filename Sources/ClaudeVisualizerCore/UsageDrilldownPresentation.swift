@@ -29,20 +29,22 @@ public struct UsageDrilldownLabels: Sendable {
         }
         var shown: [UsageReportDimension: Set<String>] = [:]
         for (dimension, names) in titles {
-            shown[dimension] = Set(names.keys.filter(Self.isShowable))
+            shown[dimension] = Set(names.keys.filter { key in
+                Self.isShowable(key) && !Self.isPrivate(dimension, key)
+            })
             for key in names.keys where shown[dimension]?.contains(key) != true {
-                titles[dimension]?[key] = UsageReportDashboard.unattributedRowLabel(dimension)
+                titles[dimension]?[key] = Self.isPrivate(dimension, key)
+                    ? VisualizerLocalization.text("Other machine")
+                    : UsageReportDashboard.unattributedRowLabel(dimension)
             }
         }
         let known = Dictionary(directory.map { ($0.rawID, $0) }, uniquingKeysWith: { first, _ in first })
-        // Tens of thousands of sessions share a few hundred days and names.
-        let days = UsageDrilldownText.DayNames("EEE d MMM", timeZone: timeZone)
         var items: [SessionLabelDisambiguator.Item] = []
         for session in usage.breakdown().sessions {
             guard let key = session.key else { continue }
             let start = session.firstMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
             let label: String
-            if let entry = known[key] {
+            if let entry = known[key], let title = entry.title, !title.isEmpty, !SessionFolderName.isGenerated(title) {
                 label = UsageReportDashboard.sessionLabel(entry, timeZone: timeZone).title
             } else {
                 func first(_ dimension: UsageReportDimension) -> String? {
@@ -50,9 +52,17 @@ public struct UsageDrilldownLabels: Sendable {
                         shown[dimension]?.contains($0) == true && !(dimension == .project && $0.hasPrefix(UsageProjectAssignments.noProjectPrefix))
                     }
                 }
-                let base = UsageReportDashboard.fallbackSessionLabel(pseudonym: key, profile: first(.profile), harness: session.parts[.harness]?.first,
-                                                                     project: first(.project), timeZone: timeZone).title
-                label = session.firstMs.map { base + " · " + days.name($0) } ?? base
+                // The date has a dedicated place in the row. A peer's
+                // session id is only a key, never part of its visible title.
+                if let project = first(.project), let name = titles[.project]?[project] {
+                    label = name
+                } else if let profile = first(.profile), let name = titles[.profile]?[profile] {
+                    label = VisualizerLocalization.format("%@ session", name)
+                } else if let tool = first(.harness), let name = titles[.harness]?[tool] {
+                    label = VisualizerLocalization.format("%@ session", name)
+                } else {
+                    label = VisualizerLocalization.text("Session")
+                }
             }
             items.append(.init(key: key, label: label, startedAt: known[key]?.startedAt ?? start))
         }
@@ -74,6 +84,12 @@ public struct UsageDrilldownLabels: Sendable {
         Dictionary(uniqueKeysWithValues: keys.map { ($0, name($0)) })
     }
 
+    private static func isPrivate(_ dimension: UsageReportDimension, _ key: String) -> Bool {
+        if key == UsageHistoryDocument.otherMachineFold { return true }
+        if dimension == .project { return UsageHistoryDocument.isPrivateProject(key) }
+        return dimension == .profile && PeerUsageExchange.isOpaque(key)
+    }
+
     /// A folder path or other private text is never shown, only counted.
     static func isShowable(_ key: String) -> Bool { UsageReportLabel.safe(key) != UsageReportLabel.unavailable }
 
@@ -82,6 +98,7 @@ public struct UsageDrilldownLabels: Sendable {
     public func title(_ dimension: UsageReportDimension, _ key: String?) -> String {
         guard let key else { return UsageReportDashboard.unattributedRowLabel(dimension) }
         if let title = titles[dimension]?[key] { return title }
+        if Self.isPrivate(dimension, key) { return VisualizerLocalization.text("Other machine") }
         let ledgerKey = UsageDrilldownUsage.ledgerKey(key, dimension: dimension)
         if let title = titles[dimension]?[ledgerKey] { return title }
         guard dimension == .childSession || Self.isShowable(key) else { return UsageReportDashboard.unattributedRowLabel(dimension) }
@@ -112,8 +129,10 @@ public struct UsageDrilldownRow: Identifiable, Sendable {
     public let step: UsageDrilldownFilter.Step
     public let title: String
     /// What the title does not say: a session's tool, project, machine, model
-    /// and dates; how many sessions any other row holds.
+    /// and the number of sessions any other row holds.
     public let detail: String
+    /// Kept separate so a long name never truncates half a date.
+    public let dates: String?
     public let amount: UsageDrilldownAmount
     /// Part of the tokens listed (0...1).
     public let share: Double
@@ -189,8 +208,8 @@ public struct UsageDrilldownPage: Sendable {
     }
 
     private static func row(_ step: UsageDrilldownFilter.Step, title: String, detail: String, amount: UsageDrilldownAmount,
-                            of total: UsageDrilldownAmount, search: String, lastMs: Int64? = nil) -> UsageDrilldownRow {
-        .init(step: step, title: title, detail: detail, amount: amount,
+                            of total: UsageDrilldownAmount, search: String, lastMs: Int64? = nil, dates: String? = nil) -> UsageDrilldownRow {
+        .init(step: step, title: title, detail: detail, dates: dates, amount: amount,
               share: total.tokens > 0 ? Double(max(0, amount.tokens)) / Double(total.tokens) : 0,
               lastMs: lastMs, searchText: search)
     }
@@ -204,12 +223,13 @@ public struct UsageDrilldownPage: Sendable {
             for key in session.parts[dimension] ?? [] { search += "\n" + labels.searchText(dimension, key) }
             guard let first = titles.first, ![.profile, .provider].contains(dimension) else { continue }
             // An untitled session is named after its project already.
-            if dimension == .project, titles.count == 1, title.hasPrefix(first + " · ") { continue }
+            if dimension == .project, titles.count == 1, title == first || title.hasPrefix(first + " · ") { continue }
             names.append(titles.count > 1 ? "\(first) +\(titles.count - 1)" : first)
         }
-        if let span = dates.span(session.firstMs, session.lastMs) { names.append(span) }
+        let span = dates.span(session.firstMs, session.lastMs)
+        if let span { search += "\n" + UsageDrilldownText.searchable(span) }
         return row(.init(.childSession, session.key), title: title, detail: names.joined(separator: " · "),
-                   amount: session.amount, of: total, search: search, lastMs: session.lastMs)
+                   amount: session.amount, of: total, search: search, lastMs: session.lastMs, dates: span)
     }
 
     /// Largest first; usage without a value always closes the list.

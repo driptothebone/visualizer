@@ -355,6 +355,9 @@ public struct UsageDrilldownReader: Sendable {
     /// Combinations kept with their session. Beyond it (smallest first) usage
     /// still counts in every breakdown but its session is not listed.
     public var maximumCells = 120_000
+    /// In a user-facing report, private peer names make one selectable
+    /// row. Programmatic consumers can still group by exact ledger keys.
+    public var combinePrivateNames = false
     var projectAssignments: [String: String]?
     var projectGroups: [String: [String]]?
 
@@ -442,7 +445,7 @@ public struct UsageDrilldownReader: Sendable {
 
     private func read(_ range: UsageDrilldownRange, store: UsageLedgerStore, now: Date, isCancelled: () -> Bool) throws -> UsageDrilldownUsage {
         let parts = try parts(range, store: store, now: now)
-        var cube = Cube(maximumCells: maximumCells)
+        var cube = Cube(maximumCells: maximumCells, combinePrivateNames: combinePrivateNames)
         var chart: ChartSelection?
         if case .analytics(let request) = range {
             let groups = projectGroups ?? UsageLedgerSettings.groups()
@@ -570,17 +573,30 @@ public struct UsageDrilldownReader: Sendable {
     private struct Cube {
         struct Key: Hashable { var ids: SIMD8<Int32>; var billing: BillingClass; var isUnlisted: Bool }
         let maximumCells: Int
+        let combinePrivateNames: Bool
         var values = [[String?]](repeating: [nil], count: UsageDrilldownUsage.sessionSlot + 1)
         var ids = [[String: Int32]](repeating: [:], count: UsageDrilldownUsage.sessionSlot + 1)
         var index: [Key: Int] = [:]
         var cells: [UsageDrilldownUsage.Cell] = []
         var listed: Set<String> = []
 
-        init(maximumCells: Int) { self.maximumCells = maximumCells }
+        init(maximumCells: Int, combinePrivateNames: Bool) {
+            self.maximumCells = maximumCells
+            self.combinePrivateNames = combinePrivateNames
+        }
 
         mutating func id(_ value: String?, slot: Int) -> Int32 {
             guard let value, !value.isEmpty else { return 0 }
             if let known = ids[slot][value] { return known }
+            if combinePrivateNames, value != UsageHistoryDocument.otherMachineFold {
+                let dimension = UsageDrilldownUsage.dimensions[slot]
+                if (dimension == .profile && PeerUsageExchange.isOpaque(value))
+                    || (dimension == .project && UsageHistoryDocument.isPrivateProject(value)) {
+                    let shared = id(UsageHistoryDocument.otherMachineFold, slot: slot)
+                    ids[slot][value] = shared
+                    return shared
+                }
+            }
             let new = Int32(values[slot].count)
             values[slot].append(value)
             ids[slot][value] = new

@@ -1682,3 +1682,7 @@
 "Couldn't load this breakdown." = "Couldn't load this breakdown.";
 "%@ of the tokens listed here aren't marked as subscription or pay-per-use." = "%@ of the tokens listed here aren't marked as subscription or pay-per-use.";
 "%@, %@ of %@, %@" = "%@, %@ of %@, %@";
+"%@ tokens" = "%@ tokens";
+"Own work · %@ tokens" = "Own work · %@ tokens";
+"Repositories · estimated split" = "Repositories · estimated split";
+"Mixed sessions · %@ of tokens" = "Mixed sessions · %@ of tokens";

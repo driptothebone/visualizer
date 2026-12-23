@@ -181,14 +181,16 @@ struct UsageExplorerView: View {
     @ViewBuilder
     private func reportOnly(_ dimension: UsageReportDimension, key: String, details: UsageReportDetails) -> some View {
         if dimension == .profile {
-            Text(UsageReportDashboard.profileDisplayName(key) + " own work · " + UsageDrilldownText.tokens(details.ownWorkByProfile[key]?.totalTokens ?? 0) + " tokens")
-                .font(.caption).foregroundStyle(.secondary)
+            if let own = details.ownWorkByProfile[key] {
+                Text(VisualizerLocalization.format("Own work · %@ tokens", UsageDrilldownText.tokens(own.totalTokens)))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ProfileSubagentHistoryView(entries: details.subagentsByProfile[key] ?? [],
                                        isIncomplete: details.subagentHistoryIncompleteProfiles.contains(key))
         }
         if dimension == .project, let members = details.projectMembers[key.lowercased()], !members.isEmpty {
-            heading("Repositories · estimated split")
-            Text("mixed sessions: " + UsageReportsView.percent(details.projectMixedTokenShare[key.lowercased()] ?? 0) + " of tokens")
+            heading(VisualizerLocalization.text("Repositories · estimated split"))
+            Text(VisualizerLocalization.format("Mixed sessions · %@ of tokens", UsageReportsView.percent(details.projectMixedTokenShare[key.lowercased()] ?? 0)))
                 .font(.caption).foregroundStyle(.secondary)
             let largest = max(1, members.map(\.tokens).max() ?? 1)
             ForEach(Array(members.enumerated()), id: \.offset) { _, share in
@@ -288,19 +290,38 @@ struct UsageExplorerView: View {
     /// One height and one type size for every row of every list.
     private func line(_ row: UsageDrilldownRow, open: @escaping (UsageDrilldownFilter.Step) -> Void) -> some View {
         Button { open(row.step) } label: {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(row.title).truncationMode(.middle)
-                    if !row.detail.isEmpty { Text(row.detail).foregroundStyle(.secondary).truncationMode(.tail) }
+            Group {
+                if row.step.dimension == .childSession {
+                    // The date and title each have a full line to share.
+                    // Keep the figures aligned with the sortable columns.
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 6) {
+                            Text(row.title)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            figures(row)
+                        }
+                        HStack(spacing: 6) {
+                            Text(row.detail)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            if let dates = row.dates { Text(dates).fixedSize() }
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                } else {
+                    HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(row.title).truncationMode(.middle)
+                            if !row.detail.isEmpty { Text(row.detail).foregroundStyle(.secondary).truncationMode(.tail) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        ReportMeterBar(fraction: row.share, fill: Color.purple.opacity(0.55), retroFill: .purple,
+                                       track: Color.secondary.opacity(0.12))
+                            .frame(width: Column.bar, height: 5)
+                        figures(row)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                ReportMeterBar(fraction: row.share, fill: Color.purple.opacity(0.55), retroFill: .purple, track: Color.secondary.opacity(0.12))
-                    .frame(width: Column.bar, height: 5)
-                Text(row.tokensText).monospacedDigit().frame(width: Column.tokens, alignment: .trailing)
-                Text(row.priceText).monospacedDigit().frame(width: Column.price, alignment: .trailing)
-                    .foregroundStyle(row.amount.price.isPresent
-                        ? UsageReportsView.costColor(UsageReportDashboard.costSeverity(row.amount.price, grain: grain)) : Color.secondary)
-                Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
             }
             .font(.caption)
             .lineLimit(1)
@@ -309,14 +330,25 @@ struct UsageExplorerView: View {
         }
         .buttonStyle(.plain)
         .help(help(row))
-        .accessibilityLabel("\(row.title), \(row.detail), \(row.tokensText) tokens, \(row.priceText)")
+        .accessibilityLabel([row.title, row.detail, row.dates, "\(row.tokensText) tokens", row.priceText]
+            .compactMap { $0 }.joined(separator: ", "))
+    }
+
+    @ViewBuilder private func figures(_ row: UsageDrilldownRow) -> some View {
+        Text(row.tokensText).monospacedDigit().minimumScaleFactor(0.85).frame(width: Column.tokens, alignment: .trailing)
+        Text(row.priceText).monospacedDigit().minimumScaleFactor(0.85).frame(width: Column.price, alignment: .trailing)
+            .foregroundStyle(row.amount.price.isPresent
+                ? UsageReportsView.costColor(UsageReportDashboard.costSeverity(row.amount.price, grain: grain)) : Color.secondary)
+        Image(systemName: "chevron.right").font(.system(size: 9)).foregroundStyle(.tertiary)
     }
 
     /// What the row has no room for: exact figures and how they were measured.
     private func help(_ row: UsageDrilldownRow) -> String {
         let totals = row.amount.totals
-        var lines = [row.title, VisualizerLocalization.format("%@ tokens · %@ of this list", VisualizerLocalization.argument(row.amount.tokens),
-                                                              UsageReportsView.percent(row.share))]
+        var lines = [row.title]
+        if row.step.dimension == .childSession, !row.detail.isEmpty { lines.append(row.detail) }
+        lines.append(VisualizerLocalization.format("%@ tokens · %@ of this list", VisualizerLocalization.argument(row.amount.tokens),
+                                                  UsageReportsView.percent(row.share)))
         if row.amount.price.isPresent {
             lines.append(VisualizerLocalization.format("%@ at API prices", UsageReportsPresentation.displayUSD((try? MicroUSD(row.amount.price.microUSD)) ?? .zero))
                 + (row.amount.price.includesEstimate ? " (estimated)" : ""))
@@ -375,7 +407,7 @@ struct UsageChartSessions: Identifiable {
 struct UsageChartSessionSheet: View {
     let request: DesktopUsageAnalytics.DrilldownRequest
     var sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry]
-    var ledgerPath: String? = nil
+    var explorer: UsageExplorerModel? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -395,7 +427,7 @@ struct UsageChartSessionSheet: View {
             .padding(16)
             Divider()
             ScrollView {
-                UsageSessionDrilldownView(analytics: request, sessionDirectory: sessionDirectory, ledgerPath: ledgerPath)
+                UsageSessionDrilldownView(analytics: request, sessionDirectory: sessionDirectory, model: explorer)
                     .padding(16)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -414,11 +446,11 @@ struct UsageSessionDrilldownView: View {
     @State private var explorer: UsageExplorerModel
 
     init(analytics request: DesktopUsageAnalytics.DrilldownRequest,
-         sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry] = [], ledgerPath: String? = nil) {
+         sessionDirectory: [UsageReportDashboard.SessionDirectoryEntry], model: UsageExplorerModel? = nil) {
         range = .analytics(request)
         filter = .init()
         self.sessionDirectory = sessionDirectory
-        _explorer = State(initialValue: UsageExplorerModel(ledgerPath: ledgerPath))
+        _explorer = State(initialValue: model ?? UsageExplorerModel())
     }
 
     init(fromDay: String, toDay: String, machine: String? = nil, harness: String? = nil, profile: String? = nil, project: String? = nil,
