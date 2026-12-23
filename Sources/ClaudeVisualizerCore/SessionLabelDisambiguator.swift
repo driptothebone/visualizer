@@ -48,6 +48,39 @@ public enum SessionLabelDisambiguator {
         return result
     }
 
+    /// One live root row of a machine's own list, as its reader named it.
+    public struct LiveRow: Equatable, Sendable {
+        public let provider: String
+        public let id: String
+        /// The name the row shows before any ordinal.
+        public let name: String
+        /// The name is shown exactly as it is: T3 Code's thread title, or
+        /// "Session" where T3's title is known but cannot be shown. Such a row
+        /// is never numbered and never makes another row numbered.
+        public let keepsExactName: Bool
+        public let startedAt: Date?
+
+        public init(provider: String, id: String, name: String, keepsExactName: Bool, startedAt: Date?) {
+            self.provider = provider
+            self.id = id
+            self.name = name
+            self.keepsExactName = keepsExactName
+            self.startedAt = startedAt
+        }
+    }
+
+    /// The `liveRowOrdinals` key of a row: ids are only unique per tool.
+    public static func liveRowKey(provider: String, id: String) -> String { provider + "\u{1F}" + id }
+
+    /// The ordinals of one machine's live rows across every tool, by
+    /// `liveRowKey`: the one rule of the Mac's scanner and the Linux
+    /// collector (#178).
+    public static func liveRowOrdinals(_ rows: [LiveRow]) -> [String: Int] {
+        ordinals(rows.filter { !$0.keepsExactName }.map {
+            Item(key: liveRowKey(provider: $0.provider, id: $0.id), label: $0.name, startedAt: $0.startedAt)
+        })
+    }
+
     /// Labels with ordinals applied, keyed by `key`.
     public static func labels(_ items: [Item]) -> [String: String] {
         let ordinals = ordinals(items)

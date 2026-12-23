@@ -52,6 +52,7 @@ struct T3NamedCollector: SessionCollector {
             } else if (session.provider == "opencode" && session.displayNameSource == "t3")
                 || snapshot?.hidesProviderTitle(provider: session.provider, sessionID: session.id) == true {
                 output.sessions[index].displayName = "Session"
+                output.sessions[index].hidesProviderTitle = true
                 output.sessions[index].displayNameSource = nil
             }
         }

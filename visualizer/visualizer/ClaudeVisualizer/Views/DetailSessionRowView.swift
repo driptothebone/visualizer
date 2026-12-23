@@ -474,7 +474,7 @@ struct DetailSessionRowView: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .frame(width: 58, alignment: .trailing)
-                        Text(formatTokensShort(agent.tokenCount))
+                        Text(agent.readTokenCount.map(formatTokensShort) ?? "—")
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(.secondary)
                             .frame(width: 52, alignment: .trailing)
@@ -485,7 +485,10 @@ struct DetailSessionRowView: View {
                                 .frame(width: 46, alignment: .trailing)
                                 .help(VisualizerLocalization.format("%@ tool calls", VisualizerLocalization.argument(agent.toolUseCount)))
                         } else {
-                            let complete = agent.hasCompleteCost(provider: session.provider.rawValue)
+                            let complete = agent.usageWasRead && agent.hasCompleteCost(provider: session.provider.rawValue)
+                            let unpriced = UsagePricingResolution.unpricedLabel(Int64(agent.unpricedTokens))
+                                ?? VisualizerLocalization.text("No price")
+                            let missing = agent.usageWasRead ? unpriced : VisualizerLocalization.text("No reading")
                             Text(complete ? formatCost(agent.estimatedCostUSD) : "—")
                                 .font(.system(.caption2, design: .monospaced))
                                 .foregroundStyle(.secondary)
@@ -495,8 +498,7 @@ struct DetailSessionRowView: View {
                                 // OpenCode amount is the PROVIDER'S own report whose
                                 // billing class is unproved, so it is named as a
                                 // report and never as a Visualizer estimate.
-                                .help(complete ? moneyHelp(session.provider)
-                                      : UsagePricingResolution.unpricedLabel(Int64(agent.unpricedTokens)) ?? VisualizerLocalization.text("No price"))
+                                .help(complete ? moneyHelp(session.provider) : missing)
                         }
                     }
                     Text(agentModelLine(agent))

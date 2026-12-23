@@ -326,8 +326,9 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
                     didComplete: !child.isAlive,
                     contextWindowUsed: child.usage?.contextWindowUsed,
                     contextWindowLimit: child.contextLimit,
-                    contextCapacitySource: child.contextCapacitySource),
-                    usageWasRead: child.tokensObserved, pricedModel: child.usage?.model,
+                    contextCapacitySource: child.contextCapacitySource,
+                    usageWasRead: child.tokensObserved),
+                    pricedModel: child.usage?.model,
                     costIsCovered: child.totalCostCovered))
             }
             result.append(root)
@@ -405,10 +406,9 @@ enum CodexNpmNativeExecutable {
 
 /// A child agent with what its usage fields mean.
 struct CodexAgent {
+    /// `usageWasRead` is false for spawned collab agents: the parent rollout
+    /// records no usage for them, so their tokens and cost are unknown.
     let info: SubagentInfo
-    /// False for spawned collab agents: the parent rollout records no usage
-    /// for them (the Mac shows 0), so their tokens and cost are unknown.
-    let usageWasRead: Bool
     /// The model the agent's price is looked up by (the Mac uses usage's).
     let pricedModel: String?
     /// None of the agent's own usage was in a model without a price.
@@ -492,7 +492,7 @@ struct CodexRow {
                 model: agent.model, tokenCount: 0, estimatedCostUSD: 0, isActive: active,
                 startDate: agent.spawnedAt,
                 lastActiveDate: active ? now : (modified ?? agent.spawnedAt),
-                didComplete: !active), usageWasRead: false, pricedModel: agent.model)
+                didComplete: !active, usageWasRead: false), pricedModel: agent.model)
         }
         isDisplayable = CodexRolloutVisibility.shouldDisplayParsedRollout(isOpen: ownerPid != nil,
                                                                           currentTaskIsActive: working)
@@ -563,7 +563,7 @@ struct CodexRow {
             activeAgentCount: activeAgents,
             runTimerStart: currentTaskStart)
         let rows = agents.map { agent in
-            TranscriptRowRules.childRow(agent.info, provider: "codex", usageWasRead: agent.usageWasRead,
+            TranscriptRowRules.childRow(agent.info, provider: "codex", usageWasRead: agent.info.usageWasRead,
                                         costIsCovered: agent.costIsCovered,
                                         modelIsPriced: { _ in TranscriptRowRules.codexModelIsPriced(agent.pricedModel) })
         }

@@ -73,7 +73,7 @@ struct ClaudeSession: Identifiable, Equatable {
     var alsoKnownAs: [String] = []
     /// T3 settled or archived every thread this row shows (#206).
     var isSettledInT3 = false
-    /// Trailing ordinal ("2", "3") when another live session shares this
+    /// Trailing ordinal ("2", "3") when another live session shows this
     /// name, assigned by SessionScanner across every provider.
     var labelOrdinal: Int? = nil
     var usage: TokenUsage?
@@ -90,6 +90,9 @@ struct ClaudeSession: Identifiable, Equatable {
     var claudeCacheCosts = ClaudeCacheCosts()
     var unpricedTokens = 0
     var weeklyUnpricedTokens = 0
+    /// Codex: the rollout recorded a token total. Without one the totals are
+    /// not a measured 0; the row says so once it is listed as a child (#179).
+    var recordedTokenTotal = true
 
     private var hasModelRate: Bool {
         switch provider {

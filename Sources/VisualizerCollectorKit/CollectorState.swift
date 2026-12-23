@@ -45,6 +45,29 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         self.unreadProviders = Array(Set(unreadProviders)).sorted()
     }
 
+    /// The live rows as this machine shows and sends them: the later of two
+    /// that share a visible name reads "name 2", across tools, by the Mac
+    /// scanner's own rule (#178). `sessions` keeps the names as read, so a
+    /// number is worked out anew for each document and never carried over.
+    /// Hermes numbers its own conversations; its rows are only counted here.
+    public var liveSessions: [CollectorSession] {
+        let live = ExternalStateRules.liveRows(sessions, status: { $0.status })
+        let ordinals = SessionLabelDisambiguator.liveRowOrdinals(live.map { row in
+            .init(provider: row.provider, id: row.id, name: row.visibleName,
+                  keepsExactName: row.displayNameSource == "t3" || row.hidesProviderTitle,
+                  startedAt: row.timestamps?.startedAt)
+        })
+        guard !ordinals.isEmpty else { return live }
+        return live.map { row in
+            guard row.provider != "hermes",
+                  let ordinal = ordinals[SessionLabelDisambiguator.liveRowKey(provider: row.provider, id: row.id)]
+            else { return row }
+            var numbered = row
+            numbered.displayName = "\(row.visibleName) \(ordinal)"
+            return numbered
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, machineName, generatedAt, updatedAt, counts, providerCounts, sessions, rateLimits
         case unreadProviders
@@ -61,8 +84,7 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         // rejects a larger snapshot whole), while the counts describe every
         // live root before that cap. An ended row is left out for every tool
         // alike (#206).
-        let publication = ExternalStateRules.rosterForPublication(
-            live: ExternalStateRules.liveRows(sessions, status: { $0.status }))
+        let publication = ExternalStateRules.rosterForPublication(live: liveSessions)
         // Counted exactly as the Mac counts its own export: only rows whose
         // status was read count as working or available. With a tool unread
         // the machine total is unknown and left out, never published as a
@@ -98,6 +120,9 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
     /// Other native ids the same session is known by, for finding its T3
     /// thread (#206). Never encoded: it stays in this process.
     var alsoKnownAs: [String] = []
+    /// T3 knows the thread but its title cannot be shown, so the row reads
+    /// "Session". Never encoded.
+    var hidesProviderTitle = false
     /// `session` for a root, `child`/`subagent`/`agent` below it.
     public var role: String?
     /// `working`, `available` or `dead`, when liveness was read.
@@ -175,6 +200,13 @@ public struct CollectorSession: Encodable, Equatable, Sendable {
         self.timestamps = timestamps
         hermesConversation = scope
         self.children = children
+    }
+
+    /// The name every reader shows for the row (`PeerSession.name`).
+    var visibleName: String {
+        if let hermesConversation { return hermesConversation.rowName }
+        if let displayName, !displayName.isEmpty { return displayName }
+        return SessionFolderName.generic(provider: provider)
     }
 
     private enum CodingKeys: String, CodingKey {

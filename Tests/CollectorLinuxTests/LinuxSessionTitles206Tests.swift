@@ -183,7 +183,7 @@ final class LinuxSessionTitles206Tests: XCTestCase {
         // A row with no name reads as the tool's session, never as its id.
         let raw = try CollectorState(machineName: "Fixture", generatedAt: ToolHome.now, sessions: rows.filter { $0.displayName == nil }).encoded()
         let peer = try PeerState.decode(NetworkStateProjection.encode(raw, keepDisplayNames: true, platform: "linux")).sessions
-        XCTAssertEqual(peer.map(\.name), ["Claude session", "Claude session"])
+        XCTAssertEqual(peer.map(\.name), ["Claude session", "Claude session 2"], "two rows, two names (#178)")
         XCTAssertEqual(PeerSession(id: "opaque", provider: "codex", status: "working").name, "Codex session")
     }
 

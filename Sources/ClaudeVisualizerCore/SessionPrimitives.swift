@@ -110,6 +110,10 @@ public struct SubagentInfo: Identifiable, Equatable {
     public let tokenCount: Int
     public let estimatedCostUSD: Double
     public let unpricedTokens: Int
+    /// False when no file recorded this child's token total (a Codex spawned
+    /// agent without a rollout of its own): `tokenCount` and the cost are then
+    /// unknown, never a measured 0 (#179).
+    public let usageWasRead: Bool
 
     public func hasCompleteCost(provider: String) -> Bool {
         switch provider {
@@ -157,7 +161,8 @@ public struct SubagentInfo: Identifiable, Equatable {
         toolUseCount: Int = 0,
         contextWindowUsed: Int? = nil,
         contextWindowLimit: Int? = nil,
-        contextCapacitySource: ContextCapacitySource? = nil
+        contextCapacitySource: ContextCapacitySource? = nil,
+        usageWasRead: Bool = true
     ) {
         self.id = id
         self.displayName = displayName
@@ -177,7 +182,11 @@ public struct SubagentInfo: Identifiable, Equatable {
         self.contextWindowUsed = contextWindowUsed
         self.contextWindowLimit = contextWindowLimit
         self.contextCapacitySource = contextCapacitySource
+        self.usageWasRead = usageWasRead
     }
+
+    /// The token total to show or send; nil when none was read.
+    public var readTokenCount: Int? { usageWasRead ? tokenCount : nil }
 
     /// Used ÷ limit, only when both are real (0…1, clamped at the top).
     public var contextFraction: Double? {

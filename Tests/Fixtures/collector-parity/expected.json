@@ -32,7 +32,6 @@
     "codex.plain.child.agent.model": "gpt-5.5",
     "codex.plain.child.agent.name": "Scout",
     "codex.plain.child.agent.status": "dead",
-    "codex.plain.child.agent.tokens": "0",
     "codex.plain.children": "agent",
     "codex.plain.model": "gpt-5.5",
     "codex.plain.name": "parity-repo",
@@ -64,12 +63,6 @@
     "usage.codexCLI.worktree.gpt-5.4.project": "parity-repo",
     "usage.codexCLI.worktree.gpt-5.4.tokens": "13500"
   },
-  "knownDifferences": [
-    {"side": "linux", "key": "claude.plain.name", "actual": "parity-repo", "issue": 178},
-    {"side": "linux", "key": "codex.worktree.name", "actual": "parity-repo-feature", "issue": 178},
-    {"side": "linux", "key": "codex.plain.child.agent.tokens", "actual": "<absent>", "issue": 179}
-  ],
-  "questionedExpected": [
-    {"key": "codex.plain.child.agent.tokens", "issue": 179}
-  ]
+  "knownDifferences": [],
+  "questionedExpected": []
 }

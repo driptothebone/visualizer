@@ -757,15 +757,15 @@ final class ExternalStateExporter {
             activeTool: activeTools.first,
             activeTools: activeTools,
             tokens: TokenTotals(
-                total: child.tokenCount,
+                total: child.readTokenCount,
                 weekly: nil,
                 input: nil,
                 cacheCreation: nil,
                 cacheRead: nil
             ),
             costs: CostTotals(
-                unpricedReason: child.hasCompleteCost(provider: provider) ? nil : "Incomplete price coverage",
-                totalUSD: child.hasCompleteCost(provider: provider) ? roundedCost(child.estimatedCostUSD) : nil,
+                unpricedReason: !child.usageWasRead || child.hasCompleteCost(provider: provider) ? nil : "Incomplete price coverage",
+                totalUSD: child.usageWasRead && child.hasCompleteCost(provider: provider) ? roundedCost(child.estimatedCostUSD) : nil,
                 weeklyUSD: nil
             ),
             toolCounts: PeerToolSummary.counts(child.toolCounts),
