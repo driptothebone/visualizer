@@ -5098,6 +5098,14 @@
       "reason": "The synthetic refresh fixture selects the Hermes harness and reads its weekly total using Swift enum cases.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "Tests/HermesIncrementalReadTests/AnalyticsFoldedChoice214Tests.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The Analytics test uses the Hermes harness enum in its generated facts and both comparison queries.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }
