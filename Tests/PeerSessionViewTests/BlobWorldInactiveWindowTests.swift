@@ -93,6 +93,14 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
         let navigation = FixtureNavigation(coordinator: coordinator, loaded: loaded)
         view.navigationDelegate = navigation
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/?compact=auto"))
+        let client = URLSession(configuration: .ephemeral)
+        defer { client.invalidateAndCancel() }
+        let (_, page) = try await client.data(from: url)
+        let response = try XCTUnwrap(page as? HTTPURLResponse)
+        guard response.statusCode == 200 else {
+            XCTFail("The isolated Blob World listener returned HTTP \(response.statusCode) for its own page")
+            return
+        }
         view.load(URLRequest(url: url))
         await fulfillment(of: [loaded], timeout: 20)
         defer { view.navigationDelegate = nil }
@@ -189,7 +197,11 @@ final class BlobWorldInactiveWindowTests: XCTestCase {
     private func sample(_ view: WKWebView) async throws -> (
         frames: Int, sleepers: Int, positions: String, polling: Bool, reduced: Bool
     ) {
-        let result = try await view.evaluateJavaScript("window.fixtureSample()")
+        let result = try await view.evaluateJavaScript("typeof window.fixtureSample === 'function' ? window.fixtureSample() : null")
+        if result == nil || result is NSNull {
+            let state = try await view.evaluateJavaScript("JSON.stringify({page:document.readyState, engine:typeof Phaser, canvas:!!document.querySelector('canvas')})")
+            XCTFail("The native page did not start the fixture scene (\(state as? String ?? "unknown state"))")
+        }
         let values = try XCTUnwrap(result as? [String: Any])
         return (try XCTUnwrap(values["frames"] as? Int), try XCTUnwrap(values["sleepers"] as? Int),
                 try XCTUnwrap(values["positions"] as? String), try XCTUnwrap(values["polling"] as? Bool),
