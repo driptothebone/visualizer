@@ -119,7 +119,7 @@ public enum PeerUsageExchange {
               let machine = try store.installationMachineID(pinned) else {
             throw ExchangeError.noPinnedInstallation
         }
-        let facts = try store.allFacts(installationID: pinned, limit: maximumFacts)
+        let facts = try store.peerUsageFacts(installationID: pinned, limit: maximumFacts)
             .filter { !UsageLedgerMachineImport.isImportedEventID($0.sourceEventID) }
             .sorted { ($0.measurementSource, $0.periodGrain.rawValue, $0.sourceEventID)
                 < ($1.measurementSource, $1.periodGrain.rawValue, $1.sourceEventID) }

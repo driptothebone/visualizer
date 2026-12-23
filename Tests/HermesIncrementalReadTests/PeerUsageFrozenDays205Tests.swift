@@ -189,6 +189,98 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
         try assertSpliced(frozen, built: 0, "another machine's facts")
     }
 
+    func testOnlyAProvenCLIProjectTravelsAndAChangedProofRefreshesItsDay() throws {
+        var claude = try fact("claude", day: days[0])
+        claude.harness = .claudeCode
+        claude.measurementSource = CLILedgerMeasurementSource.claudeCode
+        claude.profileID = nil
+        claude.projectID = "First"
+        var codex = try fact("codex", day: days[1])
+        codex.harness = .codexCLI
+        codex.measurementSource = CLILedgerMeasurementSource.codexCLI
+        codex.profileID = nil
+        codex.projectID = "Second"
+        try write([claude, codex])
+        let frozen = PeerUsageFrozenDays(recheck: { .off })
+        func sent(_ count: Int) throws -> [UsageHarness: String] {
+            let wire = try assertSpliced(frozen, built: count, "project evidence on a finished day")
+            let document = try PeerUsageExchange.decode(wire.bytes)
+            XCTAssertEqual(document.skippedFacts, 0)
+            XCTAssertEqual(document.facts.count, 2)
+            XCTAssertTrue(document.facts.allSatisfy { $0.projectName == nil })
+            return Dictionary(uniqueKeysWithValues: document.facts.compactMap { fact in
+                fact.projectID.map { (fact.harness, $0) }
+            })
+        }
+
+        // An opaque ID means a real but private project on the receiving machine.
+        XCTAssertEqual(try sent(2), [:])
+        try write([]) { try $0.writeMetadata(key: "git_project.test", value: "first") }
+        XCTAssertEqual(try sent(1), [.claudeCode: PeerUsageExchange.pseudonym("project", "First")])
+        try write([]) { try $0.writeMetadata(key: "git_project.test", value: "Second") }
+        XCTAssertEqual(try sent(2), [.codexCLI: PeerUsageExchange.pseudonym("project", "Second")])
+        try assertSpliced(frozen, built: 0, "no change after the replacement")
+        let store = try readOnly()
+        defer { store.close() }
+        let raw = try store.allFacts(installationID: local, limit: 2)
+        XCTAssertEqual(Set(raw.compactMap(\.projectID)), ["First", "Second"], "both repair hints stay on disk")
+        let gate = try PeerUsageNameGate.confirmed(in: store, refused: [])
+        let document = try PeerUsageExchange.document(store: store, machineName: nil, shareNames: true,
+                                                       defaults: defaults, nameGate: gate)
+        let shown = try PeerUsageExchange.decode(PeerUsageExchange.encode(document))
+        XCTAssertEqual(shown.facts.compactMap(\.projectID), [PeerUsageExchange.pseudonym("project", "Second")])
+        XCTAssertTrue(shown.facts.allSatisfy { $0.projectName == nil }, "a recorded Git name alone cannot publish text")
+    }
+
+    func testNewPublicationReplacesAnOldPrivateFolderWithoutRecounting() throws {
+        var entry = try fact("repair", day: days[0])
+        entry.harness = .claudeCode
+        entry.measurementSource = CLILedgerMeasurementSource.claudeCode
+        entry.projectID = "scratch"
+        entry.profileID = nil
+        try write([entry])
+        let store = try readOnly()
+        defer { store.close() }
+        let current = try PeerUsageExchange.document(store: store, machineName: nil, shareNames: false, defaults: defaults)
+        let old = PeerUsageExchange.Document(installationID: current.installationID, machineID: current.machineID,
+            machineName: nil, ledgerSchema: current.ledgerSchema, facts: [entry], accountingZone: current.accountingZone)
+        let receiver = try UsageLedgerStore(path: root.appendingPathComponent("viewer.db").path, selfHostedDefaults: defaults)
+        defer { receiver.close() }
+        let earlier = try PeerUsageExchange.encode(old)
+        let changed = try PeerUsageExchange.encode(current)
+        XCTAssertNotEqual(earlier, changed)
+        for (index, bytes) in [earlier, changed, changed].enumerated() {
+            let result = PeerUsageExchange.importDocument(body: bytes, store: receiver,
+                                                          localMachineID: "viewer", nowMs: 1_000 + Int64(index))
+            let label = UsageLedgerMachineImport.liveDefaultLabel
+            XCTAssertEqual(result, index == 2 ? .unchanged(label: label) : .imported(factCount: 1, label: label))
+            let rows = try receiver.query(
+                UsageLedgerFilter(periodFrom: days[0], periodTo: days[0], measurementSources: [entry.measurementSource]),
+                grouping: [.project], limit: 5).aggregates
+            XCTAssertEqual(rows.count, 1)
+            XCTAssertEqual(rows.first?.counters.totalTokens, entry.counts.totalTokens)
+            XCTAssertEqual(rows.first?.groupKey, [index == 0 ? "other mac project" : UsageProjectAssignments.noProjectPrefix])
+        }
+    }
+
+    func testLegacyCutoffAlsoAppliesToPublishedWeeks() throws {
+        var week = weekFact("old", week: "2026-W40")
+        week.projectID = "plain-folder"
+        try write([week])
+        let frozen = PeerUsageFrozenDays(recheck: { .off })
+        let first = try assertSpliced(frozen, built: 1, "the weekly summary has a project")
+        XCTAssertNotNil(try PeerUsageExchange.decode(first.bytes).facts.first?.projectID)
+        try write([]) { try $0.writeMetadata(key: "git_only_project_cutoff_v1", value: "1") }
+        let unverified = try assertSpliced(frozen, built: 1, "old folder hint is excluded")
+        let facts = try PeerUsageExchange.decode(unverified.bytes).facts
+        XCTAssertEqual(facts.count, 1)
+        XCTAssertNil(facts.first?.projectID)
+        XCTAssertEqual(facts.first?.counts.totalTokens, 5_000)
+        try write([]) { try $0.writeMetadata(key: "git_project.example", value: "plain-folder") }
+        let proven = try assertSpliced(frozen, built: 1, "Git evidence refreshes a finished week")
+        XCTAssertEqual(proven.bytes, first.bytes)
+    }
+
     func testNameSharingChangeEncodesEveryPartAgain() throws {
         try seed()
         let frozen = PeerUsageFrozenDays(recheck: { .off })

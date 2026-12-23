@@ -71,6 +71,8 @@ visualizer settings set peer.share-names on
 visualizer settings get peer.share-names
 ```
 
+Unverified Claude Code and Codex folders stay under **No project** on both machines, even when names are shared. If the collector later confirms a repository, the next usage sync also updates its history.
+
 The collector applies this setting at its next usage publication without a restart. Use `visualizer settings set peer.share-names off` to stop including names. **Share session names** (`network.other-mac.share-session-names`) controls live session labels separately.
 
 You can restart the collector on the same port as soon as it stops, even if it just answered a request. If another program is listening on that address and port, the collector reports the port is in use.

@@ -192,10 +192,14 @@ enum UsageLedgerLift {
             OR f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0)
         )
         """
+    // The peer publisher uses this same test before producing a project ID.
+    // Otherwise a private repair hint would become a project on the receiver.
+    static let projectHintOnlySQL = """
+        \(requiresKnownProjectSQL)
+        AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
+        """
     static let resolvedRepositorySQL = """
-        CASE WHEN \(requiresKnownProjectSQL)
-                  AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
-             THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END
+        CASE WHEN \(projectHintOnlySQL) THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END
         """
     static let attributionJoinSQL = "LEFT JOIN lift_attributions a ON a.lookup = f.installation_id || char(31) || f.profile_id || char(31) || f.child_session_id AND a.installation = f.installation_id AND a.profile = f.profile_id AND a.session = f.child_session_id"
     static let touchedSQL = "json_group_array(coalesce(a.repositories,'[]')) FILTER (WHERE a.lookup IS NOT NULL)"

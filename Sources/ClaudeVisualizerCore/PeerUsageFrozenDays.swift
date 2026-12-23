@@ -20,8 +20,9 @@ import Foundation
 // - the period's grain and key, and its C2 `local_rev`: the triggers bump it
 //   in the writer's own transaction on every insert, update or delete of an
 //   own-installation fact of that period (old and new period on an update)
-//   and of its money rows, and on every own self-hosted price write. Peer
-//   imports and project attribution bump `rev` only, so they never rebuild
+//   and of its money rows, on local self-hosted price writes, and when Git
+//   evidence changes whether a folder is a project. Peer imports and
+//   session attribution never rebuild
 //   this machine's parts (design 3.1/4.1). A period without a state row is
 //   never cached: it is read every cycle;
 // - the self-hosted price attached to each of its facts, resolved again every
@@ -427,7 +428,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         var kept: [PartID: Part] = [:]
         var read: [PartID: (facts: [UsageLedgerFact], revision: Int64?, rows: Int)] = [:]
         func load(_ id: PartID, revision: Int64?, rows: Int) throws {
-            let facts = try store.facts(installationID: pinned, limit: PeerUsageExchange.maximumFacts, period: (id.grain, id.period))
+            let facts = try store.peerUsageFacts(installationID: pinned, limit: PeerUsageExchange.maximumFacts,
+                                                 period: (id.grain, id.period))
                 .filter { !UsageLedgerMachineImport.isImportedEventID($0.sourceEventID) }
                 .sorted { ($0.measurementSource, $0.periodGrain.rawValue, $0.sourceEventID)
                     < ($1.measurementSource, $1.periodGrain.rawValue, $1.sourceEventID) }

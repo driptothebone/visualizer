@@ -47,7 +47,8 @@ enum UsageLedgerRollups {
     // v11 applies verified checkout aliases to local and shared usage (#205).
     // v12 replaces partial early Codex prices with whole-day estimates (#207).
     // v13 corrects misidentified flat-rate models across CLI peers (#207).
-    static let liftVersion = 13
+    // v14 refreshes peer usage when Git confirms or withdraws a project (#205).
+    static let liftVersion = 14
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -266,7 +267,7 @@ enum UsageLedgerRollups {
     }
 
     /// Bumps the days and weeks of every fact `whereSQL` selects from
-    /// `usage_fact f` (rev only: project inputs never change the wire).
+    /// `usage_fact f` for a local report recalculation only.
     static func bumpFacts(where whereSQL: String) -> String {
         "INSERT INTO usage_day_state(day_key, rev, local_rev) SELECT DISTINCT f.day_key, 1, 0 FROM usage_fact f WHERE f.period_grain = 'day' AND (\(whereSQL)) "
             + "ON CONFLICT(day_key) DO UPDATE SET rev = rev + 1; "
@@ -310,9 +311,9 @@ enum UsageLedgerRollups {
         // the replaced value is read in a BEFORE INSERT trigger.
         func dependent(_ key: String, _ value: String) -> String {
             bumpFactsIf("\(key) LIKE 'session_attribution.%'", attributionFacts(value))
-                + bumpFactsIf("\(key) LIKE 'git_project.%'", gitProjectFacts(value))
+                + bumpFactsIf("\(key) LIKE 'git_project.%'", gitProjectFacts(value), affectsPeer: true)
                 + bumpFactsIf("\(key) LIKE 'git_alias.%'", "lower(f.project_id) = substr(\(key), 11) OR (f.harness = 'hermes' AND f.project_id IS NULL)")
-                + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1")
+                + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1", affectsPeer: true)
                 + "UPDATE rollup_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'sh_rev' AND \(key) LIKE 'self_hosted_%'; "
         }
         let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 'machine_import.%')"
@@ -338,12 +339,15 @@ enum UsageLedgerRollups {
         return out
     }
 
-    /// `bumpFacts` guarded by a condition on the trigger row.
-    static func bumpFactsIf(_ condition: String, _ facts: String) -> String {
-        "INSERT INTO usage_day_state(day_key, rev, local_rev) SELECT DISTINCT f.day_key, 1, 0 FROM usage_fact f WHERE \(condition) AND f.period_grain = 'day' AND (\(facts)) "
-            + "ON CONFLICT(day_key) DO UPDATE SET rev = rev + 1; "
-            + "INSERT INTO usage_week_state(week_key, rev, local_rev) SELECT DISTINCT f.week_key, 1, 0 FROM usage_fact f WHERE \(condition) AND f.period_grain = 'week' AND (\(facts)) "
-            + "ON CONFLICT(week_key) DO UPDATE SET rev = rev + 1; "
+    /// Git evidence changes whether the peer gets a project at all.
+    /// Refresh only the periods that have matching local facts.
+    static func bumpFactsIf(_ condition: String, _ facts: String, affectsPeer: Bool = false) -> String {
+        let local = affectsPeer ? "CASE WHEN f.installation_id = \(localSQL) THEN 1 ELSE 0 END" : "0"
+        let update = affectsPeer ? ", local_rev = local_rev + excluded.local_rev" : ""
+        return "INSERT INTO usage_day_state(day_key, rev, local_rev) SELECT DISTINCT f.day_key, 1, \(local) FROM usage_fact f WHERE \(condition) AND f.period_grain = 'day' AND (\(facts)) "
+            + "ON CONFLICT(day_key) DO UPDATE SET rev = rev + 1\(update); "
+            + "INSERT INTO usage_week_state(week_key, rev, local_rev) SELECT DISTINCT f.week_key, 1, \(local) FROM usage_fact f WHERE \(condition) AND f.period_grain = 'week' AND (\(facts)) "
+            + "ON CONFLICT(week_key) DO UPDATE SET rev = rev + 1\(update);"
     }
 
     /// Everything `ensureRollups` creates, removed (a backup snapshot).

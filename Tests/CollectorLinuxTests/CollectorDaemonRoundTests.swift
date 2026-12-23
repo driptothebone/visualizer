@@ -582,16 +582,22 @@ final class CollectorDaemonRoundTests: XCTestCase {
         let macMachine = UsageLedgerMachineIdentity.machineID(platformUUID: "the-office-mac")
         _ = try mac.adoptLocalInstallation(proposedInstallationID: HermesLedgerInstallationIdentity.installationID(machineID: macMachine),
                                            machineID: macMachine, createdAtMs: 1_000)
-        // What the machine's page in Settings says (#205): nothing arrived
-        // with names off; with them on, the unconfirmed Claude folder stays
-        // private, so projects are only partly named.
+        // The unverified Claude folder is a repair hint. Neither publication
+        // counts it as a project. Only the confirmed Codex repository can
+        // contribute to the project-name receipt.
+        for doc in [off.document, on.document] {
+            let claude = doc.facts.filter { $0.harness == .claudeCode }
+            XCTAssertFalse(claude.isEmpty)
+            XCTAssertTrue(claude.allSatisfy { $0.projectID == nil && $0.projectName == nil })
+            XCTAssertTrue(doc.facts.contains { $0.harness == .codexCLI && $0.projectID != nil })
+        }
         let withoutNames = PeerUsageExchange.importReceipt(body: off.body, store: mac, localMachineID: macMachine, nowMs: 1_500)
         guard case .imported = withoutNames.result else { return XCTFail("the Mac imports the document") }
         XCTAssertEqual(withoutNames.projectNames, .noneReceived)
         XCTAssertEqual(withoutNames.profileNames, .noneReceived)
         let receipt = PeerUsageExchange.importReceipt(body: on.body, store: mac, localMachineID: macMachine, nowMs: 2_000)
         guard case .imported = receipt.result else { return XCTFail("the Mac imports the document") }
-        XCTAssertEqual(receipt.projectNames, .partlyReceived)
+        XCTAssertEqual(receipt.projectNames, .received)
         XCTAssertEqual(receipt.profileNames, .received)
         XCTAssertEqual(receipt.skippedFacts, 0)
         let imported = try mac.dayFacts(measurementSources: CollectorUsageLedgerTests.measurementSources + CLILedgerMeasurementSource.all,
@@ -606,8 +612,9 @@ final class CollectorDaemonRoundTests: XCTestCase {
         XCTAssertTrue(codex.allSatisfy { $0.projectID == "fixture-repo" },
                       "Codex's usage under its repository name: \(codex.map { $0.projectID ?? "-" })")
         XCTAssertTrue(imported.contains { $0.harness == agentHarness && $0.profileID == "alpha" }, "Hermes' usage under its profile name")
-        XCTAssertTrue(imported.filter { $0.harness == .claudeCode }.allSatisfy { $0.projectID == nil || $0.projectID == "Other Mac project" },
-                      "an unconfirmed folder stays generic")
+        let claude = imported.filter { $0.harness == .claudeCode }
+        XCTAssertFalse(claude.isEmpty)
+        XCTAssertTrue(claude.allSatisfy { $0.projectID == nil }, "the Mac also reports No project")
     }
 
     // MARK: Registration

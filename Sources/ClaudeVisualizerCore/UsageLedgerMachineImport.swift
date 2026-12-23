@@ -1215,17 +1215,31 @@ extension UsageLedgerStore {
     /// Every fact of one installation, both grains, money included. Bounded:
     /// more than `limit` is a typed error, never a truncated read.
     func allFacts(installationID: String, limit: Int) throws -> [UsageLedgerFact] {
-        try facts(installationID: installationID, limit: limit, period: nil)
+        try facts(installationID: installationID, limit: limit, period: nil, forPeer: false)
     }
 
-    /// #205: the facts of one installation in one period (a day of day
-    /// facts or a week of week facts), read and parsed exactly as
-    /// `allFacts` reads every period, in the same order.
-    func facts(installationID: String, limit: Int, period: (grain: UsageLedgerPeriodGrain, key: String)?) throws -> [UsageLedgerFact] {
+    /// Both publication paths exclude unverified working folders. The local
+    /// importer keeps the originals so a later repair can recover a project.
+    func peerUsageFacts(installationID: String, limit: Int,
+                        period: (grain: UsageLedgerPeriodGrain, key: String)? = nil) throws -> [UsageLedgerFact] {
+        try facts(installationID: installationID, limit: limit, period: period, forPeer: true)
+    }
+
+    private func facts(installationID: String, limit: Int,
+                       period: (grain: UsageLedgerPeriodGrain, key: String)?, forPeer: Bool) throws -> [UsageLedgerFact] {
         _ = try requireOpen()
         var facts: [UsageLedgerFact] = []
         var factIDs: [Int64] = []
-        let projectColumn = try queryText("SELECT name FROM pragma_table_info('usage_fact') WHERE name = 'project_id';") != nil ? "project_id" : "NULL"
+        let projectColumn: String
+        if try queryText("SELECT name FROM pragma_table_info('usage_fact') WHERE name = 'project_id';") == nil {
+            projectColumn = "NULL"
+        } else if forPeer {
+            // Keep the original spelling for the name gate, which must
+            // approve both it and any alias before sending a name.
+            projectColumn = "CASE WHEN \(UsageLedgerLift.projectHintOnlySQL) THEN NULL ELSE f.project_id END"
+        } else {
+            projectColumn = "f.project_id"
+        }
         func periodSQL(_ table: String) -> String {
             guard let period else { return "" }
             return period.grain == .day ? " AND \(table)period_grain = 'day' AND \(table)day_key = ?"
@@ -1236,7 +1250,7 @@ extension UsageLedgerStore {
                 + "harness, profile_id, parent_session_id, child_session_id, provider, model, billing_class, quality, "
                 + "total_tokens, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, reasoning_tokens, "
                 + "api_call_count, tool_call_count, active_milliseconds, source_at_ms, observed_at_ms, "
-                + "pricing_snapshot_id, \(projectColumn) FROM usage_fact WHERE installation_id = ?\(periodSQL("")) ORDER BY fact_id LIMIT ?;"
+                + "pricing_snapshot_id, \(projectColumn) FROM usage_fact f WHERE installation_id = ?\(periodSQL("")) ORDER BY fact_id LIMIT ?;"
         ) { statement in
             try self.bind(statement, 1, installationID)
             if let period { try self.bind(statement, 2, period.key) }
