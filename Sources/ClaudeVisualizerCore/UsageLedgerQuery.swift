@@ -93,6 +93,8 @@ public enum UsageLedgerQueryLimits {
     public static let maximumDayRange = 400
     /// A week-grain window is capped the same way.
     public static let maximumWeekRange = 64
+    /// #214: rows of one read that keeps a folded choice's values apart.
+    static let maximumFoldedLimit = 250_000
 }
 
 /// A bounded, explicit query.
@@ -119,6 +121,12 @@ public struct UsageLedgerFilter: Equatable, Sendable {
     public var model: String?
     public var billingClass: BillingClass?
     public var quality: MeasurementQuality?
+    /// #214: every raw value a menu choice stands for ("Other machine" is one
+    /// per hidden name), matched in one read. Project values are repositories
+    /// with `projectMemberBreakdown`, else group names.
+    var profileIDs: [String]?
+    var projectIDs: [String]?
+    var models: [String]?
     /// s127 — WEEK facts a DAY-grain read may fold in (see
     /// `UsageLedgerWeekComposition`). Empty (the default) reads one grain only,
     /// exactly as before.
@@ -174,6 +182,8 @@ public struct UsageLedgerFilter: Equatable, Sendable {
         try UsageLedgerFact.validateIdentifier(childSessionID, field: "child_session_id", required: false)
         try UsageLedgerFact.validateIdentifier(provider, field: "provider", required: false)
         try UsageLedgerFact.validateIdentifier(model, field: "model", required: false)
+        for id in profileIDs ?? [] { try UsageLedgerFact.validateIdentifier(id, field: "profile_id", required: false) }
+        for id in models ?? [] { try UsageLedgerFact.validateIdentifier(id, field: "model", required: false) }
 
         guard let from = periodFrom, let to = periodTo else {
             throw UsageLedgerError.missingPeriodRange(grain: grain.rawValue)
@@ -226,6 +236,47 @@ public struct UsageLedgerFilter: Equatable, Sendable {
                 throw UsageLedgerError.weekRangeTooLong(weeks + 1)
             }
         }
+    }
+}
+
+extension UsageLedgerFilter {
+    /// The choices of several values. A read groups by these as well, so each
+    /// value keeps the rows a read of it alone would return.
+    var foldedDimensions: [UsageLedgerGrouping] {
+        [(UsageLedgerGrouping.profile, profileIDs), (.project, projectIDs), (.model, models)]
+            .compactMap { ($0.1?.count ?? 0) > 1 ? $0.0 : nil }
+    }
+
+    /// Values travel as one bound JSON list, whatever their number.
+    func choicePredicates(modelSQL: String, rawColumnsOnly: Bool = false) -> (clauses: [String], bindings: [UsageLedgerBinding]) {
+        var clauses: [String] = [], bindings: [UsageLedgerBinding] = []
+        func match(_ column: String, _ values: [String]?, _ value: String = "j.value") {
+            guard let values else { return }
+            clauses.append("\(column) IN (SELECT \(value) FROM json_each(?) j)")
+            bindings.append(.text(UsageLedgerSettings.json(values)))
+        }
+        match("f.profile_id", profileIDs)
+        guard !rawColumnsOnly else { return (clauses, bindings) }
+        if projectMemberBreakdown {
+            match("lower(f.allocated_repository)", projectIDs, "lower(\(GitProjectNames.lookupSQL("j.value")))")
+        } else {
+            match("f.attributed_project", projectIDs, "lower(j.value)")
+        }
+        match(modelSQL, models)
+        return (clauses, bindings)
+    }
+}
+
+extension UsageLedgerStore {
+    /// `query`, keeping the values of folded choices apart: their dimensions
+    /// follow `grouping` in every group key. The row bound allows for them.
+    func queryChoices(_ filter: UsageLedgerFilter, grouping: [UsageLedgerGrouping]) throws -> UsageLedgerQueryResult {
+        let folded = filter.foldedDimensions
+        guard !folded.isEmpty else { return try query(filter, grouping: grouping, limit: UsageLedgerQueryLimits.maximumLimit) }
+        try Self.validate(grouping: grouping, grain: filter.grain, limit: UsageLedgerQueryLimits.maximumLimit)
+        try filter.validate()
+        return try UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain)
+            .run(grouping: grouping + folded, limit: UsageLedgerQueryLimits.maximumFoldedLimit)
     }
 }
 
@@ -359,6 +410,8 @@ protocol UsageLedgerFoldEngine {
     func measure(_ measure: UsageLedgerMeasure) -> String
     /// A grouping's plain expression on the row `f` (no week composition).
     func groupExpression(_ dimension: UsageLedgerGrouping) -> String
+    /// The expression `run` groups by (project shares, composed weeks).
+    func expression(for dimension: UsageLedgerGrouping) -> String
 }
 
 /// Per-fact values callers sum on their own (history prices, weekly totals).
@@ -465,7 +518,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
         filter.projectMemberBreakdown || (filter.projectID.map { projectGroups[$0.lowercased()] == nil && !$0.hasPrefix(UsageProjectAssignments.noProjectPrefix) } ?? false)
     }
 
-    private func usesProjects(_ grouping: [UsageLedgerGrouping]) -> Bool { grouping.contains(.project) || filter.projectID != nil }
+    private func usesProjects(_ grouping: [UsageLedgerGrouping]) -> Bool { grouping.contains(.project) || filter.projectID != nil || filter.projectIDs != nil }
 
     func groupExpression(_ dimension: UsageLedgerGrouping) -> String {
         switch dimension {
@@ -534,7 +587,7 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
 
     private func record(_ reason: String, _ grouping: [UsageLedgerGrouping]) {
         var parts = ["grain=\(grain.rawValue)", "grouping=\(grouping.map(\.rawValue).joined(separator: "+"))"]
-        if filter.projectID != nil { parts.append("projectFilter") }
+        if filter.projectID != nil || filter.projectIDs != nil { parts.append("projectFilter") }
         if filter.projectMemberBreakdown { parts.append("memberBreakdown") }
         if filter.projectMixedOnly { parts.append("mixedOnly") }
         if filter.parentSessionID != nil || filter.childSessionID != nil { parts.append("sessionFilter") }
@@ -717,6 +770,9 @@ struct UsageLedgerQueryEngine: UsageLedgerFoldEngine {
             clauses.append("f.quality = ?")
             bindings.append(.text(quality.rawValue))
         }
+        let choices = filter.choicePredicates(modelSQL: "f.lift_model", rawColumnsOnly: rawColumnsOnly)
+        clauses += choices.clauses
+        bindings += choices.bindings
         return ("WHERE " + clauses.joined(separator: " AND "), bindings)
     }
 

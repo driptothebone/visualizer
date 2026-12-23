@@ -389,6 +389,8 @@ public struct UsageHistoryCell: Equatable, Sendable {
     /// s127: the cell carries `estimated` facts — the corrected Claude Code
     /// weekly archive — so its figure is approximate, not a measurement.
     public var isApproximate: Bool = false
+    /// #214: which values of folded choices the cell belongs to.
+    var fold: [String?] = []
 }
 
 /// Everything read for one closed day range.
@@ -407,7 +409,7 @@ public struct UsageHistoryCollection: Equatable, Sendable {
 
     public init() {}
 
-    /// #203: adds another read of disjoint facts (one raw value of a fold).
+    /// Adds another read of disjoint facts.
     mutating func merge(_ other: UsageHistoryCollection) {
         dayModelCells += other.dayModelCells
         dayClassCells += other.dayClassCells
@@ -423,6 +425,17 @@ public enum UsageHistoryError: Error, Equatable, Sendable {
     case privacyRefused([String])
     case overBound(Int)
     case encodingFailed
+}
+
+private extension UsageLedgerFilter {
+    /// Takes over what a menu choice selects.
+    mutating func apply(_ choice: UsageLedgerFilter?) {
+        guard let choice else { return }
+        projectID = choice.projectID; projectAssignments = choice.projectAssignments; projectGroups = choice.projectGroups
+        projectMemberBreakdown = choice.projectMemberBreakdown
+        model = choice.model
+        profileIDs = choice.profileIDs; projectIDs = choice.projectIDs; models = choice.models
+    }
 }
 
 public enum UsageHistoryCollector {
@@ -459,12 +472,13 @@ public enum UsageHistoryCollector {
         // Which (week, tool, machine) triples already have day facts: a week
         // total for the same tool ON THE SAME MACHINE would count that week
         // twice. Per machine since s129: keyed by (week, tool) alone, one Mac's
-        // day facts hid the other Mac's weekly total for that week.
+        // day facts hid the other Mac's weekly total for that week. #214: and
+        // per value of a folded choice, as when each value is chosen alone.
         var dayCovered = Set<String>()
         for cell in collection.dayClassCells {
             guard let date = AccountingCalendar.date(fromDayKey: cell.period) else { continue }
             dayCovered.insert(weekCoverageMarker(week: AccountingCalendar.weekKey(for: date), tool: cell.tool,
-                                                 machine: cell.machine))
+                                                 machine: cell.machine, fold: cell.fold))
         }
         guard let fromDate = AccountingCalendar.date(fromDayKey: fromDay),
               let toDate = AccountingCalendar.date(fromDayKey: toDay) else { throw UsageHistoryError.invalidRange }
@@ -510,7 +524,7 @@ public enum UsageHistoryCollector {
     ) throws {
         var all = UsageLedgerFilter(grain: .day, periodFrom: from, periodTo: to, measurementSources: sources,
                                     harness: harness, profileID: profileID, billingClass: billing)
-        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups; all.model = projectFilter?.model
+        all.apply(projectFilter)
         let installations = try store.query(all, grouping: [.installation], limit: UsageLedgerQueryLimits.maximumLimit)
         if installations.truncated { collection.truncated = true }
         for installation in installations.aggregates.compactMap({ $0.groupKey.first ?? nil }).sorted() {
@@ -534,10 +548,9 @@ public enum UsageHistoryCollector {
         var filter = UsageLedgerFilter(grain: .day, periodFrom: from, periodTo: to, measurementSources: sources,
                                        harness: harness, profileID: profileID, billingClass: billing)
         filter.installationID = installation
-        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups; filter.model = projectFilter?.model
-        let limit = UsageLedgerQueryLimits.maximumLimit
-        let models = try store.query(filter, grouping: [.day, .harness, .provider, .model], limit: limit)
-        let classes = try store.query(filter, grouping: [.day, .harness, .billingClass, .machine], limit: limit)
+        filter.apply(projectFilter)
+        let models = try store.queryChoices(filter, grouping: [.day, .harness, .provider, .model])
+        let classes = try store.queryChoices(filter, grouping: [.day, .harness, .billingClass, .machine])
         if models.truncated || classes.truncated {
             // Split the window and read each half; a single day that still
             // overflows is kept truncated and stated rather than looped on.
@@ -590,14 +603,14 @@ public enum UsageHistoryCollector {
         // cells name.
         var all = UsageLedgerFilter(grain: .week, periodFrom: from, periodTo: to, measurementSources: sources,
                                     harness: harness, profileID: profileID, billingClass: billing)
-        all.projectID = projectFilter?.projectID; all.projectAssignments = projectFilter?.projectAssignments; all.projectGroups = projectFilter?.projectGroups; all.model = projectFilter?.model
+        all.apply(projectFilter)
         let installations = try store.query(all, grouping: [.installation], limit: limit)
         if installations.truncated { collection.truncated = true }
         for installation in installations.aggregates.compactMap({ $0.groupKey.first ?? nil }).sorted() {
             var filter = all
             filter.installationID = installation
-            let models = try store.query(filter, grouping: [.week, .harness, .provider, .model], limit: limit)
-            let classes = try store.query(filter, grouping: [.week, .harness, .billingClass, .machine], limit: limit)
+            let models = try store.queryChoices(filter, grouping: [.week, .harness, .provider, .model])
+            let classes = try store.queryChoices(filter, grouping: [.week, .harness, .billingClass, .machine])
             if models.truncated || classes.truncated { collection.truncated = true }
             let modelPrices = try apiPriceByGroup(store: store, grain: .week, from: from, to: to, sources: sources,
                                                   harness: harness, billing: billing, profileID: profileID, projectFilter: projectFilter, installationID: installation,
@@ -610,13 +623,16 @@ public enum UsageHistoryCollector {
             for aggregate in models.aggregates {
                 var projected = cell(aggregate, shape: .model, prices: modelPrices)
                 projected.machine = machine
-                let marker = weekCoverageMarker(week: projected.period, tool: projected.tool, machine: machine)
-                if dayCovered.contains(marker) { superseded.insert(marker); continue }
+                if dayCovered.contains(weekCoverageMarker(week: projected.period, tool: projected.tool, machine: machine,
+                                                          fold: projected.fold)) {
+                    superseded.insert(weekCoverageMarker(week: projected.period, tool: projected.tool, machine: machine))
+                    continue
+                }
                 collection.weekModelCells.append(projected)
             }
             for projected in classCells {
                 if dayCovered.contains(weekCoverageMarker(week: projected.period, tool: projected.tool,
-                                                          machine: projected.machine)) { continue }
+                                                          machine: projected.machine, fold: projected.fold)) { continue }
                 collection.weekClassCells.append(projected)
             }
         }
@@ -624,8 +640,8 @@ public enum UsageHistoryCollector {
         // the bucketer sums them like any other.
     }
 
-    static func weekCoverageMarker(week: String, tool: String, machine: String?) -> String {
-        week + "|" + tool + "|" + (machine ?? "unknown")
+    static func weekCoverageMarker(week: String, tool: String, machine: String?, fold: [String?] = []) -> String {
+        week + "|" + tool + "|" + (machine ?? "unknown") + (fold.isEmpty ? "" : "|" + priceKey(fold))
     }
 
     enum Shape { case model, classes }
@@ -649,12 +665,14 @@ public enum UsageHistoryCollector {
             return UsageHistoryCell(period: part(0) ?? "", tool: part(1) ?? "unknown", provider: part(2) ?? "unknown",
                                     model: part(3) ?? "unknown", billing: nil, machine: nil,
                                     metrics: metrics,
-                                    callsFullyRecorded: calls, hasLowerBound: lower, isApproximate: approximate)
+                                    callsFullyRecorded: calls, hasLowerBound: lower, isApproximate: approximate,
+                                    fold: Array(key.dropFirst(4)))
         case .classes:
             return UsageHistoryCell(period: part(0) ?? "", tool: part(1) ?? "unknown", provider: nil, model: nil,
                                     billing: part(2) ?? "unknown", machine: part(3) ?? "unknown",
                                     metrics: metrics,
-                                    callsFullyRecorded: calls, hasLowerBound: lower, isApproximate: approximate)
+                                    callsFullyRecorded: calls, hasLowerBound: lower, isApproximate: approximate,
+                                    fold: Array(key.dropFirst(4)))
         }
     }
 
@@ -696,20 +714,23 @@ public enum UsageHistoryCollector {
     ) throws -> [String: GroupPrices] {
         guard !sources.isEmpty, sources.count <= UsageLedgerQueryLimits.maximumMeasurementSources else { return [:] }
         var filter = UsageLedgerFilter(grain: grain, periodFrom: from, periodTo: to, measurementSources: sources, installationID: installationID, harness: harness, profileID: profileID, billingClass: billing)
-        filter.projectID = projectFilter?.projectID; filter.projectAssignments = projectFilter?.projectAssignments; filter.projectGroups = projectFilter?.projectGroups; filter.model = projectFilter?.model
+        filter.apply(projectFilter)
         try filter.validate()
+        let folded = filter.foldedDimensions
+        let limit = folded.isEmpty ? UsageLedgerQueryLimits.maximumLimit : UsageLedgerQueryLimits.maximumFoldedLimit
+        let grouping = grouping + folded
         let engine = UsageLedgerQueryEngine.make(store: store, filter: filter, grain: grain)
         let context = engine.withSQL(grouping: grouping), predicates = engine.predicateSQL()
         var bindings = context.bindings + predicates.bindings
         // #177 C1/C2: sums of per-fact lifted values over fold rows (the
         // pre-C1 engine: the same `UsagePricingResolution` fragments,
         // evaluated per statement).
-        let projection = grouping.enumerated().map { "\(engine.groupExpression($0.element)) AS g\($0.offset)" }.joined(separator: ", ")
-        let groupBy = grouping.map { engine.groupExpression($0) }.joined(separator: ", ")
+        let projection = grouping.enumerated().map { "\(engine.expression(for: $0.element)) AS g\($0.offset)" }.joined(separator: ", ")
+        let groupBy = grouping.map { engine.expression(for: $0) }.joined(separator: ", ")
         let sql = "\(context.sql)SELECT \(projection), \(engine.measure(.apiPrice)), \(engine.measure(.payPerUse)), \(engine.measure(.payPerUseEstimated)), \(engine.measure(.contextTier)), \(engine.measure(.apiUnpriced)), \(engine.measure(.apiEstimated)) "
             + "FROM \(context.source) f \(predicates.sql) "
             + "GROUP BY \(groupBy) LIMIT ?;"
-        bindings.append(.int64(Int64(UsageLedgerQueryLimits.maximumLimit + 1)))
+        bindings.append(.int64(Int64(limit + 1)))
         var result: [String: GroupPrices] = [:]
         try store.withStatement(sql) { statement in
             try store.bindAll(statement, bindings)
@@ -1515,23 +1536,30 @@ public enum UsageHistoryDocument {
             let excluded = rawProfiles != nil && rawTool != nil && rawTool != UsageHarness.hermes.rawValue
             if let first = range.first, !excluded {
                 // #203: a fold ("Other machine") selects each of its raw
-                // values; their facts are disjoint, so the parts add up.
-                // #210: so do a model key's ledger names.
-                for rawProfile in rawProfiles.map({ $0.map(Optional.some) }) ?? [nil] {
-                    for rawProject in rawProjects.map({ $0.map(Optional.some) }) ?? [nil] {
-                        for rawModel in rawModels.map({ $0.map(Optional.some) }) ?? [nil] {
-                            var selected: UsageLedgerFilter?
-                            if rawProject != nil || rawModel != nil {
-                                var filter = UsageLedgerFilter(projectID: rawProject, model: rawModel)
-                                if rawProject != nil { filter.projectAssignments = assignments; filter.projectGroups = groups }
-                                selected = filter
-                            }
-                            collection.merge(try UsageHistoryCollector.collect(
-                                store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
-                                harness: rawProfile != nil ? .hermes : nil, profileID: rawProfile, projectFilter: selected,
-                                checkpoint: checkpoint))
-                        }
+                // values, #210: and a model key its ledger names, in one read
+                // (#214). Only a repository's usage is read in shares of its
+                // group, so group names are a read of their own.
+                var choice = UsageLedgerFilter()
+                choice.profileIDs = rawProfiles
+                choice.models = rawModels
+                var choices = [choice]
+                if let rawProjects {
+                    let named = UsageLedgerSettings.normalized(groups)
+                    let isWhole = { (id: String) in named[id.lowercased()] != nil || id.hasPrefix(UsageProjectAssignments.noProjectPrefix) }
+                    choices = [true, false].compactMap { whole in
+                        let ids = rawProjects.filter { isWhole($0) == whole }
+                        guard !ids.isEmpty else { return nil }
+                        var part = choice
+                        part.projectIDs = ids
+                        part.projectMemberBreakdown = !whole
+                        part.projectAssignments = assignments; part.projectGroups = groups
+                        return part
                     }
+                }
+                for choice in choices {
+                    collection.merge(try UsageHistoryCollector.collect(
+                        store: store, measurementSources: measurementSources, fromDay: first, toDay: range.last,
+                        harness: rawProfiles != nil ? .hermes : nil, projectFilter: choice, checkpoint: checkpoint))
                 }
                 // Existing usage_hour keys record neither profile nor project:
                 // their hours cannot truthfully be given to either choice.

@@ -39,7 +39,7 @@ struct UsageLedgerLegacyQueryEngine {
             ctes.append("wk(week_key, first_day, last_day) AS (VALUES \(rows))")
             for span in filter.uncoveredWeeks { bindings += [.text(span.weekKey), .text(span.firstDayKey), .text(span.lastDayKey)] }
         }
-        let projects = grouping.contains(.project) || filter.projectID != nil
+        let projects = grouping.contains(.project) || filter.projectID != nil || filter.projectIDs != nil
         if projects {
             // `lookup` is one column so SQLite can build an automatic index for
             // the session join; three separate columns made it scan every
@@ -67,7 +67,7 @@ struct UsageLedgerLegacyQueryEngine {
     /// The static SQL expression for one grouping. In a composed read a day
     /// fact is keyed by the ISO week its day belongs to, so a `week` grouping
     /// puts a week's day facts and its (uncovered) week fact in one row.
-    private func expression(for dimension: UsageLedgerGrouping) -> String {
+    func expression(for dimension: UsageLedgerGrouping) -> String {
         if dimension == .project && filter.projectMemberBreakdown { return "lower(f.allocated_repository)" }
         guard isComposed, dimension == .week else { return dimension.sqlExpression }
         return "COALESCE(f.week_key, (SELECT wk.week_key FROM wk WHERE f.day_key BETWEEN wk.first_day AND wk.last_day))"
@@ -150,6 +150,9 @@ struct UsageLedgerLegacyQueryEngine {
             clauses.append("f.quality = ?")
             bindings.append(.text(quality.rawValue))
         }
+        let choices = filter.choicePredicates(modelSQL: UsagePricingResolution.modelSQL)
+        clauses += choices.clauses
+        bindings += choices.bindings
         return ("WHERE " + clauses.joined(separator: " AND "), bindings)
     }
 
