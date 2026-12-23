@@ -95,6 +95,29 @@ final class PeerUsageRefresh220Tests: XCTestCase {
         }
     }
 
+    func testProjectSpellingMatchesTheReceiptByteForByte() throws {
+        try withReceiver { store in
+            var first = try fact(0), second = try fact(1)
+            first.projectID = "Cafe\u{0301}"
+            let old = try wire([first])
+            first.projectID = "Caf\u{00e9}"
+            second.projectID = first.projectID
+            let revised = try wire([first, second])
+
+            func receive(_ body: Data, _ tick: Int64) -> PeerUsageExchange.ImportResult {
+                PeerUsageExchange.importDocument(body: body, store: store, localMachineID: target,
+                                                 nowMs: tick, machineLabel: "Laptop")
+            }
+            XCTAssertEqual(receive(old, 1), .imported(factCount: 1, label: "Laptop"))
+            XCTAssertEqual(try store.queryText("SELECT hex(project_id) FROM usage_fact"), "43616665CC81")
+            XCTAssertEqual(receive(revised, 2), .imported(factCount: 2, label: "Laptop"))
+            XCTAssertEqual(receive(revised, 3), .unchanged(label: "Laptop"))
+            // SQLite groups the bytes. String equality would miss a stale spelling.
+            XCTAssertEqual(try store.queryText("SELECT count(*) FROM usage_fact WHERE hex(project_id) = '436166C3A9'"), "2")
+            XCTAssertEqual(try store.queryText("SELECT count(DISTINCT lower(project_id)) FROM usage_fact"), "1")
+        }
+    }
+
     func testStatementReuseIsScopedAndClearsBindingsEvenOnEarlyExit() throws {
         try withReceiver { store in
             enum Stop: Error { case fixture }

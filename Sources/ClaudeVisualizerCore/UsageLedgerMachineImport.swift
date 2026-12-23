@@ -137,6 +137,16 @@ public enum UsageLedgerMachineImport {
     struct PeerRow: Equatable, Sendable {
         let digest: String
         let project: String?
+
+        // The receipt hashes UTF-8 and SQLite groups the stored bytes. Swift
+        // String equality also accepts a different Unicode normalization.
+        func matchesProject(_ stored: String?) -> Bool {
+            switch (project, stored) {
+            case let (incoming?, current?): return incoming.utf8.elementsEqual(current.utf8)
+            case (nil, nil): return true
+            default: return false
+            }
+        }
     }
 
     public struct Plan: Equatable, Sendable {
@@ -1181,7 +1191,7 @@ extension UsageLedgerStore {
             try bind(s, 3, upper)
             while try stepRow(s) {
                 if let event = columnText(s, 1), let incoming = rows[event],
-                   incoming.digest == columnText(s, 2), incoming.project == columnText(s, 3) {
+                   incoming.digest == columnText(s, 2), incoming.matchesProject(columnText(s, 3)) {
                     kept.insert(event)
                 } else if let id = columnInt64(s, 0) {
                     remove.append(id)
