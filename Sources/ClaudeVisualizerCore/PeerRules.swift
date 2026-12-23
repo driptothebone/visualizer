@@ -473,6 +473,43 @@ public enum PeerRules {
         quotaAccount(fingerprint) ?? (known.count == 1 ? known.first : nil)
     }
 
+    /// Merge the primary and linked-machine readings for each distinct
+    /// account. Keep only proven groups when the provider has several accounts.
+    public static func quotaGroups(local: RateLimits?, fingerprint: String?,
+                                   linked: [(label: String, limits: PeerRateLimits)], now: Date = Date())
+        -> (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+        let localProof = quotaAccount(fingerprint)
+        let proofs = Set(linked.compactMap { quotaAccount($0.limits.weeklyAccountFingerprint) }
+            + [localProof].compactMap { $0 })
+        let anonymous = ""
+        let home = quotaAccount(fingerprint, among: proofs) ?? anonymous
+        var groups: [String: RateLimits] = [:]
+        if let local, localProof != nil || proofs.count < 2 { groups[home] = local }
+        var labels: [String: String] = [:]
+        var order: [String] = []
+        for reader in linked {
+            let proof = quotaAccount(reader.limits.weeklyAccountFingerprint, among: proofs)
+            guard proof != nil || proofs.count < 2,
+                  let limits = rateLimits(from: reader.limits, now: now) else { continue }
+            let account = proof ?? anonymous
+            if labels[account] == nil {
+                labels[account] = reader.label
+                order.append(account)
+            }
+            groups[account] = RateLimits.merged(groups[account], limits, now: now)
+        }
+        // With no local account evidence, use the first proven account as the
+        // primary block and show the remaining proven accounts separately.
+        let primary = groups[home] == nil && localProof == nil ? order.first ?? home : home
+        let limits = groups[primary]
+        let peerOnly = localProof == nil && (local == nil || proofs.count > 1) ? limits : nil
+        let others = order.filter { $0 != primary }.compactMap { account -> (String, RateLimits)? in
+            guard let label = labels[account], let limits = groups[account] else { return nil }
+            return (label, limits)
+        }
+        return (limits, peerOnly, peerOnly == nil ? nil : labels[primary], others)
+    }
+
     /// Display-only provenance follows the same selection as the percentages.
     /// `peerRateLimits` contains ONLY the windows actually won by a usable peer;
     /// it is not another export and must never be re-published as local evidence.

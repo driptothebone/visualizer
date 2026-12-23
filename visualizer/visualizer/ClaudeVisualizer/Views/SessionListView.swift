@@ -199,7 +199,7 @@ struct SessionListView: View {
                     provider: provider,
                     signedOut: provider == .claude && scanner.claudeQuotaSignedOut && history.isEmpty,
                     peerRateLimits: provider == .claude ? scanner.sharedClaudePeerRateLimits : nil,
-                    peerLabel: scanner.peerQuotaLabel,
+                    peerLabel: provider == .claude ? scanner.claudeQuotaAccountLabel : scanner.peerQuotaLabel,
                     history: history
                 )
             }

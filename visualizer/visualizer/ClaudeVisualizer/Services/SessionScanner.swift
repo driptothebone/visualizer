@@ -237,48 +237,13 @@ class SessionScanner {
     private var claudeReadingsCountFrom: Date?
     private var codexRolloutReadingsCountFrom: Date?
 
-    private func quotaGroups(_ provider: String, local: RateLimits?, fingerprint: String?,
-                             now: Date = Date()) -> (limits: RateLimits?, peerOnly: RateLimits?,
-                                                     others: [(label: String, limits: RateLimits)]) {
-        let linked = linkedQuota(provider)
-        let localProof = PeerRules.quotaAccount(fingerprint)
-        let proofs = Set(linked.compactMap { PeerRules.quotaAccount($0.limits.weeklyAccountFingerprint) }
-            + [localProof].compactMap { $0 })
-        let anonymous = ""
-        let home = PeerRules.quotaAccount(fingerprint, among: proofs) ?? anonymous
-        var groups: [String: RateLimits] = [:]
-        if let local, localProof != nil || proofs.count < 2 { groups[home] = local }
-        var labels: [String: String] = [:]
-        var order: [String] = []
-        for reader in linked {
-            let proof = PeerRules.quotaAccount(reader.limits.weeklyAccountFingerprint, among: proofs)
-            guard proof != nil || proofs.count < 2,
-                  let limits = PeerRules.rateLimits(from: reader.limits, now: now) else { continue }
-            let account = proof ?? anonymous
-            if labels[account] == nil {
-                labels[account] = reader.label
-                order.append(account)
-            }
-            groups[account] = RateLimits.merged(groups[account], limits, now: now)
-        }
-        // With no local account evidence, use the first proven account as the
-        // primary block and show the remaining proven accounts separately.
-        let primary = groups[home] == nil && localProof == nil ? order.first ?? home : home
-        let limits = groups[primary]
-        let peerOnly = localProof == nil && local == nil ? limits : nil
-        let others = order.filter { $0 != primary }.compactMap { account -> (String, RateLimits)? in
-            guard let label = labels[account], let limits = groups[account] else { return nil }
-            return (label, limits)
-        }
-        return (limits, peerOnly, others)
-    }
-
-    private var claudeQuotaSelection: (limits: RateLimits?, peerOnly: RateLimits?, others: [(label: String, limits: RateLimits)]) {
-        quotaGroups("claude", local: rateLimits, fingerprint: claudeAccountFingerprint)
+    private var claudeQuotaSelection: (limits: RateLimits?, peerOnly: RateLimits?, peerLabel: String?, others: [(label: String, limits: RateLimits)]) {
+        PeerRules.quotaGroups(local: rateLimits, fingerprint: claudeAccountFingerprint, linked: linkedQuota("claude"))
     }
 
     var sharedRateLimits: RateLimits? { claudeQuotaSelection.limits }
     var sharedClaudePeerRateLimits: RateLimits? { claudeQuotaSelection.peerOnly }
+    var claudeQuotaAccountLabel: String { claudeQuotaSelection.peerLabel ?? peerQuotaLabel }
     var otherClaudeQuotaAccounts: [(label: String, limits: RateLimits)] { claudeQuotaSelection.others }
 
     /// Limits wording for the other machine: its ACCOUNT, not the machine (#115).
@@ -290,11 +255,11 @@ class SessionScanner {
     /// not have (1.5.15 added the Codex heading's icon; #115 keeps it off a
     /// same-account reading).
     var sharedCodexPeerRateLimits: RateLimits? {
-        quotaGroups("codex", local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint).peerOnly
+        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).peerOnly
     }
 
     var sharedCodexRateLimits: RateLimits? {
-        quotaGroups("codex", local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint).limits
+        PeerRules.quotaGroups(local: codexRateLimits, fingerprint: codexWeeklyQuotaAccountFingerprint, linked: linkedQuota("codex")).limits
     }
 
     private var bestCodexWeeklyPeer: PeerRateLimits? {
@@ -2678,7 +2643,9 @@ class SessionScanner {
         }
         claudeFileRateLimits = RateLimits.merged(currentFileRateLimits, legacyFileRateLimits, now: Date())
 
+        let previous = rateLimits
         rateLimits = RateLimits.merged(claudeFileRateLimits, claudeAPIRateLimits?.observed(since: readingsCountFrom), now: Date())
+        if rateLimits != previous { exportExternalState(onlyIfInputsChanged: true) }
     }
 
     // MARK: - Subagent Scanning (cached by file size)

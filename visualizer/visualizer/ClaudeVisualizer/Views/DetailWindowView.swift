@@ -908,7 +908,7 @@ struct DetailWindowView: View {
             RateLimitsView(rateLimits: limits, provider: .claude,
                            signedOut: claudeShowsLoginWaiting,
                            peerRateLimits: scanner.sharedClaudePeerRateLimits,
-                           peerLabel: scanner.peerQuotaLabel, history: history)
+                           peerLabel: scanner.claudeQuotaAccountLabel, history: history)
         }
         ForEach(Array(scanner.otherClaudeQuotaAccounts.enumerated()), id: \.offset) { _, account in
             RateLimitsView(rateLimits: account.limits, provider: .claude, providerLabel: "Claude · " + account.label)
