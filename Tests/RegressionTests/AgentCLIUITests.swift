@@ -277,7 +277,7 @@ private func testClosedNetworksSayWhyFromTheListener() {
              "the no-key reason reads \"Create a key first.\"")
     uiExpect(uiSection(uiRows, from: "struct DashboardKeysRow", to: "struct OtherMacAcceptedKeysRow")
                 .contains("ConnectionKeyNotes.manageStatus(count: count, noun: \"dashboard key\", waiting: networkWanted)")
-             && notes.contains("\" · Manage…\""),
+             && notes.contains("\"%@ dashboard keys · Manage…\"") && notes.contains("VisualizerLocalization.format(format,"),
              "the Keys row reads \"N dashboard keys · Manage…\"")
     uiExpect(uiPage.contains("guard dashboardRunning else") && uiPage.contains("reason.message"),
              "the create sheet says why the dashboard is not reachable yet")

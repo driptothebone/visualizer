@@ -49,8 +49,15 @@ enum ConnectionKeyNotes {
     static let pairing = String(localized: "With visualizer 1.3.26, one key works both ways: create an Other machines key here, save it there as the shared token, and save the same key here as Key created on that machine. After both Macs update, use one key per direction.", bundle: VisualizerLocalization.bundle)
 
     /// "No dashboard keys · Manage…", "1 key · Manage…", "2 keys · Manage…".
+    /// `noun` is "key" or "dashboard key"; the sentence is translated whole.
     static func manageText(count: Int, noun: String) -> String {
-        (count == 0 ? "No \(noun)s" : count == 1 ? "1 \(noun)" : "\(count) \(noun)s") + " · Manage…"
+        let dashboard = noun == "dashboard key"
+        let format = switch count {
+        case 0: dashboard ? "No dashboard keys · Manage…" : "No keys · Manage…"
+        case 1: dashboard ? "%@ dashboard key · Manage…" : "%@ key · Manage…"
+        default: dashboard ? "%@ dashboard keys · Manage…" : "%@ keys · Manage…"
+        }
+        return VisualizerLocalization.format(format, VisualizerLocalization.argument(count))
     }
 
     /// The same as a status: green with a key, orange when a network waits for one.
@@ -71,7 +78,7 @@ struct DashboardKeysRow: View {
         SettingsNavigationRow(
             title: String(localized: "Keys", bundle: VisualizerLocalization.bundle),
             icon: "key",
-            status: ConnectionKeyNotes.manageStatus(count: count, noun: String(localized: "dashboard key", bundle: VisualizerLocalization.bundle), waiting: networkWanted),
+            status: ConnectionKeyNotes.manageStatus(count: count, noun: "dashboard key", waiting: networkWanted),
             action: manage
         )
         .help(String(localized: "LAN and key-required Tailscale devices sign in at /login. Tailscale needs no key by default.", bundle: VisualizerLocalization.bundle))

@@ -113,6 +113,12 @@ final class SettingsPagesRenderTests: XCTestCase {
                            canChoose: canChoose, isCustom: custom)
     }
 
+    /// The list's limit reading, in the same words as `ProviderReadings.limits`.
+    private func limits(_ fiveHour: Int, _ weekly: Int) -> String {
+        VisualizerLocalization.format("5-hour %@", VisualizerLocalization.argument("\(fiveHour)%")) + " · "
+            + VisualizerLocalization.format("weekly %@", VisualizerLocalization.argument("\(weekly)%"))
+    }
+
     private func providerRows() -> [ProviderListRow] {
         let observations: [ProviderDirectory.Observation] =
             Array(repeating: .init(tool: SessionProvider(rawValue: "claude")!, recordedBackend: nil), count: 14)
@@ -124,8 +130,7 @@ final class SettingsPagesRenderTests: XCTestCase {
         let accounts = directory.accounts.map { ProviderAccountPresentation(account: $0) }
         return ProviderListRow.rows(directory: directory, accounts: accounts,
                                     folders: [kind("hermes"): .found, .codex: .found, kind("claude"): .found],
-                                    readings: [page("claude"): "5-hour 42% · weekly 18%", .codex: "5-hour 7% · weekly 61%",
-                                               .openRouter: "$14.20"])
+                                    readings: [page("claude"): limits(42, 18), .codex: limits(7, 61), .openRouter: "$14.20"])
     }
 
     private func providerPages(_ defaults: UserDefaults) -> [(String, ProviderPageModel)] {

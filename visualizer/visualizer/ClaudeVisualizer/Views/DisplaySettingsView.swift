@@ -98,18 +98,20 @@ struct DisplaySettingsView: View {
                     sectionRow(section)
                         .zIndex(openMenu == section.title ? 1 : 0)
                 }
-            }
-            HStack {
-                Spacer()
-                Button(String(localized: "Reset to default", bundle: VisualizerLocalization.bundle)) {
-                    withAnimation(.snappy(duration: 0.15)) {
-                        prefs.sectionOrder = .standard
-                        for section in DashboardSection.allCases { prefs.setVisibility(.auto, for: section) }
+                SettingsRowDivider()
+                HStack {
+                    Spacer()
+                    Button(String(localized: "Reset to default", bundle: VisualizerLocalization.bundle)) {
+                        withAnimation(.snappy(duration: 0.15)) {
+                            prefs.sectionOrder = .standard
+                            for section in DashboardSection.allCases { prefs.setVisibility(.auto, for: section) }
+                        }
                     }
+                    .settingsActionButton()
+                    .disabled(sectionsAreDefault)
+                    .help(String(localized: "Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World, Analytics, Usage reports, all on Auto", bundle: VisualizerLocalization.bundle))
                 }
-                .settingsActionButton()
-                .disabled(sectionsAreDefault)
-                .help(String(localized: "Overview, Claude, Codex, Other plans, Hermes, OpenCode, Blob World, Analytics, Usage reports, all on Auto", bundle: VisualizerLocalization.bundle))
+                .padding(.vertical, 6)
             }
         }
     }
@@ -126,7 +128,7 @@ struct DisplaySettingsView: View {
         return VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .center, spacing: 10) {
                 SettingsRowIcon(name: "line.3.horizontal")
-                Text(section.title)
+                Text(VisualizerLocalization.text(section.title))
                     .themedText(.label)
                     .foregroundStyle(.primary)
                     .lineLimit(1)

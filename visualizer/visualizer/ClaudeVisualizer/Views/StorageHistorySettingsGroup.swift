@@ -16,7 +16,11 @@ struct StorageHistorySettingsGroup: View {
     var body: some View {
         SettingsGroup(title: String(localized: "App data", bundle: VisualizerLocalization.bundle), note: String(localized: "Visualizer's data in ~/Library/Application Support/visualizer", bundle: VisualizerLocalization.bundle)) {
             SettingsControlRow(title: String(localized: "Size on disk", bundle: VisualizerLocalization.bundle)) {
-                Text(storageBytes.map { "\(ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)) including \(backupCount) usage \(backupCount == 1 ? "backup" : "backups")" } ?? String(localized: "Calculating…", bundle: VisualizerLocalization.bundle))
+                Text(storageBytes.map {
+                    VisualizerLocalization.format(backupCount == 1 ? "%@ including %@ usage backup" : "%@ including %@ usage backups",
+                                                  ByteCountFormatter.string(fromByteCount: $0, countStyle: .file),
+                                                  VisualizerLocalization.argument(backupCount))
+                } ?? String(localized: "Calculating…", bundle: VisualizerLocalization.bundle))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.trailing)

@@ -777,7 +777,7 @@ struct ProviderPageView: View {
             ForEach(Array(model.folders.enumerated()), id: \.element.id) { index, folder in
                 if index > 0 { SettingsRowDivider() }
                 VStack(alignment: .leading, spacing: 4) {
-                    SettingsControlRow(title: folder.canChoose ? folder.health : "\(folder.label) · \(folder.health)") {
+                    SettingsControlRow(title: folderTitle(folder), detail: folder.health) {
                         if folder.canChoose {
                             HStack(spacing: 6) {
                                 Button(String(localized: "Choose folder…", bundle: VisualizerLocalization.bundle)) {
@@ -802,6 +802,12 @@ struct ProviderPageView: View {
                 }
             }
         }
+    }
+
+    /// A T3 Code folder drops the provider's name it repeats: "T3 Code · instance".
+    private func folderTitle(_ folder: ProviderFolderLine) -> String {
+        let prefix = "\(model.page.title) · "
+        return folder.label.hasPrefix(prefix) ? String(folder.label.dropFirst(prefix.count)) : folder.label
     }
 
     private var profilesGroup: some View {
