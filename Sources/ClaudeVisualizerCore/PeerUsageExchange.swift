@@ -78,7 +78,7 @@ public enum PeerUsageExchange {
         public var selfHostedPrices: [String: SelfHostedModels.Resolution] = [:]
         /// Facts in the received document this build could not read (decode only).
         public let skippedFacts: Int
-        /// The Linux collector's name rule (`PeerUsageNameGate`); nil on a Mac.
+        /// The publishing machine's checks for shared display names.
         public var nameGate: PeerUsageNameGate?
 
         public init(

@@ -481,6 +481,49 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
 
     // MARK: The publisher
 
+    func testMacSharesOnlyConfirmedRepositoriesAndSafeHermesNames() throws {
+        let file = root.appendingPathComponent(PeerUsageExchange.fileName)
+        let frozen = PeerUsageFrozenDays(recheck: { .off })
+        let publication = PeerUsagePublication(verifiedBytes: PeerUsageVerifiedBytes(), settings: { Data() },
+                                               frozenDays: frozen, refusedNames: ["example-home", "account"])
+        let names = ["Notebook", "plain-folder", "recorded-only", "example-home", "ACCOUNT",
+                     "deadbeef12345678", "sk-abcdefghijklmnopqrstuvwxyz123456"]
+        let facts = try names.enumerated().map { index, name -> UsageLedgerFact in
+            var entry = try fact("named-\(index)", day: days[0], profile: name)
+            entry.projectID = name
+            return entry
+        }
+        func confirm(_ store: UsageLedgerStore, _ name: String) throws {
+            let record = UsageProjectResolver.RepositoryIdentity(commonDirectoryID: "common", name: name)
+            let key = ReadOnlyPseudonym.make("git-path", raw: name)
+            try store.writeMetadata(key: "git_resolution." + key,
+                                    value: String(decoding: try JSONEncoder().encode(record), as: UTF8.self))
+        }
+        try write(facts) { store in
+            for name in names where name != "plain-folder" && name != "recorded-only" {
+                try confirm(store, name)
+            }
+            try store.writeMetadata(key: "git_project.recorded-only", value: "recorded-only")
+        }
+        func publish(_ namesOn: Bool) throws -> PeerUsageExchange.Document {
+            XCTAssertNil(publication.publish(ledgerPath: ledger.path, fileURL: file, machineName: nil,
+                                             shareNames: namesOn, now: now))
+            return try PeerUsageExchange.decode(Data(contentsOf: file))
+        }
+        let named = try publish(true)
+        XCTAssertEqual(named.facts.count, facts.count)
+        XCTAssertEqual(named.facts.compactMap(\.projectName), ["Notebook"])
+        XCTAssertEqual(named.facts.compactMap(\.profileName).sorted(), ["Notebook", "plain-folder", "recorded-only"])
+        XCTAssertEqual(try PeerUsageExchange.projectedWire(Data(contentsOf: file)), try Data(contentsOf: file))
+        // A newly confirmed folder changes even a finished day's name.
+        try write([]) { try confirm($0, "plain-folder") }
+        XCTAssertEqual(try publish(true).facts.compactMap(\.projectName).sorted(), ["Notebook", "plain-folder"])
+        let withoutNames = try publish(false)
+        XCTAssertEqual(withoutNames.facts.map(\.projectID), named.facts.map(\.projectID))
+        XCTAssertTrue(withoutNames.facts.allSatisfy { $0.projectName == nil && $0.profileName == nil })
+        XCTAssertEqual(try Data(contentsOf: file), try oracle().bytes)
+    }
+
     func testThePublisherGateLetsADueRecheckRun() throws {
         try seed()
         let file = root.appendingPathComponent(PeerUsageExchange.fileName)

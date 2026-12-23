@@ -3,8 +3,7 @@ import Foundation
 /// Which profile and project names a publisher that shares names may put on
 /// the wire, beyond `PeerUsageExchange.safeName`.
 ///
-/// The Linux collector passes one; a Mac passes none, and its published bytes
-/// keep the long-standing rule (every name `safeName` accepts). With a gate:
+/// The Mac and Linux publishers both apply these rules when sharing names.
 ///
 /// - a project name goes out only when it is a confirmed Git repository name
 ///   (`projects`: the ledger's `git_resolution.*` record of a `.git` found on
@@ -22,6 +21,12 @@ import Foundation
 /// fact keeps its pseudonymous project or profile, and the reading Mac counts
 /// it under **Other machine project** / **Other machine · profile …**.
 public struct PeerUsageNameGate: Equatable, Sendable {
+    public static func refusedNames(homeURL: URL = FileManager.default.homeDirectoryForCurrentUser) -> [String] {
+        [homeURL.standardizedFileURL.lastPathComponent, NSUserName(),
+         ProcessInfo.processInfo.environment["USER"] ?? "", ProcessInfo.processInfo.environment["LOGNAME"] ?? ""]
+            .filter { !$0.isEmpty && $0 != "/" }
+    }
+
     /// Lowercased confirmed repository names.
     public let projects: Set<String>
     /// Lowercased names never published (home folder, account name).

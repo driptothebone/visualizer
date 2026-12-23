@@ -108,9 +108,7 @@ public final class CollectorUsageLedger {
     /// Names a shared document never carries: the home folder's own name and
     /// the account's (a working folder that is the home must not publish it).
     public static func refusedNames(homeURL: URL) -> [String] {
-        [homeURL.standardizedFileURL.lastPathComponent, NSUserName(),
-         ProcessInfo.processInfo.environment["USER"] ?? "", ProcessInfo.processInfo.environment["LOGNAME"] ?? ""]
-            .filter { !$0.isEmpty && $0 != "/" }
+        PeerUsageNameGate.refusedNames(homeURL: homeURL)
     }
 
     /// This machine's ledger identity, as the Mac derives its own: a digest of
