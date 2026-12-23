@@ -152,7 +152,7 @@ final class ThemedMenuLongListTests: XCTestCase {
         XCTAssertTrue(inside.contains(panel.frame), "\(label): \(panel.frame) stays inside the window \(inside)")
         XCTAssertFalse(panel.frame.intersects(button.insetBy(dx: 1, dy: 1)), "\(label): the panel never covers its button")
         XCTAssertLessThanOrEqual(panel.frame.height, CGFloat(rows) * 20 + 8 + 29 + 1, "\(label): about a dozen rows at most")
-        XCTAssertLessThanOrEqual(panel.frame.width, 460.5, "\(label): a comfortable width")
+        XCTAssertLessThanOrEqual(panel.frame.width, max(560.5, button.width + 0.5), "\(label): a comfortable width")
         XCTAssertGreaterThanOrEqual(panel.frame.width, button.width - 0.5, "\(label): at least as wide as the button")
     }
 

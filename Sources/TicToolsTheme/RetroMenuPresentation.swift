@@ -32,7 +32,7 @@ enum ThemedMenuMetrics {
     /// The most rows shown at once; the rest scroll.
     static let visibleRows = 13
     /// The widest the panel grows for long names (they truncate in the middle).
-    static let maximumWidth: CGFloat = 460
+    static let maximumWidth: CGFloat = 560
     /// The narrowest a searchable panel gets, so the field has room to type.
     static let searchMinimumWidth: CGFloat = 220
     static let verticalPadding: CGFloat = 4
@@ -399,7 +399,7 @@ struct RetroMenuPresentation: NSViewRepresentable {
                 return
             }
             apply(configuration)
-            model.reset(selected: configuration.selectedIndex)
+            model.selectedIndex = configuration.selectedIndex
             let menu: MenuPanel
             if let panel {
                 menu = panel
@@ -425,12 +425,21 @@ struct RetroMenuPresentation: NSViewRepresentable {
             // Respect hidden/offscreen fixture owners; never activate the app.
             menu.alphaValue = owner.alphaValue
             guard position() else { dismiss(); return }
+            // Scroll only once the panel has its real size: centring the
+            // current choice in a not yet sized panel leaves it cut off.
+            model.reset(selected: configuration.selectedIndex)
             if menu.parent !== owner {
                 menu.parent?.removeChildWindow(menu)
                 owner.addChildWindow(menu, ordered: .above)
             }
             menu.orderFront(nil)
             observe(owner)
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.isOpen else { return }
+                    self.model.requestScroll(centered: true)
+                }
+            }
         }
 
         /// Places the panel under the button (or above it when there is more

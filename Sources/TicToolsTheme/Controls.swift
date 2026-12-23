@@ -389,12 +389,12 @@ private struct RetroMenuButton<Value: Hashable>: View {
                 } else {
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.system(size: small ? 7 : 9, weight: .bold))
-                        .foregroundStyle(isEnabled ? Color.secondary : Color.secondary.opacity(0.5))
+                        .foregroundStyle(isEnabled ? Color.primary.opacity(0.8) : Color.secondary.opacity(0.5))
                 }
             }
             .padding(.leading, retro ? 8 : 7)
             .padding(.trailing, retro ? 8 : 5)
-            .padding(.vertical, retro ? (small ? 3 : 4) : (small ? 2 : 3))
+            .padding(.vertical, retro ? (small ? 3 : 4) : (small ? 3 : 4))
             .frame(minWidth: allowsCompression ? nil : minWidth)
             .background(buttonBackground(accent: accent))
             .overlay(buttonBorder(accent: accent))
@@ -443,9 +443,8 @@ private struct RetroMenuButton<Value: Hashable>: View {
         if retro {
             Rectangle().fill(isOpen ? accent.opacity(0.14) : CRTPalette.panel)
         } else {
-            RoundedRectangle(cornerRadius: 5)
-                .fill(Color(nsColor: .controlColor))
-                .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
+            // The native pop-up button's quiet fill.
+            RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(isOpen ? 0.12 : 0.08))
         }
     }
 
@@ -453,8 +452,8 @@ private struct RetroMenuButton<Value: Hashable>: View {
         if retro {
             Rectangle().strokeBorder(isOpen || hovering ? accent : CRTPalette.controlLine, lineWidth: 1)
         } else {
-            RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(isOpen ? Color.accentColor : Color.primary.opacity(0.14), lineWidth: isOpen ? 1 : 0.5)
+            RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(Color.accentColor.opacity(isOpen ? 1 : 0), lineWidth: 1)
         }
     }
 
