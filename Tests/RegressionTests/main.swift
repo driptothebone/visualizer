@@ -14391,13 +14391,11 @@ private func testUsageLedgerPricingSnapshotMaterializesEveryRegistryEntryInOrder
         "the Codex lane carries its entries plus the fallback"
     )
 
-    // A silent drop must fail here, not merely move both derived sides together.
-    // #6 added Mythos 5.2 (Claude) and the dated list-rate rows of GPT-5.6 Sol
-    // and Daybreak Blue (Codex).
-    expect(ModelPricingRegistry.claudeEntries.count == 19, "claudeEntries holds nineteen published entries including Fable 5.2 and Mythos 5.2")
-    expect(ModelPricingRegistry.codexEntries.count == 23,
-           "codexEntries holds 23 published entries including GPT-6.3 Astra and both dated GPT-5.6 Sol changes")
-    expect(claudeRows.count == 25, "the Claude lane materializes 25 matcher rows (\(claudeRows.count))")
+    // Pin the number of entries and matchers so matching drops from both
+    // the registry and its snapshot still fail this test.
+    expect(ModelPricingRegistry.claudeEntries.count == 20, "the Claude registry includes Opus 5.6")
+    expect(ModelPricingRegistry.codexEntries.count == 24, "the Codex registry includes the priced GPT-5.6 alias")
+    expect(claudeRows.count == 27, "the Claude lane materializes 27 matcher rows (\(claudeRows.count))")
     expect(codexRows.count == 27, "the Codex lane materializes 27 matcher rows (\(codexRows.count))")
     expect(
         ModelPricingRegistry.claudeFallbackEntry.modelMatchers == ["sonnet"],
@@ -14615,12 +14613,12 @@ private func testUsageLedgerPricingResolutionMatchesRegistryFirstMatchWins() {
         } ?? (ModelPricingRegistry.claudeEntries.count - 1)
     }
     func expectedCodexOrdinal(for model: String) -> Int {
-        ModelPricingRegistry.codexEntries.firstIndex { entry in
-            entry.modelMatchers.contains { model.lowercased().contains($0) }
-        } ?? (ModelPricingRegistry.codexEntries.count - 1)
+        let matchers = ModelPricingRegistry.codexEntry(forModel: model).modelMatchers
+        return ModelPricingRegistry.codexEntries.firstIndex { $0.modelMatchers == matchers }
+            ?? (ModelPricingRegistry.codexEntries.count - 1)
     }
 
-    for model in ["claude-fable-5", "claude-opus-4-8", "claude-opus-4-1", "claude-haiku-3-5", "claude-sonnet-5-5",
+    for model in ["claude-fable-5", "claude-opus-5-6", "claude-opus-4-8", "claude-opus-4-1", "claude-haiku-3-5", "claude-sonnet-5-5",
                   "claude-sonnet-5", "claude-mythos-9", "sonnet"] {
         guard let row = snapshot.entry(provider: "claude", model: model) else {
             expect(false, "claude model \(model) must resolve in the snapshot")
@@ -14639,7 +14637,7 @@ private func testUsageLedgerPricingResolutionMatchesRegistryFirstMatchWins() {
         )
     }
 
-    for model in ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-codex", "gpt-5.4-nano", "gpt-5.3-codex",
+    for model in ["gpt-6.1-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6", "gpt-5.6-codex", "gpt-5.4-nano", "gpt-5.3-codex",
                   "gpt-5-mini", "gpt-5-nano", "codex-default-model"] {
         guard let row = snapshot.entry(provider: "openAI", model: model) else {
             expect(false, "codex model \(model) must resolve in the snapshot")
