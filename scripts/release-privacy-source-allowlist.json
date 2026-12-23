@@ -2772,14 +2772,6 @@
       "reviewedAt": "2026-09-26"
     },
     {
-      "path": "visualizer/visualizer/ClaudeVisualizer/Views/DisplaySettingsView.swift",
-      "rule": "forbidden_value",
-      "matchSha256": "e026f56c08dcdea4",
-      "reason": "Required local-file, profile, protocol, or credential-prefix source vocabulary; reviewed exact fragment at this path.",
-      "reviewer": "maintainer",
-      "reviewedAt": "2026-09-26"
-    },
-    {
       "path": "visualizer/visualizer/ClaudeVisualizer/Views/NotificationSettingsView.swift",
       "rule": "forbidden_value",
       "matchSha256": "d7be0814d5468c40",
@@ -4482,6 +4474,30 @@
       "reason": "The Swift claudeLimits enum case selects the public feature label, sign-in owner and recovery text in Settings.",
       "reviewer": "release-review",
       "reviewedAt": "2026-12-14"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "The Swift hermes enum case names the Hermes provider page and its tool and folder kind in Settings (#209); no profile directory.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "e026f56c08dcdea4",
+      "reason": "Swift claude enum cases select the Claude provider page, its limit readings and folder kind in Settings (#209); no profile directory.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
+    },
+    {
+      "path": "visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift",
+      "rule": "forbidden_value",
+      "matchSha256": "d7be0814d5468c40",
+      "reason": "Swift hermes enum cases select the Hermes provider page and its profile list in Settings (#209); no profile directory.",
+      "reviewer": "release-review",
+      "reviewedAt": "2026-12-23"
     }
   ]
 }

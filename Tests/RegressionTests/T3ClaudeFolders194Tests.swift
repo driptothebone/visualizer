@@ -395,8 +395,9 @@ private func testT3194AppIsWiredThroughTheRules() {
     let account = source(services + "AccountIdentityService.swift")
     t3194Expect(account.contains("SourceRegistry.current.primary(.claude).claudeIdentityURL!"),
                 "account identity stays on the primary folder")
-    let diagnostics = source("visualizer/visualizer/ClaudeVisualizer/Views/SourceDiagnosticsView.swift")
-    t3194Expect(diagnostics.contains("source.provenance != .t3Provider"), "no folder picker for T3 Code's own folders")
+    // #209: the folder picker lives on each provider's page.
+    let providers = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
+    t3194Expect(providers.contains("canChoose: source.provenance != .t3Provider"), "no folder picker for T3 Code's own folders")
     // Review: a status-line capture counts for the primary account only when
     // its session ran in the primary folder, in both capture folders, decided
     // before the merge and before the history is saved.

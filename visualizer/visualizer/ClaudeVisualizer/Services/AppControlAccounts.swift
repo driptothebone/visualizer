@@ -403,7 +403,7 @@ extension AppControlHost {
     func listBudgets() -> ControlReply {
         let coordinator = UsageProviderBudgetCoordinator.shared
         if let reason = coordinator.unreadableReason {
-            return .failure(.unavailable("budgets_unreadable", "The spending-limits file could not be read (\(reason)); fix it in Settings › Usage & reports."))
+            return .failure(.unavailable("budgets_unreadable", "The spending-limits file could not be read (\(reason)); fix it in Settings › Providers."))
         }
         return .ok(BudgetsResult(budgets: budgetRows()).json)
     }

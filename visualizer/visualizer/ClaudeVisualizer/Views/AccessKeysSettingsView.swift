@@ -234,7 +234,7 @@ struct AccessKeysSettingsView: View {
                 )
             }
             // A real security limit (AGENTS.md): say what the switch is not.
-            SettingsNote(String(localized: "Not a wall against software running as you. Blob World stays keyless on this Mac while it is on.", bundle: VisualizerLocalization.bundle))
+            SettingsNote(String(localized: "Off by default: this Mac needs no key to reach itself. This is not Other machines pairing, or a wall against software running as you. Blob World remains keyless on this Mac while it is on.", bundle: VisualizerLocalization.bundle))
             if requireKeyOnThisMac {
                 let uncovered = AccessKeysWording.uncoveredScopes(keys, now: now)
                 if !uncovered.isEmpty {

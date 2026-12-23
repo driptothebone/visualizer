@@ -351,9 +351,9 @@ private func testS129OpenRouterRowSitsWithTheAPIAccounts() {
 
     // #65: the key controls moved to Settings › Providers › OpenRouter.
     let settings = s129orSource("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
-    s129orExpect(settings.contains("keyEntryRow(placeholder: \"OpenRouter management key\"")
-                    && settings.contains("SecureField(placeholder, text: text)")
-                    && settings.contains("openRouter.save(managementKey: openRouterManagementKey)"),
-                 "Settings › Providers has a secure field to paste the management key")
-    s129orExpect(settings.contains("openRouterManagementKey = \"\""), "the field is cleared once the key is saved")
+    s129orExpect(settings.contains("placeholder: \"OpenRouter management key\"")
+                    && settings.contains("SecureField(") && settings.contains("text: $keyDraft)")
+                    && settings.contains("actions.saveKey = { openRouter.save(managementKey: $0) }"),
+                 "Settings › Providers › OpenRouter has a secure field to paste the management key")
+    s129orExpect(settings.contains("if actions.saveKey(keyDraft) { keyDraft = \"\" }"), "the field is cleared once the key is saved")
 }

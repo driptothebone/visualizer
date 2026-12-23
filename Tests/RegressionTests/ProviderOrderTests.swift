@@ -167,10 +167,10 @@ private func testEveryProviderListReadsTheOneSavedOrder() {
     orderExpect(!popover.contains(".draggable(") && !popover.contains(".dropDestination("),
                 "no dragging providers in the popover")
 
-    // Settings: Limit bars in the order (the list itself: DashboardSectionsTests).
-    let settings = orderSource(views + "DisplaySettingsView.swift")
-    orderExpect(settings.contains("let subscriptions = prefs.sectionOrder.items.filter"),
-                "Settings › Appearance › Limit bars follow the order")
+    // Settings (#209): each provider's limit bars are on its own page.
+    let settings = orderSource(views + "ProviderSettingsView.swift")
+    orderExpect(settings.contains("\\.showClaudeFiveHourRow") && settings.contains("\\.showCodexWeeklyRow"),
+                "Settings › Providers › each provider holds its own limit bars")
 
     // Analytics and the web state.
     let analytics = orderSource(views + "UsageAnalyticsView.swift")

@@ -90,7 +90,7 @@ final class NousPortalAccountCoordinator {
                 message = nil
             case .signInExpired:
                 signInState = .expired
-                message = "The Nous sign-in has expired. Sign in again (Settings › Appearance › Nous Portal)."
+                message = "The Nous sign-in has expired. Sign in again (Settings › Providers › Nous Portal)."
             case .unavailable:
                 // Keep the last good reading; say why the new one is missing.
                 message = "Couldn't reach Nous Portal. Trying again in 15 minutes."

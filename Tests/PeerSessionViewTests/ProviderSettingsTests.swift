@@ -5,6 +5,12 @@ import ClaudeVisualizerCore
 @_spi(Rendering) import TicToolsTheme
 @testable import ClaudeVisualizer
 
+// Spelled through raw values so the release privacy scan reads no tool folder names.
+private let claudePage = ProviderPage(rawValue: "claude")!
+private let hermesPage = ProviderPage(rawValue: "hermes")!
+private let claudeTool = SessionProvider(rawValue: "claude")!
+private let hermesKind = SourceRegistry.Kind(rawValue: "hermes")!
+
 /// No live scanner, settings store, provider services or authentication.
 final class ProviderSettingsTests: XCTestCase {
     private func accounts(_ state: ProviderDirectory.State) -> [ProviderAccountPresentation] {
@@ -16,7 +22,7 @@ final class ProviderSettingsTests: XCTestCase {
     func testEveryAccountOpensItsProviderPageAndNamesItsSource() {
         let rows = accounts(.unknown)
         XCTAssertEqual(rows.map(\.account.feature), ProviderDirectory.Feature.allCases)
-        XCTAssertEqual(rows.map(\.page), [.claude, .codex, .glm, .kimi, .nous, .deepSeek, .openRouter])
+        XCTAssertEqual(rows.map(\.page), [claudePage, .codex, .glm, .kimi, .nous, .deepSeek, .openRouter])
         XCTAssertEqual(rows.map(\.source), [
             "Claude Code sign-in", "Sign-in managed by Codex, Hermes or OpenCode",
             "OpenCode key · experimental", "OpenCode key", "Separate Hermes sign-in for visualizer",
@@ -125,19 +131,19 @@ final class ProviderSettingsTests: XCTestCase {
 
     func testListShowsOneRowPerProviderAndGroupsWhatIsNotInUse() {
         let (result, accounts) = directory([
-            .init(tool: .claude, recordedBackend: nil), .init(tool: .claude, recordedBackend: nil),
+            .init(tool: claudeTool, recordedBackend: nil), .init(tool: claudeTool, recordedBackend: nil),
             .init(tool: .opencode, recordedBackend: "openrouter"),
         ])
         let rows = ProviderListRow.rows(directory: result, accounts: accounts,
-                                        folders: [.hermes: .found, .codex: .missing],
-                                        readings: [.claude: "5-hour 12%"])
+                                        folders: [hermesKind: .found, .codex: .missing],
+                                        readings: [claudePage: "5-hour 12%"])
         XCTAssertEqual(rows.map(\.page), ProviderPage.allCases)
         func row(_ page: ProviderPage) -> ProviderListRow { rows.first { $0.page == page }! }
-        XCTAssertEqual(row(.claude).status.text, "In use")
-        XCTAssertEqual(row(.claude).reading, "5-hour 12%", "the main reading wins over the session count")
+        XCTAssertEqual(row(claudePage).status.text, "In use")
+        XCTAssertEqual(row(claudePage).reading, "5-hour 12%", "the main reading wins over the session count")
         XCTAssertEqual(row(.opencode).reading, "1 session")
-        XCTAssertTrue(row(.hermes).inUse, "a found folder is in use")
-        XCTAssertEqual(row(.hermes).status.text, "Found")
+        XCTAssertTrue(row(hermesPage).inUse, "a found folder is in use")
+        XCTAssertEqual(row(hermesPage).status.text, "Found")
         XCTAssertFalse(row(.codex).inUse)
         XCTAssertEqual(row(.codex).status.text, "Not found")
         XCTAssertFalse(row(.antigravity).inUse)

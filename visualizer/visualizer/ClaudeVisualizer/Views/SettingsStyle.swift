@@ -332,6 +332,18 @@ struct SettingsNavigationRow: View {
     }
 }
 
+private struct SettingsDisclosuresExpandedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Opens every `SettingsDisclosureRow` below; for render tests only.
+    var settingsDisclosuresExpanded: Bool {
+        get { self[SettingsDisclosuresExpandedKey.self] }
+        set { self[SettingsDisclosuresExpandedKey.self] = newValue }
+    }
+}
+
 /// A row that expands in place. Collapsed by default (#65: "stuff that comes
 /// collapsed that we can expand"); the summary on the right says what is
 /// inside, so the owner rarely needs to open it. Not a `DisclosureGroup`: on
@@ -344,8 +356,10 @@ struct SettingsDisclosureRow<Content: View>: View {
     var initiallyExpanded = false
     @ViewBuilder var content: () -> Content
     @State private var isExpanded: Bool?
+    /// Render tests open every row to show what is inside; the app never sets it.
+    @Environment(\.settingsDisclosuresExpanded) private var allExpanded
 
-    private var expanded: Bool { isExpanded ?? initiallyExpanded }
+    private var expanded: Bool { isExpanded ?? (initiallyExpanded || allExpanded) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

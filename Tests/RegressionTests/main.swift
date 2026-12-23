@@ -4011,7 +4011,7 @@ private func testPricingHealthMonitorDefaultsAndWiring() {
     let scanner = source("visualizer/visualizer/ClaudeVisualizer/Services/SessionScanner.swift")
     expect(scanner.contains("pricingHealth.observe(models: modelsPricedByRegistry())"),
            "the scanner feeds the models in use after each full scan")
-    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsDirectoryView.swift")
+    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/DiagnosticsSettingsView.swift")
     expect(settings.contains("priceListSection") && !settings.contains("Share flags with the agent API"),
            "Diagnostics shows the flags and every switch; the agent-API sharing switch is retired (#192)")
     let router = source("visualizer/visualizer/ClaudeVisualizer/Services/AppControlRouter.swift")
@@ -5363,10 +5363,10 @@ private func testFinalHermesTelemetryHardeningSourceInvariants() {
 
     // s120: connection rows are the ONE shared settings switch row, so the
     // full-row hit target is asserted on that shared row.
-    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsDirectoryView.swift")
+    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/ConnectionsSettingsView.swift")
     let settingsStyle = source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsStyle.swift")
-    let connectionRow = settings.components(separatedBy: "private func connectionRow").dropFirst().first?
-        .components(separatedBy: "private var dashboardStatus").first ?? ""
+    let connectionRow = settings.components(separatedBy: "private var webDashboardSection").dropFirst().first?
+        .components(separatedBy: "private var accessLogSection").first ?? ""
     let sharedSwitchRow = settingsStyle.components(separatedBy: "struct SettingsSwitchRow").dropFirst().first?
         .components(separatedBy: "struct SettingsNote").first ?? ""
     expect(connectionRow.contains("SettingsSwitchRow(")
@@ -7815,7 +7815,9 @@ private func testSettingsSurfaceSourceInvariants() {
             && settingsDirectory.contains("selectedDestination"),
            "settings use an explicit directory with one selected subpage")
     // s120 readability pass: five plain-named pages.
-    for category in ["\"Appearance\"", "\"Notifications\"", "\"Usage & reports\"", "\"Connections\"", "\"Diagnostics\""] {
+    // #209: one page per topic; a provider's settings all live on its page.
+    for category in ["\"Appearance\"", "\"Providers\"", "\"Projects\"", "\"Notifications\"", "\"Connections\"",
+                     "\"Storage\"", "\"Diagnostics\""] {
         expect(settingsDirectory.contains(category), "settings directory exposes \(category)")
     }
     expect(!settingsDirectory.contains("Choose a section"), "the directory carries no filler caption")
@@ -7828,13 +7830,15 @@ private func testSettingsSurfaceSourceInvariants() {
     // the owner bounced off; it now also answers for Claude, not just Codex).
     expect(!detail.contains("QuotaSource") && !detail.contains("quotaSourceRow("),
            "quota provenance lives only in the focused Settings diagnostics page")
-    expect(settingsDirectory.contains("quotaSourceRow(provider: \"Claude\"")
-            && settingsDirectory.contains("quotaSourceRow(provider: \"Codex\""),
+    expect(settingsDirectory.contains("[(provider: String, detail: String)] = [(\"Claude\", claudeQuotaSourceDescription)]")
+            && settingsDirectory.contains("rows.append((\"Codex\", codexQuotaSourceDescription))"),
            "diagnostics answer the quota-source question for BOTH providers in plain language")
     expect(!popover.contains("QuotaSource"), "quota provenance is absent from the popover")
     expect(!popover.contains("services.toggleDashboard()"), "popover does not duplicate connection controls")
-    expect(settings.contains("showClaudeFableRow"), "settings expose the Claude Fable row")
-    expect(settings.contains("showClaudeFiveHourRow") && settings.contains("showCodexFiveHourRow"),
+    // #209: each provider's limit bars are on its own page in Providers.
+    let providerSettings = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
+    expect(providerSettings.contains("showClaudeFableRow"), "settings expose the Claude Fable row")
+    expect(providerSettings.contains("showClaudeFiveHourRow") && providerSettings.contains("showCodexFiveHourRow"),
            "Claude and Codex quota choices are independently wired")
     // s124: "Tools" (the apps sessions run in) vs the accounts you pay for —
     // "Claude" as a tool and as an account read as one muddle under "Activity
@@ -7845,13 +7849,9 @@ private func testSettingsSurfaceSourceInvariants() {
     expect(settings.contains("title: \"Sections\"")
             && settings.contains("Auto shows a section only when it has something to show"),
            "settings lead with the plain-language Sections list")
-    expect(settings.contains("title: \"Limit bars\"")
+    expect(providerSettings.contains("title: \"Limit bars\"") && !settings.contains("Limit bars")
             && !settings.contains("sectionHeader(\"Provider rows\""),
-           "subscription limit bars have a separate settings group")
-    let providerSectionOffset = settings.range(of: "            sectionsGroup\n")?.lowerBound
-    let quotaRowsOffset = settings.range(of: "title: \"Limit bars\"")?.lowerBound
-    expect(providerSectionOffset != nil && quotaRowsOffset != nil && providerSectionOffset! < quotaRowsOffset!,
-           "activity-source visibility comes before secondary limits and balances")
+           "subscription limit bars are a group on their provider's page, not in Appearance")
     expect(settings.contains("prefs.setVisibility($0, for: section)"),
            "every section has its own Auto/Show/Hide choice")
     for (label, property) in [
@@ -7895,16 +7895,18 @@ private func testSettingsSurfaceSourceInvariants() {
             && sharedSwitchRow.contains(".padding(.vertical, 8)")
             && sharedSwitchRow.contains(".contentShape(Rectangle())"),
            "the shared settings switch row must use the whole comfortably padded row as the hit target")
+    expect(settings.contains("SettingsSwitchRow(") && !settings.contains("Toggle("),
+           "Display settings toggles must use the shared full-row switch")
     for (name, toggleSource) in [
-        ("Display", settings),
         ("Notifications", notifications),
     ] {
         let toggleRow = toggleSource.components(separatedBy: "private func toggleRow").dropFirst().first ?? ""
         expect(toggleRow.contains("SettingsSwitchRow("),
                "\(name) settings toggles must use the shared full-row switch")
     }
-    let connectionRow = settingsDirectory.components(separatedBy: "private func connectionRow").dropFirst().first?
-        .components(separatedBy: "private var dashboardStatus").first ?? ""
+    let connections = source("visualizer/visualizer/ClaudeVisualizer/Views/ConnectionsSettingsView.swift")
+    let connectionRow = connections.components(separatedBy: "private var webDashboardSection").dropFirst().first?
+        .components(separatedBy: "private var accessLogSection").first ?? ""
     expect(connectionRow.contains("SettingsSwitchRow("),
            "connection settings must use the shared padded full-row switch")
     for page in [String]() {
@@ -9339,7 +9341,7 @@ private func testBlobWorldUISurfacesEmbeddedOwnershipAndFullField() {
 
     let blobView = source("visualizer/visualizer/ClaudeVisualizer/Views/BlobWorldView.swift")
     let detail = source("visualizer/visualizer/ClaudeVisualizer/Views/DetailWindowView.swift")
-    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsDirectoryView.swift")
+    let settings = source("visualizer/visualizer/ClaudeVisualizer/Views/ConnectionsSettingsView.swift")
 
     expect(blobView.contains("BlobWorldRuntimePolicy.pageURL"),
            "the WKWebView must use the tested compact URL policy")
@@ -27170,8 +27172,8 @@ private func testGLMCapacityExportSeparatesCapacityFromExecutionUsageAndLabelsSo
     let overview = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderDirectoryView.swift")
     expect(overview.contains("case .glmLimits: \"GLM Coding Plan limits\"")
             && overview.contains("OpenCode key · experimental")
-            && settingsView.contains("case .glm: glmBlock"),
-           "the GLM row names the experimental OpenCode reader and opens its controls")
+            && settingsView.contains("case .glm:\n            model.connector = ProviderConnector("),
+           "the GLM row names the experimental OpenCode reader and its page holds the controls")
     expect(settingsView.contains("GLMQuotaDisclosure.activation"),
            "the settings surface must show the Core-owned disclosure verbatim")
     let rateLimitsView = source("visualizer/visualizer/ClaudeVisualizer/Views/RateLimitsView.swift")
@@ -30005,8 +30007,11 @@ private func testProviderBudgetSeamsAndUISourceContract() {
     expect(reports.contains("budgetsBlock(model)"), "the reports surface wires the budget block into the report body")
 
     // The settings directory carries the destination.
-    let directory = source("visualizer/visualizer/ClaudeVisualizer/Views/SettingsDirectoryView.swift")
-    expect(directory.contains("UsageProviderBudgetsSettingsView()"), "the settings directory links the budgets page")
+    // #209: DeepSeek and OpenRouter set theirs on their own page; the rest
+    // sit at the bottom of the Providers list.
+    let directory = source("visualizer/visualizer/ClaudeVisualizer/Views/ProviderSettingsView.swift")
+    expect(directory.contains("UsageProviderBudgetsSettingsView(excludedRoutes: ProviderSpendingLimit.ownPageRoutes)"),
+           "the Providers list links the budgets group")
 
     // Registration completeness for this slice.
     let runnerSource = source("Tests/RegressionTests/main.swift")
@@ -33923,10 +33928,12 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
             && !accessLog.contains("\\(event.listener) · \\(event.networkKind)"),
            "events read as plain-English rows, not one machine line")
 
-    // #116: the overview consumes the very same projection as the local
+    // #116: the list consumes the very same projection as the local
     // command. It cannot create a reader, refresh it, or display raw inputs.
+    // #209: one page per provider holds everything about it.
     let overview = text("ProviderDirectoryView.swift")
-    let container = providers.components(separatedBy: "private struct ProviderDetailView").first ?? ""
+    let container = providers.components(separatedBy: "// MARK: One page").first ?? ""
+    let page = providers.components(separatedBy: "struct ProviderPageView").dropFirst().first ?? ""
     let accounts = text("../Services/AppControlAccounts.swift")
     expect(container.contains("AppControlHost.providerDirectorySnapshot(scanner: scanner)")
             && accounts.contains("let result = Self.providerDirectorySnapshot(scanner: scanner)")
@@ -33940,80 +33947,90 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
            "the snapshot uses only local activity and preserves unavailable coverage")
     for forbidden in ["Coordinator.shared", ".refresh(", ".refreshIfStale(", "FileManager", "URLSession",
                       "Process(", "UserDefaults", "ControlChannel", "SecureField", "NSPasteboard"] {
-        expect(!(overview + container + projection).contains(forbidden), "no \(forbidden) in the overview")
+        expect(!(overview + container + projection).contains(forbidden), "no \(forbidden) in the provider list")
     }
-    // #123: the one reader action in the overview is a person's Retry tap.
-    // It reaches readers only through BalanceKeyRetry.run, which re-checks
-    // each reader and never starts Hermes per-key spend.
+    // #123: the one reader action from the list's container is a person's
+    // Retry tap on a provider's page. It reaches readers only through
+    // BalanceKeyRetry.run, which re-checks each reader and never starts
+    // Hermes per-key spend.
     let retry = text("../Services/BalanceKeyRetry.swift")
     let runBody = retry.components(separatedBy: "static func run(").dropFirst().first ?? ""
-    expect(overview.components(separatedBy: "retry(").count - 1 == 2
-            && overview.contains("Button(\"Retry\") { retry([page]) }")
-            && overview.contains("Button(\"Retry both\") { retry(targets) }")
+    expect(page.contains("{ actions.retryKey() }")
+            && providers.contains("actions.retryKey = { retryKeys([page]) }")
             && container.contains("BalanceKeyRetry.run(pages, deepSeek: readers.deepSeek, openRouter: readers.openRouter)")
-            && container.components(separatedBy: "BalanceKeyRetry.run(").count == 2
+            && providers.components(separatedBy: "BalanceKeyRetry.run(").count == 2
             && runBody.contains("guard reader.keyNeedsApproval, !reader.isRefreshing else { continue }")
             && !retry.contains("refreshKeys") && !retry.contains("Coordinator.shared")
             && !retry.contains("save(") && !retry.contains("delete"),
            "balance-key retry is person-initiated and repeats only a blocked reader's own read")
-    for forbidden in ["runtimeProvider", "profileName", "displayName", "accountFingerprint", "keyProfiles",
+    for forbidden in ["runtimeProvider", "profileName", "accountFingerprint", "keyProfiles",
                       "signInCommand", ".message", "TextField(", "ClaudeSession"] {
-        expect(!overview.contains(forbidden), "the directory view cannot show \(forbidden)")
+        expect(!overview.contains(forbidden), "the provider list cannot show \(forbidden)")
     }
-    expect(overview.contains("title: \"Local activity\"") && overview.contains("directory.activity")
-            && overview.contains("title: \"Account readings\"") && overview.contains("ForEach(accounts")
-            && overview.contains("case .claudeLimits, .codexLimits: nil")
-            && overview.contains("SettingsControlRow(") && overview.contains("SettingsStatusLine(status: item.status)"),
-           "show activity separately from account states and keep tool-owned sign-ins read-only")
-    for (feature, page) in [("deepSeekBalance", "deepSeek"), ("openRouterBalance", "openRouter"),
-                            ("nousPortal", "nous"), ("glmLimits", "glm"), ("kimiLimits", "kimi")] {
-        expect(overview.contains("case .\(feature): .\(page)")
-                && providers.contains("case .\(page): \(page)Block"), "the \(feature) row opens its own controls")
+    expect(overview.contains("struct ProviderListRow") && overview.contains("directory.activity")
+            && overview.contains("SettingsDisclosureRow(title: \"Not in use\"")
+            && overview.contains("SettingsNavigationRow(") && overview.contains("select(row.page)"),
+           "one row per provider with its status and main reading; unused providers collapsed")
+    for (feature, page) in [("claudeLimits", "claude"), ("codexLimits", "codex"), ("deepSeekBalance", "deepSeek"),
+                            ("openRouterBalance", "openRouter"), ("nousPortal", "nous"), ("glmLimits", "glm"),
+                            ("kimiLimits", "kimi")] {
+        expect(overview.contains("case .\(feature): .\(page)"), "the \(feature) row opens its provider's page")
     }
-    expect(overview.contains("SettingsNavigationRow(") && overview.contains("select(page)")
-            && providers.contains("selectedProvider = provider") && providers.contains("SettingsBackRow(")
-            && providers.contains("self.selectedProvider = nil"), "each detail page has a way in and back")
+    expect(providers.contains("selectedProvider = provider") && providers.contains("SettingsBackRow(")
+            && providers.contains("self.selectedProvider = nil"), "each provider page has a way in and back")
     expect(!(overview + providers).contains("\"Connected\"") && !(overview + providers).contains("Add provider")
             && !(overview + providers).contains("Signed in (not read yet)")
             && overview.contains("Keychain Access") && !overview.contains("Click Refresh"),
            "avoid unproved connections and route blocked key access to Keychain Access")
     // With no key stored, a provider page is just the key field: no greyed-out
     // Refresh / Remove buttons.
-    expect(providers.contains("if deepSeek.credentialState != .missing {")
-            && providers.contains("if openRouter.credentialState != .missing {"),
+    expect(providers.contains("saved: deepSeek.credentialState != .missing")
+            && providers.contains("saved: openRouter.credentialState != .missing")
+            && page.contains("} else if key.saved {"),
            "key actions appear only once a key is stored")
     // Tools use menus like Theme and Layout, not four rows of segmented buttons.
     expect(display.components(separatedBy: "private func visibilityPicker").dropFirst().first?.contains("ThemedMenuPicker(") == true
             && !display.contains(".pickerStyle(.segmented)"),
            "the Show / Auto / Hide choices are menus, not a wall of segmented controls")
-    for gone in ["SecureField", "deepSeekBlock", "openRouterBlock", "nousBlock", "GLMQuotaDisclosure"] {
-        expect(!display.contains(gone), "Display no longer carries \(gone)")
+    for gone in ["SecureField", "deepSeekBlock", "openRouterBlock", "nousBlock", "GLMQuotaDisclosure", "showClaudeFiveHourRow"] {
+        expect(!display.contains(gone), "Appearance no longer carries \(gone)")
     }
     // No key is ever displayed: only secure fields, cleared after a save.
-    expect(providers.contains("SecureField(placeholder, text: text)")
-            && !providers.contains("TextField(placeholder")
-            && !providers.contains("Text(deepSeekAPIKey")
-            && !providers.contains("Text(openRouterManagementKey")
-            && providers.contains("if deepSeek.save(apiKey: deepSeekAPIKey) {\n                        deepSeekAPIKey = \"\"")
-            && providers.contains("if openRouter.save(managementKey: openRouterManagementKey) {\n                        openRouterManagementKey = \"\""),
+    expect(page.contains("SecureField(") && page.contains("text: $keyDraft)")
+            && !page.contains("TextField(key.placeholder") && !page.contains("Text(keyDraft")
+            && page.contains("if actions.saveKey(keyDraft) { keyDraft = \"\" }")
+            && providers.contains("actions.saveKey = { deepSeek.save(apiKey: $0) }")
+            && providers.contains("actions.saveKey = { openRouter.save(managementKey: $0) }"),
            "keys are entered in secure fields, never shown, and cleared after saving")
+    // A tool's folder is chosen on its own page; Diagnostics lists folders read-only.
+    let diagnostics = text("SourceDiagnosticsView.swift")
+    expect(providers.contains("NSOpenPanel()") && !diagnostics.contains("NSOpenPanel") && !diagnostics.contains("UserDefaults"),
+           "the folder picker moved from Diagnostics to each provider's page")
 
     // No feature loss: every control that existed before is still wired.
     let all = [directory, display, providers, notifications, text("CommandLineToolSettingsView.swift"),
-               text("UsageProviderBudgetsSettingsView.swift"),
+               text("UsageProviderBudgetsSettingsView.swift"), text("ConnectionsSettingsView.swift"),
+               text("DiagnosticsSettingsView.swift"), text("StorageHistorySettingsGroup.swift"),
+               text("ProjectSettingsEditor.swift"), text("AdditionalMachinesSettings.swift"),
                text("SelfHostedNamesSettingsView.swift"), text("AccessKeysSettingsView.swift"),
                text("ConnectionKeyRows.swift")].joined(separator: "\n")
     for control in [
         "AppearanceSettingsSection {", "$colourMenuBarIcon", "$dashboardLayout",
         // #72: one Show / Auto / Hide per section, the four tools included.
         "prefs.setVisibility($0, for: section)", "prefs.sectionOrder.moving(",
-        "$prefs.showClaudeFiveHourRow", "$prefs.showClaudeWeeklyRow", "$prefs.showClaudeFableRow",
-        "$prefs.showCodexFiveHourRow", "$prefs.showCodexWeeklyRow", "prefs.resetToDefaults()",
+        // #209: limit bars on each provider's page. The Appearance-wide reset
+        // went with them (it reset other pages); `display reset` remains.
+        "\\.showClaudeFiveHourRow", "\\.showClaudeWeeklyRow", "\\.showClaudeFableRow",
+        "\\.showCodexFiveHourRow", "\\.showCodexWeeklyRow", "\\.showNousGauges",
+        "prefs.sectionOrder = .standard",
         "deepSeek.save(apiKey:", "deepSeek.refresh()", "deepSeek.deleteCredential()",
         "openRouter.save(managementKey:", "openRouter.refresh()", "openRouter.refreshKeys()", "openRouter.deleteCredential()",
         "nous.refresh()", "nous.refreshSpend()", "NousPortalLogin.signInCommand",
         "prefs.glmCapacityConnectorDisclosureAccepted = true", "prefs.kimiCapacityConnectorDisclosureAccepted = true",
-        "glmLimitsBinding", "kimiLimitsBinding",
+        "connectorBinding(glm: true)", "connectorBinding(glm: false)",
+        "UserDefaults.standard.set(url.path, forKey: ProviderFolderLine.defaultsKey(kind))",
+        "prefs.assign(", "UsageProfileArchive.setArchived(", "prefs.createGroup(", "prefs.renameGroup(",
+        "prefs.deleteGroup(", "prefs.addRepository(", "prefs.removeRepository(",
         // agent-cli wave 3: each notification switch writes its own field
         // (`toggleRow(…, on: \.field)`), so a CLI change is never written back.
         "on: \\.contextMilestones", "on: \\.sessionDeath", "on: \\.rateLimitFable",
@@ -34025,10 +34042,10 @@ private func testSettingsReadLikeSystemSettingsWithProvidersAndACollapsedAccessL
         // the require-a-key switch); the dashboard page shows its key count.
         "services.validAccessKeyCount(for: .dashboard)", "services.openDashboardInBrowser()",
         "services.createAccessKey(name:", "services.revokeAccessKey(name:", "services.renameAccessKey(from:",
-        "services.setRequireKeyOnThisMac(", "services.accessKeyList()",
+        "services.setRequireKeyOnThisMac(", "var accessKeySummaries: [AccessKeySummary] { accessKeyList() }",
         "services.toggleBlobWorld()", "services.togglePeerBlobs()",
         "coordinator.reinstall()", "coordinator.remove()",
-        "SelfHostedNamesSettingsView()", "ServerAccessLog.shared.clear()",
+        "SelfHostedNamesSettingsView(loadsLedger:", "ServerAccessLog.shared.clear()", "isOn: $peerShareNames",
         "monitor.checkUnpriced = $0", "monitor.catalogSource = $0", "monitor.notify = $0",
         "showClearHistoryConfirmation = true", "VisualizerStorage.restoreLastBackup(",
         "coordinator.setBudget(providerRouteID:", "coordinator.removeBudget(providerRouteID:",

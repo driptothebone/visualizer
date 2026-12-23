@@ -1126,7 +1126,7 @@ public enum UsageHistoryDocument {
                 : projects != nil ? "The Project list shows" : "The Profile list shows"
             let missing = [projects, profiles].compactMap { $0 }.joined(separator: " and ")
             var sentences = ["\(lists) the \(limit) busiest.", "Not listed: \(missing); totals include them."]
-            let remedy = "Archived profiles come last, so archiving unused ones in Settings → Usage & reports → Projects makes room."
+            let remedy = "Archived profiles come last, so archiving unused ones in Settings → Projects makes room."
             if profiles != nil, (sentences + [remedy]).joined(separator: " ").utf8.count <= ReadOnlyPrivacyRules.maximumStringValueBytes {
                 sentences.append(remedy)
             }
