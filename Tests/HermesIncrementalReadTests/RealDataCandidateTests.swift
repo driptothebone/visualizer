@@ -124,9 +124,9 @@ final class RealDataCandidateTests: XCTestCase {
                     fact("a-local", session: "local-session", provider: "self-hosted", model: "default", billing: .localSelfHosted),
                     fact("b-local-no-route", session: "other-session", provider: "self-hosted", model: "default", billing: .localSelfHosted),
                     fact("c-metered", session: "api-session", provider: "xai", model: "grok-4.3", billing: .meteredAPI),
-                    fact("c-metered-rate-missing", session: "api-session", provider: "anthropic", model: "claude-sonnet-4-5", billing: .meteredAPI),
+                    fact("c-metered-rate-missing", session: "api-session", provider: "anthropic", model: "claude-sonnet-9-9", billing: .meteredAPI),
                     fact("d-subscription", session: "sub-session", provider: "xai", model: "grok-4.3", billing: .subscriptionIncluded),
-                    fact("d-subscription-rate-missing", session: "sub-session", provider: "anthropic", model: "claude-sonnet-4-5", billing: .subscriptionIncluded),
+                    fact("d-subscription-priced", session: "sub-session", provider: "anthropic", model: "claude-sonnet-4-5", billing: .subscriptionIncluded),
                     fact("e-unknown", session: "unknown-session", provider: "mystery", model: "mystery-model", billing: .unknown),
                     fact("f-unknown-local-model", session: "unknown-session", provider: "self-hosted", model: "default", billing: .unknown),
                 ])
@@ -144,6 +144,8 @@ final class RealDataCandidateTests: XCTestCase {
                 XCTAssertEqual(guarded["c-metered"]?[1], "grok-4.3")
                 XCTAssertNotEqual(guarded["d-subscription"]?[0], "0", "\(guarded)")
                 XCTAssertEqual(guarded["c-metered-rate-missing"]?[2], "rateMissing")
+                XCTAssertEqual(guarded["d-subscription-priced"]?[2], "NULL")
+                XCTAssertNotEqual(guarded["d-subscription-priced"]?[0], "0")
                 XCTAssertEqual(guarded["e-unknown"]?[0], "0", "unknown stays unpriced")
                 XCTAssertEqual(guarded["e-unknown"]?[2], "routeMissing")
                 XCTAssertEqual(guarded["b-local-no-route"]?[2], "rateMissing", "a local fact without route evidence stays unpriced")

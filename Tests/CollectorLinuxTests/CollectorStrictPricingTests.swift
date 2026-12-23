@@ -23,6 +23,12 @@ final class CollectorStrictPricingTests: XCTestCase {
                      "an unknown collector model never gains fallback money")
         XCTAssertNil(UsageRouteMoney.estimate(route: route, model: unlisted, counts: counts, snapshot: PricingProvenance.current),
                      "the build also leaves unlisted usage unpriced")
+        for snapshot in [strict, PricingProvenance.current] {
+            for unknown in ["claude-sonnet-9-9", "claude-sonnet-4-5-unknown", "test-sonnet"] {
+                XCTAssertNil(UsageRouteMoney.estimate(route: route, model: unknown, counts: counts, snapshot: snapshot),
+                             "a family substring alone cannot supply money")
+            }
+        }
         // Both snapshots can still price a model that matches the Sonnet family.
         let named = "claude-sonnet-4-5"
         let strictNamed = UsageRouteMoney.estimate(route: route, model: named, counts: counts, snapshot: strict)
