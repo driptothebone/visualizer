@@ -337,7 +337,10 @@ final class LinuxWorktreeProjectTests: XCTestCase {
 
         let files = ledger.importer.discover()
         let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
-        XCTAssertTrue(outcome.finished)
+        // The walk is done. With no T3 Code database, the row with no
+        // transcript is looked at again by T3 Code's session links at the
+        // next app starts (#195), so the repair as a whole is not yet.
+        XCTAssertEqual(try repairState(ledger)["done"] as? Bool, true)
         XCTAssertEqual(outcome.sessionsChecked, 5)
         XCTAssertEqual(outcome.rowsMoved, 1)
         XCTAssertEqual(try projects(ledger, session: movable), [repo.lastPathComponent])
@@ -821,6 +824,26 @@ final class LinuxWorktreeProjectTests: XCTestCase {
                                                 installationID: installation)
         XCTAssertEqual(again.rowsChecked, 0)
         XCTAssertFalse(HermesProjectRepair.hasWork(store: ledger.store, profileIDs: ["builder"]))
+    }
+
+    /// Hermes's own `git_repo_root` names a project by its folder, but never
+    /// the home folder (#185), also in the repair of saved rows (#195).
+    func testHermesFactsNeverTakeTheHomeFolderAsTheirRecordedRoot() throws {
+        let fixture = try hermesFixture()
+        let ledger = fixture.ledger
+        defer { ledger.store.close() }
+        let home = work.appendingPathComponent("homes/alex", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        _ = try sql(fixture.state, "ALTER TABLE sessions ADD COLUMN git_repo_root TEXT;")
+        _ = try sql(fixture.state, "UPDATE sessions SET cwd = '\(home.path)/deleted', git_repo_root = '\(home.path)' WHERE id = 's-gone';")
+        _ = try sql(fixture.state, "UPDATE sessions SET git_repo_root = '\(work.path)/gone/tool' WHERE id = 's-none';")
+        let resolver = UsageProjectResolver(homeDirectory: home, terminalHomes: [], temporaryRoots: [], skippedRoots: [],
+                                            t3Worktrees: T3WorktreeProjects(home: home))
+        _ = try HermesProjectRepair.run(store: ledger.store, profiles: [("builder", fixture.state)],
+                                        installationID: installation, resolver: resolver)
+        XCTAssertEqual(try projects(ledger, session: "s-gone"), [nil], "home is no project")
+        XCTAssertEqual(try projects(ledger, session: "s-none"), ["tool"])
+        XCTAssertNil(resolver.knownProject("alex"))
     }
 
     /// At most `maximumRows` rows per round; the next round resumes.

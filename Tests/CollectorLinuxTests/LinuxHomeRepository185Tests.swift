@@ -211,6 +211,34 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         }
     }
 
+    /// #195's rewrites of saved usage look records up on their own path: the
+    /// same records answer there, and the same ones do not.
+    func testARewriteOfSavedUsageFollowsTheSameRule() throws {
+        let notes = try folder("scratch/notes").path
+        let old = try releaseRecords([notes, home.path])
+        let worktree = try addWorktree("worktrees/dotfiles-feature")
+        let paths = [worktree.folder.path, worktree.folder.path + "/src"]
+        let live = reopened(old)
+        assertAnswers(live, paths)
+        let records = try saved(live)
+        try remove(worktree)
+        try FileManager.default.removeItem(atPath: notes)
+        let later = reopened(records)
+        for path in paths {
+            XCTAssertEqual(later.durableProjectID(forWorkingDirectory: path), "alex", path)
+            XCTAssertEqual(later.recordedRepository(forFolder: path), "alex", path)
+            XCTAssertEqual(later.recordedRepository(forFolder: path + "/"), "alex", path)
+        }
+        for path in [notes, notes + "/", home.path, home.path + "/"] {
+            XCTAssertNil(later.durableProjectID(forWorkingDirectory: path), path)
+            XCTAssertNil(later.recordedRepository(forFolder: path), path)
+        }
+        // Hermes's recorded root: never home, else its folder name.
+        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: home.path))
+        XCTAssertNil(later.durableProjectID(forRecordedRepositoryRoot: nil))
+        XCTAssertEqual(later.durableProjectID(forRecordedRepositoryRoot: root.appendingPathComponent("gone/tool").path), "tool")
+    }
+
     /// Seen by this build while it existed: the record knows its source, also
     /// beside an inherited record from the release.
     func testARemovedWorktreeInsideHomeKeepsTheRecordOfThisBuild() throws {
@@ -341,5 +369,28 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         _ = try updated.inTransaction { try updated.applyFactsInOpenTransaction([]) }
         XCTAssertEqual(try updated.metadataValue(forKey: "git_resolution." + key),
                        "{\"commonDirectoryID\":\"\(id)\",\"name\":\"alex\",\"ownMarker\":true}")
+    }
+
+    /// #195: Git's list of home's worktrees names a path, not what is there.
+    /// Home's repository listed a worktree at a path where another
+    /// repository's worktree was later seen by a walk: restoring the records
+    /// does not replace that walk's record with home's repository.
+    func testGitsListDoesNotReplaceAWalksRecordOfAnotherRepository() throws {
+        let worktree = try addWorktree("worktrees/feature")
+        let other = root.appendingPathComponent("x-repo", isDirectory: true)
+        try makeRepository(other)
+        let admin = other.appendingPathComponent(".git/worktrees/feature", isDirectory: true)
+        try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
+        try Data("../..\n".utf8).write(to: admin.appendingPathComponent("commondir"))
+        try Data("gitdir: \(admin.path)\n".utf8).write(to: worktree.folder.appendingPathComponent(".git"))
+        let walked = resolver()
+        XCTAssertEqual(walked.projectID(forWorkingDirectory: worktree.folder.path), "x-repo")
+        var records = try saved(walked)
+        // A release's records beside it, of home itself among them.
+        for (key, value) in try releaseRecords([try folder("scratch/notes").path]) where records[key] == nil { records[key] = value }
+        try FileManager.default.removeItem(at: worktree.folder)
+        let reopened = reopened(records)
+        XCTAssertEqual(reopened.recordedRepository(forFolder: worktree.folder.path), "x-repo")
+        XCTAssertEqual(reopened.durableProjectID(forWorkingDirectory: worktree.folder.path), "x-repo")
     }
 }
