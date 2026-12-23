@@ -123,6 +123,7 @@ enum UsageLedgerLift {
             (P.selfHostedSQL, "f.lift_self_hosted", 2),
             (P.localProvenanceSQL, "f.lift_local_provenance", 2),
             (P.hasMoneySQL, "f.lift_has_money", 1),
+            (P.correctOpus56SQL, "f.lift_correct_opus", 1),
         ]
         for kind in moneyKinds { list.append((P.storedMoneySQL(kind), storedColumn(kind), 1)) }
         list += [(P.hostSQL, "f.lift_host", 1), (P.peerSQL, "f.lift_peer", 1)]
@@ -195,6 +196,7 @@ enum UsageLedgerLift {
         first.append("\(P.hostSQL) lift_host")
         first.append("\(P.peerSQL) lift_peer")
         first.append("\(P.hasMoneySQL) lift_has_money")
+        first.append("\(P.correctOpus56SQL) lift_correct_opus")
         for kind in moneyKinds { first.append("\(P.storedMoneySQL(kind)) lift_stored_\(kind.rawValue)") }
         var ctes: [String] = []
         if projects {

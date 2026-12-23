@@ -190,19 +190,22 @@ public enum UsagePricingResolution {
     /// incremental update advanced the snapshot. A snapshot alone is not
     /// sufficient: restrict this to adapters that stamp their own estimate,
     /// and require the expected kind to be the sole money row.
-    private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
-        guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
-        let sources = (HermesLedgerMeasurementSource.all + [CLILedgerLane.claudeCode.measurementSource])
-            .map { "'\($0)'" }.joined(separator: ",")
-        let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded
-        return """
-        CASE WHEN \(source) > 0 AND f.pricing_snapshot_id IS NOT NULL
-        AND f.billing_class = '\(billing.rawValue)' AND f.measurement_source IN (\(sources))
+    static let correctOpus56SQL = """
+        CASE WHEN f.pricing_snapshot_id IS NOT NULL
         AND (('/' || lower(f.model)) GLOB '*/claude-opus-5-6'
              OR ('/' || lower(f.model)) GLOB '*/claude-opus-5-6[[]1m]')
-        AND (SELECT count(*) FROM usage_money pm WHERE pm.fact_id = f.fact_id) = 1
-        THEN COALESCE(vis_pricing_amount(\(argumentsSQL.replacingOccurrences(of: modelSQL, with: "f.model"))), \(source))
-        ELSE \(source) END
+        AND f.measurement_source IN (\((HermesLedgerMeasurementSource.all + [CLILedgerLane.claudeCode.measurementSource])
+            .map { "'\($0)'" }.joined(separator: ",")))
+        THEN (SELECT count(*) FROM usage_money pm WHERE pm.fact_id = f.fact_id) = 1
+        ELSE 0 END
+        """
+
+    private static func correctedStoredMoneySQL(_ kind: MoneyKind, source: String) -> String {
+        guard kind == .estimatedAPI || kind == .subscriptionAPIEquivalent else { return source }
+        let billing = kind == .estimatedAPI ? BillingClass.meteredAPI : BillingClass.subscriptionIncluded
+        return """
+        CASE WHEN \(source) > 0 AND f.billing_class = '\(billing.rawValue)' AND (\(correctOpus56SQL))
+        THEN COALESCE(\(estimateSQL), \(source)) ELSE \(source) END
         """
     }
 
