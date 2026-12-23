@@ -234,6 +234,55 @@ test("native frames work without browser callbacks or focus and respect Energy s
   assert.equal(world.host[NATIVE_FRAME], undefined);
 });
 
+test("native watchdog leaves a responsive page in charge without double drawing", () => {
+  const world = makeWorld({ native: true });
+  world.advance(2000);
+  const pulse = () => world.host[NATIVE_FRAME]();
+  assert.equal(pulse(), 2);
+  const before = world.frames;
+  for (let i = 0; i < 120; i++) {
+    world.advance(500);
+    assert.equal(pulse(), 2);
+  }
+  assert.equal(world.frames - before, 480);
+  world.scene.idle.setPaused(true);
+  world.advance(2000);
+  assert.equal(pulse(), 0);
+  assert.equal(world.frames - before, 480);
+  world.scene.idle.setPaused(false);
+  assert.equal(pulse(), 2);
+  world.advance(500);
+  assert.equal(pulse(), 2);
+  assert.equal(world.frames - before, 511);
+});
+
+test("a visible page losing its timers hands off and cancels the delayed frame", () => {
+  const world = makeWorld({ native: true });
+  world.advance(2000);
+  const pulse = () => world.host[NATIVE_FRAME]();
+  assert.equal(pulse(), 2);
+  world.advance(500);
+  assert.equal(pulse(), 2);
+  world.clock += 500; // No browser callbacks in this half second.
+  assert.equal(pulse(), 8);
+  const before = world.frames;
+  for (let i = 0; i < 40; i++) {
+    world.advance(125);
+    assert.equal(pulse(), 8);
+  }
+  assert.equal(world.frames - before, 40, "a late callback must not start another loop");
+  world.hidden = true;
+  world.documentTarget.dispatchEvent(new Event("visibilitychange"));
+  world.advance(125);
+  assert.equal(pulse(), 8);
+  world.hidden = false;
+  world.documentTarget.dispatchEvent(new Event("visibilitychange"));
+  world.advance(125);
+  assert.equal(pulse(), 2);
+  world.advance(500);
+  assert.equal(pulse(), 2);
+});
+
 test("dispose cancels a pending browser frame and removes all listeners", () => {
   const world = makeWorld();
   world.scene.idle.dispose();
@@ -251,5 +300,5 @@ test("idle.js ships: bundle allowlist, Xcode membership and cache buster", async
   const pbx = await readFile(new URL("visualizer/visualizer.xcodeproj/project.pbxproj", repo), "utf8");
   assert.match(pbx, /BlobWorldWeb\/idle\.js,/);
   const scene = await readFile(new URL("visualizer/visualizer/BlobWorldWeb/scenes/BlobScene.js", repo), "utf8");
-  assert.match(scene, /idle\.js\?v=16bit-blob-83/);
+  assert.match(scene, /idle\.js\?v=16bit-blob-84/);
 });

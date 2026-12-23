@@ -1,13 +1,14 @@
-import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-83";
-import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-83";
+import { BlobScene } from "./scenes/BlobScene.js?v=16bit-blob-84";
+import { installMotionResumeLifecycle } from "./lifecycle.js?v=16bit-blob-84";
 
 let game = null;
 installMotionResumeLifecycle({ getGame: () => game });
 
 const config = {
-  // This 2D scene uses sprites and text. Avoid the cost of software WebGL
-  // on machines where the browser has no accelerated WebGL context.
-  type: Phaser.CANVAS,
+  // The Mac's WebKit GPU process can composite this field more cheaply
+  // with WebGL. AUTO retains its Canvas fallback. A standalone browser
+  // may only have software WebGL, so keep the 2D renderer there.
+  type: globalThis.blobWorldNativeClock ? Phaser.AUTO : Phaser.CANVAS,
   // The scene is silent. A pointer event would otherwise start Web Audio.
   audio: { noAudio: true },
   parent: "game",

@@ -264,7 +264,7 @@ struct BlobWorldView: NSViewRepresentable {
             let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.drawFrame() }
             }
-            timer.tolerance = fps == Self.idleFPS ? 0.01 : 0
+            timer.tolerance = fps <= Self.idleFPS ? 0.01 : 0
             RunLoop.main.add(timer, forMode: .common)
             frameTimer = timer
         }
@@ -296,6 +296,7 @@ struct BlobWorldView: NSViewRepresentable {
                 switch (result as? NSNumber)?.intValue {
                 case 60: fps = 60
                 case 30: fps = 30
+                case 2: fps = 2 // Verify the page clock while WebKit supplies frames.
                 case 0: fps = 1 // Reduced Motion draws on demand.
                 default: fps = Self.idleFPS
                 }

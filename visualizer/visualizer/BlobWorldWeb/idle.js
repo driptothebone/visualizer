@@ -1,6 +1,6 @@
-// Run the same Phaser step from a browser clock or the embedded window's
-// native clock. The embedded host supplies frames because WKWebView can
-// throttle both RAF and JS timers in an inactive app.
+// Let a responsive page drive Phaser without crossing the WebKit process
+// boundary every frame. AppKit still owns visibility and supplies frames
+// whenever WebKit throttles browser timers in a visible window.
 export const IDLE_FPS = 8;
 export const WORK_FPS = 30;
 export const FULL_FPS = 60;
@@ -30,6 +30,8 @@ export class FrameGovernor {
     this.onDemand = onDemand;
     this.repaint = false;
     this.native = host[NATIVE_CLOCK] === true;
+    this.pageClock = false;
+    this.nativeOnly = false;
     this.deadline = 0;
     this.lastFrame = 0;
     this.paused = false;
@@ -59,8 +61,13 @@ export class FrameGovernor {
   setPaused(paused) {
     if (this.paused === paused) return;
     this.paused = paused;
-    if (paused) this.schedule();
-    else this.poke();
+    if (paused) {
+      this.schedule();
+      this.pageClock = false;
+    } else {
+      this.nativeOnly = false;
+      this.poke();
+    }
   }
 
   step() {
@@ -76,10 +83,41 @@ export class FrameGovernor {
     return this.frameRate();
   }
 
+  // A live page asks the host for only two checks per second. Count the
+  // time its actual frames cover, allowing for a switch between 8/30/60
+  // fps. A timer that fires just once per second is still a stalled page.
+  nativeFrame() {
+    if (this.onDemand || this.paused) return this.step();
+    const now = this.now();
+    const hidden = this.documentTarget?.hidden || this.documentTarget?.visibilityState === "hidden";
+    if (this.pageClock) {
+      const elapsed = now - this.checkAt;
+      const healthy = !hidden && this.renderedMs >= elapsed * 0.6 && now - this.lastFrame < 250;
+      this.checkAt = now;
+      this.renderedMs = 0;
+      if (healthy) return 2;
+      // Drop the outstanding callback before handing off. Never tick both
+      // clocks. Retry the page clock only on a real visibility transition.
+      this.cancelFrame?.();
+      this.cancelFrame = null;
+      this.scheduledRate = 0;
+      this.pageClock = false;
+      this.nativeOnly = !hidden;
+      if (now - this.lastFrame < 800 / this.frameRate()) return this.frameRate();
+    }
+    const fps = this.step();
+    if (!fps || this.nativeOnly || hidden) return fps;
+    this.pageClock = true;
+    this.checkAt = now;
+    this.renderedMs = 0;
+    this.schedule();
+    return 2;
+  }
+
   schedule() {
     // Reduced Motion still draws input and data changes promptly. The
     // native tick is a fallback when WebKit withholds browser callbacks.
-    if (!this.installed || (this.native && !this.onDemand)) return;
+    if (!this.installed || (this.native && !this.pageClock && !this.onDemand)) return;
     const fps = this.frameRate();
     if (fps === this.scheduledRate) return;
     this.cancelFrame?.();
@@ -89,6 +127,7 @@ export class FrameGovernor {
     const frame = () => {
       this.cancelFrame = null;
       this.scheduledRate = 0;
+      if (this.pageClock) this.renderedMs += 1000 / fps;
       this.step();
       this.schedule();
     };
@@ -121,9 +160,12 @@ export class FrameGovernor {
       events.on(resumeEvent, interact);
       this.disposers.push(() => events.off(resumeEvent, interact));
     }
-    listen(this.documentTarget, "visibilitychange", () => this.schedule());
+    listen(this.documentTarget, "visibilitychange", () => {
+      this.nativeOnly = false;
+      this.schedule();
+    });
     if (this.native) {
-      this.host[NATIVE_FRAME] = () => this.step();
+      this.host[NATIVE_FRAME] = () => this.nativeFrame();
       this.disposers.push(() => { delete this.host[NATIVE_FRAME]; });
     }
     this.schedule();
