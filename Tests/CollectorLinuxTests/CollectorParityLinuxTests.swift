@@ -16,6 +16,7 @@ final class CollectorParityLinuxTests: XCTestCase {
         let parent = try LinuxFixtures.temporaryFolder()
         defer { try? FileManager.default.removeItem(at: parent) }
         let fixture = try CollectorParityHome(in: parent)
+        defer { fixture.removeScratch() }
         try fixture.build()
         try fixture.installCodexExecutable()
 

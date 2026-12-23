@@ -44,23 +44,39 @@ public enum SessionFolderName {
 
     private static func named(_ name: String) -> String? { isGenerated(name) ? nil : name }
 
-    /// A name a tool generated: it starts with a full date, is made of hex
-    /// groups (a hash, a UUID, `t3-1a2b3c4d`), or ends in the fingerprint T3
-    /// Code gives its worktree folders.
+    /// #206: a title a row may show: T3 Code's thread title or the tool's own
+    /// (Claude Code's custom or generated title, Codex's thread name),
+    /// trimmed. nil when it is empty or nothing but one generated name (a
+    /// hash, an ID, a dated or worktree folder name), so the row falls back
+    /// to the next name. A title with words in it is the person's or the
+    /// tool's text and is kept as written: "2026-12-21 notes" is a title.
+    public static func title(_ candidate: String?) -> String? {
+        guard let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if !trimmed.contains(where: \.isWhitespace), isGenerated(trimmed) { return nil }
+        return trimmed
+    }
+
+    /// A name a tool generated: it starts with a full date (`2026-12-21`,
+    /// `2026.12.21`, `2026_12_21`), is made of hex groups (a hash, a UUID,
+    /// `t3-1a2b3c4d`, in either case), or ends in the fingerprint T3 Code
+    /// gives its worktree folders.
     static func isGenerated(_ name: String) -> Bool {
-        if name.range(of: #"^(19|20)\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?!\d)"#, options: .regularExpression) != nil {
+        if name.range(of: #"^(19|20)\d{2}([-._])(0[1-9]|1[0-2])\2(0[1-9]|[12]\d|3[01])(?!\d)"#, options: .regularExpression) != nil {
             return true
         }
         if hasWorktreeFingerprint(name) { return true }
         let bare = name.lowercased().hasPrefix("t3-") ? String(name.dropFirst(3)) : name
-        // At least one digit: "facade" and "deadbeef" can be real names.
-        return bare.range(of: #"^[0-9a-fA-F]{8,}(-[0-9a-fA-F]{4,})*$"#, options: .regularExpression) != nil
-            && bare.contains(where: \.isNumber)
+        guard bare.range(of: #"^[0-9a-fA-F]{7,}(-[0-9a-fA-F]{4,})*$"#, options: .regularExpression) != nil else { return false }
+        // Eight hex characters or more are a hash even without a digit
+        // ("deadbeefcafe"); a seven-character one (a short commit) mixes
+        // digits and letters, so a plain number or a word stays a name.
+        let first = bare.prefix { $0 != "-" }
+        return first.count >= 8 || (first.contains(where: \.isNumber) && first.contains(where: \.isLetter))
     }
 
     /// `<branch>-<16 hex digits>`, with `-2`, `-3` … when that folder existed
     /// (`T3WorktreeEvidence`).
     private static func hasWorktreeFingerprint(_ name: String) -> Bool {
-        name.range(of: #"-[0-9a-f]{16}(-\d+)?$"#, options: .regularExpression) != nil
+        name.range(of: #"-[0-9a-fA-F]{16}(-\d+)?$"#, options: .regularExpression) != nil
     }
 }

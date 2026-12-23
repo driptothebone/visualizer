@@ -44,7 +44,7 @@ public struct UsageDrilldownLabels: Sendable {
             guard let key = session.key else { continue }
             let start = session.firstMs.map { Date(timeIntervalSince1970: Double($0) / 1000) }
             let label: String
-            if let entry = known[key], let title = entry.title, !title.isEmpty, !SessionFolderName.isGenerated(title) {
+            if let entry = known[key], SessionFolderName.title(entry.title) != nil {
                 label = UsageReportDashboard.sessionLabel(entry, timeZone: timeZone).title
             } else {
                 func first(_ dimension: UsageReportDimension) -> String? {

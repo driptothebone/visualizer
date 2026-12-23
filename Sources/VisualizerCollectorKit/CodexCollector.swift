@@ -262,13 +262,16 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         return files
     }
 
-    /// The folder a person named, else Codex's own name for the session,
-    /// else none (#206). T3's title replaces it (`T3NamedCollector`).
+    /// Codex's own name for the session, else the folder a person named,
+    /// else none (#206), as the Mac words it. T3's title replaces it
+    /// (`T3NamedCollector`).
     private func displayName(of row: CodexRow, roots: CodexSessionRoots) -> String? {
-        if let label = row.cwd.flatMap(SessionFolderName.label(forWorkingDirectory:)) { return label }
-        guard let sessions = roots.root(of: row.path) else { return nil }
-        return threadNames.name(sessionID: row.sessionId, codexFolder: (sessions as NSString).deletingLastPathComponent)
-            .flatMap(T3DashboardTitles.shareable)
+        if let sessions = roots.root(of: row.path),
+           let title = SessionFolderName.toolTitle(threadNames.name(
+               sessionID: row.sessionId, codexFolder: (sessions as NSString).deletingLastPathComponent)) {
+            return title
+        }
+        return row.cwd.flatMap(SessionFolderName.label(forWorkingDirectory:))
     }
 
     // MARK: - Lineage

@@ -474,7 +474,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             entrypoint: entrypoint,
             knownAs: [meta.sessionId],
             subprocessParentSessionId: state.subprocessParentSessionId,
-            toolTitle: state.toolTitle)
+            toolTitle: SessionFolderName.toolTitle(state.toolTitle))
     }
 
     /// The Mac's `scanSubagents`: regular agents under `subagents/`, workflow
@@ -749,15 +749,17 @@ struct ClaudeRow {
     var knownAs: [String] = []
     /// The session that started this one as a subprocess (#15).
     var subprocessParentSessionId: String?
-    /// The title Claude Code itself gave the session.
+    /// The title Claude Code itself gave the session, as a row shows it
+    /// (`SessionFolderName.toolTitle`).
     var toolTitle: String?
     var processChildren: [ClaudeProcessChild] = []
     var groupedPids: [Int] = []
 
-    /// The folder a person named, else Claude Code's own title for the
-    /// session, else none (#206). T3's title replaces it (`T3NamedCollector`).
+    /// Claude Code's own title for the session, else the folder a person
+    /// named, else none (#206), as the Mac words it. T3's title replaces it
+    /// (`T3NamedCollector`).
     var displayName: String? {
-        SessionFolderName.label(forWorkingDirectory: cwd) ?? toolTitle.flatMap(T3DashboardTitles.shareable)
+        toolTitle ?? SessionFolderName.label(forWorkingDirectory: cwd)
     }
 
     /// The Mac's `mergeSessionMetrics`: a grouped child's usage counts in its

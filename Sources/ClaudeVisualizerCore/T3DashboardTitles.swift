@@ -138,3 +138,12 @@ public struct T3DashboardTitles: Codable, Sendable {
         SHA256.hash(data: state).map { String(format: "%02x", $0) }.joined()
     }
 }
+
+extension SessionFolderName {
+    /// #206: a tool's own title as a live row shows it, on the Mac and the
+    /// Linux collector alike: `title`, then cut before a private path
+    /// (`T3DashboardTitles.shareable`). Worked out once when it is read.
+    public static func toolTitle(_ raw: String?) -> String? {
+        title(raw).flatMap(T3DashboardTitles.shareable)
+    }
+}

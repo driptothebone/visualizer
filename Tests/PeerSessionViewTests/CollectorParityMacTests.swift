@@ -65,6 +65,7 @@ final class CollectorParityMacTests: XCTestCase {
     @MainActor
     private func readSample(home: URL) async throws {
         let fixture = CollectorParityHome(home: home)
+        defer { fixture.removeScratch() }
         try fixture.build()
         try fixture.installCodexExecutable(copying: URL(fileURLWithPath: "/bin/sleep"))
 
@@ -112,6 +113,10 @@ final class CollectorParityMacTests: XCTestCase {
             try await Task.sleep(for: .seconds(4))
         }
 
+        for tool in ["claude", "codex"] where rows["\(tool).roots"] == nil {
+            print("collector-parity mac: no \(tool) rows after 60 s. \(await Self.discoveryReport(fixture))")
+        }
+
         // Usage: the scanner's ledger lane starts 20 s after launch; wait for
         // facts of both tools, then for two equal readings.
         let ledger = home.appendingPathComponent(String(UsageLedgerStore.reservedLivePath.dropFirst(2))).path
@@ -133,6 +138,35 @@ final class CollectorParityMacTests: XCTestCase {
         if !failures.isEmpty {
             print("collector-parity mac reading:\n\(CollectorParity.render(actual))")
         }
+    }
+
+    /// What Codex discovery sees, in counts only, for a run whose Codex rows
+    /// never came: this user's processes named `codex` (the sample's and any
+    /// real ones), how many run a trusted Codex program, and whether the
+    /// scanner's own lookups answer or call the pass unread.
+    private static func discoveryReport(_ fixture: CollectorParityHome) async -> String {
+        let table = KernelProcessTable.snapshot()
+        let uid = UInt32(getuid())
+        let named = (table ?? []).filter { $0.name == "codex" && $0.effectiveUID == uid }
+        let trusted = named.filter { entry in
+            var buffer = [CChar](repeating: 0, count: 4 * 1024)
+            guard proc_pidpath(Int32(entry.pid), &buffer, UInt32(buffer.count)) > 0 else { return false }
+            return CodexProcessIdentityRules.isTrustedExecutablePath(
+                String(cString: buffer), homeDirectory: fixture.home.path, codexHome: fixture.codexRoot.path)
+        }
+        let service = CodexProviderScanService()
+        let lookup: String
+        switch await service.findCodexPid(processTable: table) {
+        case .observation(let pid): lookup = pid == nil ? "no process" : "a process"
+        case .unavailable: lookup = "unread"
+        }
+        let roots = CodexSessionRoots(registry: SourceRegistry.current)
+        let selection = await service.rolloutSelection(
+            roots: roots, listed: SessionScanner.codexListedSessionRoots(roots), previousSessionIds: [],
+            processTable: table)
+        let rollouts = selection.map { "\($0.openPaths.count) open, \($0.visiblePaths.count) visible" } ?? "unread"
+        return "Process table: \(table == nil ? "unread" : "read"); codex processes: \(named.count), "
+            + "trusted: \(trusted.count); pid lookup: \(lookup); rollouts: \(rollouts)."
     }
 
     @MainActor

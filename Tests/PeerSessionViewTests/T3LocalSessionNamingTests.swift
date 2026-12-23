@@ -311,6 +311,25 @@ final class T3LocalSessionNamingTests: XCTestCase {
         XCTAssertFalse(row.leavesLiveList)
     }
 
+    /// #206: T3's title, then the tool's own title, then the folder a person
+    /// named, then the tool, as the Linux collector names a row.
+    @MainActor
+    func testARowIsNamedByT3ThenTheToolThenItsFolder() {
+        var row = session(exact)
+        row.displayNameOverride = nil
+        row.labelOrdinal = nil
+        XCTAssertEqual(row.displayName, "fixture", "the folder a person named")
+        row.toolTitle = SessionFolderName.toolTitle("Chosen title")
+        XCTAssertEqual(row.displayName, "Chosen title", "the tool's own title comes before the folder")
+        row.t3Title = "Thread title"
+        XCTAssertEqual(row.displayName, "Thread title")
+        row.t3Title = nil
+        for generated in ["DEADBEEFCAFE", "2026.12.21-fix", "9f2a6c1", "   "] {
+            row.toolTitle = SessionFolderName.toolTitle(generated)
+            XCTAssertEqual(row.displayName, "fixture", "\(generated.debugDescription) is no title")
+        }
+    }
+
     /// #206: the popover has the facts the row does not show, or nothing.
     @MainActor
     func testTheRowPopoverHasOnlyNewFacts() {

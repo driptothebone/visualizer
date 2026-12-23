@@ -144,7 +144,7 @@ public final class UsageSessionMetadata: @unchecked Sendable {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 200,
               !trimmed.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
-        return trimmed
+        return SessionFolderName.title(trimmed)
     }
 
     static func files(_ root: URL) -> [URL] {
