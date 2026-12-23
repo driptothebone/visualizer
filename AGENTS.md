@@ -4,20 +4,33 @@ Part 1 helps an agent set up visualizer for a user. Part 2 covers contributions 
 
 Use GitHub issues for actionable work. Do not add session logs, flag files or progress notes to the repository.
 
+## What visualizer is for
+
+One tracker for one person's AI coding: every session, token and estimated cost, from every tool (Claude Code, Codex, Hermes, OpenCode, Antigravity, T3 Code) on every machine they own, seen the same way from any of them. These basics come before everything else, and a change is not done until they hold on real data:
+
+- **Nothing crashes or freezes.** Every menu opens with the longest real list, in both themes.
+- **Sessions have their real names**: the T3 Code thread title or the tool's own title, never a hash, a dated folder or a worktree name.
+- **A project is a real project.** Worktrees, renamed or differently spelled folders and the same repository on another machine are one project. A folder that is no repository is not a project.
+- **One account is one limit**, whichever machine read it.
+- **"Which project, model, tool, profile and machine spent this?"** can be answered in a couple of clicks, for any period.
+- **A cost never looks complete when part of the usage has no price.**
+
 ## In every session
 
-The person you work with often reads on a phone, between other things, with no context. They need to see at a glance where the work stands.
+- **Decide and carry on.** A request to fix or build something is the go-ahead. Pick the better solution yourself; do not hand the person lists of options. Ask only when the answer changes the result and cannot be found in the code, the issues or this file, and use the app's own question prompt, not a question in the text. The approvals in Part 1 (their system, keys, network) and for publishing still apply.
+- **Basics before edge cases.** Use the app as the person would, on real data, before chasing a rare case. Fix a rare case when it is cheap; otherwise file it as an issue and move on.
+- **Report once, when the work is at a real stopping point**, in plain words: what now works, what does not, and what they can try. No status lines, no emoji, no running list of PR numbers and checks.
+- Read the issue, its comments and any linked PR first. Separate work you find becomes its own issue.
+- Check a doubt before you raise it. If CI ran the full suite on the pushed head, the suite passed.
 
-- A session works on one GitHub issue. Read the issue, its comments and any linked PR or review first, then do the research you need before proposing anything.
-- Lead with the answer in plain words: what is wrong, what you found, and the fix you recommend, or the one choice you need from them. Leave out file paths, test names and history unless they ask.
-- In an interactive session, make no edits until the person says go.
-- Check a doubt before you raise it. For example, if CI runs the full test suite, green CI on the pushed head already proves the suite passed.
-- Genuinely separate work you find becomes its own issue, not part of this PR.
-- End every reply with exactly one status line, as the very last line:
-  - `✅ PR #N ready to review`: pushed and marked ready for review on GitHub. CI and review run after that; you don't wait for them.
-  - `✅ Nothing left here: <why, in a few words>`: merged, closed or handed off; the session can be closed.
-  - `⏳ Not done: <what is left, in a few words>`
-  - `❓ Waiting on you: <the one question>`
+## Interface rules
+
+- **Controls explain themselves.** No sentence under a control that says what it does, and no page title that repeats the selected tab. Text is for something the person cannot see otherwise: an error and its fix, a consequence that cannot be undone, or a real privacy choice. Longer help goes in one collapsed guide at the bottom of the page.
+- **A popover or tooltip shows facts that are not already on the row.** Otherwise it does not exist.
+- **Everything about one thing lives in one place.** A provider's sign-in, key, limits, folder and visibility are on that provider's page.
+- **Labels get the width they need.** A control never squeezes its label to a word per line; it moves below the label instead. Check at the narrowest window with the longest real values.
+- **Long lists are searchable, scroll inside the window and leave out what has no data** in the chosen period. Internal identifiers are never shown.
+- **Only what can apply is offered**, and a control does not move or vanish when another one changes.
 
 ## Part 1 — Set up visualizer safely
 
