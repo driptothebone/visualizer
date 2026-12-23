@@ -1076,7 +1076,8 @@ public enum OpenCodeSessionReader {
                 updatedAtMs: int64Value(sessionStmt, 4) ?? createdMs,
                 archivedAtMs: int64Value(sessionStmt, 5)
             ))
-            fetched[fetched.count - 1].projectID = UsageProjectResolver.shared.projectID(forWorkingDirectory: nonEmpty(text(sessionStmt, 6)))
+            // #200: dated by the session's creation.
+            fetched[fetched.count - 1].projectID = UsageProjectResolver.shared.projectID(forWorkingDirectory: nonEmpty(text(sessionStmt, 6)), at: createdMs)
         }
 
         let pageSessions = Array(fetched.prefix(sessionLimit))

@@ -163,15 +163,16 @@ public enum HermesLedgerHistoryReader {
                 let parent = HermesLedgerSourceReader.text(statement, 18)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 let usableParent = parent.flatMap { HermesLedgerSourceReader.isUsableIdentifier($0) ? $0 : nil }
+                let sessionStarted = HermesLedgerSourceReader.milliseconds(fromEpochSeconds: HermesLedgerSourceReader.double(statement, 19))
+                // #200: dated by the session's start.
+                let at = sessionStarted
                 rows.append(HermesLedgerHistoryRow(
                     observation: observation,
                     parentSessionID: usableParent,
-                    sessionStartedAtMs: HermesLedgerSourceReader.milliseconds(
-                        fromEpochSeconds: HermesLedgerSourceReader.double(statement, 19)
-                    ),
+                    sessionStartedAtMs: sessionStarted,
                     archived: (HermesLedgerSourceReader.int64(statement, 20) ?? 0) != 0,
-                    projectID: UsageProjectResolver.shared.hermesProjectID(forWorkingDirectory: HermesLedgerSourceReader.text(statement, 21))
-                        ?? UsageProjectResolver.shared.projectID(forRecordedRepositoryRoot: HermesLedgerSourceReader.text(statement, 22))
+                    projectID: UsageProjectResolver.shared.hermesProjectID(forWorkingDirectory: HermesLedgerSourceReader.text(statement, 21), at: at)
+                        ?? UsageProjectResolver.shared.projectID(forRecordedRepositoryRoot: HermesLedgerSourceReader.text(statement, 22), at: at)
                 ))
             }
             return rows.count > caps.maximumModelRows ? .rowCapExceeded : nil

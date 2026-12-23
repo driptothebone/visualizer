@@ -54,8 +54,9 @@ final class LinuxWorktreeProjectTests: XCTestCase {
     }
 
     /// A linked worktree, as `git worktree add` leaves it: a `.git` file
-    /// naming its admin folder, whose `commondir` leads back to the repository.
-    private func makeWorktree(of repo: URL, at folder: URL) throws {
+    /// naming its admin folder, whose `commondir` leads back to the
+    /// repository. #200: added (by default) before the fixtures' sessions.
+    private func makeWorktree(of repo: URL, at folder: URL, addedAt: Date? = Date(timeIntervalSince1970: 1_577_836_800)) throws {
         let name = folder.lastPathComponent
         let admin = repo.appendingPathComponent(".git/worktrees/\(name)", isDirectory: true)
         try FileManager.default.createDirectory(at: admin, withIntermediateDirectories: true)
@@ -63,6 +64,10 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         try Data((folder.path + "/.git\n").utf8).write(to: admin.appendingPathComponent("gitdir"))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data("gitdir: \(admin.path)\n".utf8).write(to: folder.appendingPathComponent(".git"))
+        guard let addedAt else { return }
+        for file in [admin.appendingPathComponent("commondir"), admin.appendingPathComponent("gitdir"), folder.appendingPathComponent(".git")] {
+            try FileManager.default.setAttributes([.modificationDate: addedAt], ofItemAtPath: file.path)
+        }
     }
 
     /// `url` spelled as a path under `/home`.
@@ -337,7 +342,10 @@ final class LinuxWorktreeProjectTests: XCTestCase {
 
         let files = ledger.importer.discover()
         let outcome = try CLILedgerProjectRepair.run(store: ledger.store, files: files, installationID: installation)
-        XCTAssertTrue(outcome.finished)
+        // The walk is done. With no T3 Code database, the row with no
+        // transcript is looked at again by T3 Code's session links at the
+        // next app starts (#195), so the repair as a whole is not yet.
+        XCTAssertEqual(try repairState(ledger)["done"] as? Bool, true)
         XCTAssertEqual(outcome.sessionsChecked, 5)
         XCTAssertEqual(outcome.rowsMoved, 1)
         XCTAssertEqual(try projects(ledger, session: movable), [repo.lastPathComponent])
@@ -769,10 +777,12 @@ final class LinuxWorktreeProjectTests: XCTestCase {
         let worktree = work.appendingPathComponent("worktrees/hermes-wt", isDirectory: true)
         try makeWorktree(of: repo, at: worktree)
         let state = root.appendingPathComponent("state.db").path
-        _ = try sql(state, "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT);")
-        let worktreeRows = (0..<worktreeSessions).map { "('s-wt-\($0)', '\(underHome(worktree))')" }.joined(separator: ", ")
+        // #200: Hermes records when each session started.
+        _ = try sql(state, "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, started_at REAL);")
+        let started = try XCTUnwrap(AccountingCalendar.date(fromDayKey: day)).timeIntervalSince1970
+        let worktreeRows = (0..<worktreeSessions).map { "('s-wt-\($0)', '\(underHome(worktree))', \(started))" }.joined(separator: ", ")
         _ = try sql(state, "INSERT INTO sessions VALUES \(worktreeRows), "
-            + "('s-gone', '\(underHome(work.appendingPathComponent("worktrees/deleted-wt")))'), ('s-none', NULL), ('s-other', NULL);")
+            + "('s-gone', '\(underHome(work.appendingPathComponent("worktrees/deleted-wt")))', \(started)), ('s-none', NULL, \(started)), ('s-other', NULL, \(started));")
         let ledger = try openLedger()
         let dayStart = Int64(try XCTUnwrap(AccountingCalendar.date(fromDayKey: day)).timeIntervalSince1970 * 1000)
         func fact(_ session: String, project: String? = nil, installation: String? = nil, event: String? = nil) -> UsageLedgerFact {
@@ -821,6 +831,26 @@ final class LinuxWorktreeProjectTests: XCTestCase {
                                                 installationID: installation)
         XCTAssertEqual(again.rowsChecked, 0)
         XCTAssertFalse(HermesProjectRepair.hasWork(store: ledger.store, profileIDs: ["builder"]))
+    }
+
+    /// Hermes's own `git_repo_root` names a project by its folder, but never
+    /// the home folder (#185), also in the repair of saved rows (#195).
+    func testHermesFactsNeverTakeTheHomeFolderAsTheirRecordedRoot() throws {
+        let fixture = try hermesFixture()
+        let ledger = fixture.ledger
+        defer { ledger.store.close() }
+        let home = work.appendingPathComponent("homes/alex", isDirectory: true)
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
+        _ = try sql(fixture.state, "ALTER TABLE sessions ADD COLUMN git_repo_root TEXT;")
+        _ = try sql(fixture.state, "UPDATE sessions SET cwd = '\(home.path)/deleted', git_repo_root = '\(home.path)' WHERE id = 's-gone';")
+        _ = try sql(fixture.state, "UPDATE sessions SET git_repo_root = '\(work.path)/gone/tool' WHERE id = 's-none';")
+        let resolver = UsageProjectResolver(homeDirectory: home, terminalHomes: [], temporaryRoots: [], skippedRoots: [],
+                                            t3Worktrees: T3WorktreeProjects(home: home))
+        _ = try HermesProjectRepair.run(store: ledger.store, profiles: [("builder", fixture.state)],
+                                        installationID: installation, resolver: resolver)
+        XCTAssertEqual(try projects(ledger, session: "s-gone"), [nil], "home is no project")
+        XCTAssertEqual(try projects(ledger, session: "s-none"), ["tool"])
+        XCTAssertNil(resolver.knownProject("alex"))
     }
 
     /// At most `maximumRows` rows per round; the next round resumes.

@@ -20,6 +20,10 @@ public final class UsageLedgerStore {
     static let projectMetadataRestoreLimit = 200_000
     var reconciledGitNames: Set<String> = []
     var reconciledGitResolutions: Set<String> = []
+    /// #200: the repository records this store last read from or wrote to
+    /// the ledger, so a later walk's time is saved only once it matters
+    /// (`RepositoryIdentity.needsSaving`).
+    var savedGitResolutions: [String: UsageProjectResolver.RepositoryIdentity] = [:]
     public static let currentSchemaVersion = UsageLedgerSchema.version
     public static let busyTimeoutMilliseconds = 2_000
 
@@ -239,9 +243,13 @@ public final class UsageLedgerStore {
             // One call: each restore that learns something drops the
             // resolver's raw-path answers, which must not happen per row.
             UsageProjectResolver.shared.restoreRecordedRepositories(restored)
+            savedGitResolutions = restored
             // #185: a record the restore learned more about is saved again.
+            // #200: so is one a walk in this process changed since it was
+            // saved; a later walk's time alone waits for a round that writes
+            // usage anyway (`applyFactsInOpenTransaction`).
             let known = UsageProjectResolver.shared.recordedRepositories
-            for (pathKey, identity) in restored where identity.ownMarker != known[pathKey]?.ownMarker { reconciledGitResolutions.remove(pathKey) }
+            for (pathKey, identity) in restored where !identity.sameRecord(known[pathKey]) { reconciledGitResolutions.remove(pathKey) }
             rollupsReady = true
             try ensurePrivateArtifacts()
         } catch {
@@ -1237,7 +1245,19 @@ extension UsageLedgerStore {
     /// fact set and rewrite its import receipt in ONE commit (a nested
     /// `BEGIN IMMEDIATE` would fail).
     func applyFactsInOpenTransaction(_ facts: [UsageLedgerFact]) throws -> [UsageLedgerFactOutcome] {
-        if Set(UsageProjectResolver.shared.gitProjectNames) != reconciledGitNames || Set(UsageProjectResolver.shared.recordedRepositories.keys) != reconciledGitResolutions { try reconcileProjectNames() }
+        let records = UsageProjectResolver.shared.recordedRepositories
+        if Set(UsageProjectResolver.shared.gitProjectNames) != reconciledGitNames || Set(records.keys) != reconciledGitResolutions {
+            try reconcileProjectNames()
+        } else if !facts.isEmpty {
+            // #200: with usage written anyway, records whose last walk moved
+            // on by a day (or that a walk changed since the open).
+            for (key, identity) in records where identity.needsSaving(over: savedGitResolutions[key]) {
+                if let (metadataKey, value) = try gitResolutionUpdate(key: key, identity: identity) {
+                    try writeMetadata(key: metadataKey, value: value)
+                }
+                savedGitResolutions[key] = identity
+            }
+        }
         var outcomes: [UsageLedgerFactOutcome] = []
         for fact in facts {
             outcomes.append(try upsert(fact))

@@ -658,7 +658,9 @@ public enum CLILedgerReader {
             let type = json["type"] as? String
             guard let atMs = CLILedgerText.timestampMs(json["timestamp"]) else { return }
             let label = (json["cwd"] as? String).flatMap(PathFormatting.projectLabel(fromWorkingDirectory:))
-            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String)
+            // #200: dated by the line, so an old transcript read late is not
+            // filed under a repository its folder joined later.
+            let project = UsageProjectResolver.shared.projectID(forSessionDirectory: json["cwd"] as? String, at: atMs)
 
             if type == "system", json["subtype"] as? String == "turn_duration" {
                 guard let duration = CLILedgerText.int64(json["durationMs"]), duration > 0 else { return }
@@ -821,6 +823,12 @@ public enum CLILedgerReader {
         ]
         static let toolCallMarkers: [Data] = toolCallTypes.map { Data("\"type\":\"\($0)\"".utf8) }
 
+        /// #200: a `session_meta` or `turn_context` line's time: its own, else
+        /// its payload's.
+        static func lineTime(_ json: [String: Any], _ payload: [String: Any]) -> Int64? {
+            CLILedgerText.timestampMs(json["timestamp"]) ?? CLILedgerText.timestampMs(payload["timestamp"])
+        }
+
         mutating func process(line: Data, sink: inout Sink, pricing: UsageLedgerPricingSnapshot) {
             let isTokenCount = line.range(of: Self.tokenCountMarker) != nil
             let isContext = !isTokenCount && line.range(of: Self.turnContextMarker) != nil
@@ -841,7 +849,8 @@ public enum CLILedgerReader {
             case "session_meta":
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd)
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd)
+                    // #200: dated by the line (see the Claude Code reader).
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, at: Self.lineTime(json, payload))
                 }
                 let parent = (payload["parent_thread_id"] as? String)
                     ?? (((payload["source"] as? [String: Any])?["subagent"] as? [String: Any])?["thread_spawn"]
@@ -856,7 +865,7 @@ public enum CLILedgerReader {
                 if let value = payload["model"] as? String { model = CLILedgerText.boundedIdentifier(value) ?? model }
                 if let cwd = payload["cwd"] as? String {
                     label = PathFormatting.projectLabel(fromWorkingDirectory: cwd) ?? label
-                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd) ?? project
+                    project = UsageProjectResolver.shared.projectID(forSessionDirectory: cwd, at: Self.lineTime(json, payload)) ?? project
                 }
                 return
             default:
