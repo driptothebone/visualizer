@@ -1,6 +1,7 @@
 @testable import ClaudeVisualizerCore
 import Foundation
 import SQLite3
+import VisualizerTestSupport
 import XCTest
 
 /// #200: visualizer knows which repository a folder belongs to, and (since
@@ -659,9 +660,9 @@ final class LinuxFolderRecordTime200Tests: XCTestCase {
         let b = try repository("times-repo")
         let folder = work.appendingPathComponent("worktrees/fix-15", isDirectory: true)
         try addWorktree(of: b, at: folder, addedAt: ago(120))
-        let suite = "visualizer-200-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let isolated = IsolatedDefaults("folder-record-time-200")
+        defer { isolated.remove() }
+        let defaults = isolated.defaults
         let shared = UsageProjectResolver.shared
         XCTAssertEqual(shared.durableAnswer(forWorkingDirectory: folder.path, seenAt: ms(ago(1))), .repository("times-repo"))
         let key = try XCTUnwrap(shared.recordedRepositories.first { $0.value.name == "times-repo" && $0.value.linkedSinceMs != nil }?.key)
