@@ -45,8 +45,24 @@ final class ThemedMenuLongListTests: XCTestCase {
     }
 
     private var windows: [NSWindow] = []
+    private var watchdog: DispatchWorkItem?
+
+    /// A hang would only end in CI's job timeout with no log: name the step
+    /// and stop the process instead, so the failure says where it stuck.
+    private func step(_ name: String, limit: TimeInterval = 60) {
+        watchdog?.cancel()
+        FileHandle.standardError.write(Data("menu203 step: \(name)\n".utf8))
+        let item = DispatchWorkItem {
+            FileHandle.standardError.write(Data("menu203 watchdog: stuck for \(Int(limit)) s in \(name)\n".utf8))
+            abort()
+        }
+        watchdog = item
+        DispatchQueue.global().asyncAfter(deadline: .now() + limit, execute: item)
+    }
 
     private func closeAll() {
+        watchdog?.cancel()
+        watchdog = nil
         for window in windows {
             window.childWindows?.forEach { window.removeChildWindow($0); $0.orderOut(nil) }
             window.orderOut(nil)
@@ -148,6 +164,7 @@ final class ThemedMenuLongListTests: XCTestCase {
         defer { closeAll() }
         for theme in VisualTheme.allCases {
             let ticker = Ticker()
+            step("crash probe \(theme)")
             let window = window(Harness(ticker: ticker, options: Self.longOptions(500)), theme: theme,
                                 size: NSSize(width: 520, height: 640))
             pump(window, seconds: 0.2)
@@ -174,6 +191,7 @@ final class ThemedMenuLongListTests: XCTestCase {
             for (layout, size, atBottom) in [("below-wide", NSSize(width: 720, height: 560), false),
                                              ("above-narrow", NSSize(width: 420, height: 560), true)] {
                 let ticker = Ticker()
+                step("placement \(theme) \(layout)")
                 let window = window(Harness(ticker: ticker, options: Self.longOptions(500), atBottom: atBottom),
                                     theme: theme, size: size)
                 pump(window, seconds: 0.2)
@@ -189,6 +207,7 @@ final class ThemedMenuLongListTests: XCTestCase {
                 }
                 XCTAssertEqual(ThemedMenuInspector.highlightedLabel, Self.longOptions(500)[250].label,
                                "the current choice is highlighted when it opens")
+                step("picture \(theme) \(layout)")
                 try picture(window, name: "menu203-\(theme.rawValue)-\(layout)")
                 if !atBottom {
                     ThemedMenuInspector.type("project-4")
@@ -208,6 +227,7 @@ final class ThemedMenuLongListTests: XCTestCase {
         for theme in VisualTheme.allCases {
             let ticker = Ticker()
             let options = Self.longOptions(300)
+            step("search \(theme)")
             let window = window(Harness(ticker: ticker, options: options), theme: theme, size: NSSize(width: 520, height: 600))
             pump(window, seconds: 0.2)
             ticker.open = "Project"
@@ -250,6 +270,7 @@ final class ThemedMenuLongListTests: XCTestCase {
         for theme in VisualTheme.allCases {
             let ticker = Ticker()
             ticker.selection = "option-2"
+            step("short \(theme)")
             let window = window(Harness(ticker: ticker, options: options), theme: theme, size: NSSize(width: 420, height: 320))
             pump(window, seconds: 0.2)
             ticker.open = "Project"
@@ -291,45 +312,32 @@ final class ThemedMenuLongListTests: XCTestCase {
         return try DesktopUsageAnalytics(data: JSONSerialization.data(withJSONObject: document), localMachineName: "Studio")
     }
 
-    /// The Analytics Project menu with 300 long names, opened by a click in
-    /// both themes.
-    func testAnalyticsProjectMenuWithThreeHundredProjects() throws {
+    /// The real Analytics controls with 300 long project names and the
+    /// other machine's unnamed profiles: one "Other machine" entry, and the
+    /// menus fit the window (pictures in both themes). The open panel itself
+    /// is exercised through the shared control above.
+    func testAnalyticsMenusWithThreeHundredProjects() throws {
         defer { closeAll() }
         for theme in VisualTheme.allCases {
+            step("analytics \(theme)")
             let defaults = isolatedDefaults("menu203-analytics")
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
             let model = UsageAnalyticsModel(fixture: try analyticsFixture(), selection: .init(range: .all, metric: .tokens),
                                             clock: { Date(timeIntervalSince1970: 1_793_145_600) })
             XCTAssertEqual(model.filterMenus["project"]?.count, 301, "All projects plus 300")
             XCTAssertEqual(model.filterMenus["profile"]?.filter { $0.label == "Other machine" }.count, 1)
+            XCTAssertEqual(model.filterWidthLabels["project"], Self.longOptions(300).map(\.label).max { $0.count < $1.count })
             var frames: [String: CGRect] = [:]
             let view = UsageAnalyticsView(model: model)
                 .onPreferenceChange(AnalyticsPickerFrames.self) { frames = $0 }
                 .frame(maxWidth: 520)
                 .defaultAppStorage(defaults)
-            let window = window(view, theme: theme, size: NSSize(width: 520, height: 700))
+            let window = window(view, theme: theme, size: NSSize(width: 520, height: 520))
             pump(window, seconds: 0.4)
-            let frame = try XCTUnwrap(frames["Project"], "the Project menu reports its frame")
-            let host = try XCTUnwrap(window.contentView)
-            let point = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                                                             timestamp: ProcessInfo.processInfo.systemUptime,
-                                                             windowNumber: window.windowNumber, context: nil,
-                                                             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-                window.sendEvent(event)
-            }
-            pump(window, seconds: 0.6)
-            guard ThemedMenuInspector.panel != nil else {
-                print("menu203: a synthetic click did not open the Analytics Project menu in \(theme); the harness tests cover the control")
-                continue
-            }
-            XCTAssertTrue(ThemedMenuInspector.isSearchable)
-            XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 301)
-            try checkGeometry(window, "analytics \(theme)")
-            try picture(window, name: "menu203-analytics-\(theme.rawValue)-project")
-            ThemedMenuInspector.press(keyCode: 53)
-            pump(window, seconds: 0.2)
+            let project = try XCTUnwrap(frames["Project"], "the Project menu reports its frame")
+            XCTAssertGreaterThan(project.width, 40, "\(theme): the Project menu stays visible")
+            XCTAssertLessThanOrEqual(project.maxX, 504.5, "\(theme): the Project menu fits the window")
+            try picture(window, name: "menu203-analytics-\(theme.rawValue)")
         }
     }
 }
