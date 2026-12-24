@@ -247,7 +247,10 @@ final class AdditionalPeerConnection: Identifiable {
     let id: String
     let client: PeerStateClient
     private(set) var tokenStored = false
-    private(set) var tokenError: String?
+    /// Settings handles an approval denial next to the connection status.
+    /// Other errors (including invalid edits while denied) keep their note.
+    private(set) var tokenNote: String?
+    var tokenError: String? { tokenNote ?? credentials.errorMessage }
     private(set) var tokenReadStatus: PeerCredentialRecovery.Status = .missing
     @ObservationIgnored private var token: String?
     @ObservationIgnored private let credentials: PeerCredentialRecovery
@@ -293,16 +296,18 @@ final class AdditionalPeerConnection: Identifiable {
         credentials.reload()
         tokenStored = credentials.stored
         token = credentials.token
-        tokenError = credentials.errorMessage
+        tokenNote = credentials.status == .approvalNeeded ? nil : credentials.errorMessage
         tokenReadStatus = credentials.status
     }
 
     /// User-requested only, like `retrySavedPeerToken`: never prompts.
-    @discardableResult
-    func retrySavedToken() -> Bool {
+    func retrySavedToken() -> PeerCredentialRecovery.Status {
+        let hadToken = token != nil
         reloadToken()
-        client.credentialsDidChange()
-        return tokenReadStatus == .ready
+        // A second denial leaves the request unchanged. Keep any live
+        // keyless snapshot and avoid sending another unauthenticated request.
+        if hadToken || token != nil { client.credentialsDidChange() }
+        return tokenReadStatus
     }
 
     /// Saves the key that machine created for this Mac (16–512 characters).
@@ -310,7 +315,7 @@ final class AdditionalPeerConnection: Identifiable {
     func saveToken(_ text: String) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count >= 16 && value.utf8.count <= 512 else {
-            tokenError = "Enter the key from that machine (16–512 characters)."
+            tokenNote = "Enter the key from that machine (16–512 characters)."
             return false
         }
         do {
@@ -321,7 +326,7 @@ final class AdditionalPeerConnection: Identifiable {
         } catch {
             token = nil
             tokenReadStatus = credentials.status
-            tokenError = SecretStoreError.safe(error).localizedDescription
+            tokenNote = SecretStoreError.safe(error).localizedDescription
             client.credentialsDidChange()
             return false
         }
@@ -339,7 +344,7 @@ final class AdditionalPeerConnection: Identifiable {
         } catch {
             token = nil
             tokenReadStatus = credentials.status
-            tokenError = SecretStoreError.safe(error).localizedDescription
+            tokenNote = SecretStoreError.safe(error).localizedDescription
             client.credentialsDidChange()
             return false
         }
@@ -368,7 +373,7 @@ final class AdditionalPeerConnection: Identifiable {
             let safe = SecretStoreError.safe(error)
             token = nil
             tokenReadStatus = credentials.status
-            tokenError = safe.localizedDescription
+            tokenNote = safe.localizedDescription
             let summary = String(localized: "The saved key could not be deleted, so this machine was kept and nothing was forgotten. Choose Remove machine again to retry.", bundle: VisualizerLocalization.bundle)
             removalError = summary + " " + safe.localizedDescription
             client.credentialsDidChange()

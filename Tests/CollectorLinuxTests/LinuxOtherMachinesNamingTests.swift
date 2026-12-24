@@ -176,7 +176,8 @@ final class LinuxOtherMachinesNamingTests: XCTestCase {
         XCTAssertEqual(SecretStoreError.peerKeyName, "Other machine access key")
         let message = try XCTUnwrap(SecretStoreError.notAllowed(keyName: SecretStoreError.peerKeyName).errorDescription)
         XCTAssertTrue(message.contains("Keychain approval is needed for the Other machine access key."), message)
-        XCTAssertTrue(message.contains("Retry saved key in Settings → Connections → Other machines"), "a peer key keeps its retry step")
+        XCTAssertTrue(message.contains("Settings → Connections, select the machine by name and click Retry saved key"),
+                      "the machine name opens its retry button, not the Other machines switch")
         XCTAssertTrue(try XCTUnwrap(SecretStoreError.notAllowed(keyName: "DeepSeek API key").errorDescription).contains("restart visualizer"))
         // Both the first machine's key and the added machines' keys use it.
         XCTAssertTrue(try appSource("Services/ExternalServices.swift").contains(

@@ -12,6 +12,7 @@ import ClaudeVisualizerCore
 final class MultiPeerFixtureProtocol: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
     static var documents: [String: Data] = [:]
+    static var protectedHosts: Set<String> = []
     static var down: Set<String> = []
     static var hanging: Set<String> = []
     static var requests: [(host: String, token: String?)] = []
@@ -21,6 +22,7 @@ final class MultiPeerFixtureProtocol: URLProtocol, @unchecked Sendable {
     static func reset() {
         lock.lock()
         documents = [:]
+        protectedHosts = []
         down = []
         hanging = []
         requests = []
@@ -43,15 +45,17 @@ final class MultiPeerFixtureProtocol: URLProtocol, @unchecked Sendable {
         let body = url.path == "/api/state" ? Self.documents[host] : nil
         let isDown = Self.down.contains(host)
         let isHanging = Self.hanging.contains(host)
+        let refused = Self.protectedHosts.contains(host) &&
+            request.value(forHTTPHeaderField: "X-Visualizer-Peer-Token") != "fixture-readable-peer-key"
         Self.lock.unlock()
         if isHanging { return } // never answers; only a cancel ends it
         if isDown {
             client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
             return
         }
-        let response = HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        let response = HTTPURLResponse(url: url, statusCode: refused ? 403 : (body == nil ? 404 : 200), httpVersion: "HTTP/1.1", headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        if let body { client?.urlProtocol(self, didLoad: body) }
+        if !refused, let body { client?.urlProtocol(self, didLoad: body) }
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() {
@@ -60,6 +64,25 @@ final class MultiPeerFixtureProtocol: URLProtocol, @unchecked Sendable {
         if Self.hanging.contains(host) { Self.cancelledHanging += 1 }
         Self.lock.unlock()
     }
+}
+
+/// A local update left this saved item visible but denied. Only the test
+/// simulates the owner changing its access while the app stays open.
+final class PeerRetryFixture: SecretItemBackend, @unchecked Sendable {
+    var status = PeerCredentialRecovery.Status.approvalNeeded
+    private(set) var reads = 0
+    func itemExists() throws -> Bool { status != .missing }
+    func readSecret() throws -> String? {
+        reads += 1
+        switch status {
+        case .approvalNeeded: throw SecretStoreError.notAllowed(keyName: SecretStoreError.peerKeyName)
+        case .ready: return "fixture-readable-peer-key"
+        case .missing: XCTFail("No data read for a missing item"); return nil
+        case .unavailable: throw SecretStoreError.status(-25291)
+        }
+    }
+    func writeSecret(_ value: String) throws { XCTFail("Retry cannot replace a key") }
+    func deleteSecret() throws { XCTFail("Retry cannot delete a key") }
 }
 
 /// An in-memory key item: no Keychain is touched.
@@ -148,6 +171,75 @@ final class MultiPeerConnectionTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(40))
         }
         XCTFail("timed out", file: file, line: line)
+    }
+
+    // MARK: - Saved key recovery
+
+    @MainActor
+    func testProtectedMachineRetryReportsEachDenialThenReconnectsWithoutRestart() async throws {
+        let backend = PeerRetryFixture()
+        let (defaults, primary, _) = makePeers("peer-retry")
+        let peers = PeerConnections(primary: primary, defaults: defaults, configuration: configuration(),
+                                    automaticallyPoll: false, credentialStore: { _ in CachedSecretStore(backend: backend) })
+        let machine = try XCTUnwrap(peers.addMachine())
+        defer { machine.client.stop() }
+        MultiPeerFixtureProtocol.documents[gxAddress] = try wire(machineName: "fixture-linux", platform: "linux", rowID: "retry-row")
+        MultiPeerFixtureProtocol.protectedHosts = [gxAddress]
+        machine.client.setAddress(gxAddress)
+        if !machine.client.enabled { machine.client.toggle() }
+        try await waitUntil { machine.client.authenticationRefused }
+        XCTAssertEqual(machine.client.dashboardSnapshot.status, "key_approval_needed")
+        XCTAssertNil(machine.tokenNote)
+        XCTAssertTrue(machine.tokenError?.contains("Keychain Access") == true)
+        XCTAssertFalse(machine.saveToken("bad"))
+        XCTAssertNotNil(machine.tokenNote, "Validation errors still appear while waiting for approval")
+        let requests = MultiPeerFixtureProtocol.requestCount(host: gxAddress)
+        for n in 1...2 {
+            XCTAssertEqual(machine.retrySavedToken(), .approvalNeeded)
+            XCTAssertNil(machine.tokenNote)
+            XCTAssertEqual(backend.reads, n + 1)
+            XCTAssertTrue(machine.tokenStored)
+            XCTAssertEqual(machine.client.dashboardSnapshot.status, "key_approval_needed")
+        }
+        backend.status = .unavailable
+        XCTAssertEqual(machine.retrySavedToken(), .unavailable)
+        XCTAssertTrue(machine.tokenNote?.contains("-25291") == true)
+        XCTAssertEqual(machine.client.dashboardSnapshot.status, "key_unavailable")
+        XCTAssertEqual(backend.reads, 4)
+        XCTAssertEqual(MultiPeerFixtureProtocol.requestCount(host: gxAddress), requests)
+        backend.status = .ready
+        XCTAssertEqual(machine.retrySavedToken(), .ready)
+        XCTAssertEqual(machine.client.dashboardSnapshot.status, "auth_refused", "Reading a key is not proof the machine accepted it")
+        try await waitUntil { machine.client.freshness == .live }
+        XCTAssertEqual(machine.client.visibleSessions.count, 1)
+        XCTAssertEqual(backend.reads, 5)
+        XCTAssertEqual(MultiPeerFixtureProtocol.requestCount(host: gxAddress), requests + 1)
+    }
+
+    @MainActor
+    func testRetryDeniedKeyPreservesLiveKeylessSessions() async throws {
+        let backend = PeerRetryFixture()
+        let (defaults, primary, _) = makePeers("peer-retry-keyless")
+        let peers = PeerConnections(primary: primary, defaults: defaults, configuration: configuration(),
+                                    automaticallyPoll: false, credentialStore: { _ in CachedSecretStore(backend: backend) })
+        let machine = try XCTUnwrap(peers.addMachine())
+        defer { machine.client.stop() }
+        MultiPeerFixtureProtocol.documents[gxAddress] = try wire(machineName: "fixture-linux", platform: "linux", rowID: "keyless-row")
+        machine.client.setAddress(gxAddress)
+        if !machine.client.enabled { machine.client.toggle() }
+        try await waitUntil { machine.client.freshness == .live }
+        let before = machine.client.authorizationGeneration
+        XCTAssertEqual(machine.retrySavedToken(), .approvalNeeded)
+        XCTAssertEqual(machine.client.authorizationGeneration, before)
+        XCTAssertEqual(machine.client.dashboardSnapshot.status, "live")
+        XCTAssertEqual(machine.client.visibleSessions.count, 1)
+        XCTAssertEqual(backend.reads, 2)
+        backend.status = .missing
+        XCTAssertEqual(machine.retrySavedToken(), .missing)
+        XCTAssertFalse(machine.tokenStored)
+        XCTAssertEqual(backend.reads, 2, "The disappeared key is never read")
+        XCTAssertEqual(machine.client.dashboardSnapshot.status, "live")
+        XCTAssertEqual(machine.client.visibleSessions.count, 1)
     }
 
     // MARK: - Migration from the single-peer keys

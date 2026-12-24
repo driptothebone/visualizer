@@ -1,6 +1,138 @@
 import SwiftUI
 import ClaudeVisualizerCore
 
+/// A local read has its own result. Only the peer's response can establish
+/// that the machine is connected. Never keep a key or a backend error here.
+struct PeerKeyRetryReceipt: Equatable {
+    let status: PeerCredentialRecovery.Status
+    let checkedAt: Date
+
+    var result: SettingsStatus {
+        switch status {
+        case .ready: SettingsStatus(text: String(localized: "Key read again", bundle: VisualizerLocalization.bundle), tone: .good)
+        case .approvalNeeded: SettingsStatus(text: String(localized: "Keychain still blocks access", bundle: VisualizerLocalization.bundle), tone: .warning)
+        case .unavailable: SettingsStatus(text: String(localized: "Couldn’t read the saved key", bundle: VisualizerLocalization.bundle), tone: .warning)
+        case .missing: SettingsStatus(text: String(localized: "No saved key found", bundle: VisualizerLocalization.bundle), tone: .warning)
+        }
+    }
+}
+
+/// Kept in the hierarchy even if the key disappears during the read, so
+/// that the person can still see the result of that click.
+struct PeerKeyRetryRow: View {
+    let machineID: String
+    let status: PeerCredentialRecovery.Status
+    let retry: () -> PeerCredentialRecovery.Status
+    @State var receipt: PeerKeyRetryReceipt?
+    @State private var showHelp = false
+
+    #if DEBUG
+    /// The in-process click test uses the real button position at each
+    /// theme's font size. No hard-coded click coordinates or external UI.
+    struct ButtonFrame: PreferenceKey {
+        static var defaultValue: CGRect? { nil }
+        static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) {
+            if let frame = nextValue(), !frame.isEmpty { value = frame }
+        }
+    }
+    #endif
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if status == .approvalNeeded || status == .unavailable {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { actions }
+                    VStack(alignment: .leading, spacing: 6) { actions }
+                }
+                .popover(isPresented: $showHelp) {
+                    PeerKeyAccessHelp(machineID: machineID)
+                }
+                .padding(.bottom, 4)
+            }
+            if let receipt, receipt.status == status {
+                HStack(spacing: 8) {
+                    SettingsStatusLine(status: receipt.result)
+                    Spacer(minLength: 0)
+                    Text(receipt.checkedAt.formatted(date: .omitted, time: .standard))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("peer-key-retry-result")
+                .id(receipt.checkedAt)
+                .padding(.bottom, 7)
+            }
+        }
+        .onChange(of: status) { _, current in
+            if receipt?.status != current { receipt = nil }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        Button(String(localized: "Retry saved key", bundle: VisualizerLocalization.bundle)) {
+            let read = PeerKeyRetryReceipt(status: retry(), checkedAt: Date())
+            withAnimation(.easeInOut(duration: 0.16)) { receipt = read }
+            AccessibilityNotification.Announcement(read.result.text).post()
+        }
+        .settingsActionButton()
+        .accessibilityIdentifier("peer-key-retry")
+        #if DEBUG
+        .background(GeometryReader { proxy in
+            Color.clear.preference(key: ButtonFrame.self, value: proxy.frame(in: .global))
+        })
+        #endif
+        Button(String(localized: "Keychain help", bundle: VisualizerLocalization.bundle)) { showHelp = true }
+            .settingsActionButton()
+    }
+}
+
+/// The search term is the login item's account label, unique to this
+/// machine. Only the explicit copy action puts it on the pasteboard.
+struct PeerKeyAccessHelp: View {
+    let machineID: String
+    @State private var copied = false
+    @State private var openFailed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsSectionHeader(title: String(localized: "Allow this copy of visualizer", bundle: VisualizerLocalization.bundle))
+            SettingsNote(String(localized: "If macOS offers Passwords, choose Open Keychain Access. In the login keychain, search for the copied account name and open this item.", bundle: VisualizerLocalization.bundle))
+            Text(verbatim: PeerConnectionList.keychainService)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+            Button(copied ? String(localized: "Account name copied", bundle: VisualizerLocalization.bundle)
+                          : String(localized: "Copy account name", bundle: VisualizerLocalization.bundle)) {
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                copied = pasteboard.setString(PeerConnectionList.keychainAccount(for: machineID), forType: .string)
+            }
+            .settingsActionButton()
+            Button(String(localized: "Open Keychain Access", bundle: VisualizerLocalization.bundle)) {
+                // Only open the system utility, including its earlier location.
+                let locations = ["/System/Library/CoreServices/Applications", "/System/Applications/Utilities"]
+                openFailed = !locations.contains { directory in
+                    let url = URL(fileURLWithPath: directory).appendingPathComponent("Keychain Access.app")
+                    return Bundle(url: url)?.bundleIdentifier == "com.apple.keychainaccess" && NSWorkspace.shared.open(url)
+                }
+            }
+            .settingsActionButton()
+            if openFailed {
+                SettingsNote(String(localized: "Open Keychain Access from Spotlight.", bundle: VisualizerLocalization.bundle), tint: .orange)
+            }
+            SettingsNote(String(localized: "In Access Control, if visualizer is already listed, remove only that app with −, save, then reopen the item. Keep the key.", bundle: VisualizerLocalization.bundle))
+            SettingsNote(String(localized: "Use + to add the running copy of visualizer. Save Changes, then return here and choose Retry saved key.", bundle: VisualizerLocalization.bundle))
+            Button(String(localized: "Show visualizer in Finder", bundle: VisualizerLocalization.bundle)) {
+                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            }
+            .settingsActionButton()
+        }
+        .padding(14)
+        .frame(width: 310, alignment: .leading)
+    }
+}
+
 /// Connections › one machine read BESIDES the first one (#94, #209): a second
 /// Mac or a Linux collector, with its own switch, name, addresses and key, and
 /// its own status, so one being down never hides another. Built from the same
@@ -25,6 +157,10 @@ struct AdditionalMachineDetail: View {
                 SettingsSwitchRow(title: String(localized: "View this machine", bundle: VisualizerLocalization.bundle),
                                   status: Self.status(connection), icon: "server.rack",
                                   isOn: Binding(get: { client.enabled }, set: { _ in client.toggle() }))
+                PeerKeyRetryRow(machineID: connection.id, status: connection.tokenReadStatus) {
+                    connection.retrySavedToken()
+                }
+                .id(connection.id)
                 PeerReadWarning(client: client)
                 SettingsRowDivider()
                 SettingsControlRow(title: String(localized: "Name for this machine", bundle: VisualizerLocalization.bundle)) {
@@ -53,12 +189,6 @@ struct AdditionalMachineDetail: View {
                     save: { _ = connection.saveToken($0) },
                     remove: { _ = connection.removeToken() }
                 )
-                if connection.tokenStored {
-                    SettingsControlRow(title: String(localized: "Saved key", bundle: VisualizerLocalization.bundle)) {
-                        Button(String(localized: "Retry saved key", bundle: VisualizerLocalization.bundle)) { _ = connection.retrySavedToken() }
-                            .settingsActionButton()
-                    }
-                }
                 SettingsRowDivider()
                 HStack {
                     Spacer()
@@ -92,7 +222,11 @@ struct AdditionalMachineDetail: View {
     private func notes(_ client: PeerStateClient) -> some View {
         // A machine kept because its saved key could not be deleted says so
         // here; "Remove machine…" above retries the deletion.
-        if let error = connection.removalError ?? connection.tokenError { SettingsNote(error, tint: .orange) }
+        if let error = connection.removalError {
+            SettingsNote(error, tint: .orange)
+        } else if let error = connection.tokenNote {
+            SettingsNote(error, tint: .orange)
+        }
         AddressCheckNote(check: peers.addressChecks[connection.id])
         // #139: one error only when every path failed; while one path answers,
         // a skipped path is a quiet detail line.

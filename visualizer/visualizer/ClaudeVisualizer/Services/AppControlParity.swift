@@ -23,7 +23,7 @@ extension AppControlHost {
         PeerMachineRow(id: id, name: DashboardSafeLabel.label(client.displayLabel, dimension: "machine"),
                        localName: client.localName, enabled: client.enabled, lanAddress: client.lanAddress,
                        tailscaleAddress: client.address, keyStored: keyStored, keyStatus: keyStatus,
-                       connection: client.enabled ? client.freshness.rawValue : nil)
+                       connection: client.enabled ? client.dashboardSnapshot.status : nil)
     }
 
     func machineRows() -> [PeerMachineRow] {
@@ -184,7 +184,7 @@ extension AppControlHost {
         return .ok(PeerKeyResult(stored: connection.tokenStored, changed: true, machine: connection.id).json)
     }
 
-    /// Settings › Other machines › Retry saved key: reads the saved key from
+    /// Settings › Connections › machine name › Retry saved key reads the saved key from
     /// the Keychain again, after the person approved visualizer for the item
     /// in Keychain Access. Only on request, like the button; never a prompt.
     func retrySavedKey(_ args: [String: Any]) -> ControlReply {
@@ -195,18 +195,18 @@ extension AppControlHost {
                 return .ok(PeerKeyRetryResult(machine: connection.id, stored: false, readStatus: connection.tokenReadStatus.rawValue,
                                               ready: false, problem: connection.tokenError).json)
             }
-            let ready = connection.retrySavedToken()
+            let status = connection.retrySavedToken()
             return .ok(PeerKeyRetryResult(machine: connection.id, stored: connection.tokenStored,
-                                          readStatus: connection.tokenReadStatus.rawValue, ready: ready,
+                                          readStatus: status.rawValue, ready: status == .ready,
                                           problem: connection.tokenError).json)
         case .success(nil):
             guard services.peerTokenStored else {
                 return .ok(PeerKeyRetryResult(machine: nil, stored: false, readStatus: services.peerTokenReadStatus.rawValue,
                                               ready: false, problem: services.peerTokenError).json)
             }
-            let ready = services.retrySavedPeerToken()
+            let status = services.retrySavedPeerToken()
             return .ok(PeerKeyRetryResult(machine: nil, stored: services.peerTokenStored,
-                                          readStatus: services.peerTokenReadStatus.rawValue, ready: ready,
+                                          readStatus: status.rawValue, ready: status == .ready,
                                           problem: services.peerTokenError).json)
         }
     }

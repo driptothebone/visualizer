@@ -1350,21 +1350,38 @@ private func testAppDoctorChecks() {
               && AppControlDoctor.notificationsCheck("notDetermined").humanStep?.contains("Allow") == true
               && AppControlDoctor.notificationsCheck("weird").status == "unknown",
               "notifications report the permission and the click a person makes")
-    let keychain = AppControlDoctor.keychainCheck(pendingImports: ["peer"], outboundKeyProblem: nil, providerKeyReadsKnown: false)
+    let keychain = AppControlDoctor.keychainCheck(pendingImports: ["peer"], machineKeys: [], providerKeyReadsKnown: false)
     acaExpect(keychain.area == "keychain" && keychain.status == "action_needed"
-              && keychain.humanStep?.contains("Always Allow") == true,
-              "a pending legacy import asks for Always Allow")
-    let known = AppControlDoctor.keychainCheck(pendingImports: [], outboundKeyProblem: nil, providerKeyReadsKnown: true)
+              && keychain.humanStep?.contains("Keychain Access") == true
+              && keychain.humanStep?.contains("reopen") == true,
+              "a pending legacy import needs access before a restart")
+    let additional = AppControlDoctor.keychainCheck(pendingImports: [], machineKeys: [.ready, .missing, .approvalNeeded],
+                                                     providerKeyReadsKnown: true)
+    acaExpect(additional.status == "action_needed" && additional.summary.contains("approval")
+              && additional.humanStep?.contains("Settings › Connections") == true
+              && additional.humanStep?.contains("select the machine by name") == true
+              && additional.humanStep?.contains("Retry saved key") == true
+              && additional.humanStep?.contains("Always Allow") == false,
+              "a denied additional machine is actionable even with a healthy first machine")
+    let combined = AppControlDoctor.keychainCheck(pendingImports: ["dashboard"], machineKeys: [.unavailable, .approvalNeeded],
+                                                   providerKeyReadsKnown: false, refusedProviders: ["DeepSeek", "OpenRouter"])
+    acaExpect(combined.summary.contains("could not be read") && combined.summary.contains("approval")
+              && combined.summary.contains("dashboard") && combined.summary.contains("OpenRouter")
+              && combined.humanStep?.contains("Retry saved key") == true
+              && combined.humanStep?.contains("Retry next to Saved key") == true
+              && combined.humanStep?.contains("reopen") == true,
+              "a machine read error must not hide another denial, a provider failure or a pending import")
+    let known = AppControlDoctor.keychainCheck(pendingImports: [], machineKeys: [.missing, .ready], providerKeyReadsKnown: true)
     acaExpect(known.status == "ok" && known.summary == "No Keychain approval is waiting.",
               "nothing pending, and every provider key read known: ok")
     // F6-5: "nothing is waiting" only when that is known. A provider key
     // saved but not read yet in this run may be waiting for an approval that
     // only a Keychain read would show.
-    let unknown = AppControlDoctor.keychainCheck(pendingImports: [], outboundKeyProblem: nil, providerKeyReadsKnown: false)
+    let unknown = AppControlDoctor.keychainCheck(pendingImports: [], machineKeys: [], providerKeyReadsKnown: false)
     acaExpect(unknown.status == "unknown" && !unknown.summary.contains("No Keychain approval is waiting")
               && unknown.summary.hasPrefix("Unknown") && unknown.summary.contains("without reading the Keychain")
-              && unknown.humanStep == "If a provider in Settings › Providers says Keychain access was not allowed, "
-                 + "click Refresh there and choose Always Allow.",
+              && unknown.humanStep?.contains("Keychain Access") == true
+              && unknown.humanStep?.contains("Retry next to Saved key") == true,
               "otherwise the Keychain area says it cannot tell, and names the click: \(unknown.summary)")
     let keys = AppControlDoctor.keysCheck(KeyCounts(dashboard: 1, peer: 0, requireKeyOnThisMac: true), recoveryNote: nil)
     acaExpect(keys.status == "warning" && keys.humanStep?.contains("--scope peer") == true,
@@ -1391,6 +1408,9 @@ private func testAppDoctorChecks() {
               && doctor.contains("AppControlDoctor.notificationsCheck(") && doctor.contains("AppControlDoctor.keychainCheck(")
               && doctor.contains("services.legacyMigrationPending") && doctor.contains("AppControlDoctor.localNetworkCheck"),
               "the app answers every app area")
+    acaExpect(doctor.contains("[services.peerTokenReadStatus] + peers.additional.map(")
+              && !doctor.contains("retrySaved") && !doctor.contains("refreshPeerToken"),
+              "doctor considers every saved machine key without asking Keychain again")
     acaExpect(router.contains("notificationSettings()") && !router.contains("requestAuthorization"),
               "doctor reads the notification permission and never prompts")
     acaExpect(doctor.contains("deepSeek.credentialState == .missing || deepSeek.observation != nil")
@@ -1590,10 +1610,12 @@ private func testAppUnusableKeyListAndRefusedKeychainSayWhatToDo() {
               == [AppControlListeners.keyStoreUnusableWarning],
               "require-key in a copy that cannot use the list says so instead of asking for keys")
     acaExpect(AppControlListeners.requireKeyWarnings(missing: [.peer]).count == 1, "the usable case is unchanged")
-    let refused = AppControlDoctor.keychainCheck(pendingImports: [], outboundKeyProblem: nil, providerKeyReadsKnown: false,
+    let refused = AppControlDoctor.keychainCheck(pendingImports: [], machineKeys: [], providerKeyReadsKnown: false,
                                                  refusedProviders: ["DeepSeek"])
     acaExpect(refused.status == "action_needed" && refused.summary.contains("DeepSeek")
-              && (refused.humanStep ?? "").contains("Always Allow"), "a refused provider read is named, with the step")
+              && refused.humanStep?.contains("Retry next to Saved key") == true
+              && refused.humanStep?.contains("Always Allow") == false,
+              "a refused balance read names the provider and its non-interactive retry")
     acaExpect(!VisualizerCLIRender.closedReason("key_store_unavailable").contains("could not be read")
               && VisualizerCLIRender.closedReason("key_store_unavailable").contains("another copy"),
               "the closed reason names the real causes")

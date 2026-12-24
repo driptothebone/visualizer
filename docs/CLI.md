@@ -592,7 +592,7 @@ visualizer peer key retry
 | `visualizer peer address [--machine ID] [--lan IP] [--tailscale IP]` | Set a machine's addresses. IP addresses, not names; `""` clears one. Without `--machine`, the first machine's. A machine that is already in the list is refused (`machine_already_listed`) and nothing is saved, like **Save** in Settings: another machine has that address, or the new address answers as the same machine. A new address that can't be reached, or shares no usage yet, is saved, since nothing says it is the same machine. |
 | `visualizer peer key set [--machine ID] [--from-file PATH] --yes` | Save the key the **other machine** created for this Mac. Read from standard input. Needs `--yes`. Without `--machine`, the first machine's. |
 | `visualizer peer key remove [--machine ID] --yes` | Forget the key this Mac sends to a machine. Reads from a protected peer stop until a valid key is saved; keyless reads continue. **Remove key** in Settings asks first. |
-| `visualizer peer key retry [--machine ID]` | What **Retry saved key** does: read the already-saved key from the Keychain again, after you approved visualizer for that item in Keychain Access. Answers `ready`, the read status (`ready`, `missing`, `approval_needed`, `unavailable`) and, when it cannot be read, why. Never prints the key. No `--yes`: it saves and shares nothing. |
+| `visualizer peer key retry [--machine ID]` | The same read as **Settings → Connections → machine name → Retry saved key**, after [approving that item](OTHER-MACHINES.md#restore-access-to-a-saved-key) in Keychain Access. A successful read starts a connection check. Use `visualizer peer machines` to confirm the connection. Answers `ready`, the read status (`ready`, `missing`, `approval_needed`, `unavailable`) and, when it cannot be read, why. Never prints the key. No `--yes`: it saves and shares nothing. |
 | `visualizer peer machines` (also `peer machines list`) | Every machine this Mac views: the first one (id `first`) and each added one (an id of `m` and 12 hex digits), with its name, whether it is being read, its addresses, whether a key is saved and its connection. |
 | `visualizer peer machines add` | **Add machine**: one more machine to view. It has no address and no key until you set them with `peer address --machine ID` and `peer key set --machine ID`. Each call adds one. |
 | `visualizer peer machines set <id> [--name NAME] [--view on\|off]` | The name shown for an added machine (empty clears it; the first machine takes `--name` too, its reading switch is `peer on` / `peer off`), and **View this machine**. Setting the current value changes nothing. |
@@ -764,6 +764,8 @@ visualizer cli status
 | `visualizer cli remove --yes` | What **Remove** does: delete the link (only a link to visualizer) and remember the removal, so launch does not bring it back. |
 | `visualizer commands --json` | Every command with its words, aliases, arguments, options, whether it is destructive, reads a secret, shares a secret (`sharesSecret`), grants access for one value (`grantsAccessWhen`), or works without the app, plus the exit codes. `keys create` also carries `printsSecret: true` and `secretHandling`, the private-file form agents should use. |
 
+On the Mac, the Keychain check uses the last read results for every configured machine and any saved balance keys. It reports problems together without reading the Keychain again. Use `visualizer peer machines` to identify the affected machine.
+
 `doctor` statuses are `ok`, `warning`, `action_needed`, `unknown` and `not_running`; areas are `app`, `cli`, `listeners`, `keys`, `tailscale`, `firewall`, `gatekeeper`, `notifications`, `local_network`, `keychain` and `sources`. Each check has an `id`, a `summary` and, where a person must act, a `humanStep`. Example without the app:
 
 ```text
@@ -787,7 +789,7 @@ macOS keeps these decisions with a person. The tool cannot click them; `visualiz
 | Notifications | The first time visualizer wants to notify | **Allow** in the macOS prompt, or **System Settings → Notifications → visualizer**. |
 | Local Network | Other machines on a local-network address | **Allow** in the prompt, or **System Settings → Privacy & Security → Local Network → visualizer**. |
 | Incoming connections | Sharing on Local network or Tailscale while the macOS firewall is on | **Allow** when macOS asks whether visualizer may accept incoming network connections. |
-| Keychain | A saved key reports approval needed after an update; automatic reads do not prompt | In **Keychain Access**, approve only the installed visualizer for that item. Use **Retry saved key** for Other machines, or **Retry** in **Settings → Providers** for a DeepSeek or OpenRouter key. |
+| Keychain | A saved key reports approval needed after an update; automatic reads do not prompt | In **Keychain Access**, approve only the installed visualizer for that item. Open **Settings → Connections**, select the machine by name and choose **Retry saved key**. For a DeepSeek or OpenRouter key, choose **Retry** on that provider’s page. |
 
 Typing a key on a phone, signing in to Tailscale and the Nous Portal browser sign-in are also a person's steps.
 
@@ -807,7 +809,7 @@ Each command's `result` has a fixed shape. Rows are listed once and reused. App 
 | `peer address` | `lanAddress`, `tailscaleAddress`, `changed`, and `machine` (the added machine's id; absent for the first machine) |
 | `peer key set`, `peer key remove` | `stored`, `changed`, and `machine` (the added machine's id; absent for the first machine) |
 | `peer key retry` | `machine` (or `null` for the first machine), `stored`, `readStatus` (`missing`, `ready`, `approval_needed`, `unavailable`), `ready`, `problem` |
-| `peer machines`, `peer machines add`, `peer machines set`, `peer machines remove` | `machines` [{`id` (`first` or `m` and 12 hex digits), `name`, `localName`, `enabled`, `lanAddress`, `tailscaleAddress`, `keyStored`, `keyStatus`, `connection` (`live`, `stale`, `unreachable`, or `null` while off)}], `changed`, `machine` (the machine the command was about, `null` for a list) |
+| `peer machines`, `peer machines add`, `peer machines set`, `peer machines remove` | `machines` [{`id` (`first` or `m` and 12 hex digits), `name`, `localName`, `enabled`, `lanAddress`, `tailscaleAddress`, `keyStored`, `keyStatus`, `connection` (`live`, `stale`, `unreachable`, `invalid`, `auth_refused`, `missing_key`, `key_approval_needed`, `key_unavailable`, or `null` while off)}], `changed`, `machine` (the machine the command was about, `null` for a list) |
 | `display reset` | `changed` |
 | `dashboard open` | `opened`, `url` (this Mac's own loopback address of the web dashboard, never a network address) |
 | `access-log` | `events` [{`time`, `listener` (`dashboard`, `peer`, `api`), `network` (`loopback`, `lan`, `tailscale`), `client` (IP address), `route`, `status` (HTTP status), `count`, `key` (key name or `null`), `auth`}] |

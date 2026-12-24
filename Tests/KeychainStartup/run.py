@@ -18,7 +18,9 @@ def main():
     products = args.build_products.resolve()
     scratch = args.scratch_root.resolve()
     core = products / "ClaudeVisualizerCore.o"
+    search = products / "VisualizerSearch.o"
     assert core.is_file(), "build-products must contain the existing Core object"
+    assert search.is_file(), "build-products must contain Core's VisualizerSearch dependency"
     # The fixture shadows all Security entrypoints in this module. Refuse to
     # execute if production ever bypasses those interceptions with qualification.
     source = BACKEND.read_text()
@@ -34,7 +36,7 @@ def main():
         subprocess.run([
             "swiftc", "-parse-as-library", "-I", str(products),
             str(Path(__file__).with_name("KeychainStartupTests.swift")),
-            str(BACKEND), str(core), "-lsqlite3", "-o", str(binary)
+            str(BACKEND), str(core), str(search), "-lsqlite3", "-o", str(binary)
         ], cwd=ROOT, env=env, check=True)
         subprocess.run([str(binary)], cwd=ROOT, env=env, check=True, timeout=15)
 

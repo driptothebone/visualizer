@@ -86,7 +86,10 @@ final class ExternalServicesController {
     @ObservationIgnored private let peerCredentials = PeerCredentialRecovery(store: CachedSecretStore(backend:
         LoginKeychainSecretItem(service: "com.driptothebone.visualizer.peer", account: "shared-token", keyName: SecretStoreError.peerKeyName)))
     private(set) var peerTokenStored = false
-    private(set) var peerTokenError: String?
+    /// Settings handles an approval denial next to the connection status.
+    /// Other errors (including invalid edits while denied) keep their note.
+    private(set) var peerTokenNote: String?
+    var peerTokenError: String? { peerTokenNote ?? peerCredentials.errorMessage }
     private(set) var peerTokenReadStatus: PeerCredentialRecovery.Status = .missing
     @ObservationIgnored var onPeerCredentialChange: (() -> Void)?
     @ObservationIgnored private var peerToken: String?
@@ -504,7 +507,7 @@ final class ExternalServicesController {
         peerCredentials.reload()
         peerTokenStored = peerCredentials.stored
         peerToken = peerCredentials.token
-        peerTokenError = peerCredentials.errorMessage
+        peerTokenNote = peerCredentials.status == .approvalNeeded ? nil : peerCredentials.errorMessage
         peerTokenReadStatus = peerCredentials.status
         if migrateLegacy {
             let outcome = accessKeys.migrateLegacy(.peer, isStored: { try self.peerCredentials.isStored() },
@@ -515,11 +518,13 @@ final class ExternalServicesController {
 
     /// User-requested only. Still forbids Keychain authentication UI; grant item
     /// access manually first. Neither peer polling nor status reads call this.
-    @discardableResult
-    func retrySavedPeerToken() -> Bool {
+    func retrySavedPeerToken() -> PeerCredentialRecovery.Status {
+        let hadToken = peerToken != nil
         refreshPeerToken()
-        onPeerCredentialChange?()
-        return peerTokenReadStatus == .ready
+        // No change in credentials on a repeated denial. A peer which
+        // allows keyless reads may still be serving a live snapshot.
+        if hadToken || peerToken != nil { onPeerCredentialChange?() }
+        return peerTokenReadStatus
     }
 
     /// Saves the key from the other Mac: the key the OTHER Mac created for
@@ -529,7 +534,7 @@ final class ExternalServicesController {
     func savePeerToken(_ text: String) -> Bool {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard value.utf8.count >= 16 && value.utf8.count <= 512 else {
-            peerTokenError = "Enter the key from the other machine (16–512 characters)."
+            peerTokenNote = "Enter the key from the other machine (16–512 characters)."
             return false
         }
         // Once this item holds the other Mac's key, it must never be taken for
@@ -538,7 +543,7 @@ final class ExternalServicesController {
         // item is written. (The import itself runs only from the launch-time
         // read in init.)
         guard accessKeys.markLegacyChecked(.peer) || accessKeys.isLegacyImported(.peer) else {
-            peerTokenError = "The key list could not be updated, so the key was not saved."
+            peerTokenNote = "The key list could not be updated, so the key was not saved."
             return false
         }
         noteLegacyMigration(.alreadyDone, .peer)
@@ -550,7 +555,7 @@ final class ExternalServicesController {
         } catch {
             peerToken = nil
             peerTokenReadStatus = peerCredentials.status
-            peerTokenError = SecretStoreError.safe(error).localizedDescription
+            peerTokenNote = SecretStoreError.safe(error).localizedDescription
             onPeerCredentialChange?()
             return false
         }
@@ -568,7 +573,7 @@ final class ExternalServicesController {
         } catch {
             peerToken = nil
             peerTokenReadStatus = peerCredentials.status
-            peerTokenError = SecretStoreError.safe(error).localizedDescription
+            peerTokenNote = SecretStoreError.safe(error).localizedDescription
             onPeerCredentialChange?()
             return false
         }

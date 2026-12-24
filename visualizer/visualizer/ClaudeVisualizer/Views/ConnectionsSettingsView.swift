@@ -55,11 +55,11 @@ protocol ConnectionSettingsServices: AnyObject {
     func setPeerServing(_ on: Bool)
 
     var peerTokenStored: Bool { get }
-    var peerTokenError: String? { get }
+    var peerTokenNote: String? { get }
     var peerTokenReadStatus: PeerCredentialRecovery.Status { get }
     func savePeerToken(_ text: String) -> Bool
     func removePeerToken() -> Bool
-    func retrySavedPeerToken() -> Bool
+    func retrySavedPeerToken() -> PeerCredentialRecovery.Status
 
     var commandLineTool: CommandLineToolCoordinator { get }
 }
@@ -385,6 +385,9 @@ struct ConnectionsSettingsView: View {
             SettingsControlRow(title: String(localized: "Receiving", bundle: VisualizerLocalization.bundle)) {
                 SettingsStatusLine(status: peerStatus)
             }
+            PeerKeyRetryRow(machineID: PeerConnectionList.primaryID, status: services.peerTokenReadStatus) {
+                services.retrySavedPeerToken()
+            }
             PeerReadWarning(client: peer)
             SettingsRowDivider()
             SettingsControlRow(title: String(localized: "Name for this machine", bundle: VisualizerLocalization.bundle)) {
@@ -417,15 +420,11 @@ struct ConnectionsSettingsView: View {
                 save: { _ = services.savePeerToken($0) },
                 remove: { _ = services.removePeerToken() }
             )
-            if services.peerTokenStored {
-                SettingsControlRow(title: String(localized: "Saved key", bundle: VisualizerLocalization.bundle)) {
-                    Button(String(localized: "Retry saved key", bundle: VisualizerLocalization.bundle)) { _ = services.retrySavedPeerToken() }
-                        .settingsActionButton()
-                }
-            }
         }
         PeerUsageSyncGroup(client: peer)
-        if let error = services.peerTokenError { SettingsNote(error, tint: .orange) }
+        if let error = services.peerTokenNote {
+            SettingsNote(error, tint: .orange)
+        }
         AddressCheckNote(check: peers.addressChecks[PeerConnectionList.primaryID])
         // #139: one error only when every path failed; while one path
         // answers, a skipped path is a quiet detail line.

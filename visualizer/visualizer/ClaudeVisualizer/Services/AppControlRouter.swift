@@ -563,7 +563,8 @@ final class AppControlHost {
         if case .unavailable = openRouter.credentialState { refused.append("OpenRouter") }
         checks.append(AppControlDoctor.keychainCheck(
             pendingImports: services.legacyMigrationPending.map { $0 == .peer ? "peer" : "dashboard" },
-            outboundKeyProblem: services.peerTokenError, providerKeyReadsKnown: providerKeyReadsKnown,
+            machineKeys: [services.peerTokenReadStatus] + peers.additional.map(\.tokenReadStatus),
+            providerKeyReadsKnown: providerKeyReadsKnown,
             refusedProviders: refused))
         checks.append(AppControlDoctor.localNetworkCheck)
         checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)

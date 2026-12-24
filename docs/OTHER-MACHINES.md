@@ -164,6 +164,21 @@ The app's **Open in browser** button opens its own local dashboard. To view the 
 
 If one Mac hosts the dashboard, leave the other Mac's Web dashboard off: that Mac is only a browser client. Neither Mac needs the Web dashboard for the native Other machines link.
 
+## Restore access to a saved key
+
+After an update, Keychain Access can still list visualizer while the running copy cannot read the saved key.
+
+1. Open **visualizer → Settings → Connections**. Under **Other machines**, click the **machine name**. Leave the switch on.
+2. Choose **Keychain help → Copy account name**. This copies the item's search label, never the key. Click **Open Keychain Access**. If macOS offers Passwords, choose **Open Keychain Access**.
+3. In the **login** keychain, paste the account name in Search. Open the matching `com.driptothebone.visualizer.peer` item and select **Access Control**. Keep **Confirm before allowing access** selected.
+4. If visualizer is already listed, select only its row, click **−**, then **Save Changes**. Reopen the item. Keep the key and the machine pairing.
+5. Click **+** and choose the running visualizer app. **Show visualizer in Finder** in Keychain help locates that copy. Click **Save Changes**. Enter your Mac password only in the macOS dialog if asked.
+6. On the same machine page in visualizer, click **Retry saved key**. The result and time appear below the button. **Key read again** means the local read worked. **Connected via LAN** or **Connected via Tailscale** confirms the machine answered.
+
+**On earlier builds without Keychain help**, the button is beside **Saved key**, below **Key created on that machine**. Open **Keychain Access** from Spotlight and search for `com.driptothebone.visualizer.peer`. If you see several items, `visualizer peer machines` lists the ID for each machine. Match the first machine to the account `shared-token` and each additional machine to `peer-token-` followed by its ID. Follow steps 4 and 5 in **Access Control**. Then click **Retry saved key** and check the connection status. These builds can leave the screen unchanged after a denial.
+
+**Keychain still blocks access** means macOS denied the read. **Couldn’t read the saved key** indicates another read error. **No saved key found** means the item is missing. Retry never opens a password prompt, changes permissions or replaces a key. A failed retry leaves a working keyless connection alone.
+
 ## If it does not connect
 
 | Status | Check |
@@ -171,7 +186,7 @@ If one Mac hosts the dashboard, leave the other Mac's Web dashboard off: that Ma
 | No address set / invalid IP | Enter the other machine's private-network IP, without a URL or port. |
 | Create a key first | This protected network has no valid key with the Other machines scope, so its sharing stays closed. Create one for the other machine. |
 | Key needed | Save a key created on the other machine with the Other machines (`peer`) scope. A key created here is for the reverse direction. |
-| Keychain approval needed / Saved key unavailable | A saved key is not necessarily readable by this build. Approve only the installed visualizer for that item in **Keychain Access**, then click **Retry saved key** here. Retry is non-interactive, never changes permissions and never replaces the key. Other Keychain failures retain their status code. |
+| Keychain approval needed / Saved key unavailable | Open **Settings → Connections** and select the affected machine by name. Follow [Restore access to a saved key](#restore-access-to-a-saved-key) and click **Retry saved key** beneath the connection status. |
 | Key refused | The other machine answered HTTP 401/403. Check its access log for **wrong key**, **revoked key**, **expired key** or missing scope, then save a valid key created there. This is not a reachability failure. |
 | Connected via LAN / Connected via Tailscale | Working. The status names the path in use. A note such as "LAN: no answer, using Tailscale" only says why the preferred path was skipped; it is not an error. |
 | Checking… | The first check after a change is still trying the addresses. |

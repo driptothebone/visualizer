@@ -2014,7 +2014,8 @@ public struct PeerMachineRow: Equatable, Sendable {
     public var keyStored: Bool
     /// `ready`, `missing`, `approval_needed` or `unavailable`.
     public var keyStatus: String
-    /// `live`, `stale`, `unreachable`, or nil while it is off.
+    /// The same verdict as `peer status`, including a reachable machine
+    /// that requires a key. Nil while this machine is off.
     public var connection: String?
 
     public init(id: String, name: String, localName: String, enabled: Bool, lanAddress: String, tailscaleAddress: String,

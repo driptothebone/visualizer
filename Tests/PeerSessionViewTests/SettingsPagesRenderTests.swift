@@ -239,6 +239,99 @@ final class SettingsPagesRenderTests: XCTestCase {
         XCTAssertEqual(DiagnosticsSettingsView.quotaSourceText(nil, now: now), VisualizerLocalization.text("No reading yet"))
     }
 
+    #if DEBUG
+    /// Exercise the actual SwiftUI control in a private, invisible test window.
+    /// Events go straight to that window and never to the system event queue.
+    func testRetryButtonShowsAResultOnBothMachinePages() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        for theme in [VisualTheme.standard, .retro] {
+            let defaults = isolatedDefaults("settings-peer-retry")
+            let services = try FixtureConnectionServices(defaults: defaults)
+            defer { services.remove() }
+            services.peerTokenReadStatus = .approvalNeeded
+            let item = PeerRetryFixture()
+            MultiPeerFixtureProtocol.reset()
+            defer { MultiPeerFixtureProtocol.reset() }
+            MultiPeerFixtureProtocol.protectedHosts = ["100.64.0.41", "100.64.0.42"]
+            defaults.set(true, forKey: "peerStateEnabled")
+            defaults.set("100.64.0.41", forKey: "peerStateAddress")
+            let config = URLSessionConfiguration.ephemeral
+            config.protocolClasses = [MultiPeerFixtureProtocol.self]
+            let primary = PeerStateClient(defaults: defaults, configuration: config, automaticallyPoll: false)
+            primary.credentialProblemProvider = { ("key_approval_needed", "Fixture item") }
+            primary.fetchNow()
+            let peers = PeerConnections(primary: primary, defaults: defaults, configuration: config,
+                                        automaticallyPoll: false, credentialStore: { _ in CachedSecretStore(backend: item) })
+            let added = try XCTUnwrap(peers.addMachine())
+            added.client.setLocalName("Fixture Linux box")
+            added.client.setAddress("100.64.0.42")
+            if !added.client.enabled { added.client.toggle() }
+            defer { primary.stop(); added.client.stop() }
+            for id in [primary.connectionID, added.id] {
+                var retryFrame: CGRect?
+                let page = ConnectionsSettingsView(services: services, peer: primary, peers: peers,
+                                                   initialPage: .machine(id), readsLocalState: false)
+                    .frame(width: SettingsLayout.pageWidth)
+                    .background(theme == .standard ? Color(red: 0.93, green: 0.93, blue: 0.94) : Color.black)
+                    .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false)
+                    .environment(\.colorScheme, theme == .standard ? .light : .dark)
+                    .onPreferenceChange(PeerKeyRetryRow.ButtonFrame.self) { retryFrame = $0 }
+                    .defaultAppStorage(defaults)
+                let host = NSHostingView(rootView: page)
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: SettingsLayout.pageWidth, height: 850),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.appearance = NSAppearance(named: theme == .standard ? .aqua : .darkAqua)
+                defer { window.contentView = nil; window.close() }
+                window.contentView = host
+                // AppKit only routes mouse events to an ordered window.
+                // Keep the fixture transparent, off screen and inactive.
+                window.alphaValue = 0
+                window.setFrameOrigin(NSPoint(x: -20000, y: -20000))
+                window.orderBack(nil)
+                func settle() {
+                    host.layoutSubtreeIfNeeded()
+                    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+                }
+                settle()
+                XCTAssertEqual((id == added.id ? added.client : primary).dashboardSnapshot.status, "key_approval_needed")
+                let before = host.fittingSize.height
+                func click(_ attempt: Int) throws {
+                    let frame = try XCTUnwrap(retryFrame)
+                    let target = host.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: target, modifierFlags: [],
+                                              timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                              context: nil, eventNumber: attempt, clickCount: 1, pressure: 1))
+                        guard event.window === window else { return XCTFail("Wrong window") }
+                        NSApp.sendEvent(event)
+                        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                    }
+                    settle()
+                }
+                for attempt in 1...2 {
+                    try click(attempt)
+                    XCTAssertGreaterThan(host.fittingSize.height, before)
+                    XCTAssertEqual(item.reads, id == added.id ? 1 + attempt : 1)
+                    XCTAssertEqual(services.peerRetryCount, id == added.id ? 2 : attempt)
+                }
+                if id == added.id {
+                    if let output = try outputDirectory() {
+                        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                        host.cacheDisplay(in: host.bounds, to: bitmap)
+                        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                        try png.write(to: output.appendingPathComponent("settings-\(language)-\(theme.rawValue)-connections-retry-clicked.png"))
+                    }
+                    item.status = .ready
+                    try click(3)
+                    XCTAssertEqual(added.tokenReadStatus, .ready)
+                    XCTAssertNil(retryFrame, "The recovered key no longer needs a retry button")
+                }
+            }
+        }
+    }
+    #endif
+
     func testEveryPageInBothThemes() throws {
         let dashboardKeys = language == "fr"
             ? ["Aucune clé du tableau web · Gérer…", "1 clé du tableau web · Gérer…", "2 clés du tableau web · Gérer…"]
@@ -309,6 +402,31 @@ final class SettingsPagesRenderTests: XCTestCase {
                            ConnectionsSettingsView(services: services, peer: primary, peers: peers,
                                                    initialPage: initial, readsLocalState: false))
             }
+            services.peerTokenReadStatus = .approvalNeeded
+            try render("connections-retry-first", theme: theme, defaults: defaults,
+                       ConnectionsSettingsView(services: services, peer: primary, peers: peers,
+                                               initialPage: .machine(primary.connectionID), readsLocalState: false))
+            let blocked = PeerRetryFixture()
+            let denied = AdditionalPeerConnection(id: added.id, client: added.client,
+                                                  store: CachedSecretStore(backend: blocked))
+            try render("connections-retry-added", theme: theme, defaults: defaults,
+                       AdditionalMachineDetail(peers: peers, connection: denied))
+            XCTAssertEqual(blocked.reads, 1, "Drawing a blocked machine never retries its key")
+            try render("connections-key-help", theme: theme, defaults: defaults, PeerKeyAccessHelp(machineID: added.id))
+            let results: [PeerCredentialRecovery.Status] = [.approvalNeeded, .unavailable, .missing, .ready]
+            let timestamp = Date(timeIntervalSince1970: 1_793_000_000)
+            let receipts = results.map { PeerKeyRetryReceipt(status: $0, checkedAt: timestamp) }
+            XCTAssertEqual(Set(receipts.map { $0.result.text }).count, results.count)
+            try render("connections-key-results", theme: theme, defaults: defaults,
+                       SettingsGroup {
+                           ForEach(receipts, id: \.status.rawValue) { receipt in
+                               PeerKeyRetryRow(machineID: added.id, status: receipt.status, retry: {
+                                   XCTFail("Rendering cannot retry")
+                                   return .missing
+                               }, receipt: receipt)
+                               SettingsRowDivider()
+                           }
+                       })
             // The Self-hosted page above has no machine; this one has a named
             // and an unnamed machine, each with a model to price.
             defaults.set(["fixture-inference.local": "Fixture inference machine with a long name"],
@@ -574,9 +692,13 @@ private final class FixtureConnectionServices: ConnectionSettingsServices {
     func setPeerServing(_ on: Bool) {}
 
     var peerTokenStored = true
-    var peerTokenError: String? { nil }
-    var peerTokenReadStatus: PeerCredentialRecovery.Status { .ready }
+    var peerTokenNote: String? { nil }
+    var peerTokenReadStatus: PeerCredentialRecovery.Status = .ready
     func savePeerToken(_ text: String) -> Bool { false }
     func removePeerToken() -> Bool { false }
-    func retrySavedPeerToken() -> Bool { false }
+    private(set) var peerRetryCount = 0
+    func retrySavedPeerToken() -> PeerCredentialRecovery.Status {
+        peerRetryCount += 1
+        return peerTokenReadStatus
+    }
 }

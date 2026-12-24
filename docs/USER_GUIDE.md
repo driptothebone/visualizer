@@ -15,7 +15,7 @@ Apple explains this approval in [Safely open apps on your Mac](https://support.a
 
 ### Updating from an earlier version
 
-A saved Keychain item can trust a specific app build. An earlier **Always Allow** does not guarantee access after an update. Automatic reads of visualizer’s saved items do not prompt or block startup; the affected connection or balance stays unavailable until approved. In **Keychain Access**, approve only the installed visualizer for the indicated item. For an Other machines key, use **Settings → Connections → Other machines → Retry saved key** afterwards. For a DeepSeek or OpenRouter balance key, use **Retry** in **Settings → Providers** (see [Provider balance keys after an update](#provider-balance-keys-after-an-update)). Do not grant access to all applications.
+A saved Keychain item can trust a specific app build. An earlier **Always Allow** does not guarantee access after an update. Automatic reads of visualizer’s saved items do not prompt or block startup; the affected connection or balance stays unavailable until approved. In **Keychain Access**, approve only the installed visualizer for the indicated item. For a machine key, open **Settings → Connections**, click the machine name under **Other machines**, then choose **Retry saved key** below its status. If visualizer is already listed in Keychain Access, follow [Restore access to a saved key](OTHER-MACHINES.md#restore-access-to-a-saved-key). For a DeepSeek or OpenRouter balance key, use **Retry** in **Settings → Providers** (see [Provider balance keys after an update](#provider-balance-keys-after-an-update)). Do not grant access to all applications.
 
 **Access tokens become access keys.** Versions up to 1.3.26 used one **Access token** for the web dashboard and one **Shared access token** for Other machines. The first time the new version reads them, it imports each once as a named access key: `legacy-dashboard-token` for the dashboard and `legacy-shared-token` for Other machines. Another Mac that was paired keeps working. A phone that was signed in has to sign in once more after the update, because sign-ins are kept in memory and end when visualizer quits; its old token still works on the sign-in page. Replace them with one key per device when convenient, then revoke the legacy ones. See [Migration and rollback](MIGRATION-AND-ROLLBACK.md#access-tokens-become-named-keys).
 
@@ -29,7 +29,7 @@ macOS keeps some decisions with you. Neither visualizer, its command-line tool n
 | Notifications | First launch while notification permission is undecided | **Allow**. Change it later in **System Settings → Notifications → visualizer**. |
 | Local Network | Reading Other machines or sharing with devices on your LAN, if macOS requests it | **Allow**. Change it later in **System Settings → Privacy & Security → Local Network**. |
 | Incoming connections | You share the dashboard or this Mac on Local network or Tailscale while the macOS firewall is on | **Allow**, so other devices can connect. |
-| Keychain | A saved connection or balance reports approval needed | Approve only visualizer for that item in **Keychain Access**, then **Retry saved key** for Other machines, or restart for other keys. Automatic reads do not present a password dialog. |
+| Keychain | A saved connection or balance reports approval needed | Approve only visualizer for that item in **Keychain Access**, then open **Settings → Connections**, click the machine name and choose **Retry saved key**. Use **Retry** on the provider page for a balance key. Automatic reads do not present a password dialog. |
 
 Saving, replacing or removing a Keychain key may separately require macOS authorization or unlocking. Claude's bounded account helper can access Claude Code's own Keychain item when no file credential is usable; review any request for that item separately from visualizer's saved provider/peer keys.
 
@@ -179,12 +179,12 @@ If Claude Code is signed out or its sign-in has expired, Claude’s limit rows c
 
 ### Provider balance keys after an update
 
-After an update, macOS can stop visualizer from reading a saved DeepSeek or OpenRouter balance key. **Settings → Providers** then shows **Saved key access** at the top, naming each affected Keychain item (`com.driptothebone.visualizer.deepseek` or `com.driptothebone.visualizer.openrouter`).
+After an update, macOS can stop visualizer from reading a saved DeepSeek or OpenRouter balance key. In **Settings → Providers**, open the affected provider. Under **Key**, find the Keychain item next to **Saved key** (`com.driptothebone.visualizer.deepseek` or `com.driptothebone.visualizer.openrouter`).
 
 1. Open **Keychain Access** and search for the item name shown.
 2. Open the item and choose **Access Control**. Add only visualizer. Do not choose to allow all applications.
 3. Save the change. macOS may ask for your login password; only you can give it.
-4. Back in **Settings → Providers**, choose **Retry** on that key, or **Retry both** when both keys are affected.
+4. Back on that provider’s page, click **Retry** next to **Saved key**. Repeat for the other provider if needed.
 
 **Retry** does not grant access, ask macOS for permission, or change the key. It reads the saved key once more, without a prompt, and then reads the balance. Each key then shows one result: **Checking…**, **Key read again** (the key and balance were read), **Still can't read key** (check step 2 and retry), **No key saved** (add the key in that provider's details), or **Read failed** (the key was read but the balance request failed). Retry is offered only for a balance key that cannot be read and is not already being checked. It does not touch Claude, Codex, GLM, Kimi or Nous sign-ins, or the per-key spend read from Hermes profiles. Restarting visualizer also works. **Add key**, **Replace key**, **Refresh** and **Remove key** stay in each provider's details.
 
@@ -337,7 +337,7 @@ Use `visualizer` in Terminal or with a local agent to read sessions, limits, usa
 | A session is missing | Start or continue the session, then open the desktop **Dashboard**. Check that the tool’s section is not hidden and that its folder is found on its page in **Settings → Providers**. The menu-bar panel lists Claude Code and Codex sessions only. |
 | A provider balance is unavailable | Open that provider in Settings and read its connection status. Follow [Provider setup](API-KEYS.md). |
 | New app version still looks old | Quit the running app and open the replacement from Applications. |
-| A connection or balance needs Keychain approval after an update | Local monitoring still works. Approve only visualizer for that item in **Keychain Access**, then **Retry saved key** for Other machines, or restart for other keys; see [Updating from an earlier version](#updating-from-an-earlier-version). |
+| A connection or balance needs Keychain approval after an update | Local monitoring still works. Follow [Restore access to a saved key](OTHER-MACHINES.md#restore-access-to-a-saved-key) for a machine or [Provider balance keys after an update](#provider-balance-keys-after-an-update) for a balance. |
 | macOS asks about the local network or incoming connections | Expected the first time you turn on Local network or Tailscale access. Allow it only if you want other devices to reach Visualizer; with both switches off nothing listens beyond this Mac. |
 | The page says **Create a key first** | A network switch is on but no key has the matching scope. Create one in **Settings → Connections → Access keys**. |
 | The phone shows the sign-in page again | visualizer restarted, a network switch changed, or the key expired or was revoked. Sign in again, or create a new key. |

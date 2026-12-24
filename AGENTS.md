@@ -63,7 +63,7 @@ Only a person can give these; name the exact click before it appears ([list](doc
 - notifications: **Allow**;
 - Local Network, when the other machine uses a local-network address: **Allow**;
 - incoming connections, when sharing on Local network or Tailscale with the firewall on: **Allow**;
-- Keychain after an update: automatic reads do not prompt. If a connection reports approval needed, the person approves only visualizer for that item in **Keychain Access**, then clicks **Retry saved key** (Other machines), **Retry** in Settings → Providers (DeepSeek or OpenRouter balance keys) or restarts the app (other keys). Never change item permissions or replace a denied key automatically.
+- Keychain after an update: automatic reads do not prompt. If a connection reports approval needed, the person approves only visualizer for that item in **Keychain Access**, then opens **Settings → Connections**, selects the affected machine by name under **Other machines** and clicks **Retry saved key**. When visualizer is already listed, follow [Restore access to a saved key](docs/OTHER-MACHINES.md#restore-access-to-a-saved-key). Confirm the key read and live connection separately. For DeepSeek or OpenRouter, use **Retry** on the provider page. For other keys, restart the app. Never change item permissions or replace a denied key automatically.
 
 `visualizer doctor` reports each one it can detect and the click still needed.
 

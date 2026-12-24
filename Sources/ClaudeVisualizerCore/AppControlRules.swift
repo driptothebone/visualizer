@@ -890,7 +890,7 @@ public enum AppControlDoctor {
     /// Said when nothing the app has read shows a waiting approval, but a
     /// provider key's Keychain read has not happened yet in this run.
     public static let keychainUnknownSummary = "Unknown: the app cannot tell whether macOS is waiting for a Keychain approval without reading the Keychain."
-    public static let keychainUnknownStep = "If a provider in Settings › Providers says Keychain access was not allowed, click Refresh there and choose Always Allow."
+    public static let keychainUnknownStep = "If a balance key needs approval, approve visualizer for that item in Keychain Access. Open the provider in Settings › Providers and click Retry next to Saved key."
 
     /// `pendingImports` are the old tokens whose one-time import is waiting
     /// for a Keychain read the owner has not allowed yet.
@@ -899,27 +899,35 @@ public enum AppControlDoctor {
     /// each saved one was already read in this run. Otherwise "nothing is
     /// waiting" is not known, and the check says so (`unknown`) instead of
     /// claiming it.
-    /// `refusedProviders`: provider names whose saved key macOS refused to
-    /// hand over in this run (the person clicked Deny, or the keychain was
-    /// locked) — named, with the step that asks again.
-    public static func keychainCheck(pendingImports: [String], outboundKeyProblem: String?,
+    /// Use only the last read status of each machine. A saved key can be
+    /// unreadable even when the machine allows keyless access. Report all
+    /// affected areas without exposing any machine names or account labels.
+    public static func keychainCheck(pendingImports: [String], machineKeys: [PeerCredentialRecovery.Status],
                                      providerKeyReadsKnown: Bool, refusedProviders: [String] = []) -> DoctorCheck {
-        if !pendingImports.isEmpty {
-            let names = pendingImports.map { $0 == "peer" ? "the old shared token for other machines" : "the web dashboard token" }
-            return DoctorCheck(id: "keychain.access", area: "keychain", status: "action_needed",
-                               summary: "visualizer could not read \(names.joined(separator: " and ")) from the Keychain to import it as a key.",
-                               humanStep: "Quit and reopen visualizer; when macOS asks whether visualizer may use its Keychain item, click Always Allow.")
-        }
-        if let outboundKeyProblem {
-            return DoctorCheck(id: "keychain.access", area: "keychain", status: "warning", summary: outboundKeyProblem,
-                               humanStep: "When macOS asks whether visualizer may use its Keychain item, click Always Allow.")
+        var problems: [String] = []
+        var steps: [String] = []
+        if machineKeys.contains(.approvalNeeded) || machineKeys.contains(.unavailable) {
+            if machineKeys.contains(.approvalNeeded) {
+                problems.append("A saved machine key needs Keychain approval.")
+            }
+            if machineKeys.contains(.unavailable) {
+                problems.append("A saved machine key could not be read.")
+            }
+            steps.append("Open Settings › Connections, select the machine by name and follow Keychain help. Then click Retry saved key.")
         }
         if !refusedProviders.isEmpty {
             let names = refusedProviders.joined(separator: " and ")
+            problems.append("Could not read saved balance keys for \(names).")
+            steps.append("In Settings › Providers, open the affected provider. Check its item in Keychain Access, then click Retry next to Saved key.")
+        }
+        if !pendingImports.isEmpty {
+            let names = pendingImports.map { $0 == "peer" ? "the old shared token for other machines" : "the web dashboard token" }
+            problems.append("Could not import \(names.joined(separator: " and ")) from the Keychain.")
+            steps.append("Approve visualizer for the old item in Keychain Access, then quit and reopen visualizer to retry the import.")
+        }
+        if !problems.isEmpty {
             return DoctorCheck(id: "keychain.access", area: "keychain", status: "action_needed",
-                               summary: "visualizer could not use the saved \(names) key from the Keychain.",
-                               humanStep: "For " + refusedProviders.joined(separator: " and for ")
-                                   + ": open Settings › Providers › that provider, click Refresh, and choose Always Allow when macOS asks.")
+                               summary: problems.joined(separator: " "), humanStep: steps.joined(separator: " "))
         }
         guard providerKeyReadsKnown else {
             return DoctorCheck(id: "keychain.access", area: "keychain", status: "unknown",

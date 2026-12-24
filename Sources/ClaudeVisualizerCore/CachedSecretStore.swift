@@ -23,7 +23,7 @@ public enum SecretStoreError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .notAllowed(let keyName):
             let recovery = keyName == Self.peerKeyName
-                ? "then click Retry saved key in Settings → Connections → Other machines."
+                ? "then open Settings → Connections, select the machine by name and click Retry saved key."
                 : Self.providerBalanceKeyNames.contains(keyName)
                     ? "then choose Retry in Settings → Providers, or restart visualizer."
                     : "then restart visualizer."

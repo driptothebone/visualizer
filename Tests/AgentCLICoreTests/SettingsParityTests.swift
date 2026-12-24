@@ -273,6 +273,14 @@ final class SettingsParityTests: XCTestCase {
         let text = run(["peer", "machines"], reply: list.json).outcome.stdout
         XCTAssertTrue(text.contains("m0123456789ab") && text.contains("Linux server") && text.contains("192.168.1.20"), text)
         XCTAssertFalse(text.contains("secret"), "never a key")
+        var blocked = machine
+        blocked.keyStatus = "approval_needed"
+        blocked.connection = "key_approval_needed"
+        let denied = PeerMachinesResult(machines: [first, blocked], changed: false)
+        XCTAssertEqual(PeerMachinesResult(json: denied.json), denied)
+        let report = run(["peer", "machines"], reply: denied.json).outcome.stdout
+        XCTAssertTrue(report.contains("key_approval_needed"), report)
+        XCTAssertFalse(report.contains("unreachable"), report)
         let removed = run(["peer", "machines", "remove", "m0123456789ab", "--yes"],
                           reply: PeerMachinesResult(machines: [first], changed: true, machine: "m0123456789ab").json).outcome.stdout
         XCTAssertTrue(removed.contains("Removed m0123456789ab"), removed)

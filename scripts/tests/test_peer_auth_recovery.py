@@ -179,6 +179,9 @@ class PeerAuthRecoveryWiringTests(unittest.TestCase):
         self.assertLess(status.index('peer.authenticationRefused'), status.index('switch peer.freshness'))
 
     def test_cli_status_is_memory_only_and_additive(self):
+        listing = source(APP / 'Services/AppControlParity.swift').split('private func machineRow(', 1)[1].split('func machineRows(', 1)[0]
+        self.assertIn('client.enabled ? client.dashboardSnapshot.status : nil', listing)
+        self.assertNotIn('client.freshness.rawValue', listing)
         router = source(APP / 'Services/AppControlRouter.swift').split('private func peerStatus()', 1)[1].split('private func accessLog(', 1)[0]
         self.assertIn('peer.dashboardSnapshot.status', router)
         self.assertIn('outboundKeyReadStatus: services.peerTokenReadStatus.rawValue', router)
