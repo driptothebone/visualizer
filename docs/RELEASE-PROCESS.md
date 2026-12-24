@@ -104,6 +104,8 @@ bash scripts/verify_fresh_snapshot.sh
 bash scripts/verify_fresh_clone.sh
 ```
 
+On a Mac, `bash scripts/verify_fresh_snapshot.sh --with-xcode` also builds both architectures of the app and CLI from the export. It runs the same stripping, architecture checks and bundle privacy scan as the builders. The temporary products are unsigned and removed even with `--keep`.
+
 The snapshot gate builds/tests the allowlisted export; the clone gate catches files missing from Git. The exporter rejects private instructions and private documentation even under an allowed directory, and fails if any allowlisted path is missing. In a Git checkout the gate exports committed bytes; `--worktree` audits uncommitted candidate bytes and can never be used to publish. Without `.git` it validates the history-free source archive it is part of. A public source commit is one fresh commit without private history. Set `TIC_PRIVACY_DENYLIST` to an external private identity list for strict release scans. Never include that list in the export.
 
 ```sh

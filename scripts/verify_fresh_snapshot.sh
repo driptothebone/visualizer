@@ -7,7 +7,7 @@
 #   bash scripts/verify_fresh_snapshot.sh [--keep] [--with-xcode] [--commit <sha> | --worktree]
 #
 #   --keep        keep the export directory and print its path (default: remove it)
-#   --with-xcode  also run the real Xcode Release compile check from the export
+#   --with-xcode  compile and scan the universal Release app and CLI without signing
 #   --commit      export a specific commit instead of HEAD
 #   --worktree    review uncommitted files (dry run only)
 # Without .git, validates the history-free source archive containing this script.
@@ -118,11 +118,20 @@ check swift package --disable-sandbox --scratch-path "$SCRATCH" show-dependencie
 check python3 -c 'import json,sys; d=json.load(sys.stdin); deps=d.get("dependencies") or []; sys.exit(1) if deps else print("no remote package dependencies")' < "$TMP/dependencies.json"
 
 if [ "$WITH_XCODE" -eq 1 ]; then
-  echo "==> xcodebuild Release compile check (fresh export)"
-  check xcodebuild -project visualizer/visualizer.xcodeproj -scheme visualizer \
+  echo "==> universal Release app and CLI (fresh export)"
+  python3 scripts/bounded_build.py guard
+  DERIVED="$TMP/xcode-compile-check"
+  xcodebuild -project visualizer/visualizer.xcodeproj -scheme visualizer \
     -destination 'generic/platform=macOS' -configuration Release \
-    -derivedDataPath "$TMP/xcode-compile-check" \
+    ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO -derivedDataPath "$DERIVED" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= build
+  # Inspect the finished binaries while they are still disposable. Even
+  # --keep removes this directory, including the CLI build and bundle copy.
+  . "$SRC/scripts/macos-bundle.sh"
+  APP="$DERIVED/visualizer.app"
+  ditto "$DERIVED/Build/Products/Release/visualizer.app" "$APP"
+  visualizer_prepare_executables "$SRC" "$APP" "$DERIVED/cli"
+  visualizer_scan_unsigned_bundle "$SRC/scripts" "$APP" "$DERIVED/privacy-scan.txt"
 fi
 
 [ "$FAILED" -eq 0 ] || { echo "Fresh-snapshot gate FAILED" >&2; exit 1; }
