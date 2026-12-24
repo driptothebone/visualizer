@@ -554,6 +554,8 @@ final class ExternalServicesController {
             return true
         } catch {
             peerToken = nil
+            // A failed save can leave no item (#231): say so, not "stored".
+            peerTokenStored = peerCredentials.stored
             peerTokenReadStatus = peerCredentials.status
             peerTokenNote = SecretStoreError.safe(error).localizedDescription
             onPeerCredentialChange?()

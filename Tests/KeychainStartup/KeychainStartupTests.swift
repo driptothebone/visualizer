@@ -8,6 +8,7 @@ import ClaudeVisualizerCore
 private var calls = 0
 private var promptAttempts = 0
 private var writes = 0
+private var updates = 0
 private var reply: OSStatus = errSecSuccess
 private var payload: CFTypeRef? = Data("synthetic-fixture-only".utf8) as CFData
 private var queries: [[String: Any]] = []
@@ -50,14 +51,16 @@ func SecItemCopyMatching(_ query: CFDictionary, _ output: UnsafeMutablePointer<C
     if reply == errSecSuccess { output?.pointee = payload }
     return reply
 }
-func SecItemUpdate(_ query: CFDictionary, _ update: CFDictionary) -> OSStatus {
+// A save removes the old item, then adds the new one (#231); it never updates
+// in place. The removal is therefore the first OS call a write makes.
+func SecItemUpdate(_ query: CFDictionary, _ update: CFDictionary) -> OSStatus { writes += 1; updates += 1; return errSecAuthFailed }
+func SecItemAdd(_ query: CFDictionary, _ output: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus { writes += 1; return errSecAuthFailed }
+func SecItemDelete(_ query: CFDictionary) -> OSStatus {
     writes += 1
     writeSawInteractionAllowed = interactionAllowed
     writeEntered.signal()
     return errSecAuthFailed
 }
-func SecItemAdd(_ query: CFDictionary, _ output: UnsafeMutablePointer<CFTypeRef?>?) -> OSStatus { writes += 1; return errSecAuthFailed }
-func SecItemDelete(_ query: CFDictionary) -> OSStatus { writes += 1; return errSecAuthFailed }
 
 private var assertions = 0
 private func expect(_ value: @autoclosure () -> Bool, _ message: String) {
@@ -145,6 +148,7 @@ struct KeychainStartupTests {
         expect(readFinished.wait(timeout: .now() + 5) == .success, "read completes")
         expect(writeFinished.wait(timeout: .now() + 5) == .success, "write resumes after the read")
         expect(writeSawInteractionAllowed && interactionAllowed, "write sees the restored policy, not another operation's override")
+        expect(writes == 1 && updates == 0, "a refused removal stops the save: no update in place, nothing added")
         print("PASS: \(assertions) production Keychain startup assertions; no real Keychain accessed")
     }
 }

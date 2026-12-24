@@ -66,8 +66,10 @@ subprocess.run(common + ['-I', str(out), '-L', str(out), '-lClaudeVisualizerCore
     '-Xlinker', '-rpath', '-Xlinker', str(out), '-parse-as-library', str(fixture / 'NetworkPolicyTests.swift'), str(isolated_defaults),
     '-o', str(out / 'network-policy-tests')], check=True)
 subprocess.run([str(out / 'network-policy-tests')], check=True)
-subprocess.run(common + ['-I', str(out), '-L', str(out), '-lClaudeVisualizerCore',
-    '-Xlinker', '-rpath', '-Xlinker', str(out), str(app / 'LoginKeychainSecretItem.swift'),
-    str(root / 'Tests/KeychainStartup/KeychainStartupTests.swift'),
-    '-o', str(out / 'keychain-tests')], check=True)
-subprocess.run([str(out / 'keychain-tests')], check=True)
+# Startup reads, then what a save leaves in the Keychain (#231): one program per fixture.
+for keychain_fixture in [root / 'Tests/KeychainStartup/KeychainStartupTests.swift',
+                         root / 'Tests/KeychainStartup/KeychainSaveTests.swift']:
+    subprocess.run(common + ['-I', str(out), '-L', str(out), '-lClaudeVisualizerCore',
+        '-Xlinker', '-rpath', '-Xlinker', str(out), str(app / 'LoginKeychainSecretItem.swift'),
+        str(keychain_fixture), '-o', str(out / keychain_fixture.stem)], check=True)
+    subprocess.run([str(out / keychain_fixture.stem)], check=True)

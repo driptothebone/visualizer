@@ -51,9 +51,20 @@ public final class PeerCredentialRecovery {
         return token
     }
 
+    /// A save removes the old item before it adds the new one (#231), so a
+    /// failed save can leave no item at all. The old token is never kept;
+    /// presence is asked again (attributes only, never the data), so a key
+    /// that is gone reads as missing instead of stored-but-unavailable.
     public func save(_ value: String) throws {
         do { try store.save(value) }
-        catch { invalidate(error); throw SecretStoreError.safe(error) }
+        catch {
+            invalidate(error)
+            if (try? store.isStored()) == false {
+                presence = .success(false)
+                status = .missing
+            }
+            throw SecretStoreError.safe(error)
+        }
     }
 
     public func delete() throws {

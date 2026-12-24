@@ -16,8 +16,16 @@ private final class FixtureSecret: SecretItemBackend, @unchecked Sendable {
         if denied { throw SecretStoreError.notAllowed(keyName: SecretStoreError.peerKeyName) }
         return "synthetic-peer-key-only"
     }
+    /// A save removes the old item, then adds the new one (#231): a failure
+    /// can come before the removal (item kept) or after it (no item left).
+    var writeFailsAfterRemoval = false
     func writeSecret(_ value: String) throws {
-        if let writeFailure { throw writeFailure }
+        if let writeFailure {
+            if writeFailsAfterRemoval { present = false }
+            throw writeFailure
+        }
+        present = true
+        denied = false
     }
     func deleteSecret() throws { present = false }
 }
@@ -61,4 +69,27 @@ func credentialRecoveryChecks(_ expect: (Bool, String) -> Void) {
     catch { expect(SecretStoreError.safe(error) == .status(-34018), "failed save retains typed numeric status") }
     expect(recovery.token == nil && recovery.status == .unavailable,
            "failed key save cannot retain an apparently usable old token")
+    expect(recovery.stored, "a save that failed before the old item was removed still reports a stored key")
+
+    // #231: the add failed after the old item was removed. No key is stored
+    // any more, so the app must not go on reporting one it merely remembers.
+    let replaced = FixtureSecret()
+    replaced.denied = false
+    let halfSaved = PeerCredentialRecovery(store: CachedSecretStore(backend: replaced))
+    halfSaved.reload()
+    expect(halfSaved.status == .ready && replaced.reads == 1, "the old key is in use before the save")
+    replaced.writeFailure = SecretStoreError.status(-61)
+    replaced.writeFailsAfterRemoval = true
+    do {
+        try halfSaved.save("another-synthetic-key-only")
+        expect(false, "an add that fails after the removal is reported")
+    } catch { expect(SecretStoreError.safe(error) == .status(-61), "the failed add keeps its typed status") }
+    expect(halfSaved.status == .missing && !halfSaved.stored && halfSaved.token == nil,
+           "a save that removed the old item and added nothing reads as missing, not stored")
+    expect(replaced.reads == 1, "finding that out asks for presence only, never the key's data")
+    replaced.writeFailure = nil
+    do { try halfSaved.save("another-synthetic-key-only") } catch { expect(false, "saving again afterwards works") }
+    halfSaved.reload()
+    expect(halfSaved.status == .ready && halfSaved.stored && halfSaved.token == "another-synthetic-key-only",
+           "the retried save is ready")
 }

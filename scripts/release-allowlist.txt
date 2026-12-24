@@ -86,6 +86,7 @@ scripts/tests/test_apple_distribution.py
 scripts/tests/test_release_housekeeping.py
 scripts/tests/test_connections_clarity.py
 scripts/tests/test_ci_apt_retry.py
+scripts/tests/test_keychain_save.py
 scripts/verify-release.sh
 scripts/verify_app_icon.sh
 scripts/verify_fresh_clone.sh

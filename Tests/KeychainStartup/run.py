@@ -8,6 +8,9 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 BACKEND = ROOT / "visualizer/visualizer/ClaudeVisualizer/Services/LoginKeychainSecretItem.swift"
+# Each fixture is its own program with its own Security replacements: startup
+# reads, and what a save leaves in the Keychain (#231).
+FIXTURES = [Path(__file__).with_name(name) for name in ("KeychainStartupTests.swift", "KeychainSaveTests.swift")]
 
 
 def main():
@@ -25,20 +28,21 @@ def main():
     # execute if production ever bypasses those interceptions with qualification.
     source = BACKEND.read_text()
     assert "Security.Sec" not in source
-    for call in ("SecItemCopyMatching", "SecItemUpdate", "SecItemAdd", "SecItemDelete", "SecKeychainGetUserInteractionAllowed", "SecKeychainSetUserInteractionAllowed"):
-        assert f"func {call}(" in Path(__file__).with_name("KeychainStartupTests.swift").read_text()
+    for fixture in FIXTURES:
+        for call in ("SecItemCopyMatching", "SecItemUpdate", "SecItemAdd", "SecItemDelete", "SecKeychainGetUserInteractionAllowed", "SecKeychainSetUserInteractionAllowed"):
+            assert f"func {call}(" in fixture.read_text()
     env = dict(os.environ, TMPDIR=str(scratch))
     # Typecheck against Apple's actual function signatures as well as the
     # intercepted fixture, so the doubles cannot conceal an SDK mismatch.
     subprocess.run(["swiftc", "-typecheck", "-I", str(products), str(BACKEND)], cwd=ROOT, env=env, check=True)
     with tempfile.TemporaryDirectory(prefix="keychain-startup-", dir=scratch) as folder:
-        binary = Path(folder) / "keychain-startup-tests"
-        subprocess.run([
-            "swiftc", "-parse-as-library", "-I", str(products),
-            str(Path(__file__).with_name("KeychainStartupTests.swift")),
-            str(BACKEND), str(core), str(search), "-lsqlite3", "-o", str(binary)
-        ], cwd=ROOT, env=env, check=True)
-        subprocess.run([str(binary)], cwd=ROOT, env=env, check=True, timeout=15)
+        for fixture in FIXTURES:
+            binary = Path(folder) / fixture.stem
+            subprocess.run([
+                "swiftc", "-parse-as-library", "-I", str(products), str(fixture),
+                str(BACKEND), str(core), str(search), "-lsqlite3", "-o", str(binary)
+            ], cwd=ROOT, env=env, check=True)
+            subprocess.run([str(binary)], cwd=ROOT, env=env, check=True, timeout=15)
 
 
 if __name__ == "__main__":

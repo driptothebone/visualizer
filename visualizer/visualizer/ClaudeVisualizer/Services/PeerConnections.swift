@@ -325,6 +325,8 @@ final class AdditionalPeerConnection: Identifiable {
             return true
         } catch {
             token = nil
+            // A failed save can leave no item (#231): say so, not "stored".
+            tokenStored = credentials.stored
             tokenReadStatus = credentials.status
             tokenNote = SecretStoreError.safe(error).localizedDescription
             client.credentialsDidChange()

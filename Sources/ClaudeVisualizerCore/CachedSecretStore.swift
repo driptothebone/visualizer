@@ -132,7 +132,8 @@ public final class CachedSecretStore: @unchecked Sendable {
     /// Writes the secret and keeps the written value as the cache, so the
     /// balance read that follows a save never goes back to the keychain.
     /// On a failed write the old cache is dropped: what the store now holds
-    /// is unknown, and the next read must find out.
+    /// is unknown (a save may have removed the old item without adding the
+    /// new one, #231), and the next read or presence probe must find out.
     public func save(_ value: String) throws {
         lock.lock()
         defer { lock.unlock() }

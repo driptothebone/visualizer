@@ -253,7 +253,15 @@ final class OpenRouterAccountCoordinator {
             message = "OpenRouter management key saved in this Mac's Keychain."
             return true
         } catch {
-            credentialState = .unavailable(error.localizedDescription)
+            // A save removes the old item before it adds the new one (#231),
+            // so a failed save can leave no key: ask for presence again.
+            if (try? credentials.isStored()) == false {
+                credentialState = .missing
+                invalidateInFlightRead()
+                credits = nil
+            } else {
+                credentialState = .unavailable(error.localizedDescription)
+            }
             message = error.localizedDescription
             return false
         }

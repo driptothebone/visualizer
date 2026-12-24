@@ -166,7 +166,11 @@ If one Mac hosts the dashboard, leave the other Mac's Web dashboard off: that Ma
 
 ## Restore access to a saved key
 
-After an update, Keychain Access can still list visualizer while the running copy cannot read the saved key.
+After an update, Keychain Access can still list visualizer while the running copy cannot read the saved key. There are two ways out: save the key again, or approve the running copy in Keychain Access.
+
+**Save the key again.** Open **visualizer → Settings → Connections**. Under **Other machines**, click the **machine name**. Expand **Key created on that machine**, paste the key and click **Save key**. visualizer removes the old Keychain item and saves the key as a new item created by the running copy, which can read it now and after a restart. You need the key itself: a saved key cannot be shown again. If you no longer have it, create a new one on that machine with the **Other machines** scope, or use the Keychain Access steps below. If the old item cannot be removed, the key is not saved and the old item stays as it was. If the new item cannot be added after that, the page shows that no key is saved: save it again.
+
+**Or approve the running copy in Keychain Access.** These steps keep the saved key:
 
 1. Open **visualizer → Settings → Connections**. Under **Other machines**, click the **machine name**. Leave the switch on.
 2. Choose **Keychain help → Copy account name**. This copies the item's search label, never the key. Click **Open Keychain Access**. If macOS offers Passwords, choose **Open Keychain Access**.
@@ -186,7 +190,7 @@ After an update, Keychain Access can still list visualizer while the running cop
 | No address set / invalid IP | Enter the other machine's private-network IP, without a URL or port. |
 | Create a key first | This protected network has no valid key with the Other machines scope, so its sharing stays closed. Create one for the other machine. |
 | Key needed | Save a key created on the other machine with the Other machines (`peer`) scope. A key created here is for the reverse direction. |
-| Keychain approval needed / Saved key unavailable | Open **Settings → Connections** and select the affected machine by name. Follow [Restore access to a saved key](#restore-access-to-a-saved-key) and click **Retry saved key** beneath the connection status. |
+| Keychain approval needed / Saved key unavailable | Open **Settings → Connections** and select the affected machine by name. Save the key again under **Key created on that machine**, or follow [Restore access to a saved key](#restore-access-to-a-saved-key) and click **Retry saved key** beneath the connection status. |
 | Key refused | The other machine answered HTTP 401/403. Check its access log for **wrong key**, **revoked key**, **expired key** or missing scope, then save a valid key created there. This is not a reachability failure. |
 | Connected via LAN / Connected via Tailscale | Working. The status names the path in use. A note such as "LAN: no answer, using Tailscale" only says why the preferred path was skipped; it is not an error. |
 | Checking… | The first check after a change is still trying the addresses. |

@@ -118,6 +118,42 @@ final class MultiPeerFlakySecret: SecretItemBackend, @unchecked Sendable {
     }
 }
 
+/// An in-memory key item with the one Keychain rule #231 depends on: the
+/// data is readable only when the running build created the item. A save
+/// removes the old item and adds a new one; either step can be made to fail.
+final class MultiPeerOwnedSecret: SecretItemBackend, @unchecked Sendable {
+    enum SaveFailure { case none, removal, add }
+    private let lock = NSLock()
+    private var value: String?
+    private var createdByRunningBuild = false
+    private var failure = SaveFailure.none
+    var saveFailure: SaveFailure {
+        get { lock.lock(); defer { lock.unlock() }; return failure }
+        set { lock.lock(); failure = newValue; lock.unlock() }
+    }
+    var heldValue: String? { lock.lock(); defer { lock.unlock() }; return value }
+
+    init(blockedValue: String) { value = blockedValue }
+
+    func itemExists() throws -> Bool { lock.lock(); defer { lock.unlock() }; return value != nil }
+    func readSecret() throws -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard value == nil || createdByRunningBuild else {
+            throw SecretStoreError.notAllowed(keyName: SecretStoreError.peerKeyName)
+        }
+        return value
+    }
+    func writeSecret(_ newValue: String) throws {
+        lock.lock(); defer { lock.unlock() }
+        if failure == .removal { throw SecretStoreError.status(-61) }
+        value = nil
+        if failure == .add { throw SecretStoreError.status(-61) }
+        value = newValue
+        createdByRunningBuild = true
+    }
+    func deleteSecret() throws { lock.lock(); value = nil; lock.unlock() }
+}
+
 final class MultiPeerConnectionTests: XCTestCase {
     private let laptopAddress = "100.64.0.41"
     private let gxAddress = "100.64.0.42"
@@ -240,6 +276,51 @@ final class MultiPeerConnectionTests: XCTestCase {
         XCTAssertEqual(backend.reads, 2, "The disappeared key is never read")
         XCTAssertEqual(machine.client.dashboardSnapshot.status, "live")
         XCTAssertEqual(machine.client.visibleSessions.count, 1)
+    }
+
+    // #231: saving over a key the Keychain blocks must hold after a restart,
+    // and a save that fails must say what is really stored.
+    @MainActor
+    func testSavingOverABlockedKeyIsReadyAfterARestartAndFailedSavesAreTruthful() throws {
+        let backend = MultiPeerOwnedSecret(blockedValue: "fixture-key-from-an-older-build")
+        let (defaults, primary, _) = makePeers("peer-save-over-blocked")
+        // Each `PeerConnections` is one launch: a new store with nothing in memory.
+        func launch() -> PeerConnections {
+            PeerConnections(primary: primary, defaults: defaults, configuration: configuration(),
+                            automaticallyPoll: false, credentialStore: { _ in CachedSecretStore(backend: backend) })
+        }
+        let machine = try XCTUnwrap(launch().addMachine())
+        XCTAssertEqual(machine.tokenReadStatus, .approvalNeeded)
+        XCTAssertTrue(machine.tokenStored)
+
+        // The removal fails: not saved, and the old item is still there, still blocked.
+        backend.saveFailure = .removal
+        XCTAssertFalse(machine.saveToken("fixture-replacement-key"))
+        XCTAssertTrue(machine.tokenNote?.contains("-61") == true)
+        XCTAssertTrue(machine.tokenStored)
+        XCTAssertEqual(machine.credentialProblem?.status, "key_unavailable")
+        XCTAssertEqual(backend.heldValue, "fixture-key-from-an-older-build")
+        XCTAssertEqual(try XCTUnwrap(launch().additional.first).tokenReadStatus, .approvalNeeded)
+
+        // The add fails after the removal: not saved, and no key is stored any more.
+        backend.saveFailure = .add
+        XCTAssertFalse(machine.saveToken("fixture-replacement-key"))
+        XCTAssertTrue(machine.tokenNote?.contains("-61") == true)
+        XCTAssertFalse(machine.tokenStored, "a key that is gone is not reported as stored")
+        XCTAssertEqual(machine.tokenReadStatus, .missing)
+        XCTAssertEqual(machine.credentialProblem?.status, "missing_key")
+        XCTAssertNil(backend.heldValue)
+
+        // The save works: ready now, and ready after a restart with no in-memory copy.
+        backend.saveFailure = .none
+        XCTAssertTrue(machine.saveToken("fixture-replacement-key"))
+        XCTAssertEqual(machine.tokenReadStatus, .ready)
+        XCTAssertNil(machine.credentialProblem)
+        let restarted = try XCTUnwrap(launch().additional.first)
+        XCTAssertEqual(restarted.id, machine.id)
+        XCTAssertEqual(restarted.tokenReadStatus, .ready)
+        XCTAssertTrue(restarted.tokenStored)
+        XCTAssertEqual(backend.heldValue, "fixture-replacement-key")
     }
 
     // MARK: - Migration from the single-peer keys

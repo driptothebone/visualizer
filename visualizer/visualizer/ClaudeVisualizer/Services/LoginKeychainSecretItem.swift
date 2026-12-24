@@ -69,18 +69,29 @@ final class LoginKeychainSecretItem: SecretItemBackend, @unchecked Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    /// A save always leaves an item the RUNNING build created (#231): the
+    /// existing item is removed and a new one added, never updated in place.
+    /// An update keeps the old item's access list, so a key saved over an
+    /// item another build created would be written but stay unreadable, and
+    /// only the in-memory copy would hide that until the next restart.
+    ///
+    /// A removal that fails for any reason but "not found" stops the save
+    /// and leaves the old item as it was. An add that fails after the removal
+    /// leaves NO item: the error is thrown, and `CachedSecretStore` drops its
+    /// copy, so presence is answered by the Keychain again. Access lists and
+    /// partition lists are never touched: the new item gets the default
+    /// access of the build that adds it.
     func writeSecret(_ value: String) throws {
         Self.keychainLock.lock()
         defer { Self.keychainLock.unlock() }
-        let data = Data(value.utf8)
         let query = baseQuery()
-        let update = [kSecValueData as String: data]
-        let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if updateStatus == errSecSuccess { return }
-        guard updateStatus == errSecItemNotFound else { throw failure(updateStatus) }
+        let removeStatus = SecItemDelete(query as CFDictionary)
+        guard removeStatus == errSecSuccess || removeStatus == errSecItemNotFound else {
+            throw failure(removeStatus)
+        }
 
         var add = query
-        add[kSecValueData as String] = data
+        add[kSecValueData as String] = Data(value.utf8)
         add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         let addStatus = SecItemAdd(add as CFDictionary, nil)
         guard addStatus == errSecSuccess else { throw failure(addStatus) }
@@ -122,6 +133,7 @@ final class LoginKeychainSecretItem: SecretItemBackend, @unchecked Sendable {
     /// that hash even with a stable self-signed publisher certificate. Reads
     /// therefore request no authentication UI and report approval-required;
     /// they never modify access controls or silently recreate a denied item.
+    /// Only a save the person asks for replaces an item (`writeSecret`).
     private func baseQuery() -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
