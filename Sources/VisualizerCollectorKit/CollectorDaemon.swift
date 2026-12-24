@@ -17,16 +17,16 @@ import Glibc
 /// - `state.json`, written atomically from the injected collectors every
 ///   `collectInterval` seconds; the listener serves it through
 ///   `NetworkStateProjection`, as a Mac does.
-/// - The usage ledger (P5, when configured): a round right after the first
-///   pass, then every `ledgerInterval` seconds, publishing `peer-usage.bin`
+/// - The usage ledger (P5, when configured): a round at startup,
+///   then every `ledgerInterval` seconds, publishing `peer-usage.bin`
 ///   (with profile and project names only while `peer.share-names` is on),
 ///   which the listener serves at `/api/usage-facts` (same wire version;
-///   unchanged bytes keep their ETag). Rounds run on `collectQueue`, the
-///   session passes' queue, so the two never overlap (P7).
+///   unchanged bytes keep their ETag). Only the tool database reads
+///   serialize with the session readers, for the lifetime of their locks.
 ///
-/// Everything runs on one serial owner queue (listener binds, its address
-/// timer, settings and every control command), so a key created over the
-/// socket has rebound the listener before the answer leaves.
+/// Listener binds, its address timer, settings and every control command
+/// share one owner queue, so a key created over the socket has rebound
+/// the listener before the answer leaves. Tool readers never run there.
 public final class CollectorDaemon: @unchecked Sendable {
     public struct Configuration {
         public var dataDirectory: URL
@@ -83,13 +83,11 @@ public final class CollectorDaemon: @unchecked Sendable {
     public let keyStore: AccessKeyStore
     public let accessLog: ServerAccessLog
     public let writer: CollectorStateWriter
-    /// The usage ledger lane, when configured. Runs on `collectQueue` only.
+    /// The usage ledger lane, when configured. Runs on `ledgerQueue` only.
     let ledger: CollectorLedgerLane?
     let owner = DispatchQueue(label: "visualizer.collector.owner")
-    /// Runs every session pass AND every ledger round, one at a time: the
-    /// ledger's database guards are POSIX locks that a session reader's raw
-    /// open and close of the same file would drop (`CollectorLedgerLane`).
-    let collectQueue = DispatchQueue(label: "visualizer.collector.collect", qos: .utility)
+    let sessions: CollectorSessionPoller
+    private let ledgerQueue = DispatchQueue(label: "visualizer.collector.ledger", qos: .utility)
     private let requirement: LocalKeyRequirement
     private let shareNames: LocalKeyRequirement
     /// `peer.share-names`: read by the ledger lane at each publication.
@@ -99,7 +97,7 @@ public final class CollectorDaemon: @unchecked Sendable {
     // callback captures `self`.
     private(set) var peerServer: PeerStateHTTPServer!
     private var control: ControlServer?
-    private var collectTimer: DispatchSourceTimer?
+    private var historyTimer: DispatchSourceTimer?
     private var flushTimer: DispatchSourceTimer?
     private var settings: CollectorSettings
     private(set) var settingsProblem: String?
@@ -108,7 +106,7 @@ public final class CollectorDaemon: @unchecked Sendable {
     private var serving = false
     private var peerFailure: String?
     private var loggedAddresses: [String] = []
-    /// The last ledger journal line (on `collectQueue` only).
+    /// The last ledger journal line (on `ledgerQueue` only).
     private var loggedLedger: String?
 
     /// Prepares the data folder (0700) and reads the settings; binds nothing.
@@ -134,6 +132,8 @@ public final class CollectorDaemon: @unchecked Sendable {
         writer = CollectorStateWriter(stateURL: dataDirectory.appendingPathComponent(CollectorDataFolder.stateFileName),
                                       machineName: configuration.machineName, collectors: configuration.collectors,
                                       processes: configuration.processes)
+        sessions = CollectorSessionPoller(writer: writer, collectors: configuration.collectors,
+                                          processes: configuration.processes, interval: configuration.collectInterval)
         // One per daemon (#177 C5): what this daemon's ledger publishes, its
         // listener may serve without projecting it again.
         let verifiedBytes = PeerUsageVerifiedBytes()
@@ -153,13 +153,13 @@ public final class CollectorDaemon: @unchecked Sendable {
                 requireKeyOnThisMac: requirement.reader, shareSessionNames: shareNames.reader,
                 accessLog: accessLog, interfaceAddresses: configuration.interfaceAddresses,
                 onAddressesChanged: { [weak self] in self?.noteAddresses() }, ownerQueue: owner,
-                verifiedUsageBytes: verifiedBytes)
+                verifiedUsageBytes: verifiedBytes, maximumStateAge: sessions.maximumAge)
         }
         if let problem = settingsProblem { configuration.log("visualizer-collector: \(problem)") }
     }
 
-    /// Writes the first `state.json`, starts the listener and the control
-    /// socket, then collects every `collectInterval` seconds. A second
+    /// Publish the initial reader status and start both sockets before
+    /// dispatching any tool or ledger work. A second
     /// collector on the same folder, or another program on the port, makes
     /// this throw with one sentence.
     public func start() throws {
@@ -189,8 +189,9 @@ public final class CollectorDaemon: @unchecked Sendable {
            case .ownSocket? = try? location.entry(), ControlServer.probe(location.routePath) == .answered {
             throw StartError(message: "another visualizer-collector is already running on this data folder")
         }
-        writer.discardPrevious()
-        collectQueue.sync { _ = writer.writeOnce() }
+        guard writer.prepare() else {
+            throw StartError(message: "the session state could not be initialized in the data folder")
+        }
         var failure: String?
         owner.sync {
             var ready = false
@@ -214,17 +215,16 @@ public final class CollectorDaemon: @unchecked Sendable {
         configuration.log("visualizer-collector: Other machines listener on loopback port \(boundPeerPort ?? configuration.peerPort); "
             + "local network \(settings.shareLAN ? "on" : "off"), Tailscale \(settings.shareTailscale ? "on" : "off")")
 
-        let collect = DispatchSource.makeTimerSource(queue: collectQueue)
-        let interval = max(1, configuration.collectInterval)
-        collect.schedule(deadline: .now() + interval, repeating: interval)
-        collect.setEventHandler { [weak self] in
-            self?.writer.writeOnce()
-            self?.ledger?.refreshHistory()
+        sessions.start()
+        if ledger != nil {
+            let history = DispatchSource.makeTimerSource(queue: ledgerQueue)
+            let interval = max(1, configuration.collectInterval)
+            history.schedule(deadline: .now() + interval, repeating: interval)
+            history.setEventHandler { [weak self] in self?.ledger?.refreshHistory() }
+            history.resume()
+            historyTimer = history
+            scheduleLedgerRound(after: 0)
         }
-        collect.resume()
-        collectTimer = collect
-        // The first ledger round right after the first pass, on the same queue.
-        if ledger != nil { scheduleLedgerRound(after: 0) }
         // The access log and the key list's last-use stamps reach disk often.
         let flush = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         flush.schedule(deadline: .now() + 5, repeating: 5)
@@ -246,9 +246,9 @@ public final class CollectorDaemon: @unchecked Sendable {
     }
 
     private func shutDown() {
-        collectTimer?.cancel(); collectTimer = nil
+        historyTimer?.cancel(); historyTimer = nil
         flushTimer?.cancel(); flushTimer = nil
-        writer.close()
+        sessions.close()
         // Cancels a ledger round under way and waits for it; later rounds
         // (one may still be scheduled) do nothing.
         ledger?.close()
@@ -267,13 +267,13 @@ public final class CollectorDaemon: @unchecked Sendable {
     /// The port the listener is bound to (the kernel's choice for 0).
     public var boundPeerPort: UInt16? { owner.sync { peerServer.boundPort } }
 
-    // MARK: - The usage ledger (on `collectQueue`, never beside a session pass)
+    // MARK: - The usage ledger (on `ledgerQueue`)
 
-    /// Schedules one ledger round on `collectQueue`; each round schedules the
+    /// Schedules one ledger round on `ledgerQueue`; each round schedules the
     /// next. A round after `stop()` does nothing and schedules nothing.
     private func scheduleLedgerRound(after delay: TimeInterval) {
-        collectQueue.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
-            guard let self, let outcome = self.ledgerRoundOnCollectQueue() else { return }
+        ledgerQueue.asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
+            guard let self, let outcome = self.ledgerRoundOnLedgerQueue() else { return }
             self.scheduleLedgerRound(after: outcome.hasBacklog ? self.configuration.ledgerBacklogPause
                                                                 : max(1, self.configuration.ledgerInterval))
         }
@@ -281,34 +281,19 @@ public final class CollectorDaemon: @unchecked Sendable {
 
     /// One round, then the listener re-reads `peer-usage.bin` at once (it
     /// also checks every 2 seconds). Same bytes keep the same ETag.
-    private func ledgerRoundOnCollectQueue() -> CollectorUsageLedger.RoundOutcome? {
-        dispatchPrecondition(condition: .onQueue(collectQueue))
+    private func ledgerRoundOnLedgerQueue() -> CollectorUsageLedger.RoundOutcome? {
+        dispatchPrecondition(condition: .onQueue(ledgerQueue))
         guard let ledger, let outcome = ledger.runRound() else { return nil }
         peerServer.prepareUsageFactsIfChanged()
         noteLedger(outcome)
         return outcome
     }
 
-    /// Tests: one session pass now, on `collectQueue`.
-    @discardableResult
-    func collectNow() -> CollectorState? {
-        collectQueue.sync { writer.writeOnce() }
-    }
-
-    /// Tests: queues one session pass on `collectQueue` and calls `done`
-    /// after it.
-    func requestCollectPass(_ done: @escaping @Sendable () -> Void) {
-        collectQueue.async { [weak self] in
-            self?.writer.writeOnce()
-            done()
-        }
-    }
-
-    /// Tests: one ledger round now, on `collectQueue` (the scheduled rounds
+    /// Tests: one ledger round now, on `ledgerQueue` (the scheduled rounds
     /// keep their own timing).
     @discardableResult
     func runLedgerRoundNow() -> CollectorUsageLedger.RoundOutcome? {
-        collectQueue.sync { ledgerRoundOnCollectQueue() }
+        ledgerQueue.sync { ledgerRoundOnLedgerQueue() }
     }
 
     /// One journal line per change of what the ledger round reports.
@@ -335,6 +320,18 @@ public final class CollectorDaemon: @unchecked Sendable {
     var requireKeyOnThisMachine: Bool { requirement.isOn }
     var networkBindAttempts: Int { peerServer.networkBindAttempts }
     var listeningAddresses: [String] { serving ? peerServer.addresses : [] }
+
+    /// Use the same deadline as the peer listener for status, doctor, limits
+    /// and the provider directory. Preserve the last write time for diagnosis.
+    var sessionStatus: (state: CollectorState?, writtenAt: Date?, problem: String?) {
+        let last = writer.status
+        guard let stamp = last.writtenAt else { return last }
+        let age = -stamp.timeIntervalSinceNow
+        guard age >= 0, age <= sessions.maximumAge else {
+            return (nil, stamp, last.problem ?? "The last session snapshot is out of date.")
+        }
+        return last
+    }
 
     /// Stores one setting the collector holds and applies it at once.
     /// Returns whether it changed; nothing changes when it cannot be saved.

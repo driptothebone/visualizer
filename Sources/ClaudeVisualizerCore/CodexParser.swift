@@ -1,5 +1,7 @@
 import Foundation
 
+extension CodexParserState: IncrementalJSONLState {}
+
 /// Parses Codex CLI JSONL session logs to extract token usage, timing, and task state.
 /// Event types: session_meta, turn_context, event_msg (task_started, task_complete,
 /// token_count, exec_command_end, patch_apply_end, collab_*, etc.), response_item.
@@ -15,36 +17,11 @@ public enum CodexParser {
         from jsonlPath: String,
         into state: CodexParserState,
         weekStart: Date? = nil,
-        weekEnd: Date? = nil
+        weekEnd: Date? = nil,
+        isCancelled: () -> Bool = { false }
     ) {
-        let fm = FileManager.default
-        // A failed stat must not read as size 0 — that fakes a truncation.
-        guard let fileSize = (try? fm.attributesOfItem(atPath: jsonlPath))?[.size] as? Int else { return }
-
-        if state.byteOffset > fileSize {
-            state.reset()
-        }
-        guard state.byteOffset < fileSize else { return }
-        guard let fh = FileHandle(forReadingAtPath: jsonlPath) else { return }
-        defer { try? fh.close() }
-
-        fh.seek(toFileOffset: UInt64(state.byteOffset))
-        // Bounded chunks (F-111): see JSONLChunkReader.
-        JSONLChunkReader.forEachChunk(fh) { newData in
-            guard let chunk = IncrementalJSONLBuffer.split(
-                newData: newData,
-                trailingFragment: state.trailingFragment,
-                trailingBytes: state.trailingBytes
-            ) else { return false }
-
-            state.byteOffset += newData.count
-            state.trailingFragment = chunk.trailingFragment
-            state.trailingBytes = chunk.trailingBytes
-
-            for line in chunk.lines {
-                processLine(line, state: state, weekStart: weekStart, weekEnd: weekEnd)
-            }
-            return true
+        JSONLChunkReader.forEachObject(at: jsonlPath, state: state, isCancelled: isCancelled) { entry in
+            processLine(entry, state: state, weekStart: weekStart, weekEnd: weekEnd)
         }
     }
 
@@ -112,19 +89,11 @@ public enum CodexParser {
     // MARK: - Line Processing
 
     private static func processLine(
-        _ line: String,
+        _ json: [String: Any],
         state: CodexParserState,
         weekStart: Date?,
         weekEnd: Date?
     ) {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return }
-
-        guard let lineData = trimmed.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-            return
-        }
-
         let type = json["type"] as? String ?? ""
         let timestamp = json["timestamp"] as? String
         let lineDate = timestamp.flatMap(parseISO8601)

@@ -8,7 +8,13 @@ struct T3NamedCollector: SessionCollector {
     var provider: String { base.provider }
 
     func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
-        naming(try base.collect(processes: processes, now: now))
+        try collect(processes: processes, now: now, isCancelled: { false })
+    }
+
+    func collect(processes: ProcessTable, now: Date, isCancelled: () -> Bool) throws -> CollectorReading {
+        let value = try base.collect(processes: processes, now: now, isCancelled: isCancelled)
+        guard !isCancelled() else { throw CancellationError() }
+        return naming(value)
     }
 
     /// Everything else T3 may know a row's thread by: the session's other

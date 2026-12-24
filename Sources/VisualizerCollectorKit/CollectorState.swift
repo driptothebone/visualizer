@@ -28,21 +28,36 @@ public struct CollectorState: Encodable, Equatable, Sendable {
     /// Keyed by tool. Absent for a tool whose limits were not read (Claude on
     /// Linux always: capturing them would change Claude's settings).
     public var rateLimits: [String: CollectorRateLimits]
-    /// Tools whose reader failed this pass (sorted, no duplicates), so their
+    /// Tools whose readers are still running or failed this pass, so their
     /// rows are unknown, not empty. Present in the document only when
     /// non-empty. Holds tool names only: an error's text can carry a path.
     /// While any tool is unread, the machine-wide `counts` are absent (an
     /// incomplete total is not a total); `providerCounts` still cover every
     /// tool that was read.
     public var unreadProviders: [String]
+    /// The subset still reading. Older peers see those tools as unread.
+    public let readingProviders: [String]
 
     public init(machineName: String?, generatedAt: Date, sessions: [CollectorSession],
-                rateLimits: [String: CollectorRateLimits] = [:], unreadProviders: [String] = []) {
+                rateLimits: [String: CollectorRateLimits] = [:], unreadProviders: [String] = [],
+                readingProviders: [String] = []) {
         self.machineName = machineName
         self.generatedAt = generatedAt
         self.sessions = sessions
         self.rateLimits = rateLimits
-        self.unreadProviders = Array(Set(unreadProviders)).sorted()
+        self.readingProviders = Set(readingProviders).sorted()
+        self.unreadProviders = Set(unreadProviders).union(readingProviders).sorted()
+    }
+
+    /// Only tool IDs enter the status text. A reader's error may include a path.
+    var coverageProblem: String? {
+        var parts: [String] = []
+        if !readingProviders.isEmpty {
+            parts.append("Reading sessions from " + readingProviders.joined(separator: ", ") + ".")
+        }
+        let failed = unreadProviders.filter { !readingProviders.contains($0) }
+        if !failed.isEmpty { parts.append("Session data unavailable for " + failed.joined(separator: ", ") + ".") }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
     }
 
     /// The live rows as this machine shows and sends them: the later of two
@@ -70,7 +85,7 @@ public struct CollectorState: Encodable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion, machineName, generatedAt, updatedAt, counts, providerCounts, sessions, rateLimits
-        case unreadProviders
+        case unreadProviders, readingProviders
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -98,6 +113,7 @@ public struct CollectorState: Encodable, Equatable, Sendable {
         try container.encode(publication.sessions, forKey: .sessions)
         if !rateLimits.isEmpty { try container.encode(rateLimits, forKey: .rateLimits) }
         if !unreadProviders.isEmpty { try container.encode(unreadProviders, forKey: .unreadProviders) }
+        if !readingProviders.isEmpty { try container.encode(readingProviders, forKey: .readingProviders) }
     }
 
     /// The bytes written to `state.json`: sorted keys and ISO-8601 dates, as

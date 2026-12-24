@@ -295,7 +295,10 @@ private func testS127WeeklyPathsShareTheRuleAndIncludeSubagents() {
     let parser = s127DedupSource("Sources/ClaudeVisualizerCore/ConversationParser.swift")
     s127DedupExpect(parser.components(separatedBy: "responseUsage.record(").count - 1 == 2,
                     "both the main and the subagent parser count usage through the per-response tracker")
-    s127DedupExpect(parser.contains("JSONLChunkReader.forEachChunk"), "the s126 bounded-chunk reader stays")
+    let reader = s127DedupSource("Sources/ClaudeVisualizerCore/JSONLChunkReader.swift")
+    s127DedupExpect(parser.components(separatedBy: "JSONLChunkReader.forEachObject(").count - 1 == 2
+                    && reader.contains("forEachChunk(handle, maximumBytes: size - state.byteOffset"),
+                    "both live Claude parsers read bounded chunks up to the sampled end")
 
     let ledger = s127DedupSource("Sources/ClaudeVisualizerCore/CLILedgerIngestion.swift")
     s127DedupExpect(ledger.contains("ClaudeResponseUsage.responseIdentity(")

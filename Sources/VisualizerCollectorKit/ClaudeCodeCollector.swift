@@ -157,8 +157,13 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     }
 
     public func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
+        try collect(processes: processes, now: now, isCancelled: { false })
+    }
+
+    public func collect(processes: ProcessTable, now: Date, isCancelled: () -> Bool) throws -> CollectorReading {
         lock.lock()
         defer { lock.unlock() }
+        guard !isCancelled() else { throw CancellationError() }
         let week = WeeklyCalendar.mondayWeekStart(containing: now, timeZone: timeZone)
         if weekStart != week {
             transcripts.removeAll()
@@ -197,8 +202,9 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
         var byId: [String: (session: ClaudeRow, isDirectMatch: Bool)] = [:]
         var sdkSessions: [ClaudeRow] = []
         for meta in metas {
+            guard !isCancelled() else { throw CancellationError() }
             let effective = resolveEffectiveMeta(meta, registeredOthers: registered.subtracting([meta.sessionId]), now: now)
-            let row = try readSession(meta: meta, effective: effective, weekStart: week, now: now)
+            let row = try readSession(meta: meta, effective: effective, weekStart: week, now: now, isCancelled: isCancelled)
             if row.isSdkTemporary {
                 sdkSessions.append(row)
                 continue
@@ -403,7 +409,8 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
 
     // MARK: - One session
 
-    private func readSession(meta: Meta, effective: Meta, weekStart: Date, now: Date) throws -> ClaudeRow {
+    private func readSession(meta: Meta, effective: Meta, weekStart: Date, now: Date,
+                             isCancelled: () -> Bool) throws -> ClaudeRow {
         let path = transcriptPath(cwd: effective.cwd, sessionId: effective.sessionId, root: effective.root)
         // A transcript that is there but cannot be read makes the tool unread
         // this pass (throws); only a missing one is "no transcript yet".
@@ -414,7 +421,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             ?? transcriptEntrypoint(sessionId: effective.sessionId, cwd: effective.cwd, root: effective.root)
         let state = transcripts.state(for: path) { IncrementalParserState() }
         if let size {
-            ConversationParser.parseIncremental(from: path, into: state, weekStart: weekStart)
+            ConversationParser.parseIncremental(from: path, into: state, weekStart: weekStart, isCancelled: isCancelled)
             try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
         }
         let stats = ConversationParser.snapshot(from: state, jsonlPath: path, weekStart: weekStart)
@@ -430,7 +437,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             : nil
         let sessionIds = [effective.sessionId, meta.sessionId]
         let subagents = try scanSubagents(cwd: effective.cwd, root: effective.root, sessionIds: sessionIds,
-                                          parentState: state, weekStart: weekStart)
+                                          parentState: state, weekStart: weekStart, isCancelled: isCancelled)
         let weeklyAgents = subagents.weekly
         let activeAgents = ScannerDecisionRules.activeChildAgentCount(in: subagents.agents)
         if currentTaskStart == nil, OperationalRules.hasActiveWork(currentTaskIsActive: isWorking,
@@ -482,7 +489,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
     /// of them (it belongs to the parent's weekly totals). A subagent folder
     /// that exists but cannot be read makes the whole tool unread this pass.
     private func scanSubagents(cwd: String, root: String, sessionIds: [String], parentState: IncrementalParserState,
-                               weekStart: Date)
+                               weekStart: Date, isCancelled: () -> Bool)
         throws -> (agents: [SubagentInfo], weekly: ClaudeUsageTotals) {
         var regular: [SubagentInfo] = []
         var workflow: [SubagentInfo] = []
@@ -496,7 +503,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
             where name.hasPrefix("agent-") && name.hasSuffix(".jsonl") {
                 let path = "\(subagentsDir)/\(name)"
                 let agentId = String(name.dropFirst(6).dropLast(6))
-                guard let state = try agentState(path, weekStart: weekStart) else { continue }
+                guard let state = try agentState(path, weekStart: weekStart, isCancelled: isCancelled) else { continue }
                 if counted.insert(path).inserted {
                     weekly += state.weeklyUsage
                 }
@@ -532,7 +539,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                     journal.split(whereSeparator: \.isNewline).map(String.init))
                 let transcripts = names.filter { $0.hasPrefix("agent-") && $0.hasSuffix(".jsonl") }
                 for name in transcripts where counted.insert("\(workflowDir)/\(name)").inserted {
-                    guard let state = try agentState("\(workflowDir)/\(name)", weekStart: weekStart) else { continue }
+                    guard let state = try agentState("\(workflowDir)/\(name)", weekStart: weekStart, isCancelled: isCancelled) else { continue }
                     weekly += state.weeklyUsage
                 }
                 let candidates = transcripts.map { name in
@@ -547,7 +554,7 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
                 for candidate in candidates {
                     let path = "\(workflowDir)/\(candidate.name)"
                     let agentId = String(candidate.name.dropFirst(6).dropLast(6))
-                    guard let state = try agentState(path, weekStart: weekStart) else { continue }
+                    guard let state = try agentState(path, weekStart: weekStart, isCancelled: isCancelled) else { continue }
                     guard let base = ConversationParser.subagentSnapshot(from: state, jsonlPath: path) else { continue }
                     // Wall-clock age, as `subagentSnapshot` (and the Mac) use.
                     let age = Date().timeIntervalSince(candidate.modified)
@@ -571,10 +578,11 @@ public final class ClaudeCodeCollector: SessionCollector, @unchecked Sendable {
 
     /// One agent transcript, read through the cache; nil when it is gone,
     /// throws when it is there but cannot be read in full.
-    private func agentState(_ path: String, weekStart: Date) throws -> SubagentParserState? {
+    private func agentState(_ path: String, weekStart: Date, isCancelled: () -> Bool) throws -> SubagentParserState? {
+        guard !isCancelled() else { throw CancellationError() }
         guard let size = try TranscriptFiles.readableSize(path) else { return nil }
         let state = agents.state(for: path) { SubagentParserState() }
-        ConversationParser.parseSubagentIncremental(from: path, into: state, weekStart: weekStart)
+        ConversationParser.parseSubagentIncremental(from: path, into: state, weekStart: weekStart, isCancelled: isCancelled)
         try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
         return state
     }

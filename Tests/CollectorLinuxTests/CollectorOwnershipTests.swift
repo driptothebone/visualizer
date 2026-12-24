@@ -11,6 +11,11 @@ final class GatedCollector: SessionCollector, @unchecked Sendable {
     private let session: CollectorSession
     private let lock = NSLock()
     private var armed = false
+    private var calls = 0
+    var count: Int {
+        lock.lock(); defer { lock.unlock() }
+        return calls
+    }
     let entered = DispatchSemaphore(value: 0)
     private let released = DispatchSemaphore(value: 0)
 
@@ -32,11 +37,14 @@ final class GatedCollector: SessionCollector, @unchecked Sendable {
     func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
         lock.lock()
         let hold = armed
+        calls += 1
         armed = false
         lock.unlock()
         if hold {
             entered.signal()
-            released.wait()
+            if released.wait(timeout: .now() + 20) == .timedOut {
+                XCTFail("A session read was never released")
+            }
         }
         return CollectorReading(sessions: [session])
     }
@@ -96,8 +104,18 @@ final class CollectorOwnershipTests: XCTestCase {
         }
         wait(gate.entered, "the first copy is inside its initial pass")
 
-        // The second copy starts now: the first has not written, bound or
-        // opened its socket yet.
+        wait(started, "both sockets start before the first read finishes", seconds: 2)
+        XCTAssertNoThrow(try firstResult.get())
+        XCTAssertNotNil(first.boundPeerPort)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.socketURL.path))
+        let pending = try Data(contentsOf: stateURL)
+        let initial = try LinuxFixtures.jsonObject(pending)
+        XCTAssertEqual(initial["readingProviders"] as? [String], ["codex"])
+        XCTAssertNil(initial["counts"])
+        XCTAssertTrue(try sessionIds(pending).isEmpty)
+
+        // The second copy must leave the winner's partial document and
+        // owner socket intact, even while the first reader is blocked.
         let second = try make(FakeCollector(provider: "codex", sessions: [
             CollectorSession(id: "linux-second", provider: "codex", displayName: "second", role: "session", status: "working",
                              operationalState: "working", model: "gpt-fixture-model", backendProvider: "fixture-backend")]))
@@ -105,13 +123,12 @@ final class CollectorOwnershipTests: XCTestCase {
             XCTAssertEqual((error as? CollectorDaemon.StartError)?.message,
                            "another visualizer-collector is already running on this data folder")
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: stateURL.path), "the losing copy published nothing")
+        XCTAssertEqual(try Data(contentsOf: stateURL), pending, "the losing copy published nothing")
         XCTAssertNil(second.boundPeerPort, "and bound no listener")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: second.socketURL.path), "and no control socket")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.socketURL.path))
 
         gate.release()
-        wait(started, "the first copy finishes starting")
-        XCTAssertNoThrow(try firstResult.get())
+        XCTAssertTrue(first.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try sessionIds(Data(contentsOf: stateURL)), ["linux-first"], "the winner's state is the one on disk")
         XCTAssertNotNil(first.boundPeerPort)
         XCTAssertNil(second.boundPeerPort)
@@ -157,6 +174,7 @@ final class CollectorOwnershipTests: XCTestCase {
         let gate = GatedCollector(sessionId: "linux-old")
         let old = try make(gate, interval: 1)
         try old.start()
+        XCTAssertTrue(old.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try sessionIds(Data(contentsOf: stateURL)), ["linux-old"])
 
         gate.arm()
@@ -167,11 +185,12 @@ final class CollectorOwnershipTests: XCTestCase {
             CollectorSession(id: "linux-new", provider: "codex", displayName: "new", role: "session", status: "working",
                              operationalState: "working", model: "gpt-fixture-model", backendProvider: "fixture-backend")]))
         try replacement.start()
+        XCTAssertTrue(replacement.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try sessionIds(Data(contentsOf: stateURL)), ["linux-new"])
         let written = try Data(contentsOf: stateURL)
 
         gate.release()
-        old.collectQueue.sync {}   // the old pass has finished (serial queue)
+        XCTAssertTrue(old.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try Data(contentsOf: stateURL), written, "the old pass wrote nothing over the replacement's state")
         XCTAssertNil(old.writer.writeOnce(), "and nothing can be published after stop")
         XCTAssertEqual(try Data(contentsOf: stateURL), written)
@@ -180,11 +199,13 @@ final class CollectorOwnershipTests: XCTestCase {
     func testAnOrdinaryStopThenStartPublishesTheNewStateAndReleasesTheFolder() throws {
         let first = try make(FakeCollector(provider: "codex", sessions: [DaemonHarness.session]))
         try first.start()
+        XCTAssertTrue(first.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try sessionIds(Data(contentsOf: stateURL)), ["linux-codex-fixture"])
         first.stop()
 
         let second = try make(GatedCollector(sessionId: "linux-second"))
         try second.start()
+        XCTAssertTrue(second.sessions.waitForIdle(timeout: .now() + 5))
         XCTAssertEqual(try sessionIds(Data(contentsOf: stateURL)), ["linux-second"])
         XCTAssertNotNil(second.boundPeerPort)
         let reply = DaemonHarness.http("GET /api/state HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",

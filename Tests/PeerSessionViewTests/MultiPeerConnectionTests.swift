@@ -190,6 +190,53 @@ final class MultiPeerConnectionTests: XCTestCase {
     // MARK: - Two machines, two names
 
     @MainActor
+    func testCollectorStartsReadingThenPublishesAndExpiresWhileStillReachable() async throws {
+        _ = NSApplication.shared
+        let now = ISO8601DateFormatter().string(from: Date())
+        let pending: [String: Any] = ["schemaVersion": 1, "generatedAt": now, "sessions": [],
+                                      "unreadProviders": ["codex"], "readingProviders": ["codex"]]
+        MultiPeerFixtureProtocol.documents[laptopAddress] = try NetworkStateProjection.encode(
+            JSONSerialization.data(withJSONObject: pending), platform: "linux")
+        let (_, client, _) = makePeers("multi-peer-pending")
+        var delivered: PeerState?
+        client.onSnapshot = { delivered = $0 }
+        client.fetchNow()
+        try await waitUntil { client.freshness == .live && client.state?.readingProviders == ["codex"] }
+        XCTAssertNil(client.lastError)
+        let note = PeerReadWarning(client: client)
+        XCTAssertEqual(note.message, VisualizerLocalization.format("Reading %@ sessions…", "Codex"))
+        for theme in VisualTheme.allCases {
+            let host = NSHostingView(rootView: note.frame(width: 320).fixedSize(horizontal: false, vertical: true)
+                .themeRoot(brand: .visualizer, theme: theme, crtSweepEnabled: false, allowsSweep: false))
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.height, 1)
+        }
+
+        let healthy = try wire(machineName: "fixture", platform: "linux", rowID: "visible")
+        MultiPeerFixtureProtocol.documents[laptopAddress] = healthy
+        client.fetchNow()
+        try await waitUntil { client.visibleSessions.count == 1 }
+        XCTAssertNil(note.message)
+        XCTAssertEqual(delivered?.sessions.count, 1)
+        XCTAssertNotNil(client.dashboardSnapshot.rawState)
+
+        let old: [String: Any] = ["schemaVersion": 1, "generatedAt": "2020-01-01T00:00:00Z", "sessions": []]
+        MultiPeerFixtureProtocol.documents[laptopAddress] = try NetworkStateProjection.encode(
+            JSONSerialization.data(withJSONObject: old), platform: "linux", maximumAge: 30)
+        client.fetchNow()
+        try await waitUntil { client.freshness == .stale }
+        XCTAssertNil(client.lastError)
+        XCTAssertTrue(client.visibleSessions.isEmpty)
+        XCTAssertNil(delivered, "a reachable but late collector cannot keep working blobs on screen")
+        XCTAssertNil(client.dashboardSnapshot.rawState)
+        XCTAssertEqual(client.dashboardSnapshot.status, "stale")
+
+        MultiPeerFixtureProtocol.documents[laptopAddress] = healthy
+        client.fetchNow()
+        try await waitUntil { client.freshness == .live && client.visibleSessions.count == 1 }
+    }
+
+    @MainActor
     func testLinuxReadWarningFollowsOnlyTheAffectedLiveMachine() async throws {
         _ = NSApplication.shared
         let now = ISO8601DateFormatter().string(from: Date())

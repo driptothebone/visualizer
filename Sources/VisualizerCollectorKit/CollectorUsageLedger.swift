@@ -256,6 +256,11 @@ public final class CollectorUsageLedger {
             // Hermes and OpenCode databases, each read through links in the
             // data folder; a source that cannot be is left out on its own.
             do {
+                // Stop must not wait for a session reader. Once acquired,
+                // hold the gate until the last guard connection is closed.
+                let access = CollectorSQLite.databaseAccess
+                guard access.beginMirror(isCancelled: isCancelled) else { return outcome }
+                defer { access.endMirror() }
                 let mirror = CollectorLedgerDatabaseMirror.build(registry: full, mirrorRoot: mirrorURL)
                 defer { mirror.remove() }
                 outcome.deferredSources = mirror.deferredSourceIDs
@@ -417,8 +422,8 @@ public final class CollectorUsageLedger {
 ///
 /// For the daemon: while a mirror is alive, nothing else in the process may
 /// open and close a tool database outside SQLite (a raw header read, a
-/// snapshot copy), or it drops the guards' locks. Run the ledger round on the
-/// queue that runs the session collectors.
+/// snapshot copy), or it drops the guards' locks. The daemon takes the same
+/// database gate as those readers for the lifetime of the mirror.
 public final class CollectorLedgerDatabaseMirror {
     public static let folderName = "ledger-db-links"
 

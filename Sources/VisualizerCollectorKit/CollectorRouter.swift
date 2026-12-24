@@ -53,7 +53,7 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
                                            listeners: [daemon.listenerStatus()],
                                            warnings: requireKeyWarnings(daemon)).json)
         case "providers.directory":
-            let snapshot = daemon.writer.status
+            let snapshot = daemon.sessionStatus
             let directory = Self.providerDirectory(snapshot.state, writeFailed: snapshot.problem != nil)
             return .ok(directory.json, partial: directory.coverage != .available)
         case "status": return status(daemon)
@@ -67,7 +67,7 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
         case "app.doctor": return .ok(doctor(daemon).json)
         case "limits":
             guard let limits = CollectorLimits.answer(daemon, now: Date()) else {
-                return .failure(.unavailable("state_unavailable", "The collector has not finished its first pass yet; try again in a few seconds."))
+                return .failure(.unavailable("state_unavailable", daemon.sessionStatus.problem ?? "No session snapshot is available yet."))
             }
             return .ok(LimitsResult(limits: limits.rows).json, partial: limits.partial)
         default:
@@ -289,18 +289,20 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
     /// Balances and usage are not kept on the collector, so they are
     /// reported unavailable (exit 5, partial), never as zero.
     private func status(_ daemon: CollectorDaemon) -> ControlReply {
-        let written = daemon.writer.status
+        let written = daemon.sessionStatus
         var counts: SessionCounts?
         var reason: String?
-        if let state = written.state, state.unreadProviders.isEmpty {
+        if let problem = written.problem {
+            reason = problem
+        } else if let state = written.state, state.unreadProviders.isEmpty {
             let publication = ExternalStateRules.rosterForPublication(
                 live: ExternalStateRules.liveRows(state.sessions, status: { $0.status }))
             let tally = ExternalStateRules.counts(for: publication.counted.map { $0.status ?? "" })
             counts = SessionCounts(working: tally.active, available: tally.available, total: tally.total)
         } else if let state = written.state {
-            reason = "Not every tool was read: " + state.unreadProviders.joined(separator: ", ") + "."
+            reason = state.coverageProblem
         } else {
-            reason = written.problem ?? "No pass has finished yet."
+            reason = "No pass has finished yet."
         }
         let limits = CollectorLimits.answer(daemon, now: Date())
         let keys = KeyCounts(dashboard: daemon.keyStore.validKeyCount(for: .dashboard),
@@ -354,7 +356,7 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
                                   summary: daemon.keyStore.isAvailable
                                     ? "\(count) valid key\(count == 1 ? "" : "s") with the peer scope."
                                     : (daemon.keyStore.recoveryNote ?? "The key list is unavailable.")))
-        let written = daemon.writer.status
+        let written = daemon.sessionStatus
         let providers = daemon.writer.providers
         if providers.isEmpty {
             checks.append(DoctorCheck(id: "collector.readers", area: "app", status: "warning",
@@ -366,9 +368,9 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
                 " The file on disk is the last successful snapshot, written \(ControlTime.string($0))."
             } ?? ""
             checks.append(DoctorCheck(id: "collector.readers", area: "app", status: "warning", summary: problem + retained))
-        } else if let state = written.state, !state.unreadProviders.isEmpty {
+        } else if let coverage = written.state?.coverageProblem {
             checks.append(DoctorCheck(id: "collector.readers", area: "app", status: "warning",
-                                      summary: "Last pass could not read: " + state.unreadProviders.joined(separator: ", ") + "."))
+                                      summary: coverage))
         } else if let at = written.writtenAt {
             checks.append(DoctorCheck(id: "collector.readers", area: "app", status: "ok",
                                       summary: "Reads \(providers.joined(separator: ", ")); state written \(ControlTime.string(at))."))

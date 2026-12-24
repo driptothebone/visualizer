@@ -220,6 +220,8 @@ public final class T3ThreadTitles: @unchecked Sendable {
 
     private let databaseURL: URL
     private let originFile: URL?
+    private let originWriteLock = NSLock()
+    private var originWritesClosed = false
     private let lock = NSLock()
     private var origins: OpenCodeOrigins?
     private var savedOrigins: OpenCodeOrigins?
@@ -351,8 +353,17 @@ public final class T3ThreadTitles: @unchecked Sendable {
         }
     }
 
+    /// Before a collector gives up its data folder, finish any marker write
+    /// and prevent later ones without waiting for the database read itself.
+    public func closeProvenance() {
+        originWriteLock.lock(); defer { originWriteLock.unlock() }
+        originWritesClosed = true
+    }
+
     private func saveOriginsIfNeeded() {
         guard let origins, origins != savedOrigins, let originFile else { return }
+        originWriteLock.lock(); defer { originWriteLock.unlock() }
+        guard !originWritesClosed else { return }
         do {
             try SecureAtomicFileWriter.write(JSONEncoder().encode(origins), to: originFile, createPrivateParent: true)
             savedOrigins = origins

@@ -47,7 +47,9 @@ An expanded row from a Linux machine (below) also shows **Route** and **Provider
 
 ### A Linux machine as the other machine
 
-**Missing sessions.** If a Linux collector cannot read a tool, **Other machines** names that tool under the affected machine’s connection status. The machine stays **Connected** while its snapshots are fresh. Sessions from other tools stay visible. A successful scan clears the warning even if it finds no sessions. Older collectors do not report these failures.
+**Reading sessions.** The Linux collector answers as soon as it starts scanning. Under **Connected**, the Mac names any tools it is still reading. Sessions from the other tools appear as they arrive. If a tool fails, its name moves to **Session data unavailable** until the next successful read. An older Mac may show a pending read as unavailable.
+
+**Out of date** means the machine answers but has stopped publishing fresh observations. The collector withholds expired sessions and limits after two polling intervals (about 30 seconds by default, at most three minutes). It never reuses sessions from before a restart. Usage history syncs separately.
 
 A Linux machine can be the first machine or an added one. The headless collector is built separately from the macOS app. On Linux, with Swift and the SQLite and zlib development headers installed (`libsqlite3-dev` and `zlib1g-dev` on Debian/Ubuntu), build both products from the repository root:
 

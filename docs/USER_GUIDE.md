@@ -89,6 +89,8 @@ Settings pages appear in this order: **Appearance**, **Providers**, **Projects**
 
 The Overview combines this Mac’s live sessions with fresh sessions from configured Other machines. Remote rows keep their machine tag.
 
+When a Linux collector starts or a tool takes longer to read, **Settings → Connections → Other machines** lists the tools still being read. Sessions from other tools keep updating. An **Out of date** machine still answers, but its old sessions disappear until fresh data arrives.
+
 **Active tasks** counts branches doing work, including delegated work while the main turn waits. **Active agents** counts working child agents, not profiles or conversation roots. These are different from the header's main-turn Working count and Hermes's open/in-use conversation count. Identical conversation titles retain their separate short identifiers.
 
 Other machines child lists can be missing or limited, so a reported agent count is marked **known** and **Agent activity may be incomplete** is shown rather than claiming a complete cross-machine zero. Local rows without authoritative operational status also disclose incomplete coverage. Old timers, context readings, completed children and unavailable operational states do not establish active work. Alerts and recent events remain explicitly **this Mac**; they are not imported from the other machine.
