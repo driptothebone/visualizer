@@ -61,7 +61,7 @@ enum CollectorLimits {
     }
 
     static func answer(_ daemon: CollectorDaemon, now: Date) -> Answer? {
-        let written = daemon.writer.status
+        let written = daemon.sessionStatus
         return answer(state: written.state, providers: daemon.writer.providers,
                       writeFailed: written.problem != nil, now: now)
     }

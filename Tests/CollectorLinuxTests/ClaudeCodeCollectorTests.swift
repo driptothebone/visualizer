@@ -388,6 +388,25 @@ final class ClaudeCodeCollectorTests: XCTestCase {
         XCTAssertNil(row.costs)
     }
 
+    func testTitleAndUsageResumeAfterCancellationInAMultibyteCharacter() throws {
+        let title = "Révision"
+        let line = "{\"type\":\"custom-title\",\"customTitle\":\"\(title)\"}\n"
+        let prefix = line[..<(try XCTUnwrap(line.firstIndex(of: "é")))].utf8.count
+        let padding = JSONLChunkReader.defaultChunkBytes - prefix - 2
+        let transcript = String(repeating: " ", count: padding) + "\n" + line
+            + assistant("msg_1", model: Self.known, at: "2026-09-22T10:00:10Z")
+        let file = try liveSession(transcript: transcript).file
+        let state = IncrementalParserState()
+        ConversationParser.parseIncremental(from: file.path, into: state, isCancelled: { state.byteOffset > 0 })
+        XCTAssertEqual(state.trailingBytes, Data("é".utf8.prefix(1)))
+        XCTAssertNil(state.toolTitle)
+        ConversationParser.parseIncremental(from: file.path, into: state)
+        ConversationParser.parseIncremental(from: file.path, into: state)
+        XCTAssertEqual(state.toolTitle, title)
+        XCTAssertEqual(state.cumulativeTokens, 1_100)
+        XCTAssertEqual(state.byteOffset, transcript.utf8.count)
+    }
+
     func testAppendedLinesAreReadIncrementally() throws {
         let processes = try home.buildClaudeHome()
         let claude = collector()

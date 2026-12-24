@@ -108,6 +108,49 @@ final class CollectorSQLiteTransitionTests: XCTestCase {
 
     // MARK: - The tool closes the database after the read has begun
 
+    func testBlockedDatabaseOnlyExcludesItsAliasesAndTheMirror() throws {
+        let first = database
+        let other = folder.appendingPathComponent("state.db")
+        let alias = folder.appendingPathComponent("second-name.db")
+        try FixtureDatabases.create(first, wal: false, Self.schema)
+        try FixtureDatabases.create(other, wal: false, Self.schema)
+        try FileManager.default.linkItem(at: first, to: alias)
+        let held = DispatchSemaphore(value: 0)
+        let release = DispatchSemaphore(value: 0)
+        let reader = DispatchSemaphore(value: 0)
+        let aliasStarted = DispatchSemaphore(value: 0)
+        let aliasDone = DispatchSemaphore(value: 0)
+        let otherDone = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            let pinned = CollectorSQLite.withReadablePath(databaseURL: first, afterPin: {
+                held.signal()
+                XCTAssertEqual(release.wait(timeout: .now() + 8), .success)
+            }) { _ in true }
+            XCTAssertEqual(pinned?.value, true)
+            reader.signal()
+        }
+        XCTAssertEqual(held.wait(timeout: .now() + 3), .success)
+        DispatchQueue.global().async {
+            aliasStarted.signal()
+            XCTAssertEqual(CollectorSQLite.read(databaseURL: alias) { _ in true }, true)
+            aliasDone.signal()
+        }
+        DispatchQueue.global().async {
+            XCTAssertEqual(CollectorSQLite.read(databaseURL: other) { _ in true }, true)
+            otherDone.signal()
+        }
+        XCTAssertEqual(aliasStarted.wait(timeout: .now() + 2), .success)
+        XCTAssertEqual(otherDone.wait(timeout: .now() + 2), .success, "an unrelated reader can finish")
+        XCTAssertEqual(aliasDone.wait(timeout: .now() + 0.1), .timedOut)
+        let access = CollectorSQLite.databaseAccess
+        let acquired = access.beginMirror(isCancelled: { true })
+        if acquired { access.endMirror() }
+        XCTAssertFalse(acquired, "a ledger waiting for a reader can be cancelled at shutdown")
+        release.signal()
+        XCTAssertEqual(reader.wait(timeout: .now() + 3), .success)
+        XCTAssertEqual(aliasDone.wait(timeout: .now() + 3), .success)
+    }
+
     /// The reader is pinned by then: the tool's close cannot checkpoint and
     /// delete the sidecars under it, so the in-place read still finds them.
     func testToolClosingAfterThePinCannotTakeTheSidecarsAway() throws {

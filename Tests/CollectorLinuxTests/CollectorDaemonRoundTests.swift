@@ -791,57 +791,7 @@ final class CollectorDaemonRoundTests: XCTestCase {
         XCTAssertEqual(harness.daemon.peerServer.usageServing.counts.projections, 1, "published bytes are not projected")
     }
 
-    // MARK: Ledger and session reads never overlap
-
-    /// What the readers and the ledger's guarded window saw, across threads.
-    final class Overlap: @unchecked Sendable {
-        private let lock = NSLock()
-        private var readersInside = 0
-        private var guardedWindowOpen = false
-        private(set) var overlapped = false
-        private(set) var readerPasses = 0
-        var daemon: CollectorDaemon? {
-            get { lock.lock(); defer { lock.unlock() }; return storedDaemon }
-            set { lock.lock(); storedDaemon = newValue; lock.unlock() }
-        }
-        private var storedDaemon: CollectorDaemon?
-
-        func readerBegins() {
-            lock.lock(); defer { lock.unlock() }
-            readersInside += 1
-            readerPasses += 1
-            if guardedWindowOpen { overlapped = true }
-        }
-
-        func readerEnds() {
-            lock.lock(); defer { lock.unlock() }
-            readersInside -= 1
-        }
-
-        func guardedWindow(_ open: Bool) {
-            lock.lock(); defer { lock.unlock() }
-            guardedWindowOpen = open
-            if readersInside > 0 { overlapped = true }
-        }
-
-        var passes: Int {
-            lock.lock(); defer { lock.unlock() }
-            return readerPasses
-        }
-    }
-
-    /// A real reader that reports when it runs.
-    struct RecordingReader: SessionCollector {
-        let inner: SessionCollector
-        let overlap: Overlap
-        var provider: String { inner.provider }
-
-        func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
-            overlap.readerBegins()
-            defer { overlap.readerEnds() }
-            return try inner.collect(processes: processes, now: now)
-        }
-    }
+    // MARK: Only the SQLite reads wait for the ledger's guards
 
     /// A tool committing one small write without waiting for a lock.
     static let probeScript = """
@@ -857,21 +807,14 @@ final class CollectorDaemonRoundTests: XCTestCase {
     c.close()
     """
 
-    /// The ledger round holds a read lock (a guard) on each Hermes and
-    /// OpenCode database. While it does, the daemon is asked for a session
-    /// pass, whose Hermes and OpenCode readers open the same files outside
-    /// SQLite (a header read); had that pass run, closing those descriptors
-    /// would have dropped this process's guards. A separate-process tool then
-    /// tries to commit to each database: both refusals prove the guards
-    /// survived. The pass runs only after the round (one queue), and once the
-    /// round is over the same tool commits, so the probe is not refused for
-    /// any other reason.
-    func testLedgerRoundAndSessionPassesNeverOverlap() throws {
+    /// Probe the actual process locks while a session pass runs. Closing a
+    /// raw header descriptor inside the guarded window would let the tool
+    /// commit. The transcript readers must publish during that same window.
+    func testLedgerGuardsExcludeDatabaseReadsWhileFileReadersPublish() throws {
         let home = try FourToolHome()
-        let overlap = Overlap()
         final class Probe: @unchecked Sendable {
-            var ran = false
-            var passDuringRound = false
+            weak var daemon: CollectorDaemon?
+            var partial: CollectorState?
             var agentProbe: String?
             var openCode: String?
             let passDone = DispatchSemaphore(value: 0)
@@ -880,45 +823,69 @@ final class CollectorDaemonRoundTests: XCTestCase {
         var ledger = home.ledger()
         let agentDatabase = home.agentDatabase, openCodeDatabase = home.openCodeDatabase
         ledger.whileDatabasesGuarded = {
-            guard !probe.ran else { return }
-            probe.ran = true
-            overlap.guardedWindow(true)
-            defer { overlap.guardedWindow(false) }
-            var daemon = overlap.daemon
-            let end = Date().addingTimeInterval(10)
-            while daemon == nil, Date() < end {
+            // The first round populates the fixture. Drive the second under
+            // the real guards, after the first reader pass has also finished.
+            guard let daemon = probe.daemon else { return }
+            daemon.sessions.requestPass { probe.passDone.signal() }
+            let deadline = Date().addingTimeInterval(5)
+            repeat {
+                if let state = daemon.writer.status.state,
+                   state.readingProviders == ["hermes", "opencode"] {
+                    probe.partial = state
+                    break
+                }
                 Thread.sleep(forTimeInterval: 0.01)
-                daemon = overlap.daemon
-            }
-            guard let daemon else { return XCTFail("the daemon was never handed to the probe") }
-            daemon.requestCollectPass { probe.passDone.signal() }
-            // Long enough for a pass over four fixture tools to finish, if it could run.
-            probe.passDuringRound = probe.passDone.wait(timeout: .now() + 3) == .success
+            } while Date() < deadline
+            XCTAssertEqual(probe.passDone.wait(timeout: .now()), .timedOut)
             probe.agentProbe = CollectorLedgerBoundaryTests.tool(Self.probeScript, agentDatabase)
             probe.openCode = CollectorLedgerBoundaryTests.tool(Self.probeScript, openCodeDatabase)
         }
-        let readers = home.readers().map { RecordingReader(inner: $0, overlap: overlap) as SessionCollector }
-        let harness = try start(home, collectors: readers, ledger: ledger)
-        overlap.daemon = harness.daemon
-        XCTAssertTrue(harness.waitForLedgerRound(), "the first ledger round finishes")
-        XCTAssertTrue(probe.ran, "the ledger round held its guards and ran the probe")
+        let harness = try start(home, ledger: ledger)
+        XCTAssertTrue(harness.waitForLedgerRound())
+        probe.daemon = harness.daemon
+        let round = try XCTUnwrap(harness.daemon.runLedgerRoundNow())
+        let partial = try XCTUnwrap(probe.partial)
+        XCTAssertEqual(Set(partial.sessions.map(\.provider)), ["claude", "codex"])
+        XCTAssertEqual(partial.unreadProviders, ["hermes", "opencode"])
+        XCTAssertEqual(probe.agentProbe, "database is locked", "the Hermes guard survived the session pass")
+        XCTAssertEqual(probe.openCode, "database is locked", "the OpenCode guard survived the session pass")
+        XCTAssertEqual(round.deferredSources, [])
+        XCTAssertEqual(round.readySources, ["hermes:alpha", "opencode"])
 
-        XCTAssertFalse(probe.passDuringRound, "no session pass ran while the ledger round held its guards")
-        XCTAssertFalse(overlap.overlapped, "no reader ran inside the ledger round's guarded window")
-        XCTAssertEqual(probe.agentProbe, "database is locked", "the Hermes guard survived the session pass request")
-        XCTAssertEqual(probe.openCode, "database is locked", "the OpenCode guard survived the session pass request")
-        XCTAssertEqual(harness.daemon.ledger?.status.outcome?.deferredSources, [])
-        XCTAssertEqual(harness.daemon.ledger?.status.outcome?.readySources, ["hermes:alpha", "opencode"])
-
-        // The pass that was asked for ran after the round, with every reader.
-        XCTAssertEqual(probe.passDone.wait(timeout: .now() + 30), .success, "the requested pass ran after the round")
-        XCTAssertGreaterThanOrEqual(overlap.passes, 8, "the start pass and the requested pass each ran four readers")
+        XCTAssertEqual(probe.passDone.wait(timeout: .now() + 10), .success)
         XCTAssertEqual(providers(try stateDocument(harness)), ["claude", "codex", "hermes", "opencode"])
-
-        // With the queue drained and the guards gone, the same tool commits.
-        harness.daemon.collectNow()
         XCTAssertEqual(try CollectorLedgerBoundaryTests.runTool(Self.probeScript, agentDatabase), "committed")
         XCTAssertEqual(try CollectorLedgerBoundaryTests.runTool(Self.probeScript, openCodeDatabase), "committed")
+    }
+
+    func testAllReadersCanPublishDuringALongHistoryPublication() throws {
+        let home = try FourToolHome()
+        var ledger = home.ledger()
+        final class Probe: @unchecked Sendable {
+            weak var daemon: CollectorDaemon?
+            var duringPublication: CollectorState?
+        }
+        let probe = Probe()
+        // The frozen-day recheck policy is consulted during publication,
+        // after the database guards are gone. Hold that call until a real
+        // session pass finishes, including both SQLite readers.
+        ledger.frozenDays = PeerUsageFrozenDays(recheck: {
+            guard let daemon = probe.daemon else { return .weekly }
+            let completed = DispatchSemaphore(value: 0)
+            daemon.sessions.requestPass { completed.signal() }
+            XCTAssertEqual(completed.wait(timeout: .now() + 5), .success)
+            probe.duringPublication = daemon.writer.status.state
+            return .weekly
+        })
+        let harness = try start(home, ledger: ledger)
+        XCTAssertTrue(harness.waitForLedgerRound())
+        let before = try XCTUnwrap(harness.daemon.writer.status.writtenAt)
+        probe.daemon = harness.daemon
+        XCTAssertNotNil(harness.daemon.runLedgerRoundNow())
+        let current = try XCTUnwrap(probe.duringPublication)
+        XCTAssertGreaterThan(current.generatedAt, before)
+        XCTAssertTrue(current.unreadProviders.isEmpty)
+        XCTAssertEqual(Set(current.sessions.map(\.provider)), ["claude", "codex", "hermes", "opencode"])
     }
 
     // MARK: Stop

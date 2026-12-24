@@ -159,7 +159,10 @@ struct PeerReadWarning: View {
     }
 
     var body: some View {
-        if let message { SettingsNote(message, tint: .orange).padding(.bottom, 7) }
+        if let message, let state = client.state {
+            let hasFailure = state.unreadProviders != state.readingProviders
+            SettingsNote(message, tint: hasFailure ? .orange : nil).padding(.bottom, 7)
+        }
     }
 }
 

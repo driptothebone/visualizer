@@ -75,6 +75,16 @@ public protocol SessionCollector: Sendable {
     /// The tool, as the rows' `provider`: `claude`, `codex`, `hermes`, `opencode`.
     var provider: String { get }
     func collect(processes: ProcessTable, now: Date) throws -> CollectorReading
+    func collect(processes: ProcessTable, now: Date, isCancelled: () -> Bool) throws -> CollectorReading
+}
+
+extension SessionCollector {
+    /// Small readers need only check before starting. Transcript readers
+    /// check again at file and chunk boundaries.
+    public func collect(processes: ProcessTable, now: Date, isCancelled: () -> Bool) throws -> CollectorReading {
+        guard !isCancelled() else { throw CancellationError() }
+        return try collect(processes: processes, now: now)
+    }
 }
 
 extension CollectorState {
@@ -85,18 +95,37 @@ extension CollectorState {
     /// a low total) as if it were known.
     public static func collect(machineName: String?, now: Date, collectors: [SessionCollector],
                                processes: ProcessTable) -> CollectorState {
+        let observations = collectors.map { collector -> Observation in
+            guard let value = try? collector.collect(processes: processes, now: now) else { return .failed }
+            return .read(value)
+        }
+        return CollectorState(machineName: machineName, now: now, providers: collectors.map(\.provider),
+                              observations: observations)
+    }
+
+    enum Observation: Sendable {
+        case reading
+        case failed
+        case read(CollectorReading)
+    }
+
+    /// Publish in configured order, regardless of which reader finished first.
+    init(machineName: String?, now: Date, providers: [String], observations: [Observation]) {
+        precondition(providers.count == observations.count)
         var sessions: [CollectorSession] = []
         var limits: [String: CollectorRateLimits] = [:]
         var unread: [String] = []
-        for collector in collectors {
-            guard let reading = try? collector.collect(processes: processes, now: now) else {
-                unread.append(collector.provider)
-                continue
+        var reading: [String] = []
+        for (provider, observation) in zip(providers, observations) {
+            switch observation {
+            case .reading: reading.append(provider)
+            case .failed: unread.append(provider)
+            case .read(let value):
+                sessions += value.sessions
+                if let rateLimits = value.rateLimits { limits[provider] = rateLimits }
             }
-            sessions += reading.sessions
-            if let rateLimits = reading.rateLimits { limits[collector.provider] = rateLimits }
         }
-        return CollectorState(machineName: machineName, generatedAt: now, sessions: sessions,
-                              rateLimits: limits, unreadProviders: unread)
+        self.init(machineName: machineName, generatedAt: now, sessions: sessions,
+                  rateLimits: limits, unreadProviders: unread, readingProviders: reading)
     }
 }

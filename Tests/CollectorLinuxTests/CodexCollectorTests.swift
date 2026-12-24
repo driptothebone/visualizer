@@ -119,16 +119,17 @@ final class CodexCollectorTests: XCTestCase {
                        "a headless one-shot's reading is the account's freshest")
     }
 
+    private struct NoFds: ProcessTable {
+        let row: CollectorProcess
+        func processes() -> [CollectorProcess] { [row] }
+        func process(pid: Int32) -> CollectorProcess? { pid == row.pid ? row : nil }
+        func openFilePaths(pid: Int32) -> [String]? { nil }
+    }
+
     func testUnreadableOpenFilesOfALiveCodexAreUnread() throws {
         let executable = try home.installFakeCodexExecutable()
         try home.copy("codex/root.jsonl",
                       to: home.codexRollout("rollout-2026-09-22T10-00-00-\(ToolHome.codexRootId).jsonl"))
-        struct NoFds: ProcessTable {
-            let row: CollectorProcess
-            func processes() -> [CollectorProcess] { [row] }
-            func process(pid: Int32) -> CollectorProcess? { pid == row.pid ? row : nil }
-            func openFilePaths(pid: Int32) -> [String]? { nil }
-        }
         let table = NoFds(row: CollectorProcess(pid: 5001, executablePath: executable))
         XCTAssertThrowsError(try collector().collect(processes: table, now: ToolHome.now))
     }
@@ -416,6 +417,122 @@ final class CodexCollectorTests: XCTestCase {
         try home.write(body, to: rollout, modified: ToolHome.date("2026-09-22T10:25:30Z"))
         return (FixedProcessTable([CollectorProcess(pid: 5001, executablePath: executable)],
                                   openFiles: [5001: [rollout.path]]), rollout)
+    }
+
+    func testLargeRolloutKeepsItsOffsetThroughOneFailedProcessListing() throws {
+        let filler = "{\"type\":\"response_item\",\"payload\":{\"type\":\"other\",\"text\":\""
+            + String(repeating: "a", count: JSONLChunkReader.defaultChunkBytes) + "\"}}\n"
+        let (table, file) = try openRoot(sessionMeta(ToolHome.codexRootId, cwd: "/work/fixture") + filler
+            + tokenCount(total: 500, at: "2026-09-22T10:00:02Z"))
+        let reader = collector()
+        func total(_ processes: ProcessTable) throws -> Int? {
+            try reader.collect(processes: processes, now: ToolHome.now).sessions.first?.tokens?.total
+        }
+        XCTAssertEqual(try total(table), 500)
+        let unavailable = NoFds(row: try XCTUnwrap(table.rows.first))
+        XCTAssertThrowsError(try total(unavailable), "a cached parser is never a current observation")
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(tokenCount(total: 700, at: "2026-09-22T10:01:02Z").utf8))
+        try handle.close()
+        let before = try CollectorGrowingRolloutTests.readBytes()
+        XCTAssertEqual(try total(table), 700)
+        XCTAssertLessThan(try CollectorGrowingRolloutTests.readBytes() - before, 1_048_576)
+        // This is a bounded grace period. An unused parser still leaves the
+        // cache when the path stays out of the reader's selection.
+        XCTAssertThrowsError(try total(unavailable))
+        XCTAssertThrowsError(try total(unavailable))
+        let afterTwoMisses = try CollectorGrowingRolloutTests.readBytes()
+        XCTAssertEqual(try total(table), 700)
+        XCTAssertGreaterThan(try CollectorGrowingRolloutTests.readBytes() - afterTwoMisses,
+                             JSONLChunkReader.defaultChunkBytes)
+    }
+
+    func testCancelledReadResumesAcrossUTF8AndLineBoundaries() throws {
+        let meta = sessionMeta(ToolHome.codexRootId, cwd: "/work/🌱")
+        let start = try XCTUnwrap(meta.range(of: "🌱")).lowerBound
+        // Exactly two bytes of this four-byte scalar are in the first chunk.
+        let padding = JSONLChunkReader.defaultChunkBytes - meta[..<start].utf8.count - 2
+        let body = String(repeating: " ", count: padding - 1) + "\n" + meta
+            + "\r\nmalformed\n" + tokenCount(total: 700, at: "2026-09-22T10:01:02Z")
+        let (_, file) = try openRoot(body)
+        let state = CodexParserState()
+        var checks = 0
+        CodexParser.parseIncremental(from: file.path, into: state, isCancelled: {
+            checks += 1
+            return checks > 1
+        })
+        XCTAssertEqual(state.byteOffset, JSONLChunkReader.defaultChunkBytes)
+        XCTAssertEqual(state.trailingBytes, Data("🌱".utf8.prefix(2)))
+        XCTAssertNil(state.sessionId)
+        XCTAssertFalse(state.recordedTokenTotal)
+        CodexParser.parseIncremental(from: file.path, into: state)
+        XCTAssertEqual(state.cwd, "/work/🌱")
+        XCTAssertEqual(state.cumulativeTokens, 700)
+        XCTAssertTrue(state.trailingFragment.isEmpty && state.trailingBytes.isEmpty)
+        XCTAssertEqual(state.byteOffset, body.utf8.count)
+    }
+
+    func testAppendDuringReadWaitsForTheNextPassAndOnlyCompleteRecordsCount() throws {
+        let first = sessionMeta(ToolHome.codexRootId, cwd: "/work/fixture")
+            + tokenCount(total: 700, at: "2026-09-22T10:01:02Z")
+        let (_, file) = try openRoot(first)
+        let stream = try FileHandle(forWritingTo: file)
+        defer { try? stream.close() }
+        try stream.seekToEnd()
+        let next = Data(tokenCount(total: 900, at: "2026-09-22T10:02:02Z").utf8.dropLast())
+        let state = CodexParserState()
+        var appended = false
+        CodexParser.parseIncremental(from: file.path, into: state, isCancelled: {
+            if !appended {
+                do { try stream.write(contentsOf: next) } catch { XCTFail("Fixture append failed") }
+                appended = true
+            }
+            return false
+        })
+        XCTAssertTrue(appended)
+        XCTAssertEqual(state.byteOffset, first.utf8.count, "a poll never chases the writer")
+        XCTAssertEqual(state.cumulativeTokens, 700)
+        CodexParser.parseIncremental(from: file.path, into: state)
+        XCTAssertEqual(state.byteOffset, first.utf8.count + next.count)
+        XCTAssertEqual(state.cumulativeTokens, 700, "the last record has no newline yet")
+        try stream.write(contentsOf: Data("\r\n".utf8))
+        CodexParser.parseIncremental(from: file.path, into: state)
+        CodexParser.parseIncremental(from: file.path, into: state)
+        XCTAssertEqual(state.cumulativeTokens, 900)
+        XCTAssertTrue(state.trailingFragment.isEmpty)
+    }
+
+    func testUsageCursorStopsAtTheSampledSizeAndNeverCommitsAShortRead() throws {
+        let first = sessionMeta(ToolHome.codexRootId, cwd: "/work/fixture")
+            + tokenCount(total: 700, at: "2026-09-22T10:01:02Z")
+        let second = tokenCount(total: 900, at: "2026-09-22T10:02:02Z")
+        let (_, url) = try openRoot(first + second)
+        let available = first.utf8.count + second.utf8.count
+        func read(size: Int, after previous: CLILedgerFileRead? = nil,
+                  cancelled: () -> Bool = { false }) -> CLILedgerFileRead? {
+            let file = CLILedgerSourceFile(lane: .codexCLI, path: url.path, cursorID: "fixture",
+                                           sessionID: ToolHome.codexRootId, parentSessionID: nil,
+                                           sizeBytes: Int64(size), modifiedMs: 0)
+            return CLILedgerReader.read(file: file, from: previous?.position,
+                                        basis: previous?.basis ?? UsageLedgerCursorBasis(),
+                                        byteBudget: .max, coverage: .everything, chunkBytes: 17, isCancelled: cancelled)
+        }
+        // Discovery saw only part of the second line. Even though it is now
+        // complete, leave it for the next round and count its delta once.
+        let prefix = try XCTUnwrap(read(size: available - 1))
+        XCTAssertEqual(prefix.position.byteOffset, Int64(first.utf8.count))
+        XCTAssertEqual(prefix.buckets.values.reduce(0) { $0 + $1.totalTokens }, 700)
+        var checks = 0
+        XCTAssertNil(read(size: available, after: prefix) {
+            checks += 1
+            return checks >= 2
+        }, "discard an interrupted import and resume from the last durable cursor")
+        XCTAssertEqual(checks, 2)
+        let suffix = try XCTUnwrap(read(size: available, after: prefix))
+        XCTAssertEqual(suffix.position.byteOffset, Int64(available))
+        XCTAssertEqual(suffix.buckets.values.reduce(0) { $0 + $1.totalTokens }, 200)
+        XCTAssertNil(read(size: available + 1, after: prefix), "a shortened file must be rediscovered")
     }
 
     func testUnpricedThenPricedUsageHasNoCost() throws {

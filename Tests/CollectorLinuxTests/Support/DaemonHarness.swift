@@ -36,6 +36,8 @@ final class DaemonHarness {
     let collectors: [SessionCollector]
     let processes: ProcessTable
     let usageLedger: CollectorUsageLedger.Configuration?
+    let collectInterval: TimeInterval
+    let waitForInitialScan: Bool
     private(set) var daemon: CollectorDaemon!
 
     /// `usageLedger` (P7) runs the ledger in the daemon: a round right after
@@ -43,13 +45,15 @@ final class DaemonHarness {
     init(interfaces: Set<String> = [lanLiteral, tailscaleLiteral],
          collectors: [SessionCollector] = [FakeCollector(provider: "codex", sessions: [DaemonHarness.session])],
          processes: ProcessTable = FixedProcessTable([]), usageLedger: CollectorUsageLedger.Configuration? = nil,
-         folder: URL? = nil) throws {
+         folder: URL? = nil, collectInterval: TimeInterval = 3_600, waitForInitialScan: Bool = true) throws {
         signal(SIGPIPE, SIG_IGN)
         self.folder = try folder ?? LinuxFixtures.temporaryFolder()
         self.interfaces = interfaces
         self.collectors = collectors
         self.processes = processes
         self.usageLedger = usageLedger
+        self.collectInterval = collectInterval
+        self.waitForInitialScan = waitForInitialScan
         try start()
     }
 
@@ -59,9 +63,14 @@ final class DaemonHarness {
         let interfaces = self.interfaces
         daemon = try CollectorDaemon(.init(dataDirectory: dataFolder, peerPort: 0, machineName: "linux-fixture",
                                            collectors: collectors, processes: processes,
-                                           interfaceAddresses: { interfaces }, collectInterval: 3_600,
+                                           interfaceAddresses: { interfaces }, collectInterval: collectInterval,
                                            usageLedger: usageLedger, ledgerInterval: 3_600))
         try daemon.start()
+        // Most tests exercise a completed snapshot. Only the test harness
+        // waits for it. Startup tests ask for the sockets immediately.
+        if waitForInitialScan {
+            XCTAssertTrue(daemon.sessions.waitForIdle(timeout: .now() + 20))
+        }
     }
 
     /// Waits until the daemon's ledger has finished its first round.

@@ -140,6 +140,29 @@ final class T3ThreadTitlesTests: XCTestCase {
         }
     }
 
+    func testAFinishedDaemonCannotLeaveTitleMarkersInItsSuccessorsFolder() throws {
+        try withDatabase { home, db in
+            let markerDirectory = home.appendingPathComponent("data")
+            let native = "ses_fixtureOpenCode"
+            try FixtureDatabases.create(db, wal: false, schema + [
+                "INSERT INTO \(threads) VALUES ('a', 'Fixture title', NULL)", ref("a", native, "opencode")
+            ])
+            let titles = T3ThreadTitles(home: home, provenanceDirectory: markerDirectory)
+            let named = T3NamedCollector(base: FakeCollector(provider: "opencode"), titles: titles)
+            let daemon = try CollectorDaemon(.init(dataDirectory: markerDirectory, peerPort: 0, collectors: [named],
+                                                   processes: FixedProcessTable([]), interfaceAddresses: { [] }))
+            try daemon.start()
+            daemon.stop()
+            // The old reader returns from a database lookup after stop.
+            let input = CollectorReading(sessions: [session(native, "opencode")])
+            XCTAssertEqual(try collect(input, titles: titles).sessions.first?.displayName, "Fixture title")
+            let marker = markerDirectory.appendingPathComponent("t3-opencode-origins.json")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+            _ = try collect(input, titles: T3ThreadTitles(home: home, provenanceDirectory: markerDirectory))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: marker.path), "the new owner can write normally")
+        }
+    }
+
     func testRequestedSessionSetsAreCompleteAcrossBatchesAndProviderPolls() throws {
         try withDatabase { home, db in
             func native(_ i: Int) -> String { String(format: "ses_batch%04d", i) }

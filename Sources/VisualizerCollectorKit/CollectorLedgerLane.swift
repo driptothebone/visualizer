@@ -3,19 +3,14 @@ import Foundation
 
 /// The P5 usage ledger as the daemon runs it (docs/LINUX-COLLECTOR-PLAN.md, P7).
 ///
-/// Rounds run ONLY on the daemon's serial `collectQueue`, the queue that also
-/// runs the session readers. A ledger round holds a POSIX read lock (a guard
-/// connection) on every Hermes and OpenCode database it reads
-/// (`CollectorLedgerDatabaseMirror`). POSIX locks belong to the process, and
-/// closing ANY descriptor of the locked file drops them; P4's readers open
-/// the very same files outside SQLite (`CollectorSQLite` samples the header
-/// with a `FileHandle`). On one serial queue the two never overlap, so no
-/// reader can drop a guard mid-round.
+/// The ledger has its own serial queue. Only the time spent with database
+/// guards is exclusive with session database reads (CollectorSQLite). A long
+/// transcript import or history publication cannot delay a session poll.
 ///
 /// `close()` ends publication for good: a round under way is cancelled
 /// (the Core lanes check between steps) and waited for, and every later
 /// round returns without reading or writing. It never waits for a session
-/// reader: while one runs, no round is under way.
+/// reader: acquisition of the database gate is cancellable.
 final class CollectorLedgerLane: @unchecked Sendable {
     struct Status {
         /// The last finished round, nil before the first.

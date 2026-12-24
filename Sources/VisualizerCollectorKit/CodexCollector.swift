@@ -93,15 +93,22 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     }
 
     public func collect(processes: ProcessTable, now: Date) throws -> CollectorReading {
+        try collect(processes: processes, now: now, isCancelled: { false })
+    }
+
+    public func collect(processes: ProcessTable, now: Date, isCancelled: () -> Bool) throws -> CollectorReading {
         lock.lock()
         defer { lock.unlock() }
+        guard !isCancelled() else { throw CancellationError() }
         let week = WeeklyCalendar.mondayWeekStart(containing: now, timeZone: timeZone)
         if weekStart != week {
             rollouts.removeAll()
             weekStart = week
         }
         defer {
-            rollouts.endPass()
+            // A single missed process listing or a rollout moving just
+            // outside the recent set should not force a multi-GB replay.
+            rollouts.endPass(keepForOneMiss: { $0.byteOffset >= JSONLChunkReader.defaultChunkBytes })
         }
 
         let roots = self.roots(now: now)
@@ -138,7 +145,7 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
         for path in selection.visiblePaths {
             let sessionId = CodexRolloutVisibility.sessionId(fromRolloutPath: path)
             guard seen.insert(sessionId).inserted else { continue }
-            let state = try parse(path, weekStart: week)
+            let state = try parse(path, weekStart: week, isCancelled: isCancelled)
             let row = CodexRow(path: path, sessionId: sessionId, state: state, ownerPid: owners[path],
                                weekStart: week, now: now, tokensObserved: state.recordedTokenTotal,
                                totalCostCovered: state.unpricedTokens == 0,
@@ -159,7 +166,8 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
             files: harvestFiles, now: now,
             window: DomainTiming.Codex.quotaHarvestWindow, limit: DomainTiming.Codex.quotaHarvestFileLimit)
         for file in harvest where !selection.visiblePaths.contains(file.path) {
-            quota.append(.init(isDisplayable: false, rateLimits: try parse(file.path, weekStart: week).latestRateLimits))
+            let state = try parse(file.path, weekStart: week, isCancelled: isCancelled)
+            quota.append(.init(isDisplayable: false, rateLimits: state.latestRateLimits))
         }
         let limits = ScannerDecisionRules.harvestCodexRateLimits(base: nil, observations: quota)
 
@@ -175,10 +183,11 @@ public final class CodexCollector: SessionCollector, @unchecked Sendable {
     /// A rollout through the cache. A rollout that is there but cannot be
     /// read in full makes the tool unread this pass (throws), also when an
     /// earlier pass read it; a rollout that vanished reads as empty.
-    private func parse(_ path: String, weekStart: Date) throws -> CodexParserState {
+    private func parse(_ path: String, weekStart: Date, isCancelled: () -> Bool) throws -> CodexParserState {
+        guard !isCancelled() else { throw CancellationError() }
         let state = rollouts.state(for: path) { CodexParserState() }
         guard let size = try TranscriptFiles.readableSize(path) else { return state }
-        CodexParser.parseIncremental(from: path, into: state, weekStart: weekStart)
+        CodexParser.parseIncremental(from: path, into: state, weekStart: weekStart, isCancelled: isCancelled)
         try TranscriptFiles.requireConsumed(state.byteOffset, of: size)
         return state
     }

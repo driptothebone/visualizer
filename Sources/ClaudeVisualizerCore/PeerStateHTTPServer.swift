@@ -53,6 +53,9 @@ public final class PeerStateHTTPServer {
     /// The configured port; `0` asks the kernel for one (tests).
     public let port: UInt16
     public let statePath: URL
+    /// Set by a periodic collector. A Mac can deliberately keep a settled
+    /// export unchanged and does not opt into this additional deadline.
+    private let maximumStateAge: TimeInterval?
     public let usageFactsPath: URL?
 
     /// Listening descriptors by literal address; stopping one returns once
@@ -109,12 +112,14 @@ public final class PeerStateHTTPServer {
                 interfaceAddresses: @escaping () -> Set<String> = DashboardLocalHTTPServer.activeInterfaceAddresses,
                 onAddressesChanged: @escaping () -> Void = {},
                 ownerQueue: DispatchQueue = .main,
-                verifiedUsageBytes: PeerUsageVerifiedBytes = .shared) {
+                verifiedUsageBytes: PeerUsageVerifiedBytes = .shared,
+                maximumStateAge: TimeInterval? = nil) {
         self.usageServing = PeerUsageServing(verifiedBytes: verifiedUsageBytes)
         self.ownerQueue = ownerQueue
         ListenerOwnerQueue.adopt(ownerQueue)
         self.port = port
         self.statePath = statePath
+        self.maximumStateAge = maximumStateAge
         self.usageFactsPath = usageFactsPath
         self.keyStore = keyStore
         self.requireKeyOnThisMac = requireKeyOnThisMac
@@ -569,7 +574,8 @@ public final class PeerStateHTTPServer {
         }
         // Names are an explicit opt-in for this listener only. The projection
         // still rejects private paths, credentials and unknown fields.
-        guard let safe = try? NetworkStateProjection.encode(data, keepDisplayNames: shareSessionNames()) else {
+        guard let safe = try? NetworkStateProjection.encode(data, keepDisplayNames: shareSessionNames(),
+                                                            maximumAge: maximumStateAge) else {
             return httpResponse(status: 503, body: Data("{\"detail\":\"state unavailable\"}".utf8), contentType: "application/json")
         }
         return httpResponse(status: 200, body: safe, contentType: "application/json")

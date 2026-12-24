@@ -1447,6 +1447,7 @@
 
 /* #138: other machines, macOS or Linux */
 "Other machine" = "Other machine";
+"Reading %@ sessions…" = "Reading %@ sessions…";
 "Session data unavailable for %@." = "Session data unavailable for %@.";
 
 /* Missing rates on model rows in Usage reports. */

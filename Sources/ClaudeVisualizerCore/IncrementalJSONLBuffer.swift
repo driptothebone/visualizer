@@ -79,7 +79,7 @@ public struct IncrementalJSONLBuffer: Equatable {
     /// incomplete sequence (0-3 bytes) deferred for the next call. When the
     /// bytes form a truly invalid sequence beyond max-4-byte UTF-8, we fall
     /// back to lossy decoding so the reader cannot stall forever.
-    private static func decodeUTF8Prefix(_ bytes: Data) -> (String, Data) {
+    static func decodeUTF8Prefix(_ bytes: Data) -> (String, Data) {
         guard !bytes.isEmpty else { return ("", Data()) }
         // Try peeling 0, 1, 2, 3 bytes off the end. The shortest peel that
         // yields a valid UTF-8 decode wins.

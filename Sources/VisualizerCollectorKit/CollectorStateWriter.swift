@@ -34,6 +34,22 @@ public final class CollectorStateWriter: @unchecked Sendable {
     /// The tools this build reads (rows' `provider`), in order.
     public var providers: [String] { collectors.map(\.provider) }
 
+    /// Replace a previous run's file before accepting a single request. Even
+    /// the first poll has an explicit unknown for each configured reader.
+    func prepare() -> Bool {
+        if collectors.isEmpty {
+            writeOnce()
+            return !FileManager.default.fileExists(atPath: stateURL.path)
+        }
+        return publish(Array(repeating: .reading, count: collectors.count)) != nil
+    }
+
+    @discardableResult
+    func publish(_ observations: [CollectorState.Observation]) -> CollectorState? {
+        publish(CollectorState(machineName: machineName, now: Date(),
+                               providers: providers, observations: observations))
+    }
+
     /// One pass. Returns the document written, or nil when none was (also
     /// after `close()`: a pass still collecting then publishes nothing).
     @discardableResult
@@ -47,12 +63,16 @@ public final class CollectorStateWriter: @unchecked Sendable {
         }
         // The slow part (the readers) runs outside the publish lock, so
         // `close()` never waits for a reader that is stuck.
-        let state = CollectorState.collect(machineName: machineName, now: now, collectors: collectors, processes: processes)
+        return publish(CollectorState.collect(machineName: machineName, now: now,
+                                              collectors: collectors, processes: processes))
+    }
+
+    private func publish(_ state: CollectorState) -> CollectorState? {
         publishLock.lock(); defer { publishLock.unlock() }
         guard !closed else { return nil }
         do {
             try SecureAtomicFileWriter.write(try state.encoded(), to: stateURL)
-            record(state: state, wrote: now, problem: nil)
+            record(state: state, wrote: state.generatedAt, problem: nil)
             return state
         } catch {
             // The earlier document (if any) stays as it was: a rename that
@@ -90,8 +110,8 @@ public final class CollectorStateWriter: @unchecked Sendable {
         closed = true
     }
 
-    /// Removes a `state.json` left by an earlier run (the daemon does this
-    /// before its first pass, so an old document is never served as current).
+    /// Removes a `state.json` left by an earlier run. A daemon with readers
+    /// replaces it atomically in `prepare()` instead.
     public func discardPrevious() {
         publishLock.lock(); defer { publishLock.unlock() }
         guard !closed else { return }

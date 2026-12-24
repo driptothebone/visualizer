@@ -41,6 +41,52 @@ import SQLite3
 ///
 /// Every query has a row cap and a byte cap and a bounded busy timeout.
 enum CollectorSQLite {
+    /// Closing any raw descriptor can drop this process's SQLite locks on
+    /// that file. Separate databases can be read concurrently. Two names
+    /// for the same file, including hard links, must take turns. The ledger
+    /// mirror takes guards across both tools and all their aliases at once.
+    final class DatabaseAccess: @unchecked Sendable {
+        typealias FileID = CollectorLedgerDatabaseMirror.FileID
+        private let condition = NSCondition()
+        private var readers = Set<FileID>()
+        private var mirroring = false
+
+        func beginRead(_ path: String) -> FileID? {
+            // Recheck the identity after a wait. The tool may have rotated
+            // its database while a previous reader was using it.
+            while case .file(let file) = CollectorLedgerDatabaseMirror.presence(path) {
+                condition.lock()
+                defer { condition.unlock() }
+                if !mirroring, readers.insert(file).inserted { return file }
+                condition.wait()
+            }
+            return nil
+        }
+
+        func endRead(_ file: FileID) {
+            condition.lock(); defer { condition.unlock() }
+            readers.remove(file)
+            condition.broadcast()
+        }
+
+        func beginMirror(isCancelled: () -> Bool) -> Bool {
+            condition.lock(); defer { condition.unlock() }
+            while mirroring || !readers.isEmpty {
+                guard !isCancelled() else { return false }
+                _ = condition.wait(until: Date().addingTimeInterval(0.05))
+            }
+            mirroring = true
+            return true
+        }
+
+        func endMirror() {
+            condition.lock(); defer { condition.unlock() }
+            mirroring = false
+            condition.broadcast()
+        }
+    }
+
+    static let databaseAccess = DatabaseAccess()
     static let busyTimeoutMilliseconds: Int32 = 1_000
     /// More rows than any query here asks for (their SQL caps at 4097).
     static let maximumRows = 20_000
@@ -161,6 +207,8 @@ enum CollectorSQLite {
     static func readReportingAccess<T>(databaseURL: URL, afterClassification: (() -> Void)? = nil,
                                        _ body: (Connection) -> T?) -> (value: T, access: Access)? {
         let path = databaseURL.path
+        guard let file = databaseAccess.beginRead(path) else { return nil }
+        defer { databaseAccess.endRead(file) }
         // Two tries: the second is the answer to the database changing state
         // between the layout check and the open (see the type's comment).
         for attempt in 0..<2 {
@@ -199,6 +247,8 @@ enum CollectorSQLite {
                                     afterPin: (() -> Void)? = nil,
                                     _ body: (String) -> T?) -> (value: T, access: Access)? {
         let path = databaseURL.path
+        guard let file = databaseAccess.beginRead(path) else { return nil }
+        defer { databaseAccess.endRead(file) }
         for attempt in 0..<2 {
             let chosen = SQLiteInPlaceRead.layout(path)
             if attempt == 0 { afterClassification?() }

@@ -1,5 +1,8 @@
 import Foundation
 
+extension IncrementalParserState: IncrementalJSONLState {}
+extension SubagentParserState: IncrementalJSONLState {}
+
 /// Result of parsing a conversation log
 public struct ConversationStats {
     public let usage: TokenUsage?
@@ -60,44 +63,11 @@ public enum ConversationParser {
         from jsonlPath: String,
         into state: IncrementalParserState,
         weekStart: Date? = nil,
-        weekEnd: Date? = nil
+        weekEnd: Date? = nil,
+        isCancelled: () -> Bool = { false }
     ) {
-        let fm = FileManager.default
-
-        // Check file size — if file was truncated, reset and re-parse from 0.
-        // A FAILED stat is not a truncation: defaulting it to 0 wiped the
-        // accumulated state on any transient FS error and read the session as
-        // zero tokens/turns for a scan cycle (then paid a full re-parse).
-        guard let fileSize = (try? fm.attributesOfItem(atPath: jsonlPath))?[.size] as? Int else { return }
-        if state.byteOffset > fileSize {
-            state.reset()
-        }
-
-        // Nothing new to read
-        guard state.byteOffset < fileSize else { return }
-
-        guard let fh = FileHandle(forReadingAtPath: jsonlPath) else { return }
-        defer { try? fh.close() }
-
-        // Seek to where we left off, then read in bounded chunks (F-111): a
-        // whole-file read held ~5 copies of a 100+ MB transcript at launch.
-        fh.seek(toFileOffset: UInt64(state.byteOffset))
-        JSONLChunkReader.forEachChunk(fh) { newData in
-            guard let chunk = IncrementalJSONLBuffer.split(
-                newData: newData,
-                trailingFragment: state.trailingFragment,
-                trailingBytes: state.trailingBytes
-            ) else { return false }
-
-            state.byteOffset += newData.count
-            state.trailingFragment = chunk.trailingFragment
-            state.trailingBytes = chunk.trailingBytes
-
-            // Process each complete line
-            for line in chunk.lines {
-                processLine(line, state: state, weekStart: weekStart, weekEnd: weekEnd)
-            }
-            return true
+        JSONLChunkReader.forEachObject(at: jsonlPath, state: state, isCancelled: isCancelled) { entry in
+            processLine(entry, state: state, weekStart: weekStart, weekEnd: weekEnd)
         }
     }
 
@@ -279,19 +249,11 @@ public enum ConversationParser {
     }
 
     private static func processLine(
-        _ line: String,
+        _ json: [String: Any],
         state: IncrementalParserState,
         weekStart: Date?,
         weekEnd: Date?
     ) {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return }
-
-        guard let lineData = trimmed.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-            return
-        }
-
         let type = json["type"] as? String ?? ""
         // #15: which Claude Code session started this one as a subprocess.
         // The newest record holds the whole list, so it replaces the last.
@@ -682,35 +644,11 @@ public enum ConversationParser {
         from jsonlPath: String,
         into state: SubagentParserState,
         weekStart: Date? = nil,
-        weekEnd: Date? = nil
+        weekEnd: Date? = nil,
+        isCancelled: () -> Bool = { false }
     ) {
-        let fm = FileManager.default
-        // A failed stat must not read as size 0 — that fakes a truncation.
-        guard let fileSize = (try? fm.attributesOfItem(atPath: jsonlPath))?[.size] as? Int else { return }
-        if state.byteOffset > fileSize {
-            state.reset()
-        }
-
-        guard state.byteOffset < fileSize,
-              let fh = FileHandle(forReadingAtPath: jsonlPath) else { return }
-        defer { try? fh.close() }
-
-        fh.seek(toFileOffset: UInt64(state.byteOffset))
-        JSONLChunkReader.forEachChunk(fh) { newData in
-            guard let chunk = IncrementalJSONLBuffer.split(
-                newData: newData,
-                trailingFragment: state.trailingFragment,
-                trailingBytes: state.trailingBytes
-            ) else { return false }
-
-            state.byteOffset += newData.count
-            state.trailingFragment = chunk.trailingFragment
-            state.trailingBytes = chunk.trailingBytes
-
-            for line in chunk.lines {
-                processSubagentLine(line, state: state, weekStart: weekStart, weekEnd: weekEnd)
-            }
-            return true
+        JSONLChunkReader.forEachObject(at: jsonlPath, state: state, isCancelled: isCancelled) { entry in
+            processSubagentLine(entry, state: state, weekStart: weekStart, weekEnd: weekEnd)
         }
     }
 
@@ -781,18 +719,11 @@ public enum ConversationParser {
     }
 
     private static func processSubagentLine(
-        _ line: String,
+        _ json: [String: Any],
         state: SubagentParserState,
         weekStart: Date?,
         weekEnd: Date?
     ) {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty { return }
-
-        guard let lineData = trimmed.data(using: .utf8),
-              let json = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-            return
-        }
         let type = json["type"] as? String ?? ""
 
         let lineDate = (json["timestamp"] as? String).flatMap(parseISO8601)

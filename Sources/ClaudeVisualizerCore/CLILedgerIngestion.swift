@@ -432,11 +432,13 @@ public enum CLILedgerReader {
         coverage: CLILedgerCoverage,
         pricing: UsageLedgerPricingSnapshot = PricingProvenance.current,
         emitUsage: Bool = true,
-        chunkBytes: Int = JSONLChunkReader.defaultChunkBytes
+        chunkBytes: Int = JSONLChunkReader.defaultChunkBytes,
+        isCancelled: () -> Bool = { false }
     ) -> CLILedgerFileRead? {
         guard let handle = FileHandle(forReadingAtPath: file.path) else { return nil }
         defer { try? handle.close() }
         let start = position?.byteOffset ?? 0
+        guard start >= 0, start <= file.sizeBytes else { return nil }
         do {
             try handle.seek(toOffset: UInt64(start))
         } catch {
@@ -457,26 +459,15 @@ public enum CLILedgerReader {
         var readBytes: Int64 = 0
         var reachedEnd = true
         let budget = max(1, byteBudget)
-        JSONLChunkReader.forEachChunk(handle, chunkBytes: chunkBytes) { chunk in
+        let available = file.sizeBytes - start
+        JSONLChunkReader.forEachChunk(handle, chunkBytes: chunkBytes, maximumBytes: Int(available),
+                                      isCancelled: isCancelled) { chunk in
             readBytes += Int64(chunk.count)
-            pending.append(chunk)
-            let lineEnd = pending.withUnsafeBytes { raw -> Int in
-                guard let base = raw.baseAddress else { return -1 }
-                var last = -1
-                var offset = 0
-                while offset < raw.count {
-                    guard let hit = memchr(base + offset, 0x0A, raw.count - offset) else { break }
-                    let index = base.distance(to: UnsafeRawPointer(hit))
-                    let line = pending[pending.startIndex + offset ..< pending.startIndex + index]
-                    state.process(line: line, sink: &sink, pricing: pricing)
-                    last = index
-                    offset = index + 1
-                }
-                return last
-            }
-            if lineEnd >= 0 {
-                consumed += Int64(lineEnd + 1)
-                pending = Data(pending[(pending.startIndex + lineEnd + 1)...])
+            // A long record can span many chunks. Search each chunk once,
+            // and advance the durable cursor only past complete records.
+            JSONLChunkReader.forEachLine(in: chunk, pending: &pending) { line in
+                state.process(line: line, sink: &sink, pricing: pricing)
+                consumed += Int64(line.count) + 1
             }
             // Stop on the budget only once a complete line was consumed: a
             // line longer than the budget must still make progress.
@@ -486,6 +477,9 @@ public enum CLILedgerReader {
             }
             return true
         }
+        // A cancellation or a concurrent truncation leaves the cursor
+        // untouched, including for lines longer than the round budget.
+        if reachedEnd, readBytes != available { return nil }
         let newOffset = start + consumed
         if !reachedEnd, newOffset >= file.sizeBytes { reachedEnd = true }
         var carried = state.carry
@@ -1390,9 +1384,15 @@ public final class CLILedgerImporter {
                 coverage: laneCoverage,
                 pricing: configuration.pricing,
                 emitUsage: !rewritten,
-                chunkBytes: configuration.readChunkBytes
+                chunkBytes: configuration.readChunkBytes,
+                isCancelled: isCancelled
             )
             guard let read else {
+                if isCancelled() {
+                    outcome.cancelled = true
+                    outcome.backlogFiles += changed.count - index
+                    break
+                }
                 outcome.failedFiles += 1
                 continue
             }

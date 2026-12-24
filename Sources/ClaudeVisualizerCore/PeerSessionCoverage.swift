@@ -4,7 +4,15 @@ extension PeerState {
     public func sessionCoverageWarning(freshness: PeerRules.Freshness) -> String? {
         guard freshness == .live, !unreadProviders.isEmpty else { return nil }
         let tools = ProviderOrder.standard.tools.filter { unreadProviders.contains($0.rawValue) }
-        guard !tools.isEmpty else { return nil }
-        return VisualizerLocalization.format("Session data unavailable for %@.", tools.map(\.title).joined(separator: ", "))
+        let reading = tools.filter { readingProviders.contains($0.rawValue) }
+        let failed = tools.filter { !readingProviders.contains($0.rawValue) }
+        var messages: [String] = []
+        if !reading.isEmpty {
+            messages.append(VisualizerLocalization.format("Reading %@ sessions…", reading.map(\.title).joined(separator: ", ")))
+        }
+        if !failed.isEmpty {
+            messages.append(VisualizerLocalization.format("Session data unavailable for %@.", failed.map(\.title).joined(separator: ", ")))
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: " ")
     }
 }

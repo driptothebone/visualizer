@@ -105,6 +105,7 @@ struct FileIdentity: Equatable {
 final class IncrementalStateCache<State: AnyObject> {
     private var entries: [String: (identity: FileIdentity?, state: State)] = [:]
     private var touched: Set<String> = []
+    private var previous: Set<String> = []
 
     /// The state for `path`, new when the file is new or was replaced.
     func state(for path: String, make: () -> State) -> State {
@@ -118,15 +119,23 @@ final class IncrementalStateCache<State: AnyObject> {
         return state
     }
 
-    /// Keeps only the states used since the previous call.
-    func endPass() {
-        entries = entries.filter { touched.contains($0.key) }
+    /// Optionally retain the parser (never its row) for one skipped poll.
+    /// A removed or replaced file is evicted even during that grace period.
+    func endPass(keepForOneMiss: ((State) -> Bool)? = nil) {
+        entries = entries.filter { path, entry in
+            if touched.contains(path) { return true }
+            guard let keepForOneMiss, previous.contains(path), keepForOneMiss(entry.state),
+                  let identity = entry.identity else { return false }
+            return FileIdentity(TranscriptFiles.attributes(path)) == identity
+        }
+        if keepForOneMiss != nil { previous = touched }
         touched.removeAll()
     }
 
     func removeAll() {
         entries.removeAll()
         touched.removeAll()
+        previous.removeAll()
     }
 }
 

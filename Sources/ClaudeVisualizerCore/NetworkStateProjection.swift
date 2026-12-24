@@ -75,17 +75,19 @@ public enum NetworkStateProjection {
     /// observed in the future is held back until it is not). Every polling
     /// client (the other Mac, Blob World) re-ran it on an unchanged
     /// `state.json`, so identical requests are answered from a small memo; a
-    /// projection that held a row back for the clock is never kept.
+    /// projection that held a row back for the clock is never kept. The
+    /// optional publication deadline is checked even on memo hits.
     public static func encode(_ data: Data, machineName: String? = nil, keepDisplayNames: Bool = false,
-                              platform: String? = NetworkStateProjection.servingPlatform) throws -> Data {
+                              platform: String? = NetworkStateProjection.servingPlatform,
+                              maximumAge: TimeInterval? = nil) throws -> Data {
         let key = EncodeMemoKey(data: data, machineName: machineName, keepDisplayNames: keepDisplayNames, platform: platform)
         let admitted = ProjectionMemoRules.admits(data)
-        if admitted, let kept = encodeMemo.value(for: key) { return kept }
+        if admitted, let kept = encodeMemo.value(for: key) { return try kept.bytes(maximumAge: maximumAge) }
         var heldBackForClock = false
         let projected = try encodeUncached(data, machineName: machineName, keepDisplayNames: keepDisplayNames,
                                            platform: platform, heldBackForClock: &heldBackForClock)
         if admitted, !heldBackForClock { encodeMemo.store(projected, for: key) }
-        return projected
+        return try projected.bytes(maximumAge: maximumAge)
     }
 
     struct EncodeMemoKey: Hashable {
@@ -94,10 +96,34 @@ public enum NetworkStateProjection {
         let keepDisplayNames: Bool
         let platform: String?
     }
-    static let encodeMemo = BoundedMemo<EncodeMemoKey, Data>(capacity: ProjectionMemoRules.capacity)
+    /// Evaluate age on the publishing machine. A first-time client cannot
+    /// tell whether a timestamp is advancing and its own clock may differ.
+    /// Rewriting the file or answering an HTTP request cannot renew a scan.
+    struct Projection {
+        let data: Data
+        let generatedAt: Date?
+        let machineName: String?
+        let platform: String?
+
+        func bytes(maximumAge: TimeInterval?) throws -> Data {
+            guard let maximumAge else { return data }
+            if let generatedAt {
+                // The wire format rounds the publication time down to seconds.
+                let age = -generatedAt.timeIntervalSinceNow
+                if age >= 0, age < maximumAge + 1 { return data }
+            }
+            // Even an older client understands a reachable machine without
+            // a timestamp as stale. Retain no rows, totals or limit readings.
+            var expired: [String: Any] = ["schemaVersion": 1, "sessions": []]
+            expired["machineName"] = machineName
+            expired["platform"] = platform
+            return try JSONSerialization.data(withJSONObject: expired, options: [.sortedKeys])
+        }
+    }
+    static let encodeMemo = BoundedMemo<EncodeMemoKey, Projection>(capacity: ProjectionMemoRules.capacity)
 
     private static func encodeUncached(_ data: Data, machineName: String?, keepDisplayNames: Bool,
-                                       platform: String?, heldBackForClock: inout Bool) throws -> Data {
+                                       platform: String?, heldBackForClock: inout Bool) throws -> Projection {
         guard data.count <= 8 * 1024 * 1024,
               let raw = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw DashboardStateDTO.ProjectionError.malformedRoot
@@ -331,9 +357,20 @@ public enum NetworkStateProjection {
         if let platform { result["platform"] = platform }
         if let values = raw["unreadProviders"] as? [Any] {
             let unread = PeerState.linuxUnreadProviders(values, platform: platform) { $0 as? String }
-            if !unread.isEmpty { result["unreadProviders"] = unread }
+            if !unread.isEmpty {
+                result["unreadProviders"] = unread
+                result.removeValue(forKey: "counts")
+                if let pending = raw["readingProviders"] as? [Any] {
+                    let reading = PeerState.linuxUnreadProviders(pending, platform: platform) { $0 as? String }
+                        .filter(unread.contains)
+                    if !reading.isEmpty { result["readingProviders"] = reading }
+                }
+            }
         }
-        return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+        let stamp = raw["generatedAt"] as? String
+        return Projection(data: try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+                          generatedAt: stamp.flatMap { ISO8601DateFormatter().date(from: $0) },
+                          machineName: result["machineName"] as? String, platform: platform)
     }
 
     public static func allowsBlobHost(_ host: String, port: UInt16) -> Bool {
