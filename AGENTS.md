@@ -91,7 +91,7 @@ State the version, how the download was verified, the checks completed, the appr
 - **Standard theme stays pixel-identical.** Retro is a skin: pass theme-dependent values to unconditional modifiers or draw empty overlays; never wrap content in an `if` on the theme (it changes Standard and resets child `@State`).
 - **Custom `TimelineSchedule` entries must strictly increase.** Compute them from whole frame indices (`RetroSweepTiming.nextEntry`); a repeated date pins the main thread at 100%.
 - **Entitlements comments are packaged bytes.** codesign embeds `visualizer.entitlements` comments; never spell the full App Group key in them (the release privacy scan refuses it).
-- **Every ad-hoc build is a new app to the Keychain.** Its saved keys (Other machines, DeepSeek, OpenRouter) report approval needed after each install, and the person has to approve them again by hand. Say so before installing a test build, and put several fixes in one install.
+- **Every ad-hoc build is a new app to the Keychain.** Its saved keys (Other machines, DeepSeek, OpenRouter) report approval needed after each install, and the person has to approve them again by hand. Say so before installing a test build, and put several fixes in one install. A maintainer who holds the Developer ID certificate builds test installs in `developer-id` mode instead ([Release process](docs/RELEASE-PROCESS.md)), so approvals carry over to later builds and to the release; codesign needs that Mac's desktop session and fails over SSH.
 - The app icon, header glyph and menu-bar icon are separate: the Dock icon never appears inside the app. Mapping lives in `MenuBarIconStyle`.
 - The manual dashboard-screenshot workflow stays `workflow_dispatch` only; never add push/PR/schedule triggers.
 
