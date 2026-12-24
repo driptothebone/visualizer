@@ -1398,6 +1398,7 @@
 "%@ budget: %@" = "%@ budget: %@";
 "5-hour" = "5-hour";
 "Weekly (compact)" = "Weekly";
+"Fable (compact)" = "Fable";
 "weekly" = "weekly";
 "%@ ready" = "%@ ready";
 "%@ working" = "%@ working";

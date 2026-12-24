@@ -7925,7 +7925,7 @@ private func testSettingsSurfaceSourceInvariants() {
     }
     expect(limits.contains("showFable: requested.showFable"), "Fable selection reaches rendered limits")
     expect(
-        detail.contains("compactRateLimitLine(label: \"Fable · weekly\", window: rateLimits?.fableWeekly"),
+        detail.contains("compactRateLimitLine(label: \"Fable (compact)\", window: rateLimits?.fableWeekly"),
         "compact mode must render the Fable weekly quota window"
     )
     for tool in ["claude", "codex", "hermes", "opencode"] {

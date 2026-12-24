@@ -17,7 +17,6 @@ struct DetailWindowView: View {
     /// the same lifetime as the scanner and injected here — this view never
     /// constructs its own, so state survives window reopen and reload.
     let usageReports: UsageReportCoordinator
-    @Environment(\.controlActiveState) private var controlActiveState
     @State private var showClaudeWeeklyStats = false
     @State private var showCodexWeeklyStats = false
     @State private var showOpenCodeWeeklyStats = false
@@ -179,6 +178,9 @@ struct DetailWindowView: View {
 
                 Spacer(minLength: 8)
             }
+            // #228: every compact limit line of the dashboard shares one
+            // label column, so every bar starts at the same place.
+            .compactLimitLabelColumn()
         }
         .scrollIndicators(.never)
         .frame(width: 520)
@@ -928,9 +930,10 @@ struct DetailWindowView: View {
         let limits = scanner.sharedRateLimits
         let history = quotaHistoryRows(provider: "claude")
         if isCompactMode {
-            compactProviderRateLimitBlock(rateLimits: limits, provider: .claude,
-                                          signedOut: claudeShowsLoginWaiting,
-                                          peerRateLimits: scanner.sharedClaudePeerRateLimits, history: history)
+            Self.compactProviderRateLimitBlock(rateLimits: limits, provider: .claude,
+                                               signedOut: claudeShowsLoginWaiting,
+                                               peerRateLimits: scanner.sharedClaudePeerRateLimits,
+                                               peerLabel: scanner.claudeQuotaAccountLabel, history: history)
         } else {
             RateLimitsView(rateLimits: limits, provider: .claude,
                            signedOut: claudeShowsLoginWaiting,
@@ -1017,13 +1020,14 @@ struct DetailWindowView: View {
             // Owner (1.5.2): collapsed = the one-line compact row for every
             // provider, expanded = the full row. Codex accounts follow Claude.
             if isCompactMode {
-                compactCodexAccountBlock(scanner.displayedCodexQuotaAccounts)
+                Self.compactCodexAccountBlock(scanner.displayedCodexQuotaAccounts, peerLabel: scanner.codexQuotaAccountLabel,
+                                              localAccounts: scanner.codexLocalQuotaAccounts)
             } else {
                 CodexQuotaAccountsView(values: scanner.displayedCodexQuotaAccounts, peerLabel: scanner.codexQuotaAccountLabel,
                                        localAccounts: scanner.codexLocalQuotaAccounts)
             }
         } else if isCompactMode {
-            compactProviderRateLimitBlock(rateLimits: scanner.sharedCodexRateLimits, provider: .codex)
+            Self.compactProviderRateLimitBlock(rateLimits: scanner.sharedCodexRateLimits, provider: .codex)
         } else {
             RateLimitsView(rateLimits: scanner.sharedCodexRateLimits, provider: .codex)
         }
@@ -1564,7 +1568,7 @@ struct DetailWindowView: View {
         ForEach(observations, id: \.providerID) { observation in
             if connectorDisplay(observation, now: now) == .bars {
                 if isCompactMode {
-                    compactConnectorBlock(observation, now: now)
+                    Self.compactConnectorBlock(observation, now: now)
                 } else {
                     RateLimitsView(rateLimits: nil, provider: .opencode, connector: observation)
                 }
@@ -2025,18 +2029,21 @@ struct DetailWindowView: View {
         }
     }
 
-    private func compactProviderRateLimitBlock(
+    /// The compact blocks are static and take what they show, so the view
+    /// tests render the same lines the dashboard draws (#228).
+    static func compactProviderRateLimitBlock(
         rateLimits: RateLimits?,
         provider: SessionProvider,
         signedOut: Bool = false,
         peerRateLimits: RateLimits? = nil,
-        history: [QuotaHistoryPresentation] = []
+        peerLabel: String = "",
+        history: [QuotaHistoryPresentation] = [],
+        visibilityOverride: RateLimitRowVisibility.Decision? = nil
     ) -> some View {
         // Honor the same Display preferences as the full rows so a hidden row does
         // not silently reappear when the user switches to compact mode — and so the
         // 80%-floor force-show safety rule applies here too.
-        let prefs = DisplayPreferences.shared
-        let requested = prefs.rateLimitSelection(for: provider)
+        let requested = visibilityOverride ?? DisplayPreferences.shared.rateLimitSelection(for: provider)
         let visibility = RateLimitRowVisibility.decide(
             showFiveHour: requested.showFiveHour,
             showWeekly: requested.showWeekly,
@@ -2059,13 +2066,15 @@ struct DetailWindowView: View {
                 compactLimitLine(label: VisualizerLocalization.text("Limits"), percentage: nil, trailing: "", waiting: true)
             } else {
                 if visibility.showFiveHour {
-                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour, history: history, windowID: "fiveHour")
+                    compactRateLimitLine(label: VisualizerLocalization.text("5-hour"), window: rateLimits?.fiveHour, signedOut: signedOut, peerWindow: peerRateLimits?.fiveHour, peerLabel: peerLabel, history: history, windowID: "fiveHour")
                 }
                 if visibility.showWeekly {
-                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay, history: history, windowID: "weekly")
+                    compactRateLimitLine(label: VisualizerLocalization.text("Weekly (compact)"), window: rateLimits?.sevenDay, signedOut: signedOut, peerWindow: peerRateLimits?.sevenDay, peerLabel: peerLabel, history: history, windowID: "weekly")
                 }
                 if visibility.showFable {
-                    compactRateLimitLine(label: VisualizerLocalization.text("Fable · weekly"), window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly, history: history, windowID: "fableWeekly")
+                    // #228: the line sits under Weekly, so it reads "Fable";
+                    // everywhere else keeps the full "Fable · weekly".
+                    compactRateLimitLine(label: VisualizerLocalization.text("Fable (compact)"), window: rateLimits?.fableWeekly, signedOut: signedOut, peerWindow: peerRateLimits?.fableWeekly, peerLabel: peerLabel, history: history, windowID: "fableWeekly")
                 }
             }
         }
@@ -2077,19 +2086,22 @@ struct DetailWindowView: View {
     /// honoring the same visibility choices as the expanded account rows. A
     /// reading that is no longer current keeps its last-known percentage and
     /// says so instead of a reset time.
-    private func compactCodexAccountBlock(_ values: [QuotaAccountProjection.Value]) -> some View {
-        let selection = DisplayPreferences.shared.rateLimitSelection(for: .codex)
+    static func compactCodexAccountBlock(_ values: [QuotaAccountProjection.Value], peerLabel: String = "",
+                                         localAccounts: Set<String> = [],
+                                         visibilityOverride: RateLimitRowVisibility.Decision? = nil) -> some View {
+        let selection = visibilityOverride ?? DisplayPreferences.shared.rateLimitSelection(for: .codex)
         let visibleValues = values.filter { CodexQuotaAccountsView.isVisible($0, selection: selection, now: Date()) }
         return SessionDisplayClock(deadlines: visibleValues.flatMap { QuotaDisplayDeadlines.edges(of: $0) },
                                    quotaLabels: QuotaLabelClockPlan(
                                        resets: visibleValues.filter(\.isCurrent).map(\.resetsAt),
                                        relativeAgeStarts: visibleValues.map { $0.isCurrent ? $0.validUntil : .distantPast })) { now in
-            compactCodexAccountContent(values, now: now)
+            compactCodexAccountContent(values, now: now, selection: selection, peerLabel: peerLabel, localAccounts: localAccounts)
         }
     }
 
-    private func compactCodexAccountContent(_ values: [QuotaAccountProjection.Value], now: Date) -> some View {
-        let selection = DisplayPreferences.shared.rateLimitSelection(for: .codex)
+    private static func compactCodexAccountContent(_ values: [QuotaAccountProjection.Value], now: Date,
+                                                   selection: RateLimitRowVisibility.Decision, peerLabel: String,
+                                                   localAccounts: Set<String>) -> some View {
         let multipleAccounts = Set(values.map(\.account)).count > 1
         let shown = values.filter { CodexQuotaAccountsView.isVisible($0, selection: selection, now: now) }
         return VStack(spacing: 4) {
@@ -2102,8 +2114,7 @@ struct DetailWindowView: View {
                                       : VisualizerLocalization.text("Last known"),
                     historical: !current
                 )
-                .help(CodexQuotaAccountsView.readingHelp(value, peerLabel: scanner.codexQuotaAccountLabel,
-                                                         localAccounts: scanner.codexLocalQuotaAccounts, now: now))
+                .help(CodexQuotaAccountsView.readingHelp(value, peerLabel: peerLabel, localAccounts: localAccounts, now: now))
                 if !current {
                     Text(CodexQuotaAccountsView.historyStatus(value, now: now))
                         .font(.caption2).foregroundStyle(.secondary)
@@ -2115,9 +2126,9 @@ struct DetailWindowView: View {
         .padding(.bottom, 6)
     }
 
-    private func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false,
-                                      peerWindow: RateLimits.RateWindow? = nil, history: [QuotaHistoryPresentation] = [],
-                                      windowID: String = "") -> some View {
+    private static func compactRateLimitLine(label: String, window: RateLimits.RateWindow?, signedOut: Bool = false,
+                                             peerWindow: RateLimits.RateWindow? = nil, peerLabel: String = "",
+                                             history: [QuotaHistoryPresentation] = [], windowID: String = "") -> some View {
         SessionDisplayClock(deadlines: QuotaDisplayDeadlines.edges(of: window)
                             + history.flatMap { QuotaDisplayDeadlines.edges(of: $0) }) { now in
             let display = RateLimitDisplayValue(window: window, now: now)
@@ -2136,7 +2147,8 @@ struct DetailWindowView: View {
                             ?? (display.isStale ? VisualizerLocalization.text("No recent reading") : ""),
                         waiting: saved == nil && ClaudeQuotaLoginRules.showsWaiting(signedOut: signedOut, value: display),
                         historical: historical,
-                        peerWindow: display.percentage == nil ? nil : peerWindow
+                        peerWindow: display.percentage == nil ? nil : peerWindow,
+                        peerLabel: peerLabel
                     )
                     if let observed, let ageStarts, labelNow >= ageStarts {
                         Text(SharedQuotaLimitRow.observationAge(observed, historical: historical, now: labelNow))
@@ -2151,7 +2163,7 @@ struct DetailWindowView: View {
     /// Compact mode's GLM / Kimi block (s131, owner: compact changed nothing
     /// for them): the plan name, then one line per window in the same
     /// label · bar · % · reset shape as the Claude and Codex lines.
-    private func compactConnectorBlock(_ observation: SubscriptionCapacityObservation, now: Date) -> some View {
+    static func compactConnectorBlock(_ observation: SubscriptionCapacityObservation, now: Date) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(observation.providerID.connectorDisplayName)
                 .font(.caption)
@@ -2175,7 +2187,7 @@ struct DetailWindowView: View {
 
     /// "5-hour" / String(localized: "Weekly", bundle: VisualizerLocalization.bundle) by the window's length, so the compact label
     /// column matches Claude's; anything else keeps the plan's own name.
-    private func compactConnectorLabel(_ window: SubscriptionCapacityWindow) -> String {
+    private static func compactConnectorLabel(_ window: SubscriptionCapacityWindow) -> String {
         switch window.durationMinutes {
         case 300: return VisualizerLocalization.text("5-hour")
         case 10_080: return VisualizerLocalization.text("Weekly (compact)")
@@ -2185,60 +2197,11 @@ struct DetailWindowView: View {
         }
     }
 
-    private func compactLimitLine(label: String, percentage: Int?, trailing: String, waiting: Bool = false, historical: Bool = false, peerWindow: RateLimits.RateWindow? = nil) -> some View {
-        let displayColor = historical ? Color.secondary : (percentage.map { rateLimitColor(percent: Double($0)) } ?? Color.secondary)
-
-        return HStack(spacing: 8) {
-            Text(label)
-                .font(.caption2)
-                .fontWeight(.medium)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(minWidth: 52, alignment: .leading)
-                .fixedSize(horizontal: true, vertical: false)
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    ThemedBarShape(retro: visualTheme.isRetro)
-                        .fill(Color.secondary.opacity(0.18))
-                    // Same unfocused desaturation as RateLimitsView's bars —
-                    // compact mode's rate lines staying colored while the
-                    // detailed mode's fade was the F-048-style inconsistency.
-                    ThemedBarShape(retro: visualTheme.isRetro)
-                        .fill(controlActiveState == .key ? displayColor : Color.secondary.opacity(0.5))
-                        .retroMeterFill(glow: controlActiveState == .key && !historical ? displayColor : .clear)
-                        .frame(width: max(0, geo.size.width * CGFloat(min(max(percentage ?? 0, 0), 100)) / 100.0))
-                }
-                // 1.3.30: a Claude line waiting for its sign-in shows the state
-                // where the empty bar was (same slot, so nothing jumps).
-                .opacity(waiting ? 0 : 1)
-            }
-            .frame(height: 4)
-            .overlay(alignment: .leading) {
-                Text(waiting ? ClaudeQuotaLoginRules.waitingText : "")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            Text(waiting ? "" : (percentage.map { "\($0)%" } ?? "—"))
-                .font(.system(.caption2, design: .monospaced))
-                .fontWeight(.medium)
-                .foregroundStyle(displayColor)
-                .frame(width: 36, alignment: .trailing)
-            // Owner (1.5.2): "· resets …" like the full row. The dot hugs the
-            // right-aligned reset text; its few points come from the flexible bar.
-            HStack(spacing: 3) {
-                if !waiting && !trailing.isEmpty {
-                    Text("·").font(.caption2).foregroundStyle(.secondary)
-                }
-                Text(waiting ? "" : trailing)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            .frame(width: 124, alignment: .trailing)
-        }
-        .help(peerWindow.flatMap { QuotaPeerTag.readingHelp(label: scanner.claudeQuotaAccountLabel, window: $0) } ?? "")
+    /// One compact line (`CompactLimitLine`), with the other machine's
+    /// account named in its help when that machine read the window.
+    private static func compactLimitLine(label: String, percentage: Int?, trailing: String, waiting: Bool = false, historical: Bool = false, peerWindow: RateLimits.RateWindow? = nil, peerLabel: String = "") -> some View {
+        CompactLimitLine(label: label, percentage: percentage, trailing: trailing, waiting: waiting, historical: historical)
+            .help(peerWindow.flatMap { QuotaPeerTag.readingHelp(label: peerLabel, window: $0) } ?? "")
     }
 
     private func compactSessionRows(_ sessions: [ClaudeSession], remote: [PeerSession]) -> some View {
@@ -2544,7 +2507,7 @@ struct DetailWindowView: View {
         return services.blobWorldReachable ? VisualizerLocalization.text("Running") : VisualizerLocalization.text("Off")
     }
 
-    private func compactResetText(_ date: Date, isStale: Bool, now: Date) -> String {
+    private static func compactResetText(_ date: Date, isStale: Bool, now: Date) -> String {
         if isStale { return VisualizerLocalization.text("No recent reading") }
         let remaining = date.timeIntervalSince(now)
         if remaining <= 0 { return VisualizerLocalization.text("reset passed") }
