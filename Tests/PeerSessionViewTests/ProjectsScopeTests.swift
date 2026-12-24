@@ -184,17 +184,21 @@ final class ProjectsScopeTests: XCTestCase {
     func testProjectEditingRefusalsShowReadableReasons() throws {
         let defaults = isolatedDefaults("projects-refusals")
         let prefs = UsageProjectPreferences(defaults: defaults)
-        try prefs.createGroup("suite")
-        try prefs.createGroup("other")
+        // Group names no other test can have registered as a repository: the
+        // resolver's repository names are shared by every test in the process.
+        let unique = UUID().uuidString.prefix(8).lowercased()
+        let suite = "suite-\(unique)", other = "other-\(unique)"
+        try prefs.createGroup(suite)
+        try prefs.createGroup(other)
         func reason(_ operation: () throws -> Void) -> String {
             do { try operation(); return "" } catch { return error.localizedDescription }
         }
         let refusals = [
             reason { try prefs.createGroup("/private/path") },
-            reason { try prefs.createGroup("SUITE") },
+            reason { try prefs.createGroup(suite.uppercased()) },
             reason { try prefs.renameGroup("missing", to: "x") },
-            reason { try prefs.renameGroup("suite", to: "other") },
-            reason { try prefs.addRepository("unknown", to: "suite", knownRepositories: []) },
+            reason { try prefs.renameGroup(suite, to: other) },
+            reason { try prefs.addRepository("unknown", to: suite, knownRepositories: []) },
             reason { try prefs.removeRepository("x", from: "missing") },
             reason { try prefs.assign("builder", to: "notes", knownRepositories: []) },
             reason { try UsageProfileArchive.setArchived("../x", archived: true, defaults: defaults) },
@@ -204,13 +208,13 @@ final class ProjectsScopeTests: XCTestCase {
             XCTAssertFalse(text.contains("error 0"), "bare Foundation text: \(text)")
             XCTAssertFalse(text.contains("UsageLedgerError"), "type name leaked: \(text)")
         }
-        XCTAssertEqual(refusals[1], "A group named 'SUITE' already exists.")
+        XCTAssertEqual(refusals[1], "A group named '\(suite.uppercased())' already exists.")
         XCTAssertEqual(UsageLedgerError.invalidArgument("'fun' is already a repository name. Pick another group name.").localizedDescription,
                        "'fun' is already a repository name. Pick another group name.")
         XCTAssertEqual(UsageLedgerError.notOpen.localizedDescription, UsageLedgerError.notOpen.description)
         // Renaming a group to its own name (case change) stays allowed.
-        try prefs.renameGroup("suite", to: "Suite")
-        XCTAssertNotNil(prefs.groups["Suite"])
+        try prefs.renameGroup(suite, to: suite.capitalized)
+        XCTAssertNotNil(prefs.groups[suite.capitalized])
     }
 
     func testGroupCommandsArePublicAndTyped() {
