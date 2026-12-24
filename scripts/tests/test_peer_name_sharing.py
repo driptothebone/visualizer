@@ -9,7 +9,11 @@ class PeerNameSharingWiringTests(unittest.TestCase):
     def test_peer_names_require_explicit_off_by_default_policy(self):
         server = (ROOT / 'Sources/ClaudeVisualizerCore/PeerStateHTTPServer.swift').read_text()
         self.assertIn('shareSessionNames: @escaping @Sendable () -> Bool = { false }', server)
-        self.assertIn('NetworkStateProjection.encode(data, keepDisplayNames: shareSessionNames())', server)
+        self.assertRegex(
+            server,
+            r'NetworkStateProjection\.encode\(data,\s*keepDisplayNames:\s*shareSessionNames\(\),'
+            r'\s*maximumAge:\s*maximumStateAge\)',
+        )
 
     def test_preference_is_read_through_thread_safe_gate(self):
         services = (ROOT / 'visualizer/visualizer/ClaudeVisualizer/Services/ExternalServices.swift').read_text()
