@@ -92,6 +92,60 @@ final class ThemedMenuLongListTests: XCTestCase {
         } while Date() < end
     }
 
+    /// How long a wait on an observed condition may take: far more than a
+    /// loaded machine needs, so only a real failure reaches it.
+    private static let patience: TimeInterval = 20
+
+    /// Runs main-loop turns until `done` holds. False when it still does not
+    /// after `patience`. A fast machine does not wait and a slow one gets
+    /// the turns it needs (a CI runner under load takes over half a second
+    /// for one turn of this window).
+    private func pump(_ window: NSWindow, until done: () -> Bool) -> Bool {
+        let end = Date(timeIntervalSinceNow: Self.patience)
+        while !done() {
+            guard Date() < end else { return false }
+            pump(window, seconds: 0)
+        }
+        return true
+    }
+
+    /// Runs main-loop turns until `value` exists and was the same on three
+    /// turns in a row, so layout has stopped moving it. Nil if it never is.
+    private func settled<Value: Equatable>(_ window: NSWindow, _ value: () -> Value?) -> Value? {
+        var last: Value?
+        var steady = 0
+        let reached = pump(window, until: {
+            let now = value()
+            steady = now != nil && now == last ? steady + 1 : 0
+            last = now
+            return steady >= 3
+        })
+        return reached ? last : nil
+    }
+
+    /// One click at `point` (window coordinates), handed to the application
+    /// as built here, with a main-loop turn between press and release.
+    ///
+    /// #236: the click used to be posted to the application's event queue
+    /// and read back from it. An event read from the queue gets its place in
+    /// the window from where the window server has that window, and until
+    /// the server has placed a window that was just ordered in (many turns
+    /// on a loaded machine), the event reads as if the window sat in the
+    /// screen's top-left corner. The press then lands that far from its
+    /// target: beside the button (nothing opens), or on a native pop-up
+    /// button, whose menu blocks the test for good. A real click comes from
+    /// the window server, which places it itself.
+    private func click(_ window: NSWindow, at point: NSPoint) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                                         timestamp: ProcessInfo.processInfo.systemUptime,
+                                                         windowNumber: window.windowNumber, context: nil,
+                                                         eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
+            NSApplication.shared.sendEvent(event)
+            pump(window, seconds: 0)
+        }
+    }
+
     private func outputDirectory() -> URL? {
         guard let path = ProcessInfo.processInfo.environment["VISUALIZER_RENDER_DIR"], !path.isEmpty else { return nil }
         let url = URL(fileURLWithPath: path)
@@ -181,15 +235,7 @@ final class ThemedMenuLongListTests: XCTestCase {
     /// Measure the visible rows in the actual clip view. The model can
     /// highlight an item even when it is hundreds of rows off screen.
     private func assertSelectionVisible(_ panel: NSWindow, row: Int) throws {
-        func list(_ view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView, scroll.documentVisibleRect.height > 50 { return scroll }
-            for child in view.subviews {
-                if let scroll = list(child) { return scroll }
-            }
-            return nil
-        }
-        let content = try XCTUnwrap(panel.contentView)
-        let scroll = try XCTUnwrap(list(content))
+        let scroll = try XCTUnwrap(list(in: panel))
         let document = try XCTUnwrap(scroll.documentView)
         let clip = scroll.documentVisibleRect
         let top = document.isFlipped ? clip.minY : document.bounds.maxY - clip.maxY
@@ -332,11 +378,24 @@ final class ThemedMenuLongListTests: XCTestCase {
         return try DesktopUsageAnalytics(data: JSONSerialization.data(withJSONObject: document), localMachineName: "Studio")
     }
 
+    /// The scrolling list inside an open panel, once it is laid out there.
+    private func list(in panel: NSWindow) -> NSScrollView? {
+        func find(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentVisibleRect.height > 50 { return scroll }
+            for child in view.subviews {
+                if let scroll = find(child) { return scroll }
+            }
+            return nil
+        }
+        return panel.contentView.flatMap(find)
+    }
+
     /// The Analytics Project menu with 300 long names, opened by a click in
-    /// both themes.
+    /// both themes. One window at a time, and every step waits for what it
+    /// needs to see instead of for a fixed time (#236).
     func testAnalyticsProjectMenuWithThreeHundredProjects() throws {
-        defer { closeAll() }
         for theme in VisualTheme.allCases {
+            defer { closeAll() }
             let defaults = isolatedDefaults("menu203-analytics")
             defaults.set(theme.rawValue, forKey: VisualTheme.defaultsKey)
             let fixture = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -349,43 +408,27 @@ final class ThemedMenuLongListTests: XCTestCase {
                 .frame(maxWidth: 520)
                 .defaultAppStorage(defaults)
             let window = window(view, theme: theme, size: NSSize(width: 520, height: 700))
-            pump(window, seconds: 0.4)
-            let frame = try XCTUnwrap(ThemedMenuInspector.buttonFrame(in: window, title: "Project"))
-            // SwiftUI tracks presses with NSApp.currentEvent, including
-            // the matching mouse-up. Direct window.sendEvent bypasses it.
-            XCTAssertTrue((10...48).contains(frame.height), "Expected one button, got \(frame)")
-            let app = NSApplication.shared
-            let point = NSPoint(x: frame.midX, y: frame.midY)
-            window.makeKey()
-            var events: [NSEvent] = []
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                                                             timestamp: ProcessInfo.processInfo.systemUptime,
-                                                             windowNumber: window.windowNumber, context: nil,
-                                                             eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0))
-                events.append(event)
-            }
-            for event in events.reversed() { app.postEvent(event, atStart: true) }
-            for _ in 0..<2 {
-                guard let event = app.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .distantPast,
-                                                inMode: .default, dequeue: true) else { break }
-                app.sendEvent(event)
-                pump(window, seconds: 0.04)
-            }
-            pump(window, seconds: 0.6)
-            XCTAssertNotNil(ThemedMenuInspector.panel,
-                            "\(theme) clicking Project at \(frame) must open its menu, key=\(window.isKeyWindow)")
+            let button = try XCTUnwrap(settled(window) { ThemedMenuInspector.buttonFrame(in: window, title: "Project") },
+                                       "\(theme): the Project button is laid out and stays where it is")
+            XCTAssertTrue((10...48).contains(button.height), "Expected one button, got \(button)")
+            // The window is not key and need not be: the test process may
+            // not activate, and the button takes the first click.
+            try click(window, at: NSPoint(x: button.midX, y: button.midY))
+            XCTAssertTrue(pump(window, until: { ThemedMenuInspector.panel != nil }),
+                          "\(theme) clicking Project at \(button) must open its menu")
             XCTAssertTrue(ThemedMenuInspector.isSearchable)
             XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 301)
             try checkGeometry(window, "analytics \(theme)")
+            // The picture shows the list as it stays (its scroller takes its room a turn later).
+            XCTAssertNotNil(settled(window) { ThemedMenuInspector.panel.flatMap(list(in:))?.contentView.bounds },
+                            "\(theme): the open panel lays out its list")
             try picture(window, name: "menu203-analytics-\(theme.rawValue)-project")
             ThemedMenuInspector.type("project-299")
-            pump(window, seconds: 0.15)
-            XCTAssertEqual(ThemedMenuInspector.visibleLabels.count, 1)
+            XCTAssertTrue(pump(window, until: { ThemedMenuInspector.visibleLabels.count == 1 }),
+                          "\(theme): typing leaves one project, not \(ThemedMenuInspector.visibleLabels.count)")
             ThemedMenuInspector.press(keyCode: 36)
-            pump(window, seconds: 0.2)
-            XCTAssertNil(ThemedMenuInspector.panel)
-            XCTAssertEqual(model.selection.project, "project-key-299")
+            XCTAssertTrue(pump(window, until: { ThemedMenuInspector.panel == nil && model.selection.project == "project-key-299" }),
+                          "\(theme): Return chooses the project and closes the menu, got \(String(describing: model.selection.project))")
         }
     }
 }
