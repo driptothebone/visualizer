@@ -21,6 +21,9 @@ import ClaudeVisualizerCore
 /// unchanged, and superseding that machine's previous import when updated.
 /// The same pass imports each folder's `history/` supplement
 /// (`UsageLedgerMachineHistory`, s128) in its own namespace and receipt.
+///
+/// Once caught up, a round also checks the saved Claude Code weeks against the
+/// ledger (`SavedWeekLedgerCheck`, #234): each week file once.
 actor CLILedgerIngestionService {
     private var loop: Task<Void, Never>?
     private var importer: CLILedgerImporter?
@@ -28,6 +31,8 @@ actor CLILedgerIngestionService {
     private var registered = false
     private var legacyWeeksImported = false
     private var machineImportsDone = false
+    /// #234: the saved Claude Code weeks that need no further look this launch.
+    private var settledSavedWeeks = Set<String>()
 
     /// Starts the loop once; later calls are no-ops.
     func start(
@@ -158,6 +163,17 @@ actor CLILedgerIngestionService {
                         if case .imported = $0.result { return true }
                         return false
                     }
+                }
+                if !outcome.hasBacklog, !outcome.cancelled, !Task.isCancelled {
+                    // #234: with every transcript read, each saved Claude Code
+                    // week is checked once against the ledger's own total for
+                    // that week (a week that just ended, on the next round).
+                    SavedWeekLedgerCheck.checkClaudeWeeks(
+                        directory: archiveRoot.appendingPathComponent("weekly-reports", isDirectory: true),
+                        store: store,
+                        installationID: local,
+                        settled: &settledSavedWeeks
+                    )
                 }
                 return (committed || outcome.committed, outcome.hasBacklog)
             } catch {

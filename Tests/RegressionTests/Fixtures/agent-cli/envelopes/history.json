@@ -11,14 +11,16 @@
             "costUSD" : "1.50",
             "sessions" : 3,
             "tokens" : 1000000,
-            "tool" : "claude-code"
+            "tool" : "claude-code",
+            "unavailableReason" : null
           },
           {
             "activeSeconds" : null,
             "costUSD" : null,
             "sessions" : null,
             "tokens" : null,
-            "tool" : "codex-cli"
+            "tool" : "codex-cli",
+            "unavailableReason" : null
           }
         ],
         "weekId" : "2026-W39",

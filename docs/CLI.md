@@ -332,7 +332,7 @@ visualizer blob-world
 | `visualizer pricing` | Price-list checks: models without a verified price. |
 | `visualizer reports list [--page-size N] [--cursor TOKEN]` | Saved usage reports. |
 | `visualizer reports show <token>` | One saved report; `<token>` comes from `reports list`. |
-| `visualizer history [--weeks N]` | Archived weekly totals per tool (default 8 weeks). |
+| `visualizer history [--weeks N]` | Archived weekly totals per tool (default 8 weeks). A saved Claude Code week is checked once against the usage history (see [Usage ledger](USAGE-LEDGER.md)): its tokens, cost and sessions are then the usage history's for that week. A week whose usage was not saved and that the usage history does not hold has `null` numbers and an `unavailableReason` in its tool row, never zero. In a week rebuilt this way, `activeSeconds` is `null` when no active time was saved. |
 | `visualizer access-log [--limit N] [--listener dashboard\|peer]` | Recent requests to the web dashboard and Other machines listeners, with the key name and the reason for a refusal (default 50 events). Also spelled `access-log list`. |
 | `visualizer access-log clear --yes` | Clear the access log. |
 | `visualizer blob-world` | Blob World: on or off, running, its address, display options and blob counts. |
@@ -804,7 +804,7 @@ Each command's `result` has a fixed shape. Rows are listed once and reused. App 
 | `usage`, `series`, `pricing`, `reports list`, `reports show` | `document`: the read-only query service's answer document, in its own formats (see [Output](#output) and [Usage, series, pricing and reports](#usage-series-pricing-and-reports)). Partial coverage exits 5. |
 | `limits` | `limits` [limit] |
 | `balances` | `balances` [balance] |
-| `history` | `weeks` [{`weekId`, `weekStart`, `tools` [{`tool`, `tokens`, `costUSD`, `sessions`, `activeSeconds`}]}], `unavailableReason` |
+| `history` | `weeks` [{`weekId`, `weekStart`, `tools` [{`tool`, `tokens`, `costUSD`, `sessions`, `activeSeconds`, `unavailableReason`}]}], `unavailableReason` |
 | `peer status` | `enabled`, `lanAddress`, `tailscaleAddress`, `activeAddress`, `connection`, `machineName`, `lastError`, `usageSharing`, `outboundKeyStored`, `outboundKeyReadStatus` (`missing`, `ready`, `approval_needed`, `unavailable`), `outboundKeyProblem`, `sharing` (one listener object, this Mac's Other machines listener), `acceptedKeys` |
 | `peer address` | `lanAddress`, `tailscaleAddress`, `changed`, and `machine` (the added machine's id; absent for the first machine) |
 | `peer key set`, `peer key remove` | `stored`, `changed`, and `machine` (the added machine's id; absent for the first machine) |

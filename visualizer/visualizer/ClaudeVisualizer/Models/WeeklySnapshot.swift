@@ -44,6 +44,13 @@ nonisolated struct WeeklySnapshot: Codable, Identifiable {
     /// (`CLILedgerLegacyWeeks.isWrittenAlongsideTranscriptLedger`).
     var writtenAlongsideTranscriptLedger: Bool? = nil
 
+    /// What checking this saved Claude Code week against the usage ledger
+    /// decided (#234, Core `SavedWeekLedgerCheck`): `"ledger"` when its
+    /// tokens, cost and session count are the ledger's for that week,
+    /// `"unknown"` when its usage was not saved and the ledger does not hold
+    /// it. `nil`: not checked, or nothing to check.
+    var ledgerCheck: String? = nil
+
     /// The amount a surface may show, or nil when the cost is known to be unavailable.
     var knownTotalCost: Double? { totalCostIsKnown == false ? nil : totalCost }
 

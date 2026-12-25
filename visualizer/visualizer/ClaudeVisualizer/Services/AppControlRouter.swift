@@ -458,6 +458,8 @@ final class AppControlHost {
                                      costUSD: snapshot.knownTotalCost.flatMap { AppControlHistoryValues.costUSD($0) },
                                      sessions: AppControlHistoryValues.count(snapshot.totalSessionCount),
                                      activeSeconds: AppControlHistoryValues.seconds(snapshot.totalActiveTime))
+                // #234: a saved week whose usage is unknown has no numbers.
+                .applying(ledgerCheck: snapshot.ledgerCheck)
             var entry = byWeek[snapshot.weekId] ?? (snapshot.weekStart, [])
             entry.tools.append(row)
             byWeek[snapshot.weekId] = entry

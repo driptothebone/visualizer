@@ -33,12 +33,23 @@ public enum LedgerWeeklyTotals {
         try read(store: store, weekKey: weekKey, installationID: installationID, completeConversationScan: true)
     }
 
-    private static func read(store: UsageLedgerStore, weekKey: String, installationID: String?, completeConversationScan: Bool) throws -> [SessionProvider: Value] {
+    /// One tool's week, for a week that may be long past (#234: a saved week
+    /// is checked against the ledger's own total for that week). The complete
+    /// conversation scan, so a busy week is counted rather than refused.
+    static func readComplete(store: UsageLedgerStore, weekKey: String, installationID: String? = nil,
+                             only provider: SessionProvider) throws -> Value? {
+        try read(store: store, weekKey: weekKey, installationID: installationID, completeConversationScan: true,
+                 only: provider)[provider]
+    }
+
+    private static func read(store: UsageLedgerStore, weekKey: String, installationID: String?, completeConversationScan: Bool,
+                             only: SessionProvider? = nil) throws -> [SessionProvider: Value] {
         SettledWork.shared.add(.weeklyAggregateReads)
         guard let span = UsageLedgerWeekSpan(weekKey: weekKey) else { throw UsageLedgerError.invalidArgument("invalid weekly headline period") }
         let local = try installationID ?? store.metadataValue(forKey: "local_installation_id")
         var values: [SessionProvider: Value] = [:]
-        for (provider, harness) in [(SessionProvider.claude, UsageHarness.claudeCode), (.codex, .codexCLI), (.hermes, .hermes), (.opencode, .opencode)] {
+        for (provider, harness) in [(SessionProvider.claude, UsageHarness.claudeCode), (.codex, .codexCLI), (.hermes, .hermes), (.opencode, .opencode)]
+        where only == nil || only == provider {
             var filter = UsageLedgerFilter(grain: .day, periodFrom: span.firstDayKey, periodTo: span.lastDayKey,
                 measurementSources: measurementSources, installationID: local, harness: harness)
             var overall = try store.query(filter, grouping: [.harness], limit: 1)

@@ -32766,6 +32766,7 @@ private struct RecentSessionEventStoreSelfTest {
         runSubprocessChildren15Tests()
         runWeeklySubprocessChildren26Tests()
         runWeeklyRolloverRunning143Tests()
+        runSavedWeekLedgerCheck234Tests()
         runDockMenuBarPresenceTests()
         runBlobWorldRound2Tests()
         runS127WebFeedbackTests()

@@ -1570,6 +1570,18 @@ public enum CLILedgerLegacyWeeks {
         return value.boolValue
     }
 
+    /// True when this archive's totals count each response once and can only
+    /// be a fallback: it was saved alongside the transcript ledger, or its
+    /// totals are the ledger's own for that week (#234,
+    /// `SavedWeekLedgerCheck`). Totals that came from the ledger are never
+    /// imported back as an old over-counted week, and never stand in for the
+    /// transcripts they were read from.
+    public static func isFallbackOnly(_ data: Data) -> Bool {
+        if isWrittenAlongsideTranscriptLedger(data) { return true }
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return object[SavedWeekLedgerCheck.key] as? String == SavedWeekLedgerCheck.ledgerValue
+    }
+
     /// Import options for an archive of `lane` whose provenance is not known
     /// to be the transcript ledger's: the old Claude per-line overcount is
     /// corrected and labelled `estimated`.
@@ -1580,7 +1592,7 @@ public enum CLILedgerLegacyWeeks {
     /// Import options for this archive's bytes (both the local import and
     /// another Mac's folder use this).
     public static func options(for lane: CLILedgerLane, archive data: Data) -> UsageLedgerLegacyImportOptions {
-        options(for: lane, writtenAlongsideTranscriptLedger: isWrittenAlongsideTranscriptLedger(data))
+        options(for: lane, writtenAlongsideTranscriptLedger: isFallbackOnly(data))
     }
 
     private static func options(for lane: CLILedgerLane,
@@ -1623,7 +1635,7 @@ public enum CLILedgerLegacyWeeks {
                     throw UsageLedgerError.pathTraversalIdentifier(url.path)
                 }
                 let data = try Data(contentsOf: url)
-                let fallbackOnly = isWrittenAlongsideTranscriptLedger(data)
+                let fallbackOnly = isFallbackOnly(data)
                 let plan = try UsageLedgerLegacyImport.plan(
                     data: data,
                     identity: identity,

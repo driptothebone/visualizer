@@ -801,18 +801,23 @@ public struct HistoryToolRow: Equatable, Sendable {
     public var costUSD: String?
     public var sessions: Int?
     public var activeSeconds: Int?
+    /// Why this tool's week has no numbers (#234), or nil. A week whose usage
+    /// was not saved and cannot be rebuilt reads as unknown, never as zero.
+    public var unavailableReason: String?
 
-    public init(tool: String, tokens: Int?, costUSD: String?, sessions: Int?, activeSeconds: Int?) {
+    public init(tool: String, tokens: Int?, costUSD: String?, sessions: Int?, activeSeconds: Int?,
+                unavailableReason: String? = nil) {
         self.tool = tool
         self.tokens = tokens
         self.costUSD = costUSD
         self.sessions = sessions
         self.activeSeconds = activeSeconds
+        self.unavailableReason = unavailableReason
     }
 
     public var json: [String: Any] {
         ["tool": tool, "tokens": orNull(tokens), "costUSD": orNull(costUSD), "sessions": orNull(sessions),
-         "activeSeconds": orNull(activeSeconds)]
+         "activeSeconds": orNull(activeSeconds), "unavailableReason": orNull(unavailableReason)]
     }
 
     public init?(json: [String: Any]) {
@@ -822,6 +827,7 @@ public struct HistoryToolRow: Equatable, Sendable {
         costUSD = f.optionalString("costUSD")
         sessions = f.optionalInt("sessions")
         activeSeconds = f.optionalInt("activeSeconds")
+        unavailableReason = f.optionalString("unavailableReason")
         if f.failed { return nil }
     }
 }

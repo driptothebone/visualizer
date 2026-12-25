@@ -346,7 +346,10 @@ public enum VisualizerCLIRender {
                 [tool.tool, tool.tokens.map(grouped) ?? "—", tool.costUSD.map { "$\($0)" } ?? "—",
                  tool.sessions.map(String.init) ?? "—", tool.activeSeconds.map { "\($0 / 3600)h \($0 % 3600 / 60)m" } ?? "—"]
             }
-            blocks.append(title + "\n" + table(["TOOL", "TOKENS", "COST", "SESSIONS", "ACTIVE"], rows))
+            // A tool whose week is unknown says why under the table (#234).
+            let reasons = week.tools.compactMap { tool in tool.unavailableReason.map { "\(tool.tool): \($0)" } }
+            blocks.append(([title, table(["TOOL", "TOKENS", "COST", "SESSIONS", "ACTIVE"], rows)] + reasons)
+                .joined(separator: "\n"))
         }
         return blocks.isEmpty ? "No weekly history yet." : blocks.joined(separator: "\n\n")
     }
