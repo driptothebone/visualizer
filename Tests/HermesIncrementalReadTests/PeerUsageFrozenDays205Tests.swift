@@ -1,5 +1,5 @@
 import XCTest
-@testable import ClaudeVisualizerCore
+@_spi(LedgerOracle) @testable import ClaudeVisualizerCore
 import VisualizerTestSupport
 
 /// #205: finished days are frozen. The peer usage file is spliced from
@@ -279,9 +279,9 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
 
         // An opaque ID means a real but private project on the receiving machine.
         XCTAssertEqual(try sent(2), [:])
-        try write([]) { try $0.writeMetadata(key: "git_project.test", value: "first") }
+        try write([]) { try $0.writeMetadata(key: GitProjectNames.verifiedPrefix + "test", value: "first") }
         XCTAssertEqual(try sent(1), [.claudeCode: PeerUsageExchange.pseudonym("project", "First")])
-        try write([]) { try $0.writeMetadata(key: "git_project.test", value: "Second") }
+        try write([]) { try $0.writeMetadata(key: GitProjectNames.verifiedPrefix + "test", value: "Second") }
         XCTAssertEqual(try sent(2), [.codexCLI: PeerUsageExchange.pseudonym("project", "Second")])
         try assertSpliced(frozen, built: 0, "no change after the replacement")
         let store = try readOnly()
@@ -385,22 +385,25 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
         }
     }
 
-    func testLegacyCutoffAlsoAppliesToPublishedWeeks() throws {
+    /// #205: a weekly summary's folder is held to the same rule as a day's,
+    /// whenever it was recorded.
+    func testAPublishedWeekCarriesAProjectOnlyOnceGitConfirmedItsFolder() throws {
         var week = weekFact("old", week: "2026-W40")
         week.projectID = "plain-folder"
         try write([week])
         let frozen = PeerUsageFrozenDays(recheck: { .off })
-        let first = try assertSpliced(frozen, built: 1, "the weekly summary has a project")
-        XCTAssertNotNil(try PeerUsageExchange.decode(first.bytes).facts.first?.projectID)
-        try write([]) { try $0.writeMetadata(key: "git_only_project_cutoff_v1", value: "1") }
-        let unverified = try assertSpliced(frozen, built: 1, "old folder hint is excluded")
+        let unverified = try assertSpliced(frozen, built: 1, "a folder hint is excluded")
         let facts = try PeerUsageExchange.decode(unverified.bytes).facts
         XCTAssertEqual(facts.count, 1)
         XCTAssertNil(facts.first?.projectID)
         XCTAssertEqual(facts.first?.counts.totalTokens, 5_000)
+        // A name a tool merely recorded proves nothing.
         try write([]) { try $0.writeMetadata(key: "git_project.example", value: "plain-folder") }
+        XCTAssertEqual(try assertSpliced(frozen, built: 0, "a recorded name is no evidence").bytes, unverified.bytes)
+        try write([]) { try $0.recordRepositoriesForTesting(["plain-folder"]) }
         let proven = try assertSpliced(frozen, built: 1, "Git evidence refreshes a finished week")
-        XCTAssertEqual(proven.bytes, first.bytes)
+        XCTAssertEqual(try PeerUsageExchange.decode(proven.bytes).facts.first?.projectID,
+                       PeerUsageExchange.pseudonym("project", "plain-folder"))
     }
 
     func testNameSharingChangeEncodesEveryPartAgain() throws {
@@ -708,10 +711,12 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
             return entry
         }
         func confirm(_ store: UsageLedgerStore, _ name: String) throws {
-            let record = UsageProjectResolver.RepositoryIdentity(commonDirectoryID: "common", name: name)
+            let record = UsageProjectResolver.RepositoryIdentity(commonDirectoryID: "common-" + name, name: name, ownCheckout: true,
+                                                                 seenMs: 1, scratch: false)
             let key = ReadOnlyPseudonym.make("git-path", raw: name)
             try store.writeMetadata(key: "git_resolution." + key,
                                     value: String(decoding: try JSONEncoder().encode(record), as: UTF8.self))
+            try store.reconcileProjectAliases()
         }
         try write(facts) { store in
             for name in names where name != "plain-folder" && name != "recorded-only" {
@@ -731,9 +736,11 @@ final class PeerUsageFrozenDays205Tests: XCTestCase {
         XCTAssertEqual(try PeerUsageExchange.projectedWire(Data(contentsOf: file)), try Data(contentsOf: file))
         // A newly confirmed folder changes even a finished day's name.
         try write([]) { try confirm($0, "plain-folder") }
-        XCTAssertEqual(try publish(true).facts.compactMap(\.projectName).sorted(), ["Notebook", "plain-folder"])
+        let confirmed = try publish(true)
+        XCTAssertEqual(confirmed.facts.compactMap(\.projectName).sorted(), ["Notebook", "plain-folder"])
+        XCTAssertEqual(confirmed.facts.filter { $0.projectID != nil }.count, named.facts.filter { $0.projectID != nil }.count + 1)
         let withoutNames = try publish(false)
-        XCTAssertEqual(withoutNames.facts.map(\.projectID), named.facts.map(\.projectID))
+        XCTAssertEqual(withoutNames.facts.map(\.projectID), confirmed.facts.map(\.projectID))
         XCTAssertTrue(withoutNames.facts.allSatisfy { $0.projectName == nil && $0.profileName == nil })
         XCTAssertEqual(try Data(contentsOf: file), try oracle().bytes)
     }

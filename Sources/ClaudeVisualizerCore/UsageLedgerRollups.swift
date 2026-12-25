@@ -48,7 +48,8 @@ enum UsageLedgerRollups {
     // v12 replaces partial early Codex prices with whole-day estimates (#207).
     // v13 corrects misidentified flat-rate models across CLI peers (#207).
     // v14 refreshes peer usage when Git confirms or withdraws a project (#205).
-    static let liftVersion = 14
+    // v15 holds every fact, another machine's included, to verified names (#205).
+    static let liftVersion = 15
 
     static var format: String { "schema\(UsageLedgerSchema.version)|lift\(liftVersion)|\(AccountingCalendar.identifier)" }
 
@@ -280,9 +281,9 @@ enum UsageLedgerRollups {
         "f.installation_id = json_extract(\(value),'$.installationID') AND f.profile_id = json_extract(\(value),'$.profileID') AND f.child_session_id = json_extract(\(value),'$.sessionID')"
     }
 
-    /// The facts whose resolved repository a `git_project.*` value names.
+    /// The facts whose resolved repository a `git_verified.*` value names.
     static func gitProjectFacts(_ value: String) -> String {
-        "lower(f.project_id) = lower(\(value)) AND \(UsageLedgerLift.requiresKnownProjectSQL)"
+        "lower(f.project_id) = lower(\(value))"
     }
 
     static let triggerNames: [String] = ["insert", "update", "delete"].flatMap { ["rollup_fact_\($0)", "rollup_money_\($0)"] }
@@ -311,12 +312,14 @@ enum UsageLedgerRollups {
         // the replaced value is read in a BEFORE INSERT trigger.
         func dependent(_ key: String, _ value: String) -> String {
             bumpFactsIf("\(key) LIKE 'session_attribution.%'", attributionFacts(value))
-                + bumpFactsIf("\(key) LIKE 'git_project.%'", gitProjectFacts(value), affectsPeer: true)
-                + bumpFactsIf("\(key) LIKE 'git_alias.%'", "lower(f.project_id) = substr(\(key), 11) OR (f.harness = 'hermes' AND f.project_id IS NULL)")
+                + bumpFactsIf("\(key) LIKE '\(GitProjectNames.verifiedPrefix)%'", gitProjectFacts(value), affectsPeer: true)
+                + bumpFactsIf("\(key) LIKE '\(UsageLedgerMachineImport.namesMetadataPrefix)%'",
+                              "f.installation_id = substr(\(key), \(UsageLedgerMachineImport.namesMetadataPrefix.count + 1))")
+                + bumpFactsIf("\(key) LIKE 'git_alias.%'", "lower(f.project_id) = substr(\(key), 11) OR lower(f.project_id) = lower(\(value)) OR (f.harness = 'hermes' AND f.project_id IS NULL)")
                 + bumpFactsIf("\(key) = 'git_only_project_cutoff_v1'", "1", affectsPeer: true)
                 + "UPDATE rollup_state SET value = CAST(value AS INTEGER) + 1 WHERE key = 'sh_rev' AND \(key) LIKE 'self_hosted_%'; "
         }
-        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 't3_launcher.%' OR KEY LIKE 'machine_import.%')"
+        let relevant = "(KEY LIKE 'session_attribution.%' OR KEY LIKE 'git_project.%' OR KEY LIKE '\(GitProjectNames.verifiedPrefix)%' OR KEY LIKE 'git_alias.%' OR KEY = 'git_only_project_cutoff_v1' OR KEY LIKE 'self_hosted_%' OR KEY LIKE 't3_launcher.%' OR KEY LIKE 'machine_import.%')"
         let existing = "(SELECT m.value FROM ledger_metadata m WHERE m.key = NEW.key)"
         out.append("CREATE TEMP TRIGGER IF NOT EXISTS rollup_metadata_before_insert BEFORE INSERT ON main.ledger_metadata WHEN \(relevant.replacingOccurrences(of: "KEY", with: "NEW.key")) AND \(existing) IS NOT NEW.value BEGIN "
             + dependent("NEW.key", existing) + dependent("NEW.key", "NEW.value") + "\(contentSQL) END")

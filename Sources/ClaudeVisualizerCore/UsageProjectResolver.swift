@@ -32,9 +32,16 @@ public final class UsageProjectResolver: @unchecked Sendable {
         /// #200: a walk found another repository at this path than the one
         /// recorded before, so the path alone does not say which it was.
         public let reused: Bool?
+        /// #205: whether the repository's own checkout (the folder that
+        /// holds its `.git`) lies in a coding tool's own data folder
+        /// (`scratchFolders`): a copy a tool made to work in. Such a
+        /// repository is a project only through its origin. Nil when no
+        /// walk has said (a record saved before #205).
+        public let scratch: Bool?
 
         public init(commonDirectoryID: String, name: String, ownMarker: Bool? = nil,
-                    ownCheckout: Bool? = nil, linkedSinceMs: Int64? = nil, seenMs: Int64? = nil, reused: Bool? = nil) {
+                    ownCheckout: Bool? = nil, linkedSinceMs: Int64? = nil, seenMs: Int64? = nil, reused: Bool? = nil,
+                    scratch: Bool? = nil) {
             self.commonDirectoryID = commonDirectoryID
             self.name = name
             self.ownMarker = ownMarker
@@ -42,12 +49,22 @@ public final class UsageProjectResolver: @unchecked Sendable {
             self.linkedSinceMs = linkedSinceMs
             self.seenMs = seenMs
             self.reused = reused
+            self.scratch = scratch
         }
 
         fileprivate func with(ownMarker: Bool? = nil, reused: Bool? = nil, seenMs: Int64? = nil) -> RepositoryIdentity {
             var result = RepositoryIdentity(commonDirectoryID: commonDirectoryID, name: name, ownMarker: ownMarker ?? self.ownMarker,
                                             ownCheckout: ownCheckout, linkedSinceMs: linkedSinceMs,
-                                            seenMs: seenMs ?? self.seenMs, reused: reused ?? self.reused)
+                                            seenMs: seenMs ?? self.seenMs, reused: reused ?? self.reused, scratch: scratch)
+            result.origin = origin
+            return result
+        }
+
+        /// The same record with what is known about where its checkout lies.
+        func located(scratch: Bool) -> RepositoryIdentity {
+            var result = RepositoryIdentity(commonDirectoryID: commonDirectoryID, name: name, ownMarker: ownMarker,
+                                            ownCheckout: ownCheckout, linkedSinceMs: linkedSinceMs,
+                                            seenMs: seenMs, reused: reused, scratch: scratch)
             result.origin = origin
             return result
         }
@@ -62,7 +79,7 @@ public final class UsageProjectResolver: @unchecked Sendable {
             guard let other else { return false }
             return commonDirectoryID == other.commonDirectoryID && name == other.name && ownMarker == other.ownMarker
                 && ownCheckout == other.ownCheckout && linkedSinceMs == other.linkedSinceMs && reused == other.reused
-                && origin == other.origin
+                && origin == other.origin && scratch == other.scratch
         }
 
         /// #200: how far `seenMs` moves on before it is saved again.
@@ -298,6 +315,32 @@ public final class UsageProjectResolver: @unchecked Sendable {
         self.temporaryRoots = temporaryRoots
     }
 
+    /// #205: folders under the home folder that belong to a coding tool or
+    /// to the system, not to the person's work. A repository whose own
+    /// checkout lies in one is a copy a tool made (a task workspace, a
+    /// review clone, a plugin): `RepositoryIdentity.scratch`.
+    public static let scratchFolders = [
+        ".hermes", ".claude", ".codex", ".config", ".local", ".cache", ".t3", ".gemini", ".antigravity", ".opencode",
+        "Library/Application Support", "Library/Caches",
+    ]
+
+    /// `scratchFolders` under this home and every registered tool folder,
+    /// as given and with symlinks resolved. Call with `lock` held.
+    private lazy var scratchRoots: [String] = {
+        var roots = Self.scratchFolders.map { home.appendingPathComponent($0).path }
+        roots += sourceRegistry.sources.map(\.root.standardizedFileURL.path).filter { !homePaths.contains($0) && $0 != "/" }
+        return Array(Set(roots.flatMap { [$0, URL(fileURLWithPath: $0).resolvingSymlinksInPath().path] }))
+    }()
+
+    /// Whether `path` (a checkout folder) lies in a tool's own data folder.
+    /// Call with `lock` held.
+    private func isScratch(_ path: String) -> Bool {
+        let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        return scratchRoots.contains { root in
+            path == root || path.hasPrefix(root + "/") || resolved == root || resolved.hasPrefix(root + "/")
+        }
+    }
+
     /// Read only terminal.cwd in the top-level terminal mapping. Never parse or
     /// return other config values (in particular credentials); no YAML dependency.
     public static func terminalWorkingDirectory(config: String, home: URL) -> String? {
@@ -398,10 +441,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
     }
 
     /// The folder name of a recorded repository root that is not home.
+    /// #205: a tool's record of a root is no walk of the disk. The name is
+    /// kept on the usage for a later walk to confirm, and is no project
+    /// until one does (`GitProjectNames.catalog`).
     private func recordedRootName(_ raw: String?) -> String? {
         guard let raw, raw.hasPrefix("/"), let name = PeerUsageExchange.safeName(URL(fileURLWithPath: raw).lastPathComponent), !name.isEmpty,
               !isHome(recordedRoot: raw) else { return nil }
-        registerGitProject(name)
         return fold(name)
     }
 
@@ -419,12 +464,55 @@ public final class UsageProjectResolver: @unchecked Sendable {
     /// An older ledger may never see another transcript in a verified root.
     /// T3 supplies candidate paths only. Recheck Git and the saved identity.
     func refreshRecordedCheckouts(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        let database: URL? = lock.withLock {
+        let due: (database: URL?, hermes: Bool)? = lock.withLock {
             guard !recorded.isEmpty, now - (lastCheckoutRefresh ?? -.infinity) >= 600 else { return nil }
             lastCheckoutRefresh = now
-            return t3Storage.databaseURL
+            defer { hermesFoldersWalked = true }
+            return (t3Storage.databaseURL, !hermesFoldersWalked)
         }
-        guard let database else { return false }
+        guard let due else { return false }
+        let located = due.hermes ? locateHermesFolders() : false
+        guard let database = due.database else { return located }
+        return refreshT3Checkouts(database, now: now) || located
+    }
+
+    /// #205: once per process, the folders Hermes agents keep their working
+    /// copies in (`hermesWorkFolders`, under each Hermes home) are walked
+    /// when a saved record of one does not say where its checkout lies
+    /// (`RepositoryIdentity.scratch`: a record saved before #205). Without
+    /// this such a copy stayed a project until a session touched it again.
+    /// Only folders that exist and already have a record are walked.
+    private var hermesFoldersWalked = false
+    static let hermesWorkFolders: [(folder: String, depth: Int)] = [("cache/scratch", 2), ("kanban/workspaces", 1)]
+    private func locateHermesFolders() -> Bool {
+        let fm = FileManager.default
+        var folders: [String] = []
+        func list(_ folder: URL, depth: Int) {
+            guard depth > 0, folders.count < 2048,
+                  let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return }
+            for name in names.sorted().prefix(512) where !name.hasPrefix(".") {
+                let child = folder.appendingPathComponent(name, isDirectory: true)
+                var isDirectory: ObjCBool = false
+                guard fm.fileExists(atPath: child.path, isDirectory: &isDirectory), isDirectory.boolValue else { continue }
+                folders.append(child.path)
+                list(child, depth: depth - 1)
+            }
+        }
+        for root in Set(sourceRegistry.all(.hermes).prefix(256).map(\.root.standardizedFileURL)) where !isSkipped(root.path) {
+            for work in Self.hermesWorkFolders { list(root.appendingPathComponent(work.folder, isDirectory: true), depth: work.depth) }
+        }
+        var changed = false
+        for path in folders {
+            lock.withLock {
+                guard let prior = recorded[pathKey(path)], prior.scratch == nil, prior.ownMarker != true,
+                      let found = walkToIdentity(path), !found.identity.sameRecord(prior) else { return }
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private func refreshT3Checkouts(_ database: URL, now: TimeInterval) -> Bool {
         struct Checkout: Decodable { let root: String }
         let sql = """
             SELECT DISTINCT workspace_root AS root FROM projection_projects
@@ -449,13 +537,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
                   let link = Self.gitLink(in: root), link.ownCheckout,
                   prior.commonDirectoryID == Self.commonDirectoryID(link.common),
                   prior.name.lowercased() == root.lastPathComponent.lowercased() else { continue }
-            let origin = GitProjectOrigin.read(commonDirectory: link.common)
             lock.withLock {
-                origins[prior.commonDirectoryID] = (now, origin)
-                guard recorded[key] == prior, prior.origin != origin else { return }
-                var refreshed = prior.with(seenMs: Self.nowMs())
-                refreshed.origin = origin
-                _ = record(refreshed, at: key)
+                origins[prior.commonDirectoryID] = (now, originOf(commonDirectory: link.common, id: prior.commonDirectoryID))
+                // #205: the walk records what a record saved earlier lacks
+                // (where the checkout lies, that it is its own) with the origin.
+                guard recorded[key] == prior, let found = walkToIdentity(root.path),
+                      !found.identity.sameRecord(prior) else { return }
                 changed = true
             }
         }
@@ -837,11 +924,12 @@ public final class UsageProjectResolver: @unchecked Sendable {
                     let id = Self.commonDirectoryID(link.common)
                     var identity = RepositoryIdentity(commonDirectoryID: id, name: name, ownMarker: homeRepositoryIDs.contains(id) ? true : nil,
                                                       ownCheckout: link.ownCheckout ? true : nil, linkedSinceMs: link.linkedSinceMs,
-                                                      seenMs: Self.nowMs())
+                                                      seenMs: Self.nowMs(),
+                                                      scratch: isScratch(link.common.deletingLastPathComponent().path))
                     if identity.ownMarker != true {
                         let now = ProcessInfo.processInfo.systemUptime
                         if now - (origins[id]?.checkedAt ?? -.infinity) >= 600 {
-                            origins[id] = (now, GitProjectOrigin.read(commonDirectory: link.common))
+                            origins[id] = (now, originOf(commonDirectory: link.common, id: id))
                         }
                         identity.origin = origins[id]?.origin
                     }
@@ -856,6 +944,30 @@ public final class UsageProjectResolver: @unchecked Sendable {
         }
         return nil
     }
+
+    /// The origin of the repository whose Git directory is `common`: its
+    /// remote, or (#205) for a clone of a repository on this disk, that
+    /// repository's origin, or the repository itself when it has none. A
+    /// clone of a clone is followed once more and no further. The source
+    /// must be a checkout a walk finds now, never a name. Call with `lock`
+    /// held.
+    private func originOf(commonDirectory common: URL, id: String) -> GitProjectOrigin? {
+        if let remote = GitProjectOrigin.read(commonDirectory: common) { return remote }
+        guard localOriginDepth < 2, let source = GitProjectOrigin.localSource(commonDirectory: common),
+              !isSkipped(source) else { return nil }
+        var folder = URL(fileURLWithPath: source).standardizedFileURL
+        if folder.lastPathComponent == ".git" { folder.deleteLastPathComponent() }
+        guard !isSkipped(folder.path) else { return nil }
+        localOriginDepth += 1
+        defer { localOriginDepth -= 1 }
+        guard let found = walkToIdentity(folder.path),
+              URL(fileURLWithPath: found.root).resolvingSymlinksInPath().path == folder.resolvingSymlinksInPath().path,
+              found.identity.commonDirectoryID != id, found.identity.ownMarker != true else { return nil }
+        if let origin = found.identity.origin { return origin }
+        guard GitProjectOrigin.safeLabel(found.identity.name) else { return nil }
+        return GitProjectOrigin(name: found.identity.name, repositoryID: found.identity.commonDirectoryID)
+    }
+    private var localOriginDepth = 0
 
     /// #185: the home folder's own repository, for a T3 Code project whose
     /// checkout is home or a plain folder under it. T3 Code made a worktree

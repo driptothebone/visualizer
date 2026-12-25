@@ -2,7 +2,7 @@ import Foundation
 import CoreText
 import Darwin
 import Security
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 import VisualizerTestSupport
 import CryptoKit
 
@@ -14817,6 +14817,8 @@ private func seedLedgerQueryFacts(_ store: UsageLedgerStore) {
             fputs("FAIL: query seed facts did not insert (\(result.outcomes))\n", stderr)
             exit(1)
         }
+        // #205: a name is a project once a repository is recorded under it.
+        try store.recordRepositoriesForTesting(["p01"])
     } catch {
         fputs("FAIL: query seed failed: \(error)\n", stderr)
         exit(1)

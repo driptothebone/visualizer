@@ -252,6 +252,11 @@ public final class UsageLedgerStore {
                     try writeMetadata(key: "project_alias_version", value: "1")
                 }
             }
+            // #205: once per ledger, the names that are no verified
+            // repository leave the project lists (counts kept, no rewrite).
+            if try metadataValue(forKey: UsageProjectNamesRepair.progressKey) == nil {
+                try inTransaction { try repairProjectNamesOnce(using: restored) }
+            }
             // #185: a record the restore learned more about is saved again.
             // #200: so is one a walk in this process changed since it was
             // saved; a later walk's time alone waits for a round that writes

@@ -31,6 +31,11 @@ import Foundation
 public enum PeerUsageExchange {
     public static let shareNamesDefaultsKey = "peerShareNames"
     public static let format = "visualizer-peer-usage-v2"
+    /// #205: the header value of `projectNames` a publisher writes when
+    /// every project name in the document passed its name gate: a
+    /// repository it confirmed on its own disk (`PeerUsageNameGate`). A
+    /// document without it (an older build) names folders nobody checked.
+    public static let verifiedProjectNames = "repositories"
     /// Beside `state.json` in `~/Library/Application Support/visualizer`.
     /// Stable domain-separated pseudonyms preserve cross-Mac duplicate detection.
     /// These are correlatable hashes, not encryption or anonymous aggregates.
@@ -84,6 +89,8 @@ public enum PeerUsageExchange {
         /// these are only child pseudonyms already present in this document.
         var t3Sessions = Set<String>()
         var hermesProjects: PeerHermesProjects.Wire = [:]
+        /// #205: the sender says its project names are confirmed repositories.
+        public var verifiedProjectNames = false
 
         public init(
             installationID: String,
@@ -137,6 +144,7 @@ public enum PeerUsageExchange {
             accountingZone: try store.metadataValue(forKey: UsageLedgerSchema.accountingZoneKey)
         )
         document.nameGate = nameGate
+        document.verifiedProjectNames = shareNames && nameGate != nil
         if shareNames, let nameGate {
             document.hermesProjects = try store.peerHermesProjects(installation: pinned, gate: nameGate,
                 sessions: Set(facts.compactMap(PeerHermesProjects.Session.init)))
@@ -180,7 +188,8 @@ public enum PeerUsageExchange {
         let object = wireObject(installationID: document.installationID, machineID: document.machineID,
                                 ledgerSchema: document.ledgerSchema, accountingZone: document.accountingZone,
                                 pseudonymize: pseudonymize, t3Sessions: document.t3Sessions,
-                                hermesProjects: document.shareNames ? document.hermesProjects : [:], facts: document.facts.map { fact -> [String: Any] in
+                                hermesProjects: document.shareNames ? document.hermesProjects : [:],
+                                verifiedProjectNames: document.shareNames && document.verifiedProjectNames, facts: document.facts.map { fact -> [String: Any] in
             wireFact(fact, price: document.selfHostedPrices[priceKey(fact)], pseudonymize: pseudonymize, shareNames: document.shareNames,
                      nameGate: document.nameGate)
         })
@@ -191,7 +200,8 @@ public enum PeerUsageExchange {
     /// assembler encodes it with no facts and splices its parts in.
     static func wireObject(installationID: String, machineID: String, ledgerSchema: Int, accountingZone: String?,
                            pseudonymize: Bool, t3Sessions: Set<String> = [],
-                           hermesProjects: PeerHermesProjects.Wire = [:], facts: [[String: Any]]) -> [String: Any] {
+                           hermesProjects: PeerHermesProjects.Wire = [:], verifiedProjectNames: Bool = false,
+                           facts: [[String: Any]]) -> [String: Any] {
         func identity(_ kind: String, _ value: String) -> String {
             pseudonymize ? pseudonym(kind, value) : value
         }
@@ -209,6 +219,8 @@ public enum PeerUsageExchange {
         // receivers ignore unknown header keys (lenient decode).
         if let accountingZone { object["accountingZone"] = accountingZone }
         if !hermesProjects.isEmpty { object["hermesProjects"] = hermesProjects }
+        // #205: older receivers ignore unknown header keys (lenient decode).
+        if verifiedProjectNames { object["projectNames"] = Self.verifiedProjectNames }
         if !t3Sessions.isEmpty {
             object["t3Sessions"] = t3Sessions.map { identity("session", $0) }.sorted()
         }
@@ -273,8 +285,8 @@ public enum PeerUsageExchange {
 
     /// The keys `encode` writes, at the top level and per fact. A header
     /// key in `optionalDocumentKeys` is absent when its value is unknown.
-    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName", "t3Sessions", "hermesProjects"]
-    static let optionalDocumentKeys: Set<String> = ["accountingZone", "t3Sessions", "hermesProjects"]
+    static let documentKeys: Set<String> = ["accountingZone", "facts", "format", "installationID", "ledgerSchema", "machineID", "machineName", "t3Sessions", "hermesProjects", "projectNames"]
+    static let optionalDocumentKeys: Set<String> = ["accountingZone", "t3Sessions", "hermesProjects", "projectNames"]
     static let factKeys: Set<String> = [
         "source", "event", "revision", "harness", "provider", "model", "billing", "quality", "grain",
         "sourceAt", "observedAt", "profile", "project", "profileName", "projectName", "parent", "child",
@@ -335,6 +347,7 @@ public enum PeerUsageExchange {
             accountingZone: zone
         )
         document.selfHostedPrices = prices
+        document.verifiedProjectNames = object["projectNames"] as? String == Self.verifiedProjectNames
         if let raw = object["hermesProjects"] {
             document.hermesProjects = try PeerHermesProjects.decoded(raw, facts: facts, canonical: canonical)
         }
@@ -381,6 +394,9 @@ public enum PeerUsageExchange {
             zone = value
         }
         if canonical {
+            if let raw = object["projectNames"] {
+                guard raw as? String == verifiedProjectNames else { throw ExchangeError.malformed("not_canonical_project_names") }
+            }
             if let raw = object["t3Sessions"] {
                 guard let ids = raw as? [String], !ids.isEmpty, ids.count <= maximumFacts, ids.allSatisfy(isOpaque) else {
                     throw ExchangeError.malformed("not_canonical_launchers")

@@ -381,7 +381,7 @@ visualizer settings reset --page notifications --yes
 | `visualizer profiles list` | Lists profile names, archived state, and whether the folder is found on this Mac. Missing folders are an offer to archive, never an automatic action. |
 | `visualizer profiles archive <profile>` | Hides a profile from pickers and default profile lists. Keeps history, totals, assignments and project attribution. |
 | `visualizer profiles unarchive <profile>` | Shows the profile again. Usage Reports and Analytics also offer **Include archived**. |
-| `visualizer projects list` | Hermes profiles seen in usage history, known Git repository names and your profile → repository/group assignments. |
+| `visualizer projects list` | Hermes profiles seen in usage history, Git repository names confirmed on disk (each once) and your profile → repository/group assignments. |
 | `visualizer projects group create <group>` | Creates a locally stored named group of Git repositories. |
 | `visualizer projects group rename <group> <name>` | Renames a group and updates its profile assignments. |
 | `visualizer projects group add <group> <project>` | Adds a known Git repository (basename, not a path). |

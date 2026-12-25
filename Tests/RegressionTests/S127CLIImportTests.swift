@@ -1,4 +1,4 @@
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 import Foundation
 import SQLite3
 
@@ -42,10 +42,12 @@ private func s127Write(_ lines: [[String: Any]], to url: URL, append: Bool = fal
 
 private nonisolated(unsafe) var s127StorePaths: [ObjectIdentifier: String] = [:]
 
-private func s127Store(_ directory: URL, name: String = "ledger.sqlite") -> UsageLedgerStore {
+private func s127Store(_ directory: URL, name: String = "ledger.sqlite", repositories: [String] = []) -> UsageLedgerStore {
     let path = directory.appendingPathComponent(name).path
     let store = try! UsageLedgerStore(path: path)
     try! store.registerInstallation(installationID: s127Installation, machineID: "s127-machine", createdAtMs: 1)
+    // #205: a name is a project once a repository is recorded under it.
+    try! store.recordRepositoriesForTesting(repositories)
     s127StorePaths[ObjectIdentifier(store)] = path
     return store
 }
@@ -539,7 +541,7 @@ func testS127LegacyArchiveImportsWeekOnlySplitByProjectAndIsIdempotent() {
         .write(to: codexArchive.appendingPathComponent("2026-W30.json"))
     try! Data("not a week".utf8).write(to: claudeArchive.appendingPathComponent("notes.json"))
 
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     let claude = CLILedgerLegacyWeeks.importArchive(
         directory: claudeArchive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
@@ -633,7 +635,7 @@ private func s143MondayRelaunch(useOldGate: Bool) -> (CLILedgerLegacyWeeks.Outco
     s127Write([s127ClaudeAssistant(id: "m1", at: "2026-09-20T12:00:00.000Z", input: 50, cacheWrite: 0, cacheRead: 0, output: 50)],
               to: session)
     try! FileManager.default.setAttributes([.modificationDate: sundayNoon], ofItemAtPath: session.path)
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     s127Drain(s127Importer(claude: projects, codex: nil), store)
 
@@ -675,7 +677,7 @@ func testS143ASavedWeekDoesNotHideTranscriptUsageOfAWeekWithDayFacts() {
     try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
     try! s127WeeklySnapshot(week: "2026-W30", totals: ["totalTokens": 400, "totalCost": 1.0, "totalActiveTime": 1.0],
                             summaries: []).write(to: archive.appendingPathComponent("2026-W30.json"))
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     let fresh = CLILedgerLegacyWeeks.importArchive(
         directory: archive, lane: .claudeCode, installationID: s127Installation, store: store, importedAtMs: 10
@@ -726,7 +728,7 @@ private func s143ReviewThreeReplay(marker: Any?, transcripts: Bool = true) -> S1
     try! FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
     try! s143SavedWeek("2026-W38", tokens: 100, marker: marker).write(to: archive.appendingPathComponent("2026-W38.json"))
 
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     func launch(importedAtMs: Int64) -> CLILedgerLegacyWeeks.Outcome {
         // The app's order: the archive first, then the transcript rounds.
@@ -1092,7 +1094,7 @@ func testS127ClaudeArchiveCorrectionScalesTokensAndRepricesByImpliedModel() {
 
 func testS127CorrectedArchiveImportSupersedesTheUncorrectedFacts() {
     let root = s127TempDirectory("corrected")
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     let data = s127ArchiveW33()
     let identity = UsageLedgerLegacySourceIdentity(shape: .weeklySnapshot, lane: .claude, sourceName: "2026-W33.json")
@@ -1132,7 +1134,7 @@ func testS127ApproximateWeeksAreLabelledInReportsAndHistory() {
     let archiveDir = root.appendingPathComponent("weekly-reports")
     try! FileManager.default.createDirectory(at: archiveDir, withIntermediateDirectories: true)
     try! s127ArchiveW33().write(to: archiveDir.appendingPathComponent("2026-W33.json"))
-    let store = s127Store(root)
+    let store = s127Store(root, repositories: ["alpha", "beta", "gamma"])
     defer { store.close() }
     _ = CLILedgerLegacyWeeks.importArchive(directory: archiveDir, lane: .claudeCode, installationID: s127Installation,
                                            store: store, importedAtMs: 1)

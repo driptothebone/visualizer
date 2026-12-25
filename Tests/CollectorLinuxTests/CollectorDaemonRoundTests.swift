@@ -506,7 +506,8 @@ final class CollectorDaemonRoundTests: XCTestCase {
             let hermes = now.document.facts.filter { $0.harness == agentHarness }
             XCTAssertFalse(hermes.isEmpty, "\(label): Hermes' usage is still published")
             if expected == nil {
-                XCTAssertTrue(hermes.allSatisfy { $0.projectID != nil }, "\(label): the ledger holds the claimed project")
+                // #205: a claimed root is no project, here or on the reading machine.
+                XCTAssertTrue(hermes.allSatisfy { $0.projectID == nil }, "\(label): the claim is published as no project")
             }
             XCTAssertEqual(Set(hermes.map(\.projectName)), [expected], "\(label)")
             for word in [worktree, "notarepo-scratch", "probeuser"] {

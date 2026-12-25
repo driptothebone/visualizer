@@ -168,14 +168,31 @@ extension UsageLedgerStore {
             }
             return values
         }
-        // Only names verified from Git discovery, never arbitrary historic cwd labels.
-        let recorded = try metadataValues(withPrefix: "git_project.").map { $0.1 }
-        let aliases = try projectAliases()
-        let projects = Array(Dictionary((recorded + UsageProjectResolver.shared.gitProjectNames)
-            .map { aliases[$0.lowercased()] ?? $0 }
+        return (UsageProfileArchive.visible(profiles, includeArchived: includeArchived), try offeredProjectNames())
+    }
+
+    /// #205: the repositories a person can pick for an assignment or a
+    /// group: every verified name (`GitProjectNames.catalog`) once, under
+    /// the name its usage is shown under. Never a name a tool merely
+    /// recorded, a scratch copy's or a historic cwd label. A record saved by
+    /// 1.5.38 or earlier says nothing about its folder (#200): its name is
+    /// offered only while usage is recorded under it, until a walk finds the
+    /// repository again.
+    func offeredProjectNames() throws -> [String] {
+        func names(_ sql: String) throws -> Set<String> {
+            try withStatement(sql) { statement in
+                var values = Set<String>()
+                while try stepRow(statement) { if let value = columnText(statement, 0) { values.insert(value) } }
+                return values
+            }
+        }
+        let walked = try names("""
+            SELECT DISTINCT lower(json_extract(value, '$.name')) FROM ledger_metadata
+            WHERE key LIKE 'git_resolution.git-path-%' AND json_valid(value) AND json_extract(value, '$.seenMs') IS NOT NULL;
+            """)
+        let used = try names("SELECT DISTINCT lower(project_id) FROM usage_fact WHERE project_id IS NOT NULL;")
+        let verified = try verifiedProjectNames().filter { walked.contains($0.key) || used.contains($0.key) }
+        return GitProjectNames.Catalog(verified: verified, aliases: try projectAliases()).listed
             .filter { PeerUsageExchange.safeName($0) != nil }
-            .map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first }).values)
-            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        return (UsageProfileArchive.visible(profiles, includeArchived: includeArchived), projects)
     }
 }

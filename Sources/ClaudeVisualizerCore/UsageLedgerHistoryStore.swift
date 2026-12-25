@@ -90,6 +90,8 @@ extension UsageLedgerStore {
             || key.hasPrefix("session_attribution.") || key.hasPrefix("session_attribution_stamp.")
             || key == "legacy_project_max_fact_id" || key.hasPrefix("git_project.") || key.hasPrefix("git_resolution.")
             || key.hasPrefix(GitProjectNames.prefix) || key == "project_alias_version"
+            || key.hasPrefix(GitProjectNames.verifiedPrefix) || key == UsageProjectNamesRepair.progressKey
+            || key.hasPrefix(UsageLedgerMachineImport.namesMetadataPrefix)
             || key == CLILedgerProjectRepair.progressKey || key == CLILedgerProjectRepair.t3ProgressKey
             || key == CLILedgerProjectRepair.linksProgressKey
             || key.hasPrefix(HermesProjectRepair.progressPrefix)

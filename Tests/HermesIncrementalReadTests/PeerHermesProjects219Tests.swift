@@ -78,6 +78,8 @@ final class PeerHermesProjects219Tests: XCTestCase {
     }
 
     func testSameSplitAndStartingRepoOnBothSidesAndInChartDetails() throws {
+        // The folder the session started in is a repository the sender found.
+        try sender.recordRepositoriesForTesting(["Start"])
         try add("mixed")
         try add("own", tokens: 18)
         try add("root", startsIn: "Start", tokens: 72)

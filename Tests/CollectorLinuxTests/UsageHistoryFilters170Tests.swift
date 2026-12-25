@@ -1,5 +1,5 @@
 import XCTest
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 
 /// #170: with a long history (270+ days, several machines, more than 128
 /// projects) Analytics lost every Tool, Profile and Project choice, because
@@ -31,6 +31,8 @@ final class UsageHistoryFilters170Tests: XCTestCase {
         for (installation, machine) in machines {
             try store.registerInstallation(installationID: installation, machineID: machine, createdAtMs: 0)
         }
+        // #205: every project of the fixture is a repository found on disk.
+        try store.recordRepositoriesForTesting((0..<projects).map(project))
         var facts: [UsageLedgerFact] = []
         func flush() throws { if !facts.isEmpty { _ = try store.apply(facts: facts, cursor: nil); facts.removeAll() } }
         for back in 0..<days {
@@ -222,6 +224,7 @@ final class UsageHistoryFilters170Tests: XCTestCase {
             let store = try UsageLedgerStore(path: ledger.path)
             defer { store.close() }
             try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            try store.recordRepositoriesForTesting((0..<count).map { String(format: "repo-%04d", $0) })
             let day = Self.lastDay
             let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
             _ = try store.apply(facts: try (0..<count).map { index in

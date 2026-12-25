@@ -1,6 +1,6 @@
 import XCTest
 import Foundation
-@testable import ClaudeVisualizerCore
+@_spi(LedgerOracle) @testable import ClaudeVisualizerCore
 
 /// #170 review: the filter route's cost. A burst of web reads, each for a
 /// different choice, must not take the dashboard listener's request slots or
@@ -363,6 +363,7 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
             let store = try UsageLedgerStore(path: ledger.path)
             defer { store.close() }
             try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            try store.recordRepositoriesForTesting((0..<8).map { "repo-\($0)" })
             let day = UsageHistoryFilters170Tests.lastDay
             let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
             _ = try store.apply(facts: try (0..<8).map { index in
@@ -447,6 +448,7 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
             let store = try UsageLedgerStore(path: ledger.path)
             defer { store.close() }
             try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            try store.recordRepositoriesForTesting((0..<3).map { "repo-\($0)" })
             let day = UsageHistoryFilters170Tests.lastDay
             let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
             _ = try store.apply(facts: try (0..<3).map { index in

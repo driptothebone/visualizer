@@ -77,6 +77,7 @@ struct UsageLiftFoldFixture {
         // folder then counts only if it is a known Git project.
         try store.writeMetadata(key: "git_only_project_cutoff_v1", value: "400")
         try store.writeMetadata(key: "git_project.repo-r", value: "repo-r")
+        try store.recordRepositoriesForTesting(["repo-r"])
 
         var random = Random(state: seed)
         let today = AccountingCalendar.dayKey(for: Self.now)

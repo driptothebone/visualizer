@@ -5,9 +5,11 @@ import Foundation
 ///
 /// The Mac and Linux publishers both apply these rules when sharing names.
 ///
-/// - a project name goes out only when it is a confirmed Git repository name
-///   (`projects`: the ledger's `git_resolution.*` record of a `.git` found on
-///   disk), never a bare working folder's or a merely recorded root's name;
+/// - a project name goes out only when it is a verified repository name
+///   (`projects`: the ledger's `git_verified.*`, which `GitProjectNames.catalog`
+///   derives from its `git_resolution.*` records of a `.git` found on disk),
+///   never a bare working folder's, a merely recorded root's, a tool's
+///   scratch copy's or a generated name;
 /// - a profile name goes out only on a Hermes fact (a Hermes profile is a
 ///   profile the owner created and named in Hermes);
 /// - neither goes out when it is one of `refused` (the home folder's and the
@@ -38,24 +40,19 @@ public struct PeerUsageNameGate: Equatable, Sendable {
         self.refused = Set(refused.map { $0.lowercased() }.filter { !$0.isEmpty })
     }
 
-    /// The gate for a ledger: the repository names it recorded on finding a
-    /// real `.git` on disk, and the names never to publish.
+    /// The gate for a ledger: its verified repository names, and the names
+    /// never to publish.
     ///
-    /// Only `git_resolution.*` counts. The resolver writes one only from its
-    /// own record of a folder whose `.git` (or the common `.git` a worktree's
+    /// #205: only `git_verified.*` counts, the same list this machine's own
+    /// reports use (`GitProjectNames.catalog`). It comes from the resolver's
+    /// records of a folder whose `.git` (or the common `.git` a worktree's
     /// `.git` file points to) it found on disk, named after the folder that
     /// holds that `.git`; a worktree is therefore named after its main
     /// repository, never its own folder. `git_project.*` does NOT count: it
     /// also holds names registered from a path a tool merely recorded as a
     /// repository root (Hermes' `git_repo_root`), never checked on disk.
     public static func confirmed(in store: UsageLedgerStore, refused: some Sequence<String>) throws -> PeerUsageNameGate {
-        let decoder = JSONDecoder()
-        let names = try store.metadataValues(withPrefix: "git_resolution.", limit: UsageLedgerStore.projectMetadataRestoreLimit)
-            .compactMap { key, value -> String? in
-                guard key.hasPrefix("git-path-") else { return nil }
-                return (try? decoder.decode(UsageProjectResolver.RepositoryIdentity.self, from: Data(value.utf8)))?.name
-            }
-        var gate = PeerUsageNameGate(projects: names, refused: refused)
+        var gate = PeerUsageNameGate(projects: try store.verifiedProjectNames().keys, refused: refused)
         gate.aliases = try store.projectAliases()
         return gate
     }

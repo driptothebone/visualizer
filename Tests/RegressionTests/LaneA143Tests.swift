@@ -90,6 +90,9 @@ func runLaneA143Tests() {
         try fm.createDirectory(at: wt, withIntermediateDirectories: true)
         try "gitdir: \(git.path)/worktrees/task\n".write(to: wt.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
         try "../..\n".write(to: git.appendingPathComponent("worktrees/task/commondir"), atomically: true, encoding: .utf8)
+        // An origin keeps this a project wherever the checkout under test lives:
+        // a repository inside a tool's data folder counts only with one (#205).
+        try "[remote \"origin\"]\n\turl = https://forge.example/acme/gamma.git\n".write(to: git.appendingPathComponent("config"), atomically: true, encoding: .utf8)
         let resolver = UsageProjectResolver(searchBoundary: root)
         check(resolver.projectID(forWorkingDirectory: repo.path) == "gamma", "main repo name")
         check(resolver.projectID(forWorkingDirectory: wt.path) == "gamma", "worktree follows commondir")

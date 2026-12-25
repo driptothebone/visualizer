@@ -69,6 +69,12 @@ func runProject144Tests() {
               == home.appendingPathComponent("Agents/alpha").path, "reads only terminal.cwd")
 
         // A2 / A3 — query-time assignment.
+        // #205: a name is a project once Git confirmed a repository under it,
+        // so the repository the "visualizer" row below stands for is on disk.
+        let named = home.appendingPathComponent("projects/visualizer")
+        try fm.createDirectory(at: named.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        try "[remote \"origin\"]\n\turl = https://forge.example/acme/visualizer.git\n".write(to: named.appendingPathComponent(".git/config"), atomically: true, encoding: .utf8)
+        check(UsageProjectResolver.shared.projectID(forWorkingDirectory: named.path) == "visualizer", "the fixture repository is read")
         let path = root.appendingPathComponent("ledger.db").path
         let store = try UsageLedgerStore(path: path)
         try store.registerInstallation(installationID: "local", machineID: "local-machine", createdAtMs: 0)

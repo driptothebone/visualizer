@@ -102,6 +102,7 @@ final class ProjectAttribution205Tests: XCTestCase {
             XCTAssertEqual(left.origin, right.origin)
             let encoded = String(decoding: try JSONEncoder().encode(left), as: UTF8.self)
             for part in ["forge.example", "https", "owner", ".git"] { XCTAssertFalse(encoded.contains(part)) }
+            // A name a tool recorded is no project before a walk confirms it.
             try store.writeMetadata(key: "git_project.atlas-old", value: left.name)
             try store.writeMetadata(key: "git_project.different-checkout", value: right.name)
             _ = try store.apply(facts: [
@@ -109,7 +110,7 @@ final class ProjectAttribution205Tests: XCTestCase {
                 fact(sources[0], "peer-import-v1:three", "Atlas", 19),
                 fact(sources[2], "profile", nil, 29)
             ], cursor: nil)
-            XCTAssertEqual(try projects(store).count, 4)
+            XCTAssertEqual(try projects(store), [noProject: 72])
             let old = try store.allFacts(installationID: "local", limit: 20)
             try UsageLiftFoldFixture.onStepClock {
                 _ = try store.maintainRollups(now: AccountingCalendar.date(fromDayKey: "2026-11-20")!)
@@ -135,7 +136,8 @@ final class ProjectAttribution205Tests: XCTestCase {
             XCTAssertEqual(try projects(store), ["atlas": 43, noProject: 29])
             // New evidence that the remote names collide withdraws the aliases.
             try save([record("c", "Atlas-Fork", remote: "https://forge.example/another/Atlas.git")], to: store)
-            XCTAssertEqual(try projects(store), ["atlas-old": 11, "different-checkout": 13, "atlas": 19, noProject: 29])
+            // The other machine's "Atlas" is then no name this Mac can confirm.
+            XCTAssertEqual(try projects(store), ["atlas-old": 11, "different-checkout": 13, noProject: 48])
             XCTAssertEqual(try store.allFacts(installationID: "local", limit: 20), old)
         }
     }
@@ -189,12 +191,14 @@ final class ProjectAttribution205Tests: XCTestCase {
                 fact(sources[0], "folder", "samplehub", 13), fact(sources[1], "known", root.name, 17)
             ], cursor: nil)
             XCTAssertEqual(try projects(store), ["sample-hub": 17, noProject: 13])
-            // An explicit historic repository root has a unique known spelling.
+            // #205: a root a tool recorded under another spelling is no
+            // evidence that the two are one project, however alike they read.
             try store.writeMetadata(key: "git_project.samplehub", value: "SampleHub")
             try store.reconcileProjectAliases()
-            XCTAssertEqual(try projects(store), ["sample-hub": 30])
+            XCTAssertEqual(try projects(store), ["sample-hub": 17, noProject: 13])
+            XCTAssertEqual(try store.projectAliases(), [:])
             XCTAssertNil(try PeerUsageNameGate.confirmed(in: store, refused: []).project("samplehub"))
-            // Finding a second real repository keeps these two distinct.
+            // Finding a second real repository lists it, and keeps the two distinct.
             try save([record("two", "SampleHub")], to: store)
             XCTAssertEqual(try projects(store), ["sample-hub": 17, "samplehub": 13])
         }
@@ -256,7 +260,7 @@ final class ProjectAttribution205Tests: XCTestCase {
     func testUnverifiedFoldersStayRepairableButDoNotBecomeProjects() throws {
         try withLedger { store in
             XCTAssertEqual(try store.metadataValue(forKey: "git_only_project_cutoff_v1"), "0")
-            try store.writeMetadata(key: "git_project.example-205", value: "Example-205")
+            try store.recordRepositoriesForTesting(["Example-205"])
             _ = try store.apply(facts: [
                 fact(sources[0], "a", "2026-11-12-a-dated-folder", 11),
                 fact(sources[1], "b", "aabbccdd-1122334455667788", 17),
@@ -268,10 +272,12 @@ final class ProjectAttribution205Tests: XCTestCase {
                 fact(sources[0], "peer-import-v1:b", "Remote-205", 47),
                 fact(sources[1], "peer-import-v1:c", "Other Mac project", 53),
             ], cursor: nil)
-            let expected: [String: Int64] = [noProject: 117, "example-205": 84, "remote-205": 47, "other mac project": 53]
+            // #205: the other machine's "Remote-205" is no repository this Mac
+            // knows, and that machine did not say it checked.
+            let expected: [String: Int64] = [noProject: 164, "example-205": 84, "other mac project": 53]
             XCTAssertEqual(try projects(store), expected)
             var reassigned = expected
-            reassigned[noProject] = 80
+            reassigned[noProject] = 127
             reassigned["example-205"] = 121
             XCTAssertEqual(try projects(store, assignments: ["builder": "Example-205"]), reassigned)
             let local = try store.allFacts(installationID: "local", limit: 20)
@@ -283,8 +289,10 @@ final class ProjectAttribution205Tests: XCTestCase {
             // A later Git walk establishes this name after a closed-day
             // result was cached. Only the projection changes.
             try store.writeMetadata(key: "git_project.scratch-205", value: "Scratch-205")
+            XCTAssertEqual(try projects(store), expected, "a recorded name is not a walk")
+            try store.recordRepositoriesForTesting(["Scratch-205"])
             var discovered = expected
-            discovered[noProject] = 94
+            discovered[noProject] = 141
             discovered["scratch-205"] = 23
             XCTAssertEqual(try projects(store), discovered)
             XCTAssertEqual(try store.allFacts(installationID: "local", limit: 20).map(\.contentDigest), local.map(\.contentDigest))

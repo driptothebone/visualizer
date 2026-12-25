@@ -182,21 +182,33 @@ enum UsageLedgerLift {
     /// repository arrays), so the fold's `json_each` restores exactly the
     /// rows the old LEFT JOIN produced.
     static let attributionsSQL = "lift_attributions AS MATERIALIZED (SELECT json_extract(value,'$.installationID') installation, json_extract(value,'$.profileID') profile, json_extract(value,'$.sessionID') session, json_extract(value,'$.repositories') repositories, json_extract(value,'$.installationID') || char(31) || json_extract(value,'$.profileID') || char(31) || json_extract(value,'$.sessionID') lookup FROM ledger_metadata WHERE key LIKE 'session_attribution.%')"
-    // The CLI importer retains an unresolved working folder as a repair hint
-    // even on new ledgers (whose migration cutoff is zero). Keep that hint
-    // out of every report until Git confirms a project. A peer's evidence
-    // lives on the sending machine.
+    // #205: a fact's project name is a project only when it is a verified
+    // repository name (`GitProjectNames.catalog`, kept as `git_verified.*`).
+    // Every source keeps the folder name it recorded as a hint, so a later
+    // walk can confirm it; until one does, the usage counts under "No
+    // project". This holds for every fact of this machine, whichever tool
+    // or build wrote it, and for another machine's facts unless that
+    // machine says it only sends repository names it confirmed
+    // (`machine_import.names.<installation>`): its evidence lives there.
+    // The label for a machine that shares no names is not a folder name.
+    // Another machine's name can also be the name of an origin recorded here
+    // (`git_alias.*` values): that machine shows a clone under its origin's
+    // name, where this machine's own facts always carry a folder's name.
+    static let verifiedSenderSQL = """
+        f.source_event_id LIKE '\(UsageLedgerMachineImport.eventIDPrefix)%' AND f.installation_id IN (
+            SELECT substr(key, \(UsageLedgerMachineImport.namesMetadataPrefix.count + 1)) FROM ledger_metadata
+            WHERE key LIKE '\(UsageLedgerMachineImport.namesMetadataPrefix)%' AND value = '\(PeerUsageExchange.verifiedProjectNames)')
+        """
     static let requiresKnownProjectSQL = """
-        f.source_event_id NOT LIKE 'peer-%' AND (
-            f.measurement_source IN ('\(CLILedgerMeasurementSource.claudeCode)','\(CLILedgerMeasurementSource.codexCLI)')
-            OR f.fact_id <= coalesce((SELECT CAST(value AS INTEGER) FROM ledger_metadata WHERE key = 'git_only_project_cutoff_v1'),0)
-        )
+        f.project_id != 'Other Mac project' AND f.project_id NOT LIKE 'pu2-%' AND NOT (\(verifiedSenderSQL))
         """
     // The peer publisher uses this same test before producing a project ID.
     // Otherwise a private repair hint would become a project on the receiver.
     static let projectHintOnlySQL = """
         \(requiresKnownProjectSQL)
-        AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE 'git_project.%')
+        AND lower(f.project_id) NOT IN (SELECT lower(value) FROM ledger_metadata WHERE key LIKE '\(GitProjectNames.verifiedPrefix)%')
+        AND NOT (f.source_event_id LIKE 'peer-%' AND lower(f.project_id) IN (
+            SELECT lower(value) FROM ledger_metadata WHERE key LIKE '\(GitProjectNames.prefix)%'))
         """
     static let resolvedRepositorySQL = """
         CASE WHEN \(projectHintOnlySQL) THEN NULL ELSE \(GitProjectNames.lookupSQL("f.project_id")) END

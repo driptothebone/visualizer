@@ -1,5 +1,5 @@
 import Foundation
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 import VisualizerTestSupport
 
 // 1.5.6 CPU: the history document must still publish every project and each
@@ -35,6 +35,7 @@ func runCPU156HistoryTests() {
             fact("t1", profile: "gamma", project: "task-runner", tokens: 9),
             fact("o1", profile: "delta", project: "other-repo", tokens: 5),
         ])
+        try writer.recordRepositoriesForTesting(["alpha-app", "task-runner", "other-repo"])
         writer.close()
         let store = try UsageLedgerStore.openReadOnly(path: path)
         defer { store.close() }

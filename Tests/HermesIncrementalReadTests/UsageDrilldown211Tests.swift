@@ -145,11 +145,9 @@ final class UsageDrilldown211Tests: XCTestCase {
             defer { store.close() }
             _ = try store.adoptLocalInstallation(proposedInstallationID: "here", machineID: "machine-here", createdAtMs: 1)
             try store.registerInstallation(installationID: "there", machineID: "machine-there", createdAtMs: 1)
-            // These fixture names stand for repositories known to the scanner.
-            // Raw CLI folder names on their own do not establish a project.
-            for key in Set(facts.compactMap(\.projectID).map { $0.lowercased() }) {
-                try store.writeMetadata(key: "git_project." + key, value: key)
-            }
+            // These fixture names stand for repositories a walk found on
+            // disk. A folder name on its own does not establish a project.
+            try store.recordRepositoriesForTesting(Set(facts.compactMap(\.projectID).map { $0.lowercased() }).sorted())
             for start in stride(from: 0, to: facts.count, by: 500) { _ = try store.apply(facts: Array(facts[start..<min(facts.count, start + 500)])) }
         }
 

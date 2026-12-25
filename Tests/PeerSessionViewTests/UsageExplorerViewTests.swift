@@ -40,7 +40,7 @@ final class UsageExplorerViewTests: XCTestCase {
             (.codexCLI, CLILedgerMeasurementSource.codexCLI), (.claudeCode, CLILedgerMeasurementSource.claudeCode),
             (.hermes, HermesLedgerMeasurementSource.sessionModelUsage), (.opencode, OpenCodeLedgerMeasurementSource.all[0]),
             (.antigravity, AntigravityRoots.measurementSources[0])]
-        for project in projects { try store.writeMetadata(key: "git_project.\(project)", value: project) }
+        try store.recordRepositoriesForTesting(projects)
         var facts: [UsageLedgerFact] = []
         for month in ["2026-10", "2026-11"] {
             for index in 0..<30 {

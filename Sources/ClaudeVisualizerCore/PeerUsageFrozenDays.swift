@@ -510,7 +510,8 @@ public final class PeerUsageFrozenDays: @unchecked Sendable {
         }
         let object = PeerUsageExchange.wireObject(installationID: pinned, machineID: machine, ledgerSchema: schema,
                                                   accountingZone: zone, pseudonymize: true, t3Sessions: t3Sessions,
-                                                  hermesProjects: hermesProjects, facts: [])
+                                                  hermesProjects: hermesProjects,
+                                                  verifiedProjectNames: shareNames && nameGate != nil, facts: [])
         let header = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
         // Sorted keys: `accountingZone` (#257) precedes `facts`. The empty
         // array is spliced where it is, once, as an object key.

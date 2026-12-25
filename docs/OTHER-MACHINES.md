@@ -29,6 +29,8 @@ For a Hermes session outside a starting repository, name sharing also includes t
 
 The next successful usage refresh replaces the previous import, including its labels. When a name is withheld, the usage still counts under **Other machine project** or **Other machine · profile …**. **None received** or **Partly received** on the reading Mac says what arrived, not why: the setting may be off on the sending machine, or its privacy checks kept some names back. Partly received is normal when some work was outside a confirmed Git repository.
 
+A name that arrives is a project on the reading Mac when the sending machine says it sends confirmed repositories only, or when the reading Mac has confirmed a repository of that name itself. A machine on visualizer 1.5.38 or earlier does not say so and sends the name of every folder: those names count under **No project**, tokens and cost included, until that machine is updated. The first usage refresh after the update lists its projects.
+
 The port sits in collapsed **Connection details**. **Share session names** is off by default: off retains generic session names; on shares only existing approved safe display labels through the peer listener. It does not open a network or change keys. The local **Blob World** switch does not stop Other machines sharing. **Require a key from this Mac too** is local listener protection, not pairing.
 
 ## Read remote session details
@@ -77,7 +79,7 @@ visualizer settings set peer.share-names on
 visualizer settings get peer.share-names
 ```
 
-Unverified Claude Code and Codex folders stay under **No project** on both machines, even when names are shared. If the collector later confirms a repository, the next usage sync also updates its history.
+Folders Git has not confirmed stay under **No project** on both machines, whichever tool recorded them, even when names are shared. A collector that still runs an earlier build has its project names counted under **No project** on the reading Mac unless that Mac has the same repository; update the collector to list them. If the collector later confirms a repository, the next usage sync also updates its history.
 
 The collector applies this setting at its next usage publication without a restart. Use `visualizer settings set peer.share-names off` to stop including names. **Share session names** (`network.other-mac.share-session-names`) controls live session labels separately.
 

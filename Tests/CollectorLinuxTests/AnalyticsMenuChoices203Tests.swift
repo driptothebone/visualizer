@@ -1,5 +1,5 @@
 import XCTest
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 
 /// #203: the Tool, Profile and Project menus never list an internal
 /// identifier, fold the other machine's unnamed usage into one choice that
@@ -44,6 +44,8 @@ final class AnalyticsMenuChoices203Tests: XCTestCase {
         let path = root.appendingPathComponent("usage-ledger.db").path
         let writer = try UsageLedgerStore(path: path)
         try writer.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+        // #205: both named folders are repositories found on disk.
+        try writer.recordRepositoriesForTesting(["repo-one", "task-runner"])
         let facts = try Self.uses.enumerated().map { index, use -> UsageLedgerFact in
             let day = AccountingCalendar.dayKey(Self.lastDay, shiftedByDays: -use.back)!
             let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000) + 43_200_000

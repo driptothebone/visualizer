@@ -83,6 +83,12 @@ public enum UsageLedgerMachineImport {
     /// the live copy is the newer one, and two sources for one machine would
     /// supersede each other on every launch.
     static let liveMetadataPrefix = "machine_import.live."
+    /// #205: `PeerUsageExchange.verifiedProjectNames` for an installation
+    /// whose live document says every project name it sends is a repository
+    /// it confirmed on its own disk. Absent for a machine that does not say
+    /// (an older build): its names are projects only when this Mac knows
+    /// them as repositories itself.
+    static let namesMetadataPrefix = "machine_import.names."
     /// #138 (PR #219 round 2): `<sourceMetadataPrefix><installation>` = which
     /// of this Mac's connections delivered that installation's live usage
     /// (`Source.rawValue`). A label is text, not identity: an unnamed added
@@ -163,6 +169,8 @@ public enum UsageLedgerMachineImport {
         fileprivate var peerRows: [String: PeerRow]?
         var t3Sessions: [String] = []
         var hermesProjects: [String: String] = [:]
+        /// #205: whether the sender confirmed its project names (live only).
+        var verifiedProjectNames: Bool?
 
         public init(
             installationID: String,
@@ -484,6 +492,7 @@ public enum UsageLedgerMachineImport {
             digestParts.append(row.digest + "|project:" + (row.project ?? "-"))
         }
         digestParts += t3Sessions.map { "t3:" + $0 }
+        if document.verifiedProjectNames { digestParts.append("names:" + PeerUsageExchange.verifiedProjectNames) }
         let groups = try PeerHermesProjects.metadata(document.hermesProjects, installation: installation, facts: facts)
         digestParts += groups.values.sorted().map { "hermes:" + $0 }
         var plan = Plan(
@@ -499,6 +508,7 @@ public enum UsageLedgerMachineImport {
         if rows.count == facts.count { plan.peerRows = rows }
         plan.t3Sessions = t3Sessions
         plan.hermesProjects = groups
+        plan.verifiedProjectNames = document.verifiedProjectNames
         return plan
     }
 
@@ -983,6 +993,7 @@ extension UsageLedgerStore {
             peerRows: live ? plan.peerRows : nil,
             t3Sessions: plan.t3Sessions,
             hermesProjects: plan.hermesProjects,
+            verifiedProjectNames: live ? plan.verifiedProjectNames : nil,
             live: live,
             source: source,
             importedAtMs: importedAtMs
@@ -1031,6 +1042,7 @@ extension UsageLedgerStore {
         peerRows: [String: UsageLedgerMachineImport.PeerRow]? = nil,
         t3Sessions: [String]? = nil,
         hermesProjects: [String: String]? = nil,
+        verifiedProjectNames: Bool? = nil,
         live: Bool,
         source: UsageLedgerMachineImport.Source? = nil,
         importedAtMs: Int64
@@ -1142,6 +1154,18 @@ extension UsageLedgerStore {
                 let key = CLISessionLauncher.peerPrefix + installationID
                 let value = t3Sessions.joined(separator: "\n")
                 if try metadataValue(forKey: key) ?? "" != value { try writeMetadata(key: key, value: value) }
+            }
+            if let verifiedProjectNames {
+                let key = UsageLedgerMachineImport.namesMetadataPrefix + installationID
+                let stored = try metadataValue(forKey: key)
+                if verifiedProjectNames, stored != PeerUsageExchange.verifiedProjectNames {
+                    try writeMetadata(key: key, value: PeerUsageExchange.verifiedProjectNames)
+                } else if !verifiedProjectNames, stored != nil {
+                    try withStatement("DELETE FROM ledger_metadata WHERE key = ?;") { statement in
+                        try self.bind(statement, 1, key)
+                        try self.stepToCompletion(statement)
+                    }
+                }
             }
             let labelKey = UsageLedgerMachineImport.labelMetadataPrefix + installationID
             let existingLabel = try metadataValue(forKey: labelKey)

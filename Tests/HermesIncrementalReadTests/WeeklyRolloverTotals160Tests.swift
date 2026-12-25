@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import ClaudeVisualizerCore
+@_spi(LedgerOracle) import ClaudeVisualizerCore
 
 /// #160: at rollover the Claude Code lane saved the usage ledger's weekly
 /// totals as the ended week's. The full-scan timer moves the ledger to the
@@ -174,6 +174,9 @@ final class WeeklyRolloverTotals160Tests: XCTestCase {
         defer { store.close() }
         try store.registerInstallation(installationID: Self.installation, machineID: "visualizer-test-160-machine",
                                        createdAtMs: 1)
+        // #205: the week's two folders are repositories found on disk; a
+        // saved week's folder name alone is no project.
+        try store.recordRepositoriesForTesting(["scripts", "visualizer"])
         let outcome = CLILedgerLegacyWeeks.importArchive(
             directory: archiveFolder, lane: .claudeCode, installationID: Self.installation, store: store,
             importedAtMs: 1)

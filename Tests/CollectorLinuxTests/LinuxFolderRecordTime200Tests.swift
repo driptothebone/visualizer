@@ -274,7 +274,8 @@ final class LinuxFolderRecordTime200Tests: XCTestCase {
     private func seen(_ identity: UsageProjectResolver.RepositoryIdentity, at time: Date) -> UsageProjectResolver.RepositoryIdentity {
         UsageProjectResolver.RepositoryIdentity(commonDirectoryID: identity.commonDirectoryID, name: identity.name,
                                                 ownMarker: identity.ownMarker, ownCheckout: identity.ownCheckout,
-                                                linkedSinceMs: identity.linkedSinceMs, seenMs: ms(time), reused: identity.reused)
+                                                linkedSinceMs: identity.linkedSinceMs, seenMs: ms(time), reused: identity.reused,
+                                                scratch: identity.scratch)
     }
 
     /// A worktree added and used on the same day moves, Claude Code and Codex.

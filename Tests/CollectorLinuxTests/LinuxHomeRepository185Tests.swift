@@ -360,7 +360,7 @@ final class LinuxHomeRepository185Tests: XCTestCase {
         for identity in resolver.recordedRepositories.values {
             let text = String(decoding: try encoder.encode(identity), as: UTF8.self)
             let seen = try XCTUnwrap(identity.seenMs)
-            XCTAssertEqual(text, "{\"commonDirectoryID\":\"\(identity.commonDirectoryID)\",\"name\":\"app\",\"ownCheckout\":true,\"seenMs\":\(seen)}")
+            XCTAssertEqual(text, "{\"commonDirectoryID\":\"\(identity.commonDirectoryID)\",\"name\":\"app\",\"ownCheckout\":true,\"scratch\":false,\"seenMs\":\(seen)}")
         }
     }
 
