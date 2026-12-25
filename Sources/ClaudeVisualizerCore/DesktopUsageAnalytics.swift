@@ -1432,6 +1432,8 @@ extension DesktopUsageAnalytics {
         "some_weekly_totals_are_approximate": String(localized: "Claude Code weeks before its transcripts are approximate — corrected from weekly summaries that over-counted.", bundle: VisualizerLocalization.bundle),
         "history_clipped_at_bound": String(localized: "History is clipped to the most recent ~3 years.", bundle: VisualizerLocalization.bundle),
         "query_window_truncated": String(localized: "Some periods hit the ledger's row bound and are incomplete.", bundle: VisualizerLocalization.bundle),
+        // #244 (`HermesLedgerStalls.coverageReason`).
+        "hermes_profile_usage_not_read": String(localized: "Hermes usage is incomplete: at least one profile is not being read into the usage history. Run visualizer doctor to see why and since when.", bundle: VisualizerLocalization.bundle),
     ]
 
     public var coverageText: [String] { coverageReasons.compactMap { Self.reasons[$0] } }

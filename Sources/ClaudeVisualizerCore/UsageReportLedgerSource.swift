@@ -184,7 +184,9 @@ public struct UsageReportLedgerSource {
             // on the redaction scan's forbidden-path list, so the same fact
             // travels under the schema name instead.
             sourceVersions: ["usage_ledger_schema": "\(UsageLedgerStore.currentSchemaVersion)"],
-            qualityWarnings: weeklyTotalNotes(store: store, period: period),
+            qualityWarnings: weeklyTotalNotes(store: store, period: period)
+                + hermesNotReadNotes(store: store, lastDayKey: window.grain == .day ? window.to
+                    : (HermesLedgerStalls.lastDayKey(ofPeriod: window.to, grain: window.grain) ?? window.to)),
             reconciliation: try reconciliation(store: store, window: window, weeks: weeks)
         )
         // #177 C2: the settings and revisions of THIS period only (its
@@ -279,6 +281,18 @@ public struct UsageReportLedgerSource {
     ///   `estimated` (corrected) figure, not a measurement.
     ///
     /// Best effort: a failed probe states nothing rather than failing the report.
+    /// #244: `hermes_not_read:hermes:<since day>|<profiles>|<reasons>` when
+    /// the report reaches past the last successful read of a Hermes profile
+    /// whose usage is not being read. Its totals lack that usage, and the
+    /// report says so instead of presenting a smaller complete figure.
+    func hermesNotReadNotes(store: UsageLedgerStore, lastDayKey: String) -> [String] {
+        let stalls = HermesLedgerStalls.affecting(
+            HermesLedgerStalls.current(store: store), harness: nil,
+            measurementSources: measurementSources, lastDayKey: lastDayKey
+        )
+        return HermesLedgerStalls.warningToken(stalls).map { [$0] } ?? []
+    }
+
     func weeklyTotalNotes(store: UsageLedgerStore, period: UsageReportPeriod) -> [String] {
         let weeks: [UsageLedgerWeekSpan]
         let isDayReport: Bool

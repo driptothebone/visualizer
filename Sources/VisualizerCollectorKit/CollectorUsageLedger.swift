@@ -144,6 +144,9 @@ public final class CollectorUsageLedger {
         public var readySources: Set<String> = []
         /// Sources that failed to read this round.
         public var failedSources: Set<String> = []
+        /// #244: Hermes profiles whose usage is not being read, as recorded
+        /// in the ledger (reason and last successful read; no names).
+        public var hermesStalls: [HermesLedgerStall] = []
         /// Databases not read this round because they could not be read
         /// without touching their folder (see `CollectorLedgerDatabaseMirror`).
         public var deferredSources: Set<String> = []
@@ -268,10 +271,13 @@ public final class CollectorUsageLedger {
                 let result = try RegistryLedgerIngestion.run(registry: mirror.registry, store: store,
                                                              proposedInstallationID: local,
                                                              machineID: configuration.machineID,
-                                                             nowMs: nowMs, isCancelled: isCancelled)
+                                                             nowMs: nowMs,
+                                                             hermesProfilesAreComplete: mirror.deferredSourceIDs.isEmpty,
+                                                             isCancelled: isCancelled)
                 outcome.committed = result.committed
                 outcome.readySources = result.readySources
                 outcome.failedSources = result.failedSources
+                outcome.hermesStalls = result.hermesStalls
             }
             if !registered {
                 try store.registerInstallation(installationID: local, machineID: configuration.machineID,

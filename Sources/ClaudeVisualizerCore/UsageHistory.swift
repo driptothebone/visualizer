@@ -1090,7 +1090,9 @@ public enum UsageHistoryDocument {
         )
         var result = try encode(collection: collection, firstDay: first, lastDay: last, clipped: clipped,
                                 localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
-                                hours: hours, now: now)
+                                hours: hours,
+                                hermesUnread: hermesUnread(store: store, measurementSources: measurementSources, tool: nil, lastDay: last),
+                                now: now)
         let aggregate = result
         // #170: the document lists the Tool, Profile and Project choices
         // only. A choice's own history is read when it is chosen
@@ -1590,8 +1592,21 @@ public enum UsageHistoryDocument {
             }
             return try encode(collection: collection, firstDay: range.first, lastDay: range.last, clipped: range.clipped,
                               localMachineID: localMachineID, machineNames: machineNames, machineSources: machineSources,
-                              hours: hours, now: now)
+                              hours: hours,
+                              hermesUnread: hermesUnread(store: store, measurementSources: measurementSources, tool: tool, lastDay: range.last),
+                              now: now)
         }
+    }
+
+    /// #244: whether a history through `lastDay` lacks a Hermes profile's
+    /// usage because that profile is not being read (`HermesLedgerStalls`).
+    /// `tool` is the history's Tool choice; any other tool is unaffected.
+    static func hermesUnread(store: UsageLedgerStore, measurementSources: [String], tool: String?, lastDay: String) -> Bool {
+        guard tool == nil || tool == UsageHistoryLabels.tool(UsageHarness.hermes.rawValue).key else { return false }
+        return !HermesLedgerStalls.affecting(
+            HermesLedgerStalls.current(store: store), harness: nil,
+            measurementSources: measurementSources, lastDayKey: lastDay
+        ).isEmpty
     }
 
     /// #210: the ledger model names (the lifted model column) whose
@@ -1637,6 +1652,7 @@ public enum UsageHistoryDocument {
         machineNames: [String: String] = [:],
         machineSources: [String: String] = [:],
         hours: UsageHistoryHourCollection? = nil,
+        hermesUnread: Bool = false,
         now: Date
     ) throws -> (document: [String: Any], json: Data) {
         let machineLabel: (String) -> String = { raw in
@@ -1766,7 +1782,10 @@ public enum UsageHistoryDocument {
         }
         if clipped { reasons.append("history_clipped_at_bound") }
         if collection.truncated || (hours?.truncated ?? false) { reasons.append("query_window_truncated") }
-        let partial = clipped || collection.truncated || (hours?.truncated ?? false)
+        // #244: a Hermes profile whose usage is not being read leaves a gap
+        // from its last successful read to today; the history says so.
+        if hermesUnread { reasons.append(HermesLedgerStalls.coverageReason) }
+        let partial = clipped || collection.truncated || (hours?.truncated ?? false) || hermesUnread
             || cells.contains(where: { $0.hasLowerBound || !$0.metrics.pricingGaps.isEmpty })
 
         var document: [String: Any] = [
@@ -2059,6 +2078,12 @@ public enum UsageSeriesQuery {
         if collection.truncated { reasons.append("query_window_truncated") }
         if cells.contains(where: { !$0.metrics.pricingGaps.isEmpty }) { reasons.append("some_usage_has_no_price_see_pricing_gap_metrics") }
         if excludedWeekFacts { reasons.append("week_level_facts_not_split_into_days") }
+        // #244: the window reaches past a Hermes profile's last successful
+        // read, so its totals lack that profile's later usage.
+        if !HermesLedgerStalls.affecting(
+            HermesLedgerStalls.current(store: store), harness: harness,
+            measurementSources: measurementSources, lastDayKey: toDay
+        ).isEmpty { reasons.append(HermesLedgerStalls.coverageReason) }
         var notes: [String] = []
         if !weekLevel.isEmpty { notes.append("some_periods_include_week_level_facts") }
         if cells.contains(where: { !$0.callsFullyRecorded }) { notes.append("calls_not_recorded_by_every_source") }

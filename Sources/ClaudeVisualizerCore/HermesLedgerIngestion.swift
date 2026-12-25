@@ -297,6 +297,16 @@ public struct HermesLedgerModelObservation: Equatable, Sendable {
 
 /// The explicit caps of one bounded ledger sweep. Every one of them turns an
 /// overrun into a typed, non-committable generation rather than a partial read.
+///
+/// #244: an overrun rejects the WHOLE profile, every round, so a cap is a
+/// safety bound against a runaway or damaged source and never a size a real
+/// profile may reach. Hermes keeps about sixty days of sessions; a profile
+/// that runs scheduled jobs holds several thousand rows and passed the
+/// earlier bound of 4,000 sessions, after which none of its usage reached the
+/// ledger. The bounds below are about twenty times the largest profile seen,
+/// the model-row bound equals the history reader's
+/// (`HermesLedgerHistoryCaps`), and a profile that still passes one is
+/// recorded and reported (`HermesLedgerStalls`), never silently skipped.
 public struct HermesLedgerSweepCaps: Equatable, Sendable {
     public var maximumSessionRows: Int
     public var maximumModelRows: Int
@@ -305,10 +315,10 @@ public struct HermesLedgerSweepCaps: Equatable, Sendable {
     public var busyTimeoutMilliseconds: Int
 
     public init(
-        maximumSessionRows: Int = 4_000,
-        maximumModelRows: Int = 8_000,
-        maximumDecodedBytes: Int = 8 * 1024 * 1024,
-        maximumDurationMilliseconds: Int = 2_000,
+        maximumSessionRows: Int = 100_000,
+        maximumModelRows: Int = 200_000,
+        maximumDecodedBytes: Int = 96 * 1024 * 1024,
+        maximumDurationMilliseconds: Int = 5_000,
         busyTimeoutMilliseconds: Int = 1_000
     ) {
         self.maximumSessionRows = maximumSessionRows

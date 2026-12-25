@@ -139,10 +139,14 @@ public enum UsageReportsPresentation {
         var dayUnavailable: [String: [String]] = [:]
         var approximate: [String: Set<String>] = [:]
         var dailyFrom: [String: String] = [:]
+        var notRead: [String] = []
         for token in model.qualityWarnings {
             let parts = token.split(separator: ":", maxSplits: 2).map(String.init)
             guard parts.count == 3 else { continue }
             switch parts[0] {
+            case HermesLedgerStalls.warningKind:
+                // #244: a profile whose usage is not being read.
+                if let note = HermesLedgerStalls.note(forWarningValue: parts[2], shortDay: shortDay) { notRead.append(note) }
             case "weekly_total_only": weeklyOnly[parts[1], default: []].append(parts[2])
             case "daily_detail_unavailable": dayUnavailable[parts[1], default: []].append(parts[2])
             case "approximate_weekly_total": approximate[parts[1], default: []].insert(parts[2])
@@ -150,7 +154,8 @@ public enum UsageReportsPresentation {
             default: continue
             }
         }
-        var notes: [String] = []
+        // Missing usage first: it changes what every figure below means.
+        var notes: [String] = notRead
         for harness in weeklyOnly.keys.sorted() {
             let all = (weeklyOnly[harness] ?? []).sorted()
             let rough = all.filter { approximate[harness]?.contains($0) == true }

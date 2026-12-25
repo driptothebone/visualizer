@@ -882,6 +882,17 @@ public final class ReadOnlyQueryService {
             }
         }) { coverageReasons.append("some_measurements_are_floors_or_unavailable") }
         if routeEvidenceMissing { coverageReasons.append("route_evidence_missing") }
+        // #244: the period reaches past a Hermes profile's last successful
+        // read, so these rows lack that profile's later usage. Stated as
+        // partial coverage, never as a smaller complete total.
+        if let lastDay = HermesLedgerStalls.lastDayKey(ofPeriod: to, grain: grain),
+           !HermesLedgerStalls.affecting(
+               HermesLedgerStalls.current(store: ledger), harness: request.harness,
+               measurementSources: request.measurementSources, lastDayKey: lastDay
+           ).isEmpty {
+            coverageReasons.append(HermesLedgerStalls.coverageReason)
+            partial = true
+        }
 
         var document: [String: Any] = [
             "version": ReadOnlyAPI.version,

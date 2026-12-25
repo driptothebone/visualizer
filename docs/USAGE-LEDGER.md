@@ -17,7 +17,7 @@ Antigravity usage comes from recorded model calls. A conversation UUID and respo
 
 For Antigravity, **Google** identifies a Gemini model's provider. Billing stays **Unknown**. Where the recorded model and tokens match a verified Google rate, the ledger carries a list-price equivalent. It never counts toward pay-per-use spend or budgets. A retry with an unidentified model stays unpriced.
 
-Hermes session totals (`hermes.sessions.v1`) are a reconciliation fallback, not another amount to add on top of its model counters. Older weekly archives can supplement weeks without detailed transcript facts. A weekly total is not added again when the same machine/tool week has day facts.
+Hermes session totals (`hermes.sessions.v1`) are a reconciliation fallback, not another amount to add on top of its model counters. Each Hermes fact is the growth of one of Hermes's own counters since visualizer last read it, so reading the same counter again adds nothing and a profile that was not read for a while is caught up in full the next time it is read. One pass reads up to 100,000 sessions and 200,000 per-model rows of a profile. A profile that cannot be read (beyond that size, an unreadable database, a Hermes version that stores usage differently) is not skipped silently: the ledger records the reason and the time of the last successful read, `visualizer doctor` shows it (`sources.hermes`), and Usage reports, Analytics and the `usage` and `series` commands say that Hermes usage since that day is incomplete. Older weekly archives can supplement weeks without detailed transcript facts. A weekly total is not added again when the same machine/tool week has day facts.
 
 ## What the numbers mean
 

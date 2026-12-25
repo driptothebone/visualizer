@@ -413,6 +413,9 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
             let count = outcome.failedSources.count
             notes.append("\(count) tool database\(count == 1 ? "" : "s") could not be read.")
         }
+        // #244: a profile that stays unread is named by its reason and the
+        // day of its last successful read, not only counted.
+        if let stalled = HermesLedgerStalls.collectorNote(outcome.hermesStalls) { notes.append(stalled) }
         if outcome.cliFailedFiles > 0 {
             notes.append("\(outcome.cliFailedFiles) transcript\(outcome.cliFailedFiles == 1 ? "" : "s") could not be read.")
         }
@@ -426,7 +429,8 @@ final class CollectorRouter: ControlRouter, @unchecked Sendable {
             published = "Usage facts not published (\(reason)); last round \(ControlTime.string(finished))." + retained
         }
         let healthy: Bool = {
-            guard outcome.ledgerFailure == nil, outcome.failedSources.isEmpty, outcome.cliFailedFiles == 0 else { return false }
+            guard outcome.ledgerFailure == nil, outcome.failedSources.isEmpty, outcome.cliFailedFiles == 0,
+                  outcome.hermesStalls.isEmpty else { return false }
             if case .notPublished = outcome.publication { return false }
             return true
         }()

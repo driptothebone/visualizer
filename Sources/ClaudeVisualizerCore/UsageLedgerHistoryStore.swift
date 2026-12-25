@@ -100,6 +100,7 @@ extension UsageLedgerStore {
             || key.hasPrefix(UsageLedgerMachineImport.sourceMetadataPrefix)
             || key.hasPrefix(UsageLedgerMachineImport.slotMetadataPrefix)
             || key.hasPrefix(UsageLedgerMachineHistory.inputsMetadataPrefix)
+            || key.hasPrefix(HermesLedgerStalls.metadataPrefix)
     }
 
     /// Resolves the ONE installation id this ledger's lanes write under.

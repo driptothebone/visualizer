@@ -9,11 +9,25 @@ public enum RegistryLedgerIngestion {
         public var failedSources: Set<String> = []
         public var committed = false
         public var installationID = ""
+        /// #244: the Hermes profiles whose usage is not being read, with the
+        /// reason and the time of their last successful read. Recorded in the
+        /// ledger, so reports and `doctor` state it too.
+        public var hermesStalls: [HermesLedgerStall] = []
     }
+    /// `hermesCaps` is the bound of one profile read; a test lowers it to
+    /// reach a cap with a small fixture. `hermesProfilesAreComplete` is false
+    /// when the registry leaves out profiles that exist (the Linux collector
+    /// defers a busy database), so their stall records are kept.
     public static func run(registry: SourceRegistry, store: UsageLedgerStore,
                            proposedInstallationID: String, machineID: String, nowMs: Int64,
+                           hermesCaps: HermesLedgerSweepCaps = .default,
+                           hermesProfilesAreComplete: Bool = true,
                            isCancelled: () -> Bool = { false }) throws -> Outcome {
         var result = Outcome()
+        // #244: what this round learned about each profile. A profile the
+        // round did not look at (unchanged, or waiting to be retried) has no
+        // entry and keeps the record it has.
+        var hermesObserved: [String: HermesLedgerStalls.Observation] = [:]
         let profiles = registry.all(.hermes).filter { source in
             FileManager.default.fileExists(atPath: source.root.appendingPathComponent("state.db").path)
         }
@@ -39,6 +53,7 @@ public enum RegistryLedgerIngestion {
         for source in profiles {
             let profileID = source.profileName ?? "default"
             guard try UsageLedgerHistoryRebuild.hermesIsReady(profileID: profileID, store: store) else {
+                hermesObserved[profileID] = .failed(.historyPending)
                 result.failedSources.insert(source.id); continue
             }
             result.readySources.insert(source.id)
@@ -68,9 +83,14 @@ public enum RegistryLedgerIngestion {
                 let databasePath = item.databasePath
                 SettledWork.shared.add(.profileSweeps)
                 let sourceRead = HermesIncrementalLedgerReader.shared.read(databasePath: databasePath,
-                    profileID: profileID, observedAtMs: nowMs, scope: item.skipKey, isCancelled: isCancelled)
+                    profileID: profileID, observedAtMs: nowMs, scope: item.skipKey, caps: hermesCaps,
+                    isCancelled: isCancelled)
                 let sweep = sourceRead.sweep
                 guard sweep.isCommitEligible, !isCancelled() else {
+                    // A cancelled round says nothing about the source.
+                    if !isCancelled(), let reason = HermesLedgerStallReason.of(sweep) {
+                        hermesObserved[profileID] = .failed(reason)
+                    }
                     result.failedSources.insert(source.id)
                     if let signature = item.signature {
                         UnchangedSources.shared.retry(item.skipKey, signature, nowMs: nowMs)
@@ -86,6 +106,7 @@ public enum RegistryLedgerIngestion {
                                                                        store: store, settled: settled)
                         result.committed = result.committed || receipt.committed
                     }
+                    hermesObserved[profileID] = .read
                     sourceReads.append(sourceRead)
                     settledBatches.append(settled)
                     // Re-stat after the read: a write during the sweep changes
@@ -94,6 +115,7 @@ public enum RegistryLedgerIngestion {
                         pendingSkips.append((item.skipKey, signature))
                     }
                 } catch {
+                    hermesObserved[profileID] = .failed(.writeFailed)
                     result.failedSources.insert(source.id)
                     if let signature = item.signature {
                         UnchangedSources.shared.retry(item.skipKey, signature, nowMs: nowMs)
@@ -102,6 +124,16 @@ public enum RegistryLedgerIngestion {
             }
             }
         }
+        // #244: a profile that cannot be read is recorded with its reason
+        // (and cleared once it is read again), so the usage it lacks is
+        // stated wherever usage is shown instead of silently missing. Best
+        // effort: failing to record must never fail the round itself.
+        let stallScope = store.path + "\u{1F}\(ledgerFile)"
+        result.hermesStalls = (try? HermesLedgerStalls.reconcile(
+            store: store, profileIDs: profiles.map { $0.profileName ?? "default" },
+            observed: hermesObserved, scope: stallScope, nowMs: nowMs,
+            profilesAreComplete: hermesProfilesAreComplete
+        )) ?? HermesLedgerStalls.current(store: store)
         // A nested batch only releases a savepoint. Its caller can still roll
         // back both facts and cursors: neither source nor row memos may learn it.
         if store.isAutocommitting {

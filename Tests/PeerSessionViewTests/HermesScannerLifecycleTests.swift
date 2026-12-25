@@ -1077,7 +1077,7 @@ final class HermesScannerLifecycleTests: XCTestCase {
         let f = try fixture(now: now, count: 1)
         defer { try? FileManager.default.removeItem(at: f.root) }
         // More archived=0 sessions than the sweep's row cap: a `.partial` sweep.
-        try f.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<4100) INSERT INTO sessions(id,profile_name,source,started_at,archived) SELECT 'bulk-'||i,'fixture','cli',\(now.timeIntervalSince1970 - 100),0 FROM n;")
+        try f.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<\(HermesLedgerSweepCaps.default.maximumSessionRows + 100)) INSERT INTO sessions(id,profile_name,source,started_at,archived) SELECT 'bulk-'||i,'fixture','cli',\(now.timeIntervalSince1970 - 100),0 FROM n;")
         let scanner = f.scanner(processes: Processes())
         let first = await scanner.scanGeneration(now: now, processTable: [])
         XCTAssertEqual(first.accounting.first?.ledgerSweep?.origin, .partial)

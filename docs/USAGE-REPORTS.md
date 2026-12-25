@@ -66,6 +66,8 @@ A provider name alone cannot identify the endpoint. Where evidence is missing, a
 
 ## Periods and coverage
 
+A report that reaches past the last successful read of a Hermes profile whose usage is not being read says so in its coverage notes ("Hermes: usage of 1 profile since 16 Dec is missing here", with the reason). Its totals are a floor until the profile is read again; the note then disappears and the usage is in the totals. `visualizer doctor` shows the same state.
+
 Reports use calendar days, ISO weeks and calendar months in the accounting time zone recorded by the ledger. An open period is live; a completed period can be saved as a report. Exact, reconstructed, estimated, lower-bound and unavailable quality labels tell you how much to trust a total.
 
 The desktop's per-tool weekly detail is labelled **This Mac only**: its metrics come from this Mac's local weekly records, not a combined total for linked Macs. A zero here does not establish zero use on another Mac. For recorded usage across linked Macs, open **Usage reports**, check the date range, filters, coverage and machine breakdown. Remote live sessions do not feed local weekly counters; report imports use their separate ledger path.

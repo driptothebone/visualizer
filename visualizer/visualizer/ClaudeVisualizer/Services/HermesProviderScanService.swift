@@ -1285,13 +1285,11 @@ actor HermesProviderScanService {
     /// exactly what this replaces. The caps are explicit — rows, decoded bytes
     /// and wall time — and one extra row past a cap rejects the whole sweep
     /// instead of ingesting a truncated one.
-    private static let ledgerSweepCaps = HermesLedgerSweepCaps(
-        maximumSessionRows: 4_000,
-        maximumModelRows: 8_000,
-        maximumDecodedBytes: 8 * 1024 * 1024,
-        maximumDurationMilliseconds: 2_000,
-        busyTimeoutMilliseconds: 1_000
-    )
+    ///
+    /// #244: the ONE definition of those caps is `HermesLedgerSweepCaps.default`,
+    /// the same one the ledger round reads with. A second copy here kept the
+    /// 4,000-session bound that stopped a busy profile's usage.
+    private static let ledgerSweepCaps = HermesLedgerSweepCaps.default
 
     private func readLedgerSweep(
         profileURL: URL,

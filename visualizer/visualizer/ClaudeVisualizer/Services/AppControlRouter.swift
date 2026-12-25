@@ -570,6 +570,12 @@ final class AppControlHost {
             refusedProviders: refused))
         checks.append(AppControlDoctor.localNetworkCheck)
         checks += AppControlDoctor.sourcesChecks(SourceRegistry.current)
+        // #244: a Hermes profile whose usage is not being read, with the
+        // reason the ledger round recorded. Read only, counts only.
+        if let hermes = HermesLedgerStalls.doctorCheck(
+            registry: SourceRegistry.current, ledgerPath: UsageReportCoordinator.liveLedgerPath) {
+            checks.append(hermes)
+        }
         return .ok(DoctorResult(checks: checks).json)
     }
 
