@@ -84,6 +84,10 @@ The report shows breakdowns by the dimensions available in the source. Missing a
 
 Profile, project, session, provider and model are independent breakdowns of the same period; never add the tables together. **Not shown** is the scoped period total minus that list's published rows, not merely its current page. OpenAI combines the `openai` and `openai-codex` vendor IDs for display/grouping; Tool still distinguishes Codex CLI and Hermes. Stored provider IDs and billing/quota routes do not change.
 
+The usage summary that a script or an agent reads at `/api/usage` (see [Network and keys](AGENT-SETUP.md#6-network-and-keys)) covers the current and previous day, week and month. Each of its lists holds the largest rows, 25 at most (fewer when a period is very large), largest first, and `omitted` gives the number and the sum of all the others, so a list accounts for its whole period. Its machines are named: **This Mac**, the name you gave another machine, or **Other machine** for one with no name.
+
+A period is complete only when its total holds all of its usage. Usage whose billing type is not known yet is kept outside the total (`unknownBucket`), with its tokens, its price at API rates and the tools it came from (`unknownBucketTools`), so every tool with usage in the period is named. While a period has any such usage, its completeness is `partial` and `coverage.reasons` says `usage_outside_total`. Saved and exported reports follow the same rules: a **Not listed** row adds up the rows a list leaves out, and a period reads **Partial**, with the reason, instead of **Complete**.
+
 To trace a model to the tool that ran it, open the model and look under **Sessions**. A row such as **Claude Code via T3 Code** means the native tool recorded T3 Code as the launcher. Search the session list for **T3 Code** to narrow it down. Opening the session shows **launched by** alongside its recorded calls and tokens. The launcher adds no usage of its own. A session can have a launcher even when no thread title or repository is available.
 
 ## Private profile and session labels

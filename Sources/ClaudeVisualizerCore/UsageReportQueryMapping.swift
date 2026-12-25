@@ -90,35 +90,111 @@ public enum UsageReportReadModelAssembler {
         from result: UsageLedgerQueryResult,
         dimension: UsageReportDimension
     ) -> UsageReportSection {
-        let rows = result.aggregates.filter { dimension != .profile || ($0.groupKey.first ?? nil) != nil }.map { aggregate -> UsageReportRow in
-            let rawKey = aggregate.groupKey.first ?? nil
-            // A refused label is a refused key: a path-like or reserved group key
-            // never reaches a surface, not even as an opaque row identifier.
-            let key: String?
-            if dimension.isIdentifierDimension {
-                key = rawKey.map(UsageReportPseudonym.make)
-            } else if let rawKey, UsageReportLabel.safe(rawKey) != UsageReportLabel.unavailable {
-                key = rawKey
-            } else {
-                key = nil
-            }
-            // A session identity is published ONLY as its pseudonym: the raw id
-            // never becomes a label, a key, or a tooltip.
-            var label = dimension.isIdentifierDimension
-                ? (key.map { UsageReportDashboard.fallbackSessionLabel(pseudonym: $0, profile: nil, harness: nil).title } ?? UsageReportRow.unattributedLabel)
-                : (dimension == .model ? UsageHistoryLabels.model(rawKey ?? "unspecified").label : UsageReportLabel.safe(rawKey))
-            if dimension == .profile, let key, key.hasPrefix("pu2-") { label = UsageReportDashboard.profileDisplayName(key) }
-            if dimension == .project { label = UsageProjectAssignments.projectLabel(key) }
-            if dimension == .provider, key == "openai" { label = "OpenAI" }
-            return UsageReportRow(
-                dimension: dimension,
-                key: key,
-                label: label,
-                totals: totals(aggregate),
-                measurementSources: aggregate.measurementSources
-            )
-        }
+        let rows = result.aggregates.filter { isListed($0, dimension: dimension) }.map { row(from: $0, dimension: dimension) }
         return UsageReportSection(dimension: dimension, rows: rows, truncated: result.truncated)
+    }
+
+    /// A profile row exists only for usage that names a profile.
+    private static func isListed(_ aggregate: UsageLedgerAggregate, dimension: UsageReportDimension) -> Bool {
+        dimension != .profile || (aggregate.groupKey.first ?? nil) != nil
+    }
+
+    private static func row(from aggregate: UsageLedgerAggregate, dimension: UsageReportDimension) -> UsageReportRow {
+        let rawKey = aggregate.groupKey.first ?? nil
+        // A refused label is a refused key: a path-like or reserved group key
+        // never reaches a surface, not even as an opaque row identifier.
+        let key: String?
+        if dimension.isIdentifierDimension {
+            key = rawKey.map(UsageReportPseudonym.make)
+        } else if let rawKey, UsageReportLabel.safe(rawKey) != UsageReportLabel.unavailable {
+            key = rawKey
+        } else {
+            key = nil
+        }
+        // A session identity is published ONLY as its pseudonym: the raw id
+        // never becomes a label, a key, or a tooltip.
+        var label = dimension.isIdentifierDimension
+            ? (key.map { UsageReportDashboard.fallbackSessionLabel(pseudonym: $0, profile: nil, harness: nil).title } ?? UsageReportRow.unattributedLabel)
+            : (dimension == .model ? UsageHistoryLabels.model(rawKey ?? "unspecified").label : UsageReportLabel.safe(rawKey))
+        if dimension == .profile, let key, key.hasPrefix("pu2-") { label = UsageReportDashboard.profileDisplayName(key) }
+        if dimension == .project { label = UsageProjectAssignments.projectLabel(key) }
+        if dimension == .provider, key == "openai" { label = "OpenAI" }
+        return UsageReportRow(
+            dimension: dimension,
+            key: key,
+            label: label,
+            totals: totals(aggregate),
+            measurementSources: aggregate.measurementSources
+        )
+    }
+
+    /// Group keys by their tokens, largest first (then by key). A key that
+    /// arrives once per billing class is ranked by its sum.
+    private static func rankedKeys(_ aggregates: [UsageLedgerAggregate]) -> [(key: String?, value: Int64)] {
+        var tokens: [String?: Int64] = [:]
+        for aggregate in aggregates { tokens[aggregate.groupKey.first ?? nil, default: 0] += aggregate.counters.totalTokens ?? 0 }
+        return tokens.sorted { $0.value != $1.value ? $0.value > $1.value : ($0.key ?? "") < ($1.key ?? "") }
+    }
+
+    /// #241: the ledger keys of the rows `model` lists for `dimension`, by
+    /// the same ranking as `rankedSection`. A caller that reads more about
+    /// the listed rows (a session's parent, its fallback title) matches on
+    /// these, so it never digests every session id of the period to find
+    /// the twenty-five it wants.
+    static func listedKeys(dimension: UsageReportDimension, bundles: [UsageReportQueryBundle],
+                           billing: UsageBillingSelection, maximumRows: Int?) -> Set<String> {
+        let scopeClasses = Set(billing.scope.includedBillingClasses)
+        let aggregates = bundles.filter { scopeClasses.contains($0.billingClass) }
+            .flatMap { $0.sections[dimension]?.aggregates ?? [] }.filter { isListed($0, dimension: dimension) }
+        let ranked = rankedKeys(aggregates)
+        return Set(ranked.prefix(maximumRows ?? ranked.count).compactMap(\.key))
+    }
+
+    /// #241: one section from every group of the period, largest first.
+    ///
+    /// The groups are ranked by their tokens (a key that arrives once per
+    /// billing class is ranked by its sum) BEFORE any is left out; the
+    /// largest `maximumRows` become rows and all the others are added up in
+    /// `omitted`. Ranking happens on the ledger's aggregates, so a month with
+    /// twelve thousand sessions builds twenty-five labelled rows, not twelve
+    /// thousand. `maximumRows` nil lists every group, as read.
+    static func rankedSection(
+        dimension: UsageReportDimension,
+        aggregates: [UsageLedgerAggregate],
+        ledgerBoundReached: Bool,
+        maximumRows: Int?
+    ) -> UsageReportSection {
+        let listed = aggregates.filter { isListed($0, dimension: dimension) }
+        guard let maximumRows, listed.count > maximumRows else {
+            let section = UsageReportSection(dimension: dimension, rows: mergedRows(listed.map { row(from: $0, dimension: dimension) }),
+                                             truncated: ledgerBoundReached)
+            return maximumRows.map(section.keepingLargest) ?? section
+        }
+        let ranked = rankedKeys(listed)
+        guard ranked.count > maximumRows else {
+            return UsageReportSection(dimension: dimension, rows: mergedRows(listed.map { row(from: $0, dimension: dimension) }),
+                                      truncated: ledgerBoundReached)
+        }
+        let kept = Set(ranked.prefix(maximumRows).map(\.key))
+        var rows: [UsageReportRow] = []
+        var rest = UsageReportTotals.zero
+        var restSources: Set<String> = []
+        for aggregate in listed {
+            if kept.contains(aggregate.groupKey.first ?? nil) {
+                rows.append(row(from: aggregate, dimension: dimension))
+            } else {
+                rest = rest.adding(totals(aggregate))
+                restSources.formUnion(aggregate.measurementSources)
+            }
+        }
+        let omittedKeys = ranked.dropFirst(maximumRows)
+        return UsageReportSection(
+            dimension: dimension,
+            rows: UsageReportSection(dimension: dimension, rows: mergedRows(rows), truncated: true).sortedRows,
+            truncated: true,
+            omitted: UsageReportOmittedRows(rowCount: omittedKeys.count, keyedRowCount: omittedKeys.filter { $0.key != nil }.count,
+                                            totals: rest, measurementSources: Array(restSources), isComplete: !ledgerBoundReached)
+        )
     }
 
     /// Assembles the read model from already-fetched per-billing-class results.
@@ -136,12 +212,14 @@ public enum UsageReportReadModelAssembler {
         sourceVersions: [String: String] = [:],
         qualityWarnings: [String] = [],
         coverageLabels: [String] = [],
-        reconciliation: UsageReconciliation? = nil
+        reconciliation: UsageReconciliation? = nil,
+        maximumRows: Int? = nil
     ) throws -> UsageReportReadModel {
         let scopeClasses = Set(billing.scope.includedBillingClasses)
+        var unknownTools: [UsageReportRow] = []
         var overall = UsageReportTotals.zero
         var unknown = UsageReportTotals.zero
-        var sectionsByDimension: [UsageReportDimension: [UsageReportRow]] = [:]
+        var sectionsByDimension: [UsageReportDimension: [UsageLedgerAggregate]] = [:]
         var truncatedByDimension: [UsageReportDimension: Bool] = [:]
         var sources: Set<String> = []
 
@@ -154,6 +232,12 @@ public enum UsageReportReadModelAssembler {
             // asked for it explicitly.
             if bundle.billingClass == .unknown {
                 unknown = unknown.adding(bundleTotals)
+                // #241: the bucket is in no section, so its tools are named
+                // beside it. Otherwise a tool whose usage has no billing
+                // type yet is listed nowhere in the period.
+                if let tools = bundle.sections[.harness] {
+                    unknownTools.append(contentsOf: section(from: tools, dimension: .harness).rows)
+                }
             } else if scopeClasses.contains(bundle.billingClass) {
                 overall = overall.adding(bundleTotals)
             }
@@ -163,19 +247,19 @@ public enum UsageReportReadModelAssembler {
             guard scopeClasses.contains(bundle.billingClass) else { continue }
             sources.formUnion(bundle.measurementSources)
             for (dimension, result) in bundle.sections {
-                let section = section(from: result, dimension: dimension)
-                sectionsByDimension[dimension, default: []].append(contentsOf: section.rows)
-                if section.truncated { truncatedByDimension[dimension] = true }
+                sectionsByDimension[dimension, default: []].append(contentsOf: result.aggregates)
+                if result.truncated { truncatedByDimension[dimension] = true }
             }
         }
 
         let orderedDimensions = defaultDimensions.filter { sectionsByDimension[$0] != nil }
+        // #241: every group is merged and ranked BEFORE the list is cut to
+        // `maximumRows`, and what the cut leaves out is one sum on the
+        // section. The bundles used to arrive already cut to their first
+        // rows in key order, so the largest project could have no row.
         var sections = orderedDimensions.map { dimension in
-            UsageReportSection(
-                dimension: dimension,
-                rows: mergedRows(sectionsByDimension[dimension] ?? []),
-                truncated: truncatedByDimension[dimension] ?? false
-            )
+            rankedSection(dimension: dimension, aggregates: sectionsByDimension[dimension] ?? [],
+                          ledgerBoundReached: truncatedByDimension[dimension] ?? false, maximumRows: maximumRows)
         }
         // One row per in-scope class, straight from that class's own overall
         // query, so the section sums to the scoped total exactly. The web
@@ -201,7 +285,7 @@ public enum UsageReportReadModelAssembler {
             labels = UsageQualityLabel.ordered.map { UsageQualityLabel.label(for: $0) }
         }
 
-        return UsageReportReadModel(
+        var model = UsageReportReadModel(
             period: period,
             periodStatus: status,
             billing: billing,
@@ -218,6 +302,8 @@ public enum UsageReportReadModelAssembler {
             coverageLabels: labels,
             revisionVector: revisionVector(overall: overall, unknown: unknown, sources: Array(sources).sorted())
         )
+        model.unknownBucketTools = UsageReportSection(dimension: .harness, rows: mergedRows(unknownTools), truncated: false).sortedRows
+        return model
     }
 
     /// The coverage facts a seal identity is built from. Nothing volatile (no

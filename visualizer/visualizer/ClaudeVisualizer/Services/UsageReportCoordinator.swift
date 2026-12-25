@@ -150,6 +150,9 @@ final class UsageReportCoordinator {
         let scope: UsageReportScope
         let labelLocale: String
         let labelTimeZone: String
+        /// #241: the summary names its machines, so a rename republishes it.
+        var firstMachineName: String?
+        var importedMachines = UsageLedgerMachineImport.ImportedMachines()
     }
     private var publishedInputs: PublicationInputs?
 
@@ -163,7 +166,9 @@ final class UsageReportCoordinator {
         return PublicationInputs(revision: revision, settings: settings, labels: metadata.directory(),
                                  hour: hour, periods: UsageReportsPresentation.startupPeriods(now: now),
                                  sources: measurementSources, scope: localReportScope,
-                                 labelLocale: Locale.current.identifier, labelTimeZone: TimeZone.current.identifier)
+                                 labelLocale: Locale.current.identifier, labelTimeZone: TimeZone.current.identifier,
+                                 firstMachineName: FirstMachineName.shared.current,
+                                 importedMachines: (try? UsageLedgerMachineImport.importedMachines(store: store)) ?? .init())
     }
     /// The last full row-cap probe (independent of content reuse).
     private var publishedCapCheckedAt: Date?
@@ -218,10 +223,14 @@ final class UsageReportCoordinator {
                 self.noteLedgerIngested()
             }
         }
-        // #138: a rename re-labels the open report; the web payload this lane
-        // publishes carries no machine names, so it is not rebuilt.
+        // #138: a rename re-labels the open report. #241: the web payload
+        // this lane publishes names its machines too, so it is published
+        // again (its reads are reused; only the names change).
         firstMachineObserver = NotificationCenter.default.addObserver(forName: FirstMachineName.didChange, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.firstMachineNameDidChange() }
+            MainActor.assumeIsolated {
+                self?.firstMachineNameDidChange()
+                self?.republishForMachineNames()
+            }
         }
     }
 
@@ -264,6 +273,14 @@ final class UsageReportCoordinator {
     enum PublicationTrigger: String, Equatable, Sendable {
         case startup
         case ledgerIngested
+    }
+
+    /// #241: a machine name changed. The summary is published again once a
+    /// first publication has been attempted; before that, startup names it.
+    private func republishForMachineNames() {
+        guard lastRefreshRequestAt != nil else { return }
+        lastRefreshRequestAt = nil
+        attemptPublication(reason: .ledgerIngested, now: Date())
     }
 
     /// The shared attempt path for startup and refresh. The generation guard
@@ -401,8 +418,15 @@ final class UsageReportCoordinator {
                 let after = Self.publicationInputs(path: ledgerPath, metadata: sessionMetadata, now: nowDate)
                 let stableInputs = inputs != nil && inputs == after ? inputs : nil
                 guard await self?.ownsPublicationGeneration(generation) == true else { return }
+                // #241: machines go out under their names, never their
+                // ledger keys. Named here, after any reused read, from the
+                // names as they are now.
                 let digest = try exportService.publishDashboardPayload(
-                    periods: models,
+                    periods: UsageReportMachineNames.namingSummaryPeriods(
+                        models,
+                        imported: after?.importedMachines ?? UsageLedgerMachineImport.importedMachines(ledgerPath: ledgerPath),
+                        localMachineID: Self.localLedgerMachineID,
+                        firstMachineName: after.map(\.firstMachineName) ?? FirstMachineName.shared.current),
                     generatedAt: nowDate
                 )
                 let reads = completedReads.filter { $0.key.hasSuffix(":\(maximumRows)") }

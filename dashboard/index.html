@@ -1528,6 +1528,20 @@ const USAGE_BILLING_LABELS = {api: "API", subscription: "Subscription", both: "B
 const USAGE_UNKNOWN_CLASS = "unknown";
 const USAGE_UNKNOWN_BUCKET_LABEL = "Unknown billing class — separately labelled, never summed into a scoped total";
 const USAGE_REMAINDER_LABEL = "Not shown (period total minus shown rows)";
+// A level lists its largest rows; the publisher adds up all the others in the
+// section's `omitted`, printed as one row so the level still sums to its total.
+const USAGE_OMITTED_NOUNS = {profile: ["profile", "profiles"], project: ["project", "projects"],
+  child_session: ["session", "sessions"], provider: ["provider", "providers"], model: ["model", "models"],
+  harness: ["tool", "tools"], machine: ["machine", "machines"]};
+const USAGE_TOOL_TITLES = {hermes: "Hermes", opencode: "OpenCode", codexCLI: "Codex CLI", claudeCode: "Claude Code",
+  antigravity: "Antigravity", unknown: "Unknown tool"};
+const USAGE_OUTSIDE_TOTAL = "outside the total · no billing type yet";
+// Why a period is not complete, by the publisher's fixed reason words.
+const USAGE_INCOMPLETE_REASONS = {
+  usage_outside_total: "Some usage has no billing type yet and is outside this total; it is listed under Unknown billing class.",
+  records_without_token_counts: "Some records have no token count.",
+  machines_not_covered: "Not every machine in scope is covered.",
+};
 const USAGE_UNATTRIBUTED = "Unattributed (source reported no value)";
 const USAGE_EXPERIMENTAL_TITLE = "Experimental GLM subscription limits — internal Z.ai source";
 const USAGE_RECONCILIATION_NOTE = "the two measurement sources are never summed";
@@ -1740,6 +1754,22 @@ function usageRemainderText(remainder) {
   if (remainder == null) return "—";
   if (remainder < 0) return `Shown rows exceed period total by ${formatTokens(-remainder)}`;
   return formatTokens(remainder);
+}
+// The rows a level does not list, as ONE row carrying their sum. `null` when
+// the publisher listed every row (or is an older build that did not sum them).
+function usageOmittedRow(section, dimension) {
+  const omitted = object(object(section).omitted);
+  const count = integer(omitted.rowCount);
+  if (!(count > 0)) return null;
+  const nouns = USAGE_OMITTED_NOUNS[dimension] || ["row", "rows"];
+  const exact = omitted.isComplete !== false;
+  return {key: null, omittedRows: true,
+    label: `${exact ? "" : "At least "}${formatInteger(count)} smaller ${count === 1 && exact ? nouns[0] : nouns[1]}, not listed`,
+    totals: object(omitted.totals), measurementSources: array(omitted.measurementSources)};
+}
+function usageReasonTexts(entry) {
+  return array(object(object(entry).coverage).reasons).map(String).filter(Boolean)
+    .map(reason => USAGE_INCOMPLETE_REASONS[reason] || reason);
 }
 // The period documents a grain+scope selection can draw on. The scope picks
 // ROWS (period documents built for that scope); when a producer published none
@@ -2566,11 +2596,24 @@ function renderUsageBilling(entry, scope) {
     : usageTotalTokens(object(entry).unknownBucket);
   return `<div class="usage-block" data-block="billing" data-billing-scope="${escapeHTML(scope)}"><div class="section-title"><strong>Billing scope · ${escapeHTML(USAGE_BILLING_LABELS[scope] || scope)}</strong><span>selects rows, not labels</span></div>${body}<div class="usage-scope-row" data-billing-class="${escapeHTML(USAGE_UNKNOWN_CLASS)}"><span>${escapeHTML(USAGE_UNKNOWN_CLASS)}</span><span>${escapeHTML(formatTokens(unknownTokens))} · excluded from this scope</span></div><div class="usage-scope-total">Scoped total ${escapeHTML(formatTokens(usageScopedTokens(entry, scope)))} · ${classes.length} included class row${classes.length === 1 ? "" : "s"}</div></div>`;
 }
+function usageOutsideTools(entry) {
+  return array(object(entry).unknownBucketTools).map(object).filter(row => usageTotalTokens(object(row.totals)) > 0 || integer(object(row.totals).factCount) > 0);
+}
+function usageToolTitle(row) {
+  const key = String(object(row).key || "");
+  return USAGE_TOOL_TITLES[key] || String(object(row).label || "").trim() || USAGE_UNATTRIBUTED;
+}
+function renderUsageOutsideTool(row) {
+  const totals = object(object(row).totals);
+  const price = usageAPIPrice(totals);
+  return `<div class="usage-row" data-outside-total="true"><span class="usage-row-label" title="${escapeHTML(usageToolTitle(row))}">${escapeHTML(usageToolTitle(row))}</span><span class="usage-row-value">${escapeHTML(formatTokens(usageTotalTokens(totals)))}</span><span class="usage-row-quality">${escapeHTML(USAGE_OUTSIDE_TOTAL)}</span>${price ? `<span class="usage-row-prices">${escapeHTML(price)}</span>` : ""}</div>`;
+}
 function renderUsageUnknownBucket(entry) {
   const totals = object(object(entry).unknownBucket);
   const present = Object.keys(totals).length > 0;
+  const price = present ? usageAPIPrice(totals) : "";
   const body = present
-    ? `<div class="usage-scope-row"><span>${escapeHTML(USAGE_UNKNOWN_BUCKET_LABEL)}</span><span>${escapeHTML(formatTokens(usageTotalTokens(totals)))} tokens · ${escapeHTML(formatInteger(object(totals).factCount))} facts</span></div>`
+    ? `<div class="usage-scope-row"><span>${escapeHTML(USAGE_UNKNOWN_BUCKET_LABEL)}</span><span>${escapeHTML(formatTokens(usageTotalTokens(totals)))} tokens · ${escapeHTML(formatInteger(object(totals).factCount))} facts</span></div>${price ? `<div class="usage-meta" data-outside-price="true">${escapeHTML(price)} · not in the money above</div>` : ""}${usageOutsideTools(entry).map(row => renderUsageOutsideTool(row)).join("")}`
     : `<div class="usage-empty">This period carries no unclassifiable measurement.</div>`;
   return `<div class="usage-block" data-block="unknown" data-unknown-bucket="${present ? "present" : "absent"}"><div class="section-title"><strong>Unknown billing class</strong><span>separately labelled · never summed in</span></div>${body}</div>`;
 }
@@ -2587,6 +2630,7 @@ function usageRowDisplayLabel(row, dimension, label) {
     return `${profile.charAt(0).toUpperCase()}${profile.slice(1)} — no project`;
   }
   if (code && (dimension === "parent_session" || dimension === "child_session")) return `Other machine · session ${code}`;
+  if (dimension === "harness" && typeof key === "string" && USAGE_TOOL_TITLES[key]) return USAGE_TOOL_TITLES[key];
   return label;
 }
 function usageCompactLabels(rows, dimension) {
@@ -2615,9 +2659,10 @@ function renderUsageRow(row, dimension, compactLabels = null) {
     .map(source => `<span class="usage-source">${escapeHTML(source)}</span>`).join(" · ");
   const missingParent = dimension === "parent_session" && object(row).key == null;
   const missingSession = dimension === "child_session" && object(row).key == null;
-  const label = missingSession ? "No session ID recorded" : missingParent ? "No parent session recorded" : String(object(row).label || "").trim() || USAGE_UNATTRIBUTED;
+  const rest = object(row).omittedRows === true;
+  const label = rest ? String(object(row).label) : missingSession ? "No session ID recorded" : missingParent ? "No parent session recorded" : String(object(row).label || "").trim() || USAGE_UNATTRIBUTED;
   const apiPrice = usageAPIPrice(totals);
-  return `<div class="usage-row"><span class="usage-row-label" title="${escapeHTML(label)}">${escapeHTML(compactLabels?.get(object(row).key) || usageRowDisplayLabel(row, dimension, label))}</span><span class="usage-row-value">${escapeHTML(formatTokens(object(totals).totalTokens))}</span><span class="usage-row-quality">${escapeHTML(usageQualityLabel(usageWorstQuality(totals)))}</span><span class="usage-row-sources">${sources || "no measurement source named"}</span>${apiPrice ? `<span class="usage-row-prices">${escapeHTML(apiPrice)}</span>` : ""}${renderUsagePriceSources(totals)}</div>`;
+  return `<div class="usage-row"${rest ? ' data-omitted-rows="true"' : ""}><span class="usage-row-label" title="${escapeHTML(label)}">${escapeHTML(rest ? label : compactLabels?.get(object(row).key) || usageRowDisplayLabel(row, dimension, label))}</span><span class="usage-row-value">${escapeHTML(formatTokens(object(totals).totalTokens))}</span><span class="usage-row-quality">${escapeHTML(usageQualityLabel(usageWorstQuality(totals)))}</span><span class="usage-row-sources">${sources || "no measurement source named"}</span>${apiPrice ? `<span class="usage-row-prices">${escapeHTML(apiPrice)}</span>` : ""}${renderUsagePriceSources(totals)}</div>`;
 }
 // The ledger queries each dimension independently over the SAME scoped period.
 // Published rows can be capped separately, so a preceding dimension’s displayed
@@ -2644,9 +2689,15 @@ function usageSessionForest(rows, parents) {
   return {keyed, children, roots};
 }
 function renderUsageSessions(entry, section) {
-  const rows = usageRowsOf(section);
-  const tree = usageSessionForest(rows, object(entry).sessionParents);
-  const compactLabels = usageCompactLabels(rows, "child_session");
+  const listed = usageRowsOf(section);
+  const rest = usageOmittedRow(section, "child_session");
+  const rows = rest ? listed.concat([rest]) : listed;
+  const tree = usageSessionForest(listed, object(entry).sessionParents);
+  // Largest first, as published: a tree takes the place of its largest listed session.
+  const rank = new Map(listed.map((row, index) => [row.key, index]));
+  const place = key => Math.min(rank.has(key) ? rank.get(key) : Infinity, ...(tree.children.get(key) || []).map(child => rank.has(child) ? rank.get(child) : Infinity));
+  tree.roots.sort((a, b) => place(a) - place(b) || (a < b ? -1 : a > b ? 1 : 0));
+  const compactLabels = usageCompactLabels(listed, "child_session");
   const identity = `${object(object(entry).period).grain}:${object(object(entry).period).key}:${object(object(entry).filters).billingScope}`;
   const pages = Math.max(1, Math.ceil(tree.roots.length / 50));
   const page = Math.max(0, Math.min(pages - 1, usageSessionPages.get(identity) || 0));
@@ -2661,7 +2712,8 @@ function renderUsageSessions(entry, section) {
     + rows.filter(row => row.key == null).map(row => renderUsageRow(row, "child_session", compactLabels)).join("");
   const total = usageTotalTokens(usageDocTotals(entry));
   const remainder = usageRemainder(total, rows);
-  return `<div class="usage-level" data-dimension="child_session"><div class="section-title"><strong>Sessions</strong><span>period total ${escapeHTML(formatTokens(total))}</span></div>${body}<div class="usage-remainder" data-reconciles="${remainder === 0 ? "true" : "false"}"><span>${escapeHTML(USAGE_REMAINDER_LABEL)}</span><span>${escapeHTML(usageRemainderText(remainder))}</span></div><div class="usage-nav"><button data-session-page="${page - 1}" data-session-period="${escapeHTML(identity)}" ${page === 0 ? "disabled" : ""}>Previous</button><span>Page ${page + 1} of ${pages}</span><button data-session-page="${page + 1}" data-session-period="${escapeHTML(identity)}" ${page + 1 >= pages ? "disabled" : ""}>Next</button></div>${section.truncated ? '<div class="usage-empty">Rows limited by publisher.</div>' : ""}</div>`;
+  const limited = section.truncated && (!rest || object(section.omitted).isComplete === false);
+  return `<div class="usage-level" data-dimension="child_session"><div class="section-title"><strong>Sessions</strong><span>period total ${escapeHTML(formatTokens(total))}</span></div>${body}<div class="usage-remainder" data-reconciles="${remainder === 0 ? "true" : "false"}"><span>${escapeHTML(USAGE_REMAINDER_LABEL)}</span><span>${escapeHTML(usageRemainderText(remainder))}</span></div><div class="usage-nav"><button data-session-page="${page - 1}" data-session-period="${escapeHTML(identity)}" ${page === 0 ? "disabled" : ""}>Previous</button><span>Page ${page + 1} of ${pages}</span><button data-session-page="${page + 1}" data-session-period="${escapeHTML(identity)}" ${page + 1 >= pages ? "disabled" : ""}>Next</button></div>${limited ? '<div class="usage-empty">Rows limited by publisher.</div>' : ""}</div>`;
 }
 function renderUsageDrilldown(entry) {
   const parent = usageTotalTokens(usageDocTotals(entry));
@@ -2669,10 +2721,13 @@ function renderUsageDrilldown(entry) {
     const section = usageSection(entry, dimension);
     if (!section) return "";
     if (dimension === "child_session") return renderUsageSessions(entry, section);
-    const rows = usageRowsOf(section);
+    const listed = usageRowsOf(section);
+    const rest = usageOmittedRow(section, dimension);
+    const rows = rest ? listed.concat([rest]) : listed;
     const remainder = usageRemainder(parent, rows);
-    const compactLabels = usageCompactLabels(rows, dimension);
-    const note = (section.truncated ? `<div class="usage-empty">Rows limited by the publisher; the remainder includes rows not shown.</div>` : "")
+    const compactLabels = usageCompactLabels(listed, dimension);
+    // The rest row says what was left out; the note is for a publisher that did not add it up.
+    const note = (section.truncated && (!rest || object(section.omitted).isComplete === false) ? `<div class="usage-empty">Rows limited by the publisher; the remainder includes rows not shown.</div>` : "")
       + (dimension === "parent_session" && rows.some(row => object(row).key == null)
         ? `<div class="usage-empty">Usage without a recorded parent session ID, including top-level sessions and records lacking ancestry. Tokens are counted; this is not missing usage.</div>` : "");
     const block = `<div class="usage-level" data-dimension="${escapeHTML(dimension)}"><div class="section-title"><strong>${escapeHTML(String(section.dimensionLabel || dimension))}</strong><span>period total ${escapeHTML(formatTokens(parent))}</span></div>${note}${rows.map(row => renderUsageRow(row, dimension, compactLabels)).join("") || `<div class="usage-empty">No row was published for this level.</div>`}<div class="usage-remainder" data-reconciles="${remainder === 0 ? "true" : "false"}"><span>${escapeHTML(USAGE_REMAINDER_LABEL)}</span><span>${escapeHTML(usageRemainderText(remainder))}</span></div></div>`;
@@ -2687,8 +2742,11 @@ function renderUsageSeparate(entry) {
   const levels = USAGE_SEPARATE_DIMENSIONS.map(dimension => {
     const section = usageSection(entry, dimension);
     if (!section) return "";
-    const rows = usageRowsOf(section);
-    return `<div class="usage-level" data-dimension="${escapeHTML(dimension)}" data-separate="true"><div class="section-title"><strong>${escapeHTML(String(section.dimensionLabel || dimension))}</strong><span>separate dimension · never summed into the drill-down</span></div>${rows.map(row => renderUsageRow(row, dimension)).join("")}</div>`;
+    const rest = usageOmittedRow(section, dimension);
+    const rows = rest ? usageRowsOf(section).concat([rest]) : usageRowsOf(section);
+    // A tool whose usage has no billing type is in no total; it is still a tool with usage in the period.
+    const outside = dimension === "harness" ? usageOutsideTools(entry).map(row => renderUsageOutsideTool(row)).join("") : "";
+    return `<div class="usage-level" data-dimension="${escapeHTML(dimension)}" data-separate="true"><div class="section-title"><strong>${escapeHTML(String(section.dimensionLabel || dimension))}</strong><span>separate dimension · never summed into the drill-down</span></div>${rows.map(row => renderUsageRow(row, dimension)).join("")}${outside}</div>`;
   }).filter(Boolean).join("");
   if (!levels) return "";
   return `<div class="usage-block" data-block="separate"><div class="section-title"><strong>Separate dimensions</strong><span>harness and machine · never summed into the drill-down path</span></div>${levels}</div>`;
@@ -2714,7 +2772,8 @@ function renderUsageCoverage(entry) {
   const warningHTML = warnings.length
     ? warnings.map(warning => `<div class="usage-row"><span class="usage-row-label">${escapeHTML(warning)}</span><span class="usage-row-value">warning</span></div>`).join("")
     : `<div class="usage-empty" data-warnings="none">${escapeHTML(USAGE_NO_WARNINGS_COPY)}</div>`;
-  return `<div class="usage-block" data-block="coverage"><div class="section-title"><strong>Coverage</strong><span>quality warnings</span></div><div class="usage-meta">${parts}</div>${warningHTML}</div>`;
+  const reasons = usageReasonTexts(entry).map(text => `<div class="usage-row" data-incomplete-reason="true"><span class="usage-row-label">${escapeHTML(text)}</span><span class="usage-row-value">not complete</span></div>`).join("");
+  return `<div class="usage-block" data-block="coverage"><div class="section-title"><strong>Coverage</strong><span>quality warnings</span></div><div class="usage-meta">${parts}</div>${reasons}${warningHTML}</div>`;
 }
 // `rendersPercentage` is the PRODUCER's decision, displayed as-is. A withheld row
 // prints its typed state and no percentage, and never a 0% fill; its real reading
@@ -2760,7 +2819,7 @@ function renderUsagePeriod(entry) {
   const grain = String(period.grain || usageGrain);
   const days = usagePeriodDayKeys(String(period.key || ""), grain);
   const dayCount = integer(period.dayCount) ?? days.length;
-  const meta = `<div class="usage-block" data-block="period"><div class="section-title"><strong>${escapeHTML(USAGE_GRAIN_LABELS[grain] || grain)} ${escapeHTML(String(period.key || "—"))}</strong><span>${escapeHTML(usageLedgerGrain(grain))} ledger grain</span></div><div class="usage-meta"><span>Key <strong>${escapeHTML(String(period.key || "—"))}</strong></span><span>${escapeHTML(String(dayCount))} accounting day${dayCount === 1 ? "" : "s"}</span><span>First day ${escapeHTML(String(period.startDayKey || "—"))} · last day ${escapeHTML(String(period.lastDayKey || "—"))}</span><span>Completeness ${escapeHTML(String(object(object(entry).coverage).completenessLabel || object(entry).completeness || "unavailable"))}</span><span>Authority ${escapeHTML(String(filters.measurementAuthority || "—"))}</span><span>Sources ${escapeHTML(array(filters.measurementSources).map(String).join(" · ") || "—")}</span></div></div>`;
+  const meta = `<div class="usage-block" data-block="period"><div class="section-title"><strong>${escapeHTML(USAGE_GRAIN_LABELS[grain] || grain)} ${escapeHTML(String(period.key || "—"))}</strong><span>${escapeHTML(usageLedgerGrain(grain))} ledger grain</span></div><div class="usage-meta"><span>Key <strong>${escapeHTML(String(period.key || "—"))}</strong></span><span>${escapeHTML(String(dayCount))} accounting day${dayCount === 1 ? "" : "s"}</span><span>First day ${escapeHTML(String(period.startDayKey || "—"))} · last day ${escapeHTML(String(period.lastDayKey || "—"))}</span><span data-completeness="${escapeHTML(String(object(entry).completeness || ""))}">Completeness ${escapeHTML(String(object(object(entry).coverage).completenessLabel || object(entry).completeness || "unavailable"))}${usageReasonTexts(entry).map(text => ` · ${escapeHTML(text)}`).join("")}</span><span>Authority ${escapeHTML(String(filters.measurementAuthority || "—"))}</span><span>Sources ${escapeHTML(array(filters.measurementSources).map(String).join(" · ") || "—")}</span></div></div>`;
   return `${meta}${renderUsageMoney(usageDocTotals(entry))}${renderUsageBilling(entry, usageBillingScope)}${renderUsageUnknownBucket(entry)}${renderUsageDrilldown(entry)}${renderUsageSeparate(entry)}${renderUsageReconciliation(entry)}${renderUsageCapacityBlock(entry)}${renderUsageCoverage(entry)}`;
 }
 function renderUsage() {

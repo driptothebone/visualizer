@@ -280,6 +280,54 @@ extension UsageLedgerStore {
     }
 }
 
+extension UsageLedgerStore {
+    /// #241: `query` with every group of the period, for a caller that ranks
+    /// the groups by size before it keeps a few. `query` returns its first
+    /// `limit` groups in KEY order, so a caller that cut there and sorted
+    /// afterwards published whichever keys sorted first, not the largest. The
+    /// read is still bounded (`maximumFoldedLimit` groups); `truncated` says
+    /// when that bound was reached.
+    func queryAllGroups(_ filter: UsageLedgerFilter, grouping: [UsageLedgerGrouping]) throws -> UsageLedgerQueryResult {
+        try Self.validate(grouping: grouping, grain: filter.grain, limit: UsageLedgerQueryLimits.maximumLimit,
+                          weekKeyedDays: !filter.uncoveredWeeks.isEmpty)
+        try filter.validate()
+        return try withRollupWindow(filter) {
+            try UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain)
+                .run(grouping: grouping, limit: UsageLedgerQueryLimits.maximumFoldedLimit)
+        }
+    }
+}
+
+extension UsageLedgerStore {
+    /// #241: the distinct group keys of the facts `filter` selects, with no
+    /// aggregate (bounded like `queryAllGroups`). Same predicates and group
+    /// expressions as `query`, for a caller that needs only which values
+    /// occur together (a session and its parent), not their sums.
+    func queryGroupKeys(_ filter: UsageLedgerFilter, grouping: [UsageLedgerGrouping]) throws -> (keys: [[String?]], truncated: Bool) {
+        guard !grouping.isEmpty else { return ([], false) }
+        try Self.validate(grouping: grouping, grain: filter.grain, limit: UsageLedgerQueryLimits.maximumLimit,
+                          weekKeyedDays: !filter.uncoveredWeeks.isEmpty)
+        try filter.validate()
+        return try withRollupWindow(filter) {
+            let engine = UsageLedgerQueryEngine.make(store: self, filter: filter, grain: filter.grain)
+            let context = engine.withSQL(grouping: grouping), predicates = engine.predicateSQL()
+            let groups = grouping.map { engine.expression(for: $0) }.joined(separator: ", ")
+            let sql = "\(context.sql)SELECT \(groups) FROM \(context.source) f \(predicates.sql) GROUP BY \(groups) LIMIT ?;"
+            let limit = UsageLedgerQueryLimits.maximumFoldedLimit
+            var keys: [[String?]] = []
+            try withStatement(sql) { statement in
+                try bindAll(statement, context.bindings + predicates.bindings + [.int64(Int64(limit + 1))])
+                while try stepRow(statement) {
+                    keys.append(grouping.indices.map { columnText(statement, Int32($0)) })
+                }
+            }
+            let truncated = keys.count > limit
+            if truncated { keys.removeLast(keys.count - limit) }
+            return (keys, truncated)
+        }
+    }
+}
+
 /// Money totals with the kinds kept SEPARATE. There is deliberately no combined
 /// total: summing actual API spend into "estimated API-equivalent" value would
 /// invent a number the sources never reported.

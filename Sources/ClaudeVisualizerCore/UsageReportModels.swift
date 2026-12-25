@@ -579,16 +579,64 @@ public struct UsageReportRow: Sendable, Equatable {
     public static let unattributedLabel = "Unattributed (source reported no value)"
 }
 
+/// #241: the rows a section leaves out, added up. A section lists its largest
+/// rows; the rest is this one sum, so the list and it together are the whole
+/// dimension and nothing is dropped unseen.
+public struct UsageReportOmittedRows: Sendable, Equatable {
+    /// How many rows are not listed.
+    public let rowCount: Int
+    /// How many of them have a key (a row without one is "no value recorded").
+    public let keyedRowCount: Int
+    public let totals: UsageReportTotals
+    public let measurementSources: [String]
+    /// False when the ledger's own row bound was reached: more rows exist
+    /// than were read, so the count and the sum are lower bounds.
+    public let isComplete: Bool
+
+    public init(rowCount: Int, keyedRowCount: Int? = nil, totals: UsageReportTotals, measurementSources: [String], isComplete: Bool = true) {
+        self.rowCount = rowCount
+        self.keyedRowCount = keyedRowCount ?? rowCount
+        self.totals = totals
+        self.measurementSources = measurementSources.sorted()
+        self.isComplete = isComplete
+    }
+}
+
 public struct UsageReportSection: Sendable, Equatable {
     public let dimension: UsageReportDimension
     public let rows: [UsageReportRow]
-    /// True when the ledger returned more groups than the bounded limit.
+    /// True when rows were left out of `rows`: the list was cut to its
+    /// largest rows, or the ledger held more groups than its row bound.
     public let truncated: Bool
+    /// #241: what the rows left out add up to. Nil when nothing was left out.
+    public let omitted: UsageReportOmittedRows?
 
-    public init(dimension: UsageReportDimension, rows: [UsageReportRow], truncated: Bool) {
+    public init(dimension: UsageReportDimension, rows: [UsageReportRow], truncated: Bool,
+                omitted: UsageReportOmittedRows? = nil) {
         self.dimension = dimension
         self.rows = rows
         self.truncated = truncated
+        self.omitted = omitted
+    }
+
+    /// #241: the section's largest `limit` rows (by tokens, then key), with
+    /// everything else added up in `omitted`. Sorting comes first: a cut in
+    /// key order kept whatever sorted first by name and dropped the largest.
+    public func keepingLargest(_ limit: Int) -> UsageReportSection {
+        guard rows.count > limit else { return self }
+        let ordered = sortedRows
+        let rest = ordered[limit...]
+        var totals = omitted?.totals ?? .zero
+        var sources = Set(omitted?.measurementSources ?? [])
+        for row in rest {
+            totals = totals.adding(row.totals)
+            sources.formUnion(row.measurementSources)
+        }
+        return UsageReportSection(
+            dimension: dimension, rows: Array(ordered[..<limit]), truncated: true,
+            omitted: UsageReportOmittedRows(rowCount: (omitted?.rowCount ?? 0) + rest.count,
+                                            keyedRowCount: (omitted?.keyedRowCount ?? 0) + rest.filter { $0.key != nil }.count, totals: totals,
+                                            measurementSources: Array(sources), isComplete: omitted?.isComplete ?? !truncated))
     }
 
     /// Rows in a deterministic order: by descending total tokens, then key.
@@ -899,6 +947,10 @@ public struct UsageReportReadModel: Sendable, Equatable {
     /// this and the counter-derived verdict, so it can never upgrade a partial
     /// period into a complete one and never invents data.
     public var coverageDowngrade: UsageReportCompleteness?
+    /// #241: what the unknown billing bucket holds, by tool. The bucket is
+    /// outside every total, so its tools are in no section; they are listed
+    /// here so every tool with usage in the period is named somewhere.
+    public var unknownBucketTools: [UsageReportRow] = []
 
     public init(
         period: UsageReportPeriod,
@@ -940,13 +992,39 @@ public struct UsageReportReadModel: Sendable, Equatable {
     /// `empty`; a period whose counters are partly uncovered is `partial`; and a
     /// scope whose coverage is incomplete stays `partial` even when the machines
     /// that did report are fully covered.
+    ///
+    /// #241: and a period with usage OUTSIDE its total (records with no
+    /// billing type, which no scope counts) is `partial` too. Its total is a
+    /// true sum of what it counts, but it is not all the usage of the period,
+    /// so it never reads as complete, and never as empty when that usage is
+    /// all it has.
     public var completeness: UsageReportCompleteness {
-        guard overall.factCount > 0 else { return .empty }
+        guard overall.factCount > 0 else { return hasUsageOutsideTotal ? .partial : .empty }
         let uncovered = overall.counterCoverage["total_tokens"] ?? 0
-        let counted: UsageReportCompleteness = uncovered < overall.factCount ? .partial : .complete
+        var counted: UsageReportCompleteness = uncovered < overall.factCount ? .partial : .complete
+        if hasUsageOutsideTotal { counted = .partial }
         guard let coverageDowngrade else { return counted }
         return Self.weaker(counted, coverageDowngrade)
     }
+
+    /// #241: records of the period that no total counts (the unknown billing
+    /// bucket). Their tokens and price are stated beside the total, never in it.
+    public var hasUsageOutsideTotal: Bool { unknownBucket.factCount > 0 }
+
+    /// #241: why the period is not complete, as fixed words a surface turns
+    /// into a sentence. Empty for a complete or an empty period.
+    public var incompleteReasons: [String] {
+        guard overall.factCount > 0 else { return hasUsageOutsideTotal ? [Self.reasonUsageOutsideTotal] : [] }
+        var reasons: [String] = []
+        if (overall.counterCoverage["total_tokens"] ?? 0) < overall.factCount { reasons.append(Self.reasonUncountedTokens) }
+        if hasUsageOutsideTotal { reasons.append(Self.reasonUsageOutsideTotal) }
+        if let coverageDowngrade, coverageDowngrade != .complete { reasons.append(Self.reasonCoverage) }
+        return reasons
+    }
+
+    public static let reasonUncountedTokens = "records_without_token_counts"
+    public static let reasonUsageOutsideTotal = "usage_outside_total"
+    public static let reasonCoverage = "machines_not_covered"
 
     /// `empty` < `partial` < `complete`. Nothing here can move a verdict up.
     public static func weaker(

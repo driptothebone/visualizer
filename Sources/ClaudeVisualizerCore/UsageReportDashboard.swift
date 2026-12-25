@@ -182,8 +182,11 @@ public enum UsageReportDashboard {
             payPerUse: payPerUseSpend(details, scope: model.billing.scope),
             calls: model.overall.apiCalls,
             toolCalls: model.overall.toolCalls,
-            sessions: sessionSection == nil ? nil : sessionKeys.count,
-            sessionsIsLowerBound: sessionSection?.truncated ?? false,
+            // #241: a section lists its largest rows and counts the rest,
+            // so the number is every session of the period; it is a lower
+            // bound only when the ledger's own row bound was reached.
+            sessions: sessionSection == nil ? nil : sessionKeys.count + (sessionSection?.omitted?.keyedRowCount ?? 0),
+            sessionsIsLowerBound: (sessionSection?.truncated ?? false) && sessionSection?.omitted?.isComplete != true,
             activeMilliseconds: model.overall.activeMilliseconds,
             factCount: model.overall.factCount
         )

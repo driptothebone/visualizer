@@ -113,6 +113,38 @@ public struct UsageReportMachineNames: Equatable, Sendable {
     public func isNamed(for name: String?) -> Bool {
         firstMachineName.map { Data($0.utf8) } == PeerMachineNaming.knownFirstMachineName(name).map { Data($0.utf8) }
     }
+
+    /// #241: the periods of the published summary (the browser page's Usage
+    /// reports) with their Machines rows named. A read labels a machine row
+    /// with its ledger key, an internal id; the summary went out with those
+    /// ids as its machine names. Here every period takes the names the usage
+    /// history beside it on the page already shows: "This Mac", an imported
+    /// machine's name, and "Other machine" (numbered when several) for a
+    /// machine with none. One set of names covers all periods, so a machine
+    /// has the same name in each. Presentation only: keys, rows and totals
+    /// are returned as read, and the names are applied after any cached read.
+    public static func namingSummaryPeriods(
+        _ periods: [UsageReportReadModel],
+        imported: UsageLedgerMachineImport.ImportedMachines,
+        localMachineID: String,
+        firstMachineName: String?
+    ) -> [UsageReportReadModel] {
+        let keys = Array(Set(periods.flatMap(machineKeys(of:)))).sorted()
+        let names = UsageReportMachineNames(machineKeys: keys, imported: imported, localMachineID: localMachineID,
+                                            localName: nil, firstMachineName: firstMachineName)
+        return periods.map { period in
+            var period = period
+            period.sections = period.sections.map { section in
+                guard section.dimension == .machine else { return section }
+                return UsageReportSection(dimension: .machine, rows: section.rows.map { row in
+                    guard let key = row.key, let name = names.labels[key] else { return row }
+                    return UsageReportRow(dimension: row.dimension, key: row.key, label: name, totals: row.totals,
+                                          measurementSources: row.measurementSources)
+                }, truncated: section.truncated, omitted: section.omitted)
+            }
+            return period
+        }
+    }
 }
 
 /// The first machine's current name, for every surface that labels stored

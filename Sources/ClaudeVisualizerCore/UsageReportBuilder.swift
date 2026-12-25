@@ -97,11 +97,24 @@ public struct UsagePeriodDocument: Sendable, Equatable, Codable {
         public let measurementSources: [String]
     }
 
+    /// #241: the rows a section does not list, added up. `rows` are the
+    /// section's largest; these are all the others, so nothing of the
+    /// dimension is left out of sight. Absent when every row is listed.
+    public struct Omitted: Sendable, Equatable, Codable {
+        public let rowCount: Int
+        /// False when the ledger's own row bound was reached: `rowCount` and
+        /// `totals` are then lower bounds.
+        public let isComplete: Bool
+        public let totals: Totals
+        public let measurementSources: [String]
+    }
+
     public struct Section: Sendable, Equatable, Codable {
         public let dimension: String
         public let dimensionLabel: String
         public let truncated: Bool
         public let rows: [Row]
+        public var omitted: Omitted? = nil
     }
 
     public struct Reconciliation: Sendable, Equatable, Codable {
@@ -143,6 +156,9 @@ public struct UsagePeriodDocument: Sendable, Equatable, Codable {
         public let labels: [String]
         public let warnings: [String]
         public let sourceVersions: [String: String]
+        /// #241: why the period is not complete (fixed words, see
+        /// `UsageReportReadModel.incompleteReasons`). Absent when it is.
+        public var reasons: [String]? = nil
     }
 
     public let period: Period
@@ -150,6 +166,9 @@ public struct UsagePeriodDocument: Sendable, Equatable, Codable {
     public let completeness: String
     public let totals: Totals
     public let unknownBucket: Totals?
+    /// #241: the tools whose usage is in `unknownBucket`, so a tool with
+    /// usage in the period is listed even when none of it is in the total.
+    public var unknownBucketTools: [Row]? = nil
     public let sections: [Section]
     public let reconciliation: Reconciliation?
     public let capacity: [Capacity]
@@ -287,18 +306,16 @@ public enum UsageReportBuilder {
             totals: totalsDocument(model.overall),
             unknownBucket: model.billing.includesUnknownBucket || model.unknownBucket.factCount > 0
                 ? totalsDocument(model.unknownBucket) : nil,
+            unknownBucketTools: model.unknownBucketTools.isEmpty ? nil : model.unknownBucketTools.map(rowDocument),
             sections: model.sections.filter { $0.dimension != .parentSession }.map { section in
                 UsagePeriodDocument.Section(
                     dimension: section.dimension.rawValue,
                     dimensionLabel: section.dimension.displayName,
                     truncated: section.truncated,
-                    rows: section.sortedRows.filter { section.dimension != .profile || includeArchived || !archivedProfiles.contains(($0.key ?? "").lowercased()) }.map { row in
-                        UsagePeriodDocument.Row(
-                            key: row.key,
-                            label: row.label,
-                            totals: totalsDocument(row.totals),
-                            measurementSources: row.measurementSources
-                        )
+                    rows: section.sortedRows.filter { section.dimension != .profile || includeArchived || !archivedProfiles.contains(($0.key ?? "").lowercased()) }.map(rowDocument),
+                    omitted: section.omitted.map { omitted in
+                        UsagePeriodDocument.Omitted(rowCount: omitted.rowCount, isComplete: omitted.isComplete,
+                                                    totals: totalsDocument(omitted.totals), measurementSources: omitted.measurementSources)
                     }
                 )
             },
@@ -342,10 +359,36 @@ public enum UsageReportBuilder {
                 completenessLabel: model.completeness.displayName,
                 labels: model.coverageLabels.sorted(),
                 warnings: model.qualityWarnings.sorted(),
-                sourceVersions: model.sourceVersions
+                sourceVersions: model.sourceVersions,
+                reasons: model.incompleteReasons.isEmpty ? nil : model.incompleteReasons
             ),
             sessionParents: model.sessionParents.isEmpty ? nil : model.sessionParents
         )
+    }
+
+    static func rowDocument(_ row: UsageReportRow) -> UsagePeriodDocument.Row {
+        UsagePeriodDocument.Row(key: row.key, label: row.label, totals: totalsDocument(row.totals),
+                                measurementSources: row.measurementSources)
+    }
+
+    /// #241: the words for one row that stands for the rows not listed.
+    static func omittedLabel(_ omitted: UsagePeriodDocument.Omitted) -> String {
+        let count = omitted.isComplete ? "\(omitted.rowCount)" : "at least \(omitted.rowCount)"
+        return "Not listed (\(count) smaller \(omitted.rowCount == 1 && omitted.isComplete ? "row" : "rows"))"
+    }
+
+    /// #241: the sentence for each reason a period is not complete.
+    public static func incompleteReasonText(_ reason: String) -> String {
+        switch reason {
+        case UsageReportReadModel.reasonUsageOutsideTotal:
+            return "Some usage has no billing type yet and is outside this total; it is listed separately."
+        case UsageReportReadModel.reasonUncountedTokens:
+            return "Some records have no token count."
+        case UsageReportReadModel.reasonCoverage:
+            return "Not every machine in scope is covered."
+        default:
+            return reason
+        }
     }
 
     static func totalsDocument(_ totals: UsageReportTotals) -> UsagePeriodDocument.Totals {
@@ -435,6 +478,7 @@ public enum UsageReportBuilder {
         lines.append("- Generated: \(document.generatedAt)")
         lines.append("- Period status: \(period.period.status)")
         lines.append("- Completeness: \(period.coverage.completenessLabel)")
+        for reason in period.coverage.reasons ?? [] { lines.append("  - \(incompleteReasonText(reason))") }
         lines.append("- Billing scope: \(period.filters.billingScope) (\(period.filters.billingClasses.joined(separator: ", ")))")
         lines.append("- Measurement authority: \(period.filters.measurementAuthority)")
         lines.append("- Measurement sources: \(period.filters.measurementSources.joined(separator: ", "))")
@@ -469,6 +513,11 @@ public enum UsageReportBuilder {
                 lines.append("| \(money.label) | \(money.usd) | \(money.kind) |")
             }
             lines.append("")
+            lines.append("- Tokens outside the totals: \(unknown.totalTokens) in \(unknown.factCount) records")
+            for tool in period.unknownBucketTools ?? [] {
+                lines.append("- \(UsageReportDashboard.harnessTitle(tool.key ?? tool.label)): \(tool.totals.totalTokens) tokens")
+            }
+            lines.append("")
         }
         lines.append("## Quality")
         lines.append("")
@@ -497,7 +546,10 @@ public enum UsageReportBuilder {
                 let prices = showPrices ? " " + priceSources(row.totals).joined(separator: ", ") + " |" : ""
                 lines.append("| \(row.label) | \(row.totals.totalTokens) | \(row.totals.factCount) | \(rowsQuality) | \(row.measurementSources.joined(separator: " ")) |" + prices)
             }
-            if section.truncated {
+            if let omitted = section.omitted {
+                lines.append("| \(omittedLabel(omitted)) | \(omitted.totals.totalTokens) | \(omitted.totals.factCount) | \(qualityLabel(for: omitted.totals)) | \(omitted.measurementSources.joined(separator: " ")) |" + (showPrices ? " " + priceSources(omitted.totals).joined(separator: ", ") + " |" : ""))
+            }
+            if section.truncated, section.omitted?.isComplete != true {
                 lines.append("")
                 lines.append("_This section is truncated at the bounded group limit; totals are not affected._")
             }
@@ -569,6 +621,7 @@ public enum UsageReportBuilder {
         body.append("<dt>Generated</dt><dd>\(escape(document.generatedAt))</dd>")
         body.append("<dt>Period status</dt><dd>\(escape(period.period.status))</dd>")
         body.append("<dt>Completeness</dt><dd>\(escape(period.coverage.completenessLabel))</dd>")
+        for reason in period.coverage.reasons ?? [] { body.append("<dd>\(escape(incompleteReasonText(reason)))</dd>") }
         body.append("<dt>Billing scope</dt><dd>\(escape(period.filters.billingScope))</dd>")
         body.append("<dt>Measurement authority</dt><dd>\(escape(period.filters.measurementAuthority))</dd>")
         body.append("<dt>Content digest</dt><dd><code>\(escape(document.digest))</code></dd>")
@@ -607,6 +660,13 @@ public enum UsageReportBuilder {
                 body.append(
                     "<tr><td>\(escape(row.label))</td><td>\(row.totals.totalTokens)</td>"
                         + "<td>\(escape(qualityLabel(for: row.totals)))</td>" + prices + "</tr>"
+                )
+            }
+            if let omitted = section.omitted {
+                let prices = showPrices ? "<td>" + priceSources(omitted.totals).map(escape).joined(separator: "<br>") + "</td>" : ""
+                body.append(
+                    "<tr class=\"omitted\"><td>\(escape(omittedLabel(omitted)))</td><td>\(omitted.totals.totalTokens)</td>"
+                        + "<td>\(escape(qualityLabel(for: omitted.totals)))</td>" + prices + "</tr>"
                 )
             }
             body.append("</tbody></table>")

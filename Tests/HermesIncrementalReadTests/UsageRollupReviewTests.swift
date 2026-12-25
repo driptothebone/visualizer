@@ -161,7 +161,11 @@ final class UsageRollupReviewTests: XCTestCase {
 
     // MARK: - 3. A refresh returns removed session titles to their fresh labels
 
-    func testLabelRefreshResetsRemovedTitlesEvenWhenTheFallbackQueryOmittedTheSession() throws {
+    /// #241: the fallback titles are read for every LISTED session (they
+    /// used to be the first rows in key order, so a listed session often had
+    /// none saved, which was this test's control). The refresh contract is
+    /// unchanged: a refreshed read equals a fresh one.
+    func testLabelRefreshResetsRemovedTitlesAndEveryListedSessionHasItsFallback() throws {
         let fixture = try Fixture(seed: 9005, dayCount: 14, bigDayFacts: 200)
         defer { fixture.remove() }
         try Oracle.buildAll(fixture)
@@ -189,14 +193,15 @@ final class UsageRollupReviewTests: XCTestCase {
         let titled = try read()
         let displayed = Set(titled.sections.filter { $0.dimension.isIdentifierDimension }.flatMap(\.rows).compactMap(\.key))
         let omitted = displayed.filter { titled.sessionLabelFallbacks[$0] == nil }
-        XCTAssertFalse(omitted.isEmpty, "control: a displayed session has no saved fallback under the cap")
+        XCTAssertTrue(omitted.isEmpty, "every displayed session has its saved fallback under the cap")
+        XCTAssertTrue(titled.sections.contains { $0.omitted != nil }, "control: the cap left sessions out")
         XCTAssertTrue(titled.sections.flatMap(\.rows).contains { $0.label.hasPrefix("REVIEW_TITLE_") }, "control: titles applied")
 
         // Renamed and disambiguated titles: a refresh equals a fresh read.
         try writeTitles { index, _ in index % 3 == 0 ? "Same title" : "Renamed \(index)" }
         let renamed = try read()
         XCTAssertEqual(source.refreshingSessionLabels(titled), renamed, "rename and disambiguation")
-        // The titles are gone: every row, covered by the fallback query or not, is as fresh.
+        // The titles are gone: every row is as fresh.
         try FileManager.default.removeItem(at: index)
         let fresh = try read()
         let refreshed = source.refreshingSessionLabels(titled)

@@ -20,7 +20,9 @@ public struct UsageReportLedgerSource {
     /// Capacity rows the app already holds. A report never observes a provider
     /// itself, so a source that has none states that rather than inventing one.
     public let capacity: [UsageCapacityRow]
-    /// Rows per drill-down section. Bounded, like every other query here.
+    /// Rows LISTED per drill-down section: the largest ones. Every group of
+    /// the period is read and ranked first (#241), and the rest is summed in
+    /// the section's `omitted`.
     public let maximumRows: Int
     /// Where session titles come from. The app reads the real tool homes;
     /// tests and benchmarks point it at a fixture home.
@@ -133,7 +135,7 @@ public struct UsageReportLedgerSource {
     ) throws -> UsageReportReadModel {
         let weeks = Self.uncoveredWeeks(for: period)
         var bundles: [UsageReportQueryBundle] = []
-        var sessionParents: [String: String] = [:]
+        var rawParents: [String: String] = [:]
         for billingClass in billing.queriedBillingClasses {
             let filter = UsageLedgerFilter(
                 grain: window.grain,
@@ -145,18 +147,19 @@ public struct UsageReportLedgerSource {
             )
             let overall = try store.query(filter, grouping: [], limit: 1)
             var sections: [UsageReportDimension: UsageLedgerQueryResult] = [:]
-            for dimension in UsageReportReadModelAssembler.defaultDimensions {
-                sections[dimension] = try store.query(
-                    filter,
-                    grouping: [dimension.ledgerGrouping],
-                    limit: maximumRows
-                )
+            // #241: every group, so the assembler can rank them by size
+            // before it keeps `maximumRows`. A read cut here returned the
+            // first groups in key order. The unknown class is in no section;
+            // only its tools are read, to name them beside its bucket.
+            let dimensions = billingClass == .unknown ? [UsageReportDimension.harness] : UsageReportReadModelAssembler.defaultDimensions
+            for dimension in dimensions {
+                sections[dimension] = try store.queryAllGroups(filter, grouping: [dimension.ledgerGrouping])
             }
             if billingClass != .unknown {
-                let ancestry = try store.query(filter, grouping: [.childSession, .parentSession], limit: maximumRows)
-                for aggregate in ancestry.aggregates {
-                    guard let child = aggregate.groupKey[0], let parent = aggregate.groupKey[1], child != parent else { continue }
-                    sessionParents[UsageReportPseudonym.make(child)] = UsageReportPseudonym.make(parent)
+                // Which session has which parent: the keys alone, no sums.
+                for pair in try store.queryGroupKeys(filter, grouping: [.childSession, .parentSession]).keys {
+                    guard let child = pair[0], let parent = pair[1], child != parent else { continue }
+                    rawParents[child] = parent
                 }
             }
             // Only the sources that actually contributed facts are claimed. An
@@ -187,7 +190,8 @@ public struct UsageReportLedgerSource {
             qualityWarnings: weeklyTotalNotes(store: store, period: period)
                 + hermesNotReadNotes(store: store, lastDayKey: window.grain == .day ? window.to
                     : (HermesLedgerStalls.lastDayKey(ofPeriod: window.to, grain: window.grain) ?? window.to)),
-            reconciliation: try reconciliation(store: store, window: window, weeks: weeks)
+            reconciliation: try reconciliation(store: store, window: window, weeks: weeks),
+            maximumRows: maximumRows
         )
         // #177 C2: the settings and revisions of THIS period only (its
         // profiles' assignments and groups, its days' and weeks' revisions),
@@ -204,7 +208,19 @@ public struct UsageReportLedgerSource {
         if let dependencies, let key = try? store.completedPeriodKey(period: period, measurementSources: measurementSources, dependencies: dependencies, notes: { notes }) {
             model.detailReuseKey = key
         }
-        model.sessionParents = sessionParents
+        // The parents of the sessions that are listed; a link of a session
+        // with no row would point at nothing. Listed sessions are matched
+        // by their ledger keys, so only they are digested.
+        let listed: [UsageLedgerGrouping: Set<String>] = [
+            .childSession: UsageReportReadModelAssembler.listedKeys(dimension: .childSession, bundles: bundles, billing: billing, maximumRows: maximumRows),
+            .parentSession: UsageReportReadModelAssembler.listedKeys(dimension: .parentSession, bundles: bundles, billing: billing, maximumRows: maximumRows),
+        ]
+        for child in listed[.childSession] ?? [] {
+            if let parent = rawParents[child] { model.sessionParents[UsageReportPseudonym.make(child)] = UsageReportPseudonym.make(parent) }
+        }
+        // A session listed under either dimension takes its fallback title
+        // from the first read that names it, as before.
+        let listedSessions = (listed[.childSession] ?? []).union(listed[.parentSession] ?? [])
         for section in model.sections where section.dimension.isIdentifierDimension {
             for row in section.rows { if let key = row.key { model.sessionRowBaseLabels["\(section.dimension.rawValue)|\(key)"] = row.label } }
         }
@@ -216,9 +232,13 @@ public struct UsageReportLedgerSource {
             for billingClass in billing.scope.includedBillingClasses {
                 let filter = UsageLedgerFilter(grain: window.grain, periodFrom: window.from, periodTo: window.to,
                                                measurementSources: measurementSources, billingClass: billingClass, uncoveredWeeks: weeks)
-                let result = try store.query(filter, grouping: [dimension, .harness, .project, .profile], limit: maximumRows)
+                // #241: read for every session and kept for the listed
+                // ones. Cut to its first rows in key order, this read rarely
+                // held a listed session, so its row fell back to a bare
+                // "Tool session" with no project or day.
+                let result = try store.queryAllGroups(filter, grouping: [dimension, .harness, .project, .profile])
                 for aggregate in result.aggregates {
-                    guard let raw = aggregate.groupKey[0] else { continue }
+                    guard let raw = aggregate.groupKey[0], listedSessions.contains(raw) else { continue }
                     let key = UsageReportPseudonym.make(raw)
                     guard fallbacks[key] == nil else { continue }
                     let project = aggregate.groupKey[2].flatMap { $0.hasPrefix(UsageProjectAssignments.noProjectPrefix) ? nil : $0 }
@@ -250,7 +270,7 @@ public struct UsageReportLedgerSource {
                 let base = row.key.flatMap { bases["\(row.dimension.rawValue)|\($0)"] } ?? row.label
                 return UsageReportRow(dimension: row.dimension, key: row.key, label: row.key.flatMap { titles[$0]?.title } ?? base,
                                totals: row.totals, measurementSources: row.measurementSources)
-            }, truncated: section.truncated)
+            }, truncated: section.truncated, omitted: section.omitted)
         }
     }
 

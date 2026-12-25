@@ -1883,7 +1883,7 @@ extension UsageLedgerStore {
     /// #177 C2: a lone day-grain read on a snapshot of its own (a read-only
     /// store, or the caller's transaction) folds the rollups of its clean
     /// days and lifts only the rest.
-    private func withRollupWindow<T>(_ filter: UsageLedgerFilter, _ body: () throws -> T) throws -> T {
+    func withRollupWindow<T>(_ filter: UsageLedgerFilter, _ body: () throws -> T) throws -> T {
         if activeLiftWindow == nil, filter.grain == .day, !UsageLedgerFoldOracle.usesLegacyEngine,
            !UsageLedgerRollupControl.readsDisabled, isReadOnly || !isAutocommitting,
            let from = filter.periodFrom, let to = filter.periodTo, rollupsReadable(),
