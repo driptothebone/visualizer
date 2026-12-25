@@ -68,12 +68,21 @@ final class LinuxHermesNoProject232Tests: XCTestCase {
 
     // MARK: Fixtures
 
-    /// A repository's `.git` folder, as `git init` leaves it.
-    private func makeRepository(_ name: String) throws -> URL {
+    /// A repository's `.git` folder, as `git init` leaves it, or as
+    /// `git clone` does when it has an origin.
+    private func makeRepository(_ name: String, origin: String? = nil) throws -> URL {
         let repo = work.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: repo.appendingPathComponent(".git/objects"), withIntermediateDirectories: true)
         try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
+        if let origin {
+            try Data("[remote \"origin\"]\n\turl = \(origin)\n".utf8).write(to: repo.appendingPathComponent(".git/config"))
+        }
         return repo
+    }
+
+    /// Eight letters of this run's own, none of them a hex digit.
+    private func letters() -> String {
+        String((0..<8).map { _ in "ghijklmnopqrstuvwxyz".randomElement()! })
     }
 
     /// A linked worktree, as `git worktree add` leaves it, added before the
@@ -101,8 +110,11 @@ final class LinuxHermesNoProject232Tests: XCTestCase {
     }
 
     /// One profile with the four kinds of session, each with its own usage.
-    private func writeHome() throws -> Home {
-        let repo = try makeRepository("repo-\(UUID().uuidString.prefix(8).lowercased())")
+    /// The repository has a name of this run's own that a person could have
+    /// given, unless the test names it: #205 takes a hash-shaped folder name
+    /// for a tool's, and files a repository under one only through its origin.
+    private func writeHome(repository: String? = nil, origin: String? = nil) throws -> Home {
+        let repo = try makeRepository(repository ?? "repo-" + letters(), origin: origin)
         let worktree = work.appendingPathComponent("worktrees/job-a", isDirectory: true)
         try makeWorktree(of: repo, at: worktree)
         // A worktree folder that is gone, as after `git worktree remove`.
@@ -269,6 +281,49 @@ final class LinuxHermesNoProject232Tests: XCTestCase {
         let onReader = try projectRows(reader)
         XCTAssertEqual(onReader, [home.repository.lowercased(): 1_100, noProject: home.noProject])
         XCTAssertEqual(onReader.values.reduce(0, +), home.all)
+    }
+
+    /// #205 on this lane: a repository in a folder a tool named (a hash in
+    /// its name) is no project by that name. Its usage is under "No project"
+    /// with every token, here and on the machine that reads this one, and no
+    /// name is sent for it.
+    func testARepositoryInAFolderAToolNamedIsNoProjectByThatName() throws {
+        let generated = "repo-" + UUID().uuidString.prefix(4).lowercased() + "0a1b"
+        let home = try writeHome(repository: generated)
+        let ledger = collector(shareNames: true)
+        round(ledger)
+        XCTAssertEqual(try recordedProjects(ledger)["in-repo"] ?? "set", nil)
+        let own = try UsageLedgerStore.openReadOnly(path: ledger.ledgerURL.path)
+        defer { own.close() }
+        XCTAssertEqual(try projectRows(own), [noProject: home.all])
+        // (The list can hold other tests' repositories: one resolver serves the process.)
+        XCTAssertFalse(try own.projectSettingsInventory(includeArchived: true).projects.contains { $0.lowercased() == generated },
+                       "nor is it offered for an assignment")
+        let reader = try readingMachine(ledger, name: "generated")
+        XCTAssertEqual(try projectRows(reader), [noProject: home.all])
+        let sent = try PeerUsageExchange.decode(try PeerUsageExchange.projectedWire(try Data(contentsOf: ledger.usageFactsURL)))
+        XCTAssertTrue(sent.verifiedProjectNames, "the collector says its names are repositories it confirmed")
+        XCTAssertEqual(sent.facts.compactMap(\.projectName), [])
+    }
+
+    /// The same folder with an origin is its origin's repository: the usage
+    /// is under the origin's name on both machines, never the folder's.
+    func testARepositoryInAFolderAToolNamedIsFiledUnderItsOrigin() throws {
+        let generated = "repo-" + UUID().uuidString.prefix(4).lowercased() + "0a1b"
+        let origin = "kit-" + letters()
+        let home = try writeHome(repository: generated, origin: "https://git.example.invalid/team/\(origin).git")
+        let ledger = collector(shareNames: true)
+        round(ledger)
+        let own = try UsageLedgerStore.openReadOnly(path: ledger.ledgerURL.path)
+        defer { own.close() }
+        XCTAssertEqual(try projectRows(own), [origin: 1_100, noProject: home.noProject])
+        let offered = try own.projectSettingsInventory(includeArchived: true).projects
+        XCTAssertTrue(offered.contains(origin), "offered under its origin's name")
+        XCTAssertFalse(offered.contains { $0.lowercased() == generated })
+        let reader = try readingMachine(ledger, name: "origin")
+        XCTAssertEqual(try projectRows(reader), [origin: 1_100, noProject: home.noProject])
+        let sent = try PeerUsageExchange.decode(try PeerUsageExchange.projectedWire(try Data(contentsOf: ledger.usageFactsURL)))
+        XCTAssertEqual(Set(sent.facts.compactMap(\.projectName)), [origin])
     }
 
     /// With names shared, the profile arrives under its name, is offered for

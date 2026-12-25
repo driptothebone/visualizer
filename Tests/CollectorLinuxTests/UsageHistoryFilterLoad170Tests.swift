@@ -185,6 +185,8 @@ final class UsageHistoryFilterLoad170Tests: XCTestCase {
             let store = try UsageLedgerStore(path: ledger.path)
             defer { store.close() }
             try store.registerInstallation(installationID: "inst-desk", machineID: "machine-desk", createdAtMs: 0)
+            // #205: every project of the fixture is a repository found on disk.
+            try store.recordRepositoriesForTesting((0..<projectCount).map { String(format: "repo-%05d", $0) })
             let ms = Int64(AccountingCalendar.date(fromDayKey: day)!.timeIntervalSince1970 * 1000)
             var facts = try (0..<projectCount).map { index in
                 UsageLedgerFact(installationID: "inst-desk", measurementSource: "f170-claude", sourceEventID: "p\(index)", sourceRevision: 1,
