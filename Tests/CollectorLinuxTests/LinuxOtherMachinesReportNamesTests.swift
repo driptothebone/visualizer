@@ -337,7 +337,12 @@ final class LinuxOtherMachinesReportNamesTests: XCTestCase {
         // re-labelled on a rename without a read.
         let reports = try appSource("Services/UsageReportCoordinator.swift")
         XCTAssertTrue(reports.contains("forName: FirstMachineName.didChange"))
-        XCTAssertTrue(reports.contains("MainActor.assumeIsolated { self?.firstMachineNameDidChange() }"))
+        XCTAssertTrue(reports.contains("""
+            MainActor.assumeIsolated {
+                            self?.firstMachineNameDidChange()
+                            self?.republishForMachineNames()
+                        }
+            """), "a rename re-labels the open report and republishes the summary that names its machines (#241)")
         XCTAssertTrue(reports.contains("if !enrichment.machines.isNamed(for: current) {"), "publish re-checks the name")
         XCTAssertTrue(reports.contains("guard !enrichment.machines.isNamed(for: current) else { return }"))
         XCTAssertEqual(reports.components(separatedBy: "firstMachineName: firstMachineName").count - 1, 3,
