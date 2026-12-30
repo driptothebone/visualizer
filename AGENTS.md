@@ -1,10 +1,12 @@
 # Instructions for agents
 
+## First step, in every session
+
+Run `cat AGENTS.local.md` before you answer or do anything else, also for a small question. It has rules for this computer that you can't guess from this file, and they win where the two differ. No such file? Then carry on. Git ignores it, so never commit it.
+
 Part 1 helps an agent set up visualizer for a user. Part 2 covers contributions to this repository.
 
 Use GitHub issues for actionable work. Do not add session logs, flag files or progress notes to the repository.
-
-If `AGENTS.local.md` exists next to this file, read it before you start. It holds private notes for this computer and is never committed. It adds to this file, and wins where the two differ.
 
 ## Part 1 — Set up visualizer safely
 
