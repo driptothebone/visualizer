@@ -34,3 +34,7 @@ worktrees/
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# Private notes for agents on one computer; AGENTS.md is the public file.
+AGENTS.local.md
+CLAUDE.local.md
